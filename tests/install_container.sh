@@ -10,22 +10,38 @@
 set -euo pipefail
 mode="${1:-root}"
 export DEBIAN_FRONTEND=noninteractive
-# Mirror Ubuntu kadang tidak terjangkau sesaat dari runner CI: apt mencoba ulang tiap unduhan (berlaku juga untuk
-# apt-get yang dijalankan installer), dan persiapan ini diulang sampai 5 kali sebelum menyerah.
-echo 'Acquire::Retries "5";' >/etc/apt/apt.conf.d/80-retries
-ready=""
-for attempt in 1 2 3 4 5; do
-    # sudah ada kalau orang memakai `curl … | bash`
-    if apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null; then
-        ready=1
-        break
+# archive.ubuntu.com kadang tidak terjangkau (gangguan di sisi Ubuntu, atau dari runner CI). apt mencoba ulang tiap
+# unduhan, dan kalau mirror utama tetap gagal, container ini beralih ke mirror Azure (yang juga dipakai runner GitHub).
+# Daftar paket yang sudah beralih itu dipakai juga oleh apt-get yang dijalankan installer.
+echo 'Acquire::Retries "3";' >/etc/apt/apt.conf.d/80-retries
+echo 'Acquire::http::Timeout "20";' >>/etc/apt/apt.conf.d/80-retries
+prepare() { # sudah ada kalau orang memakai `curl … | bash`
+    apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null
+}
+use_azure_mirror() {
+    local f
+    for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list; do
+        [ -f "$f" ] || continue
+        sed -i -e 's|http://archive.ubuntu.com/ubuntu|http://azure.archive.ubuntu.com/ubuntu|g' \
+            -e 's|http://security.ubuntu.com/ubuntu|http://azure.archive.ubuntu.com/ubuntu|g' "$f"
+    done
+}
+if ! prepare; then
+    echo "archive.ubuntu.com tidak terjangkau: beralih ke azure.archive.ubuntu.com …" >&2
+    use_azure_mirror
+    ready=""
+    for attempt in 1 2 3; do
+        if prepare; then
+            ready=1
+            break
+        fi
+        echo "apt belum berhasil (percobaan $attempt dari 3), coba lagi dalam $((attempt * 10)) detik …" >&2
+        sleep $((attempt * 10))
+    done
+    if [ -z "$ready" ]; then
+        echo "apt tidak bisa menghubungi mirror Ubuntu mana pun: masalah jaringan, bukan installer" >&2
+        exit 1
     fi
-    echo "apt belum berhasil (percobaan $attempt dari 5), coba lagi dalam $((attempt * 10)) detik …" >&2
-    sleep $((attempt * 10))
-done
-if [ -z "$ready" ]; then
-    echo "apt tidak bisa menghubungi mirror Ubuntu setelah 5 kali: masalah jaringan runner, bukan installer" >&2
-    exit 1
 fi
 if command -v python3 >/dev/null 2>&1; then
     echo "image ini sudah punya python3, jadi tes ini tidak menguji pemasangan Python" >&2
