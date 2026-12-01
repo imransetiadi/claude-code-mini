@@ -324,8 +324,15 @@ out = capture(lambda: (ui.interrupt_turn(), loop.run_until_complete(settle())))
 check("T6e Esc saat giliran otomatis: interrupt_auto", ui.auto_interrupted and ui.client.interrupts == 1 and "respons otomatis" in out, out)
 # T7: confirm_drop_tasks menyebut giliran yang jalan
 qs = []; ng.ask = lambda q: (qs.append(q), "n")[1]
+real_is_terminal = ng.is_terminal
+ng.is_terminal = lambda stream: True  # di terminal: pertanyaannya diajukan
 ui = busy_ui(); check("T7a konfirmasi saat sibuk", confirm_drop_tasks_r := ng.confirm_drop_tasks(ui, "keluar") is False and "Claude masih bekerja" in qs[-1], qs[-1] if qs else "")
 ui = mkui(); check("T7b idle tanpa tugas: tanpa pertanyaan", ng.confirm_drop_tasks(ui, "keluar") is True and len(qs) == 1)
+ui = mkui(); ui.client = FakeClient(); ui.cli_busy = True
+check("T7c tanggapan otomatis sedang jalan: tetap ditanya", ng.confirm_drop_tasks(ui, "/clear") is False and len(qs) == 2 and "Claude masih bekerja" in qs[-1])
+ng.is_terminal = lambda stream: False  # stdin pipe yang sudah habis: tidak ada yang bisa menjawab -> lanjut, tanpa berputar
+ui = busy_ui(); check("T7d tanpa terminal: tidak bertanya, langsung lanjut", ng.confirm_drop_tasks(ui, "keluar") is True and len(qs) == 2)
+ng.is_terminal = real_is_terminal
 # T8: drain hanya menutup prompt kalau ada antrean & tidak sibuk (tanpa app: tidak crash)
 ui = mkui(); ui.prompt.queue.append("/help"); ui.prompt.drain(); check("T8 drain tanpa prompt aktif: aman", list(ui.prompt.queue) == ["/help"])
 # T9: toolbar saat sibuk memuat spinner + status, tanpa crash
@@ -527,5 +534,174 @@ qs = ng.UI.questions_of({"questions": [{"question": " Q? ", "header": "H", "mult
 check("X3 pertanyaan dirapikan: kosong/rusak dibuang, opsi tanpa label dibuang",
       qs == [{"question": "Q?", "header": "H", "multi": True, "options": [{"label": "A", "description": "d"}]}], repr(qs))
 print("\nFAILS (questions):", fails or "none")
+
+# ============ Y) tempel gambar, lampiran, pratinjau gambar GUI, model dari mesin, riwayat biaya ============
+import struct
+import zlib
+from urllib.parse import quote as _urlquote
+
+
+def _png(w=8, h=6, rgb=(0, 229, 255)):
+    raw = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+saved_y = (ng.UPLOAD_DIR, ng.COST_LOG, ng.WINDOWS, os.environ.get("CCMINI_CLIPBOARD_IMAGE"), os.environ.get("CCMINI_CLIPBOARD"))
+ng.UPLOAD_DIR = tmpd / "uploads-y"
+desk = tmpd / "desk top"; desk.mkdir()
+shot = desk / "foto uji.png"; shot.write_bytes(_png())
+note_txt = desk / "catatan.txt"; note_txt.write_text("halo", encoding="utf-8")
+
+# --- clipboard: tes tidak pernah menyentuh clipboard asli
+os.environ["CCMINI_CLIPBOARD"] = "osc52"
+os.environ.pop("CCMINI_CLIPBOARD_IMAGE", None)
+check("Y1 clipboard asli tidak dibaca saat CCMINI_CLIPBOARD=osc52", ng.clipboard_image() is None and ng.clipboard_text() == "")
+os.environ["CCMINI_CLIPBOARD_IMAGE"] = str(shot)
+got = ng.clipboard_image()
+check("Y2 gambar clipboard -> file PNG di folder uploads", got is not None and got.read_bytes() == shot.read_bytes()
+      and got.resolve().is_relative_to(ng.UPLOAD_DIR.resolve()) and got.suffix == ".png", repr(got))
+os.environ["CCMINI_CLIPBOARD_IMAGE"] = ""
+before_dirs = sorted(x.name for x in ng.UPLOAD_DIR.iterdir())
+check("Y3 clipboard tanpa gambar: None, tanpa folder kosong tertinggal",
+      ng.clipboard_image() is None and sorted(x.name for x in ng.UPLOAD_DIR.iterdir()) == before_dirs)
+
+# --- token lampiran di terminal
+ui = mkui()
+os.environ["CCMINI_CLIPBOARD_IMAGE"] = str(shot)
+out = capture(lambda: setattr(ui, "_tok", ui.paste_image()))
+check("Y4 Ctrl+V: token [Gambar #1] + catatan", ui._tok == "[Gambar #1]" and 1 in ui.attachments, out)
+# file yang diseret ke terminal: macOS/Linux menempel path dengan "\ ", Windows dengan tanda kutip
+esc = f'"{shot}"' if os.name == "nt" else str(shot).replace(" ", "\\ ")
+tok2 = None
+out = capture(lambda: globals().__setitem__("tok2", ui.paste_paths(esc + "\n")))
+check("Y5 file gambar diseret ke terminal (path ber-spasi) -> token, disalin ke uploads",
+      tok2 == "[Gambar #2] " and ui.attachments[2].resolve().is_relative_to(ng.UPLOAD_DIR.resolve())
+      and ui.attachments[2].read_bytes() == shot.read_bytes(), repr((tok2, out)))
+check("Y6 tempelan lain tetap teks: file bukan gambar, path relatif, teks biasa, banyak baris",
+      ui.paste_paths(str(note_txt)) is None and ui.paste_paths("foto.png") is None
+      and ui.paste_paths("halo apa kabar") is None and ui.paste_paths(esc + "\nbaris dua") is None
+      and ui.paste_paths('"belum ditutup') is None)
+composed = None
+out = capture(lambda: globals().__setitem__("composed", ng.compose(ui, "lihat [Gambar #2] dan [Gambar #9] ini")))
+check("Y7 token yang masih ada di pesan -> daftar lampiran format GUI; token tak dikenal dibiarkan",
+      composed.startswith("lihat [Gambar #2] dan [Gambar #9] ini\n\n" + ng.ATT_HEAD + "\n- ")
+      and composed.endswith("foto uji.png (gambar)") and 2 not in ui.attachments and 1 in ui.attachments
+      and "Melampirkan foto uji.png" in out, repr(composed))
+ui2 = mkui(); ui2.repo = desk
+out = capture(lambda: globals().__setitem__("composed", ng.compose(ui2, "apa isi @foto\\ uji.png ?")))
+check("Y8 @gambar: jadi lampiran untuk tool Read, bukan 'file biner dilewati'",
+      ng.ATT_HEAD in composed and composed.rstrip().endswith("foto uji.png (gambar)") and "file biner" not in out, repr(composed))
+check("Y9 @~userTidakAda tidak menjatuhkan aplikasi", isinstance(ng.compose(mkui(), "halo @~userYangTidakAda123"), str))
+
+# --- pesan internal vs. ketikan user
+check("Y10 pembungkus internal disembunyikan, tag yang diketik user tidak",
+      ng.internal_user_text("<command-name>/goal</command-name>") and ng.internal_user_text("<system-reminder>x")
+      and ng.internal_user_text("Stop hook feedback: x") and not ng.internal_user_text("<Button> rusak, tolong perbaiki")
+      and not ng.internal_user_text("<div>halo</div>"))
+long_user = ("jelaskan @app.py\n\nFile/folder yang disebut user dengan @ (sudah dilampirkan, tidak perlu dibaca ulang):\n"
+             '<file path="app.py">\nprint(1)\n</file>\n\n' + ng.ATT_HEAD + "\n- /x/y.png (gambar)\n\nKonteks tambahan dari user:\n<bash-input>ls</bash-input>")
+vis = ng.visible_user_text(long_user)
+check("Y11 riwayat menampilkan ketikan user + lampiran, tanpa isi file dan konteks sisipan",
+      vis.startswith("jelaskan @app.py") and "print(1)" not in vis and "bash-input" not in vis and "- /x/y.png (gambar)" in vis, vis)
+
+# --- rute pratinjau gambar + kode peluncuran sekali pakai + batas ukuran upload (ASGI langsung, tanpa server)
+async def asgi(app, method, path, query="", headers=None):
+    sent = []
+    scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": method, "scheme": "http",
+             "path": path, "raw_path": path.encode(), "query_string": query.encode(), "root_path": "",
+             "headers": [(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()],
+             "client": ("127.0.0.1", 50000), "server": ("127.0.0.1", 8765)}
+    async def receive():
+        return {"type": "http.request", "body": b"{}", "more_body": False}
+    async def send(msg):
+        sent.append(msg)
+    await app(scope, receive, send)
+    start = next(m for m in sent if m["type"] == "http.response.start")
+    hdrs = {k.decode().lower(): v.decode() for k, v in start["headers"]}
+    return start["status"], hdrs, b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+
+
+up = ng.save_upload("shot.png", base64.b64encode(shot.read_bytes()).decode())
+html_up = ng.save_upload("jahat.html", base64.b64encode(b"<script>alert(1)</script>").decode())
+launch = ["kode-sekali-pakai"]
+app = ng.build_web_app(None, ng.WebHub(), "tok-rahasia", "ccmini_test", launch)
+H = {"host": "127.0.0.1:8765"}
+C = {**H, "cookie": "ccmini_test=tok-rahasia"}
+run = loop.run_until_complete
+st1, h1, body1 = run(asgi(app, "GET", "/upload", "p=" + _urlquote(up["path"]), C))
+check("Y12 /upload: gambar lampiran dilayani dengan Content-Type gambar + nosniff",
+      st1 == 200 and h1.get("content-type") == "image/png" and h1.get("x-content-type-options") == "nosniff"
+      and body1 == shot.read_bytes(), repr((st1, h1)))
+st_no, _, _ = run(asgi(app, "GET", "/upload", "p=" + _urlquote(up["path"]), H))
+st_html, _, _ = run(asgi(app, "GET", "/upload", "p=" + _urlquote(html_up["path"]), C))
+st_out, _, _ = run(asgi(app, "GET", "/upload", "p=" + _urlquote(str(shot)), C))
+st_trav, _, _ = run(asgi(app, "GET", "/upload", "p=" + _urlquote(up["path"] + "/../../../../etc/hosts"), C))
+st_host, _, _ = run(asgi(app, "GET", "/upload", "p=" + _urlquote(up["path"]), {**C, "host": "evil.example:8765"}))
+check("Y13 /upload menolak: tanpa token (403), HTML (404), file di luar uploads (404), traversal (404), host asing (403)",
+      (st_no, st_html, st_out, st_trav, st_host) == (403, 404, 404, 404, 403), repr((st_no, st_html, st_out, st_trav, st_host)))
+st_a, h_a, _ = run(asgi(app, "GET", "/", "c=kode-sekali-pakai", H))
+st_b, _, _ = run(asgi(app, "GET", "/", "c=kode-sekali-pakai", H))
+st_c, _, _ = run(asgi(app, "GET", "/", "t=tok-rahasia", H))
+check("Y14 kode peluncuran browser berlaku sekali (lalu 403); URL ber-token dari terminal tetap bisa",
+      st_a == 200 and "ccmini_test=tok-rahasia" in h_a.get("set-cookie", "") and st_b == 403 and st_c == 200 and launch == [],
+      repr((st_a, st_b, st_c)))
+st_big, _, _ = run(asgi(app, "POST", "/api/upload", "", {**H, "x-ccmini-token": "tok-rahasia",
+                                                        "content-length": str(60 * 1024 * 1024)}))
+check("Y15 upload raksasa ditolak dari ukuran header-nya (413), sebelum dibaca", st_big == 413, str(st_big))
+
+# --- model dari mesin Claude Code
+class ModelClient:
+    def __init__(self): self.set = []
+    async def set_model(self, m): self.set.append(m)
+old_aliases, old_info = dict(ng.MODEL_ALIASES), dict(ng.MODEL_INFO)
+ng.MODEL_ALIASES["fable"] = "claude-fable-5-1"
+ui = mkui(); ui.args.model, ui.args.model_alias = "claude-fable-5-1", "fable"
+mc = ModelClient()
+out = capture(lambda: run(ng.load_models(mc, ui, [
+    {"value": "default", "resolvedModel": "claude-opus-5-5", "description": "Use the default"},
+    {"value": "fable", "resolvedModel": "claude-fable-5-2", "description": "Fable 5.2 · Most capable · $8/$40 per Mtok",
+     "supportedEffortLevels": ["low", "medium", "high", "turbo"]}, "rusak"])))
+check("Y16 alias model mengikuti mesin; sesi yang memakai alias ikut pindah ke model terbaru",
+      ng.MODEL_ALIASES["fable"] == "claude-fable-5-2" and mc.set == ["claude-fable-5-2"] and ui.args.model == "claude-fable-5-2"
+      and ng.model_label("claude-fable-5-2") == "Fable 5.2 · $8/$40 per Mtok"
+      and ng.MODEL_INFO["claude-fable-5-2"]["efforts"] == ["low", "medium", "high"] and "default" not in ng.MODEL_ALIASES, out)
+ng.MODEL_ALIASES.clear(); ng.MODEL_ALIASES.update(old_aliases); ng.MODEL_INFO.clear(); ng.MODEL_INFO.update(old_info)
+
+# --- riwayat biaya
+ng.COST_LOG = tmpd / "usage.jsonl"
+now = time.time()
+ng.COST_LOG.write_text("\n".join(_json.dumps(r) for r in [
+    {"t": now - 60, "cost": 0.5, "model": "claude-sonnet-5-5"}, {"t": now - 3 * 86400, "cost": 1.0, "model": "claude-opus-5-5"},
+    {"t": now - 20 * 86400, "cost": 2.0, "model": "claude-opus-5-5"}, {"t": now - 40 * 86400, "cost": 9.0, "model": "x"},
+]) + "\nbaris rusak\n", encoding="utf-8")
+ng.log_cost(0.25, "claude-sonnet-5-5", Path("/tmp/proyek")); ng.log_cost(0, "x", Path("."))
+h = ng.cost_history(now + 1)
+check("Y17 /cost: hari ini / 7 hari / 30 hari dari catatan lokal, baris rusak dan biaya nol dilewati",
+      abs(h["today"] - 0.75) < 1e-6 and abs(h["week"] - 1.75) < 1e-6 and abs(h["month"] - 3.75) < 1e-6 and h["turns"] == 4
+      and abs(h["models"]["claude-opus-5-5"] - 3.0) < 1e-6, repr(h))
+
+# --- hal kecil dari review
+check("Y18 hanya baris export berisi key literal yang boleh diganti",
+      ng.EXPORT_KEY_RE.match('export ANTHROPIC_API_KEY="sk-ant-api03-abc_DEF-123"') and ng.EXPORT_KEY_RE.match("  export ANTHROPIC_API_KEY=sk-ant-x1  # key")
+      and not ng.EXPORT_KEY_RE.match("export ANTHROPIC_API_KEY=$(op read op://x)") and not ng.EXPORT_KEY_RE.match('export ANTHROPIC_API_KEY="sk-ant-x1" OTHER=1'))
+ui = mkui(); ui.client = FakeClient()
+res = run(ng.handle_command("/Users/budi/Desktop/catatan rapat.txt tolong ringkas", ui.client, ui))
+res2 = "?"
+out = capture(lambda: globals().__setitem__("res2", run(ng.handle_command("/tidakada[bold]", ui.client, ui))))
+check("Y19 '/path/ke/file …' adalah pesan biasa; perintah tak dikenal dengan [ ] tidak merusak tampilan",
+      res == "prompt" and res2 is None and "Perintah tidak dikenal: /tidakada[bold]" in out, repr((res, out)))
+check("Y20 epoch_seconds: detik, milidetik, ISO; yang aneh = 0",
+      ng.epoch_seconds(1700000000) == 1700000000 and ng.epoch_seconds(1700000000000) == 1700000000
+      and ng.epoch_seconds("2026-01-01T00:00:00Z") > 0 and ng.epoch_seconds(None) == 0 and ng.epoch_seconds(True) == 0)
+
+ng.UPLOAD_DIR, ng.COST_LOG, ng.WINDOWS = saved_y[:3]
+for key, val in (("CCMINI_CLIPBOARD_IMAGE", saved_y[3]), ("CCMINI_CLIPBOARD", saved_y[4])):
+    os.environ.pop(key, None)
+    if val is not None:
+        os.environ[key] = val
+print("\nFAILS (paste/preview/models/cost):", fails or "none")
 
 sys.exit(1 if fails else 0)

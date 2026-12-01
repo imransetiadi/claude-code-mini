@@ -85,14 +85,29 @@
         foreach ($pat in "$env:LOCALAPPDATA\Programs\Python\Python3*\python.exe", "$env:ProgramFiles\Python3*\python.exe") {
             foreach ($f in @(Get-ChildItem $pat -ErrorAction SilentlyContinue)) { [void]$cands.Add(@($f.FullName)) }
         }
-        foreach ($c in $cands) {
-            $exe = $c[0]
-            $pre = @($c | Select-Object -Skip 1)
-            # tanpa tanda kutip ganda: Windows PowerShell 5.1 membuangnya dari argumen untuk program lain
-            $out = & $exe @pre -c 'import sys, venv, ensurepip; print(sys.executable if sys.version_info >= (3, 10) else '''')' 2>$null
-            if ($LASTEXITCODE -eq 0 -and $out -and (Test-Path ([string]$out).Trim())) { return ([string]$out).Trim() }
+        # Path Python dibaca balik dari output-nya. Untuk nama user yang bukan ASCII, Python dan PowerShell harus
+        # memakai encoding yang sama; kalau tidak, path-nya rusak dan Python dianggap tidak ada.
+        $oldEnc = $null
+        try { $oldEnc = [Console]::OutputEncoding; [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { $oldEnc = $null }
+        $oldIo = $env:PYTHONIOENCODING
+        $env:PYTHONIOENCODING = 'utf-8'
+        try {
+            foreach ($c in $cands) {
+                $exe = $c[0]
+                $pre = @($c | Select-Object -Skip 1)
+                # tanpa tanda kutip ganda: Windows PowerShell 5.1 membuangnya dari argumen untuk program lain
+                $out = & $exe @pre -c 'import sys, venv, ensurepip; print(sys.executable if sys.version_info >= (3, 10) else '''')' 2>$null
+                if ($LASTEXITCODE -ne 0 -or -not $out) { continue }
+                $found = ([string]$out).Trim()
+                if (Test-Path -LiteralPath $found) { return $found }
+                # output tetap tidak terbaca: pakai path kandidatnya sendiri kalau sudah path lengkap
+                if ($pre.Count -eq 0 -and [IO.Path]::IsPathRooted($exe) -and (Test-Path -LiteralPath $exe)) { return $exe }
+            }
+            return $null
+        } finally {
+            $env:PYTHONIOENCODING = $oldIo
+            if ($oldEnc) { try { [Console]::OutputEncoding = $oldEnc } catch { } }
         }
-        return $null
     }
 
     function Install-Winget($id) {

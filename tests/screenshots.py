@@ -1,0 +1,237 @@
+"""Buat ulang screenshot GUI di docs/images/ dari sesi demo terskrip.
+
+Tidak butuh API key: mesin Claude Code yang asli dijalankan terhadap tests/fakeapi.py dalam mode skrip
+(FAKEAPI_SCRIPT), di proyek contoh "kalkulator". Event yang dikirim GUI direkam di tiga momen (izin ditanya,
+Claude sedang bekerja dengan pesan susulan menunggu, akhir sesi), lalu diputar ulang di salinan halaman GUI
+(EventSource dan fetch diganti rekaman) dan difoto Chrome headless, masing-masing untuk tema gelap dan terang.
+
+Jalankan (macOS/Linux, butuh Google Chrome atau Chromium):
+    python tests/screenshots.py [folder-keluaran]        # bawaan: docs/images
+Env sama dengan tests/e2e.py (CCMINI_APP, CCMINI_OUT).
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import e2e  # noqa: E402
+from e2e import APP, OUT, env  # noqa: E402
+from gui import URL_RE, Gui  # noqa: E402
+
+ROOT = HERE.parent
+DEMO = OUT / "kalkulator"
+SHOWN_PATH = "/home/dev/proyek/kalkulator"  # path yang tampil di screenshot (bukan folder sementara)
+ASK1 = "Tambahkan test untuk fungsi bagi() di test_kalkulator.py, lalu jalankan test-nya"
+ASK2 = "Sekarang tangani pembagian dengan nol di bagi(), lengkap dengan test-nya"
+FOLLOW = "pakai assertRaises ya"
+
+KALKULATOR = '''"""Kalkulator sederhana."""
+
+
+def tambah(a, b):
+    return a + b
+
+
+def kurang(a, b):
+    return a - b
+
+
+def bagi(a, b):
+    return a / b
+'''
+TESTS = '''import unittest
+
+from kalkulator import bagi, kurang, tambah
+
+
+class TesKalkulator(unittest.TestCase):
+    def test_tambah(self):
+        self.assertEqual(tambah(2, 3), 5)
+
+    def test_kurang(self):
+        self.assertEqual(kurang(5, 3), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
+'''
+OLD_TAIL = '''    def test_kurang(self):
+        self.assertEqual(kurang(5, 3), 2)
+'''
+NEW_BAGI = OLD_TAIL + '''
+    def test_bagi(self):
+        self.assertEqual(bagi(10, 4), 2.5)
+'''
+OLD_BAGI_FN = '''def bagi(a, b):
+    return a / b
+'''
+NEW_BAGI_FN = '''def bagi(a, b):
+    if b == 0:
+        raise ValueError("tidak bisa membagi dengan nol")
+    return a / b
+'''
+OLD_TEST_BAGI = '''    def test_bagi(self):
+        self.assertEqual(bagi(10, 4), 2.5)
+'''
+NEW_TEST_NOL = OLD_TEST_BAGI + '''
+    def test_bagi_dengan_nol(self):
+        with self.assertRaises(ValueError):
+            bagi(1, 0)
+'''
+
+
+def script(py):
+    run_tests = {"tool": "Bash", "input": {"command": f"{py} -m unittest -v", "description": "Jalankan semua test"}}
+    return [
+        {"match": ASK1, "steps": [
+            {"tool": "Read", "input": {"file_path": str(DEMO / "test_kalkulator.py")}},
+            {"tool": "Edit", "input": {"file_path": str(DEMO / "test_kalkulator.py"), "old_string": OLD_TAIL, "new_string": NEW_BAGI}},
+            run_tests,
+            {"text": "Sudah saya tambahkan `test_bagi` di `test_kalkulator.py`, dan **ketiga test lulus**:\n\n"
+                     "- `test_tambah`\n- `test_kurang`\n- `test_bagi` (baru): `bagi(10, 4)` harus `2.5`\n\n"
+                     "Jalankan lagi kapan saja dengan:\n\n```bash\npython3 -m unittest -v\n```\n\n"
+                     "Catatan: `bagi()` belum menangani pembagian dengan nol."},
+        ]},
+        {"match": ASK2, "steps": [
+            {"tool": "Read", "input": {"file_path": str(DEMO / "kalkulator.py")}},
+            {"tool": "Edit", "delay": 14, "input": {"file_path": str(DEMO / "kalkulator.py"), "old_string": OLD_BAGI_FN, "new_string": NEW_BAGI_FN}},
+            {"tool": "Edit", "input": {"file_path": str(DEMO / "test_kalkulator.py"), "old_string": OLD_TEST_BAGI, "new_string": NEW_TEST_NOL}},
+            run_tests,
+            {"text": "`bagi()` sekarang melempar `ValueError` kalau pembaginya nol, dan test barunya memakai "
+                     "`assertRaises` seperti yang kamu minta. **Keempat test lulus.**"},
+        ]},
+    ]
+
+
+class DemoGui(Gui):
+    """GUI di proyek contoh, memakai model sonnet (seperti sesi sungguhan), dengan klien SSE dari tests/gui.py."""
+
+    def __init__(self):
+        self.proc = subprocess.Popen(APP + [str(DEMO), "--model", "sonnet", "--gui", "--no-browser", "--port", "0"],
+                                     env=env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.out, self.events = [], []
+        threading.Thread(target=self._pump, daemon=True).start()
+        end, m = time.time() + 60, None
+        while time.time() < end and not m:
+            m = URL_RE.search("".join(self.out))
+            time.sleep(0.1)
+        if not m:
+            raise RuntimeError("GUI tidak memberi URL:\n" + "".join(self.out)[-1500:])
+        self.port, self.token = int(m.group(1)), m.group(2)
+        threading.Thread(target=self._sse, daemon=True).start()
+        self.wait(lambda e: e["type"] == "status", 30)
+
+
+SHIM = """<script>
+window.__EV__ = %s; window.__SESS__ = %s;
+window.EventSource = function () {
+  const es = this; es.readyState = 1; es.close = () => {};
+  setTimeout(() => {
+    if (es.onopen) es.onopen();
+    for (const ev of window.__EV__) es.onmessage({ data: JSON.stringify(ev) });
+    es.onmessage({ data: JSON.stringify({ type: "ready" }) });
+  }, 0);
+};
+window.fetch = (u) => Promise.resolve({ ok: true, json: () => Promise.resolve(
+  String(u).includes("/api/sessions") ? window.__SESS__ : { ok: true, items: [] }) });
+</script>
+"""
+
+
+def page(html, events, sessions, theme):
+    """Halaman GUI yang memutar ulang rekaman, dengan tema tertentu (tanpa server)."""
+    shown = json.dumps(events, ensure_ascii=False).replace(json.dumps(str(DEMO))[1:-1], SHOWN_PATH)
+    sess = json.dumps(sessions, ensure_ascii=False).replace(json.dumps(str(DEMO))[1:-1], SHOWN_PATH)
+    out = html.replace("__CCM_TOKEN__", '"demo"')
+    # tanpa animasi: foto diambil pada keadaan akhir, bukan di tengah animasi masuk
+    out = out.replace("</style>", "*, *::before, *::after { animation: none !important; transition: none !important; }\n</style>", 1)
+    out = out.replace("<script>\n(() => {", (SHIM % (shown, sess)) + "<script>\n(() => {", 1)
+    if theme == "light":  # tema dipaksa lewat sumbernya: localStorage tidak dipakai untuk halaman file://
+        out = out.replace('localStorage.getItem("ccmini.theme")||"dark"', '"light"', 1)
+        out = out.replace('return THEMES[t] ? t : "dark";', 'return "light";', 1)
+    return out
+
+
+def chrome():
+    for c in ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", shutil.which("google-chrome") or "",
+              shutil.which("chromium") or "", shutil.which("chromium-browser") or ""):
+        if c and Path(c).exists():
+            return c
+    sys.exit("Butuh Google Chrome atau Chromium untuk memotret halaman.")
+
+
+def shoot(html_file, png, height):
+    subprocess.run([chrome(), "--headless=new", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=2",
+                    f"--window-size=1180,{height}", "--virtual-time-budget=4000", f"--screenshot={png}",
+                    html_file.as_uri()], check=True, capture_output=True, timeout=120)
+
+
+def main():
+    dest = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "docs" / "images"
+    source = (ROOT / "claude-code-mini.py").read_text(encoding="utf-8")  # halaman GUI diambil dari teks sumbernya
+    start = source.index("GUI_HTML = r\'\'\'") + len("GUI_HTML = r\'\'\'")
+    gui_html = source[start:source.index("\n\'\'\'\n", start)]
+
+    shutil.rmtree(DEMO, ignore_errors=True)  # folder milik skrip ini sendiri
+    shutil.rmtree(e2e.APP_HOME / ".claude" / "projects", ignore_errors=True)  # riwayat demo sebelumnya (HOME tes)
+    DEMO.mkdir(parents=True)
+    (DEMO / "kalkulator.py").write_text(KALKULATOR, encoding="utf-8")
+    (DEMO / "test_kalkulator.py").write_text(TESTS, encoding="utf-8")
+    if shutil.which("git"):  # repo sendiri: sidebar menampilkan branch "main", bukan branch repo claude-code-mini
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=DEMO, check=False, capture_output=True)
+    script_file = OUT / "demo-script.json"
+    script_file.write_text(json.dumps(script("python3"), ensure_ascii=False), encoding="utf-8")
+    os.environ["FAKEAPI_SCRIPT"] = str(script_file)
+    fake = e2e.start_fake()
+    g = None
+    scenes = {}
+
+    def snap(name):
+        time.sleep(1.0)  # status terakhir ikut terekam
+        scenes[name] = (list(g.events), g.api("sessions", {}))
+
+    try:
+        g = DemoGui()
+        m = g.mark()
+        g.api("send", {"text": ASK1})
+        ask = g.wait(lambda e: e["type"] == "ask" and e.get("kind") == "permission", 120, m)
+        snap("permission")
+        g.api("answer", {"id": ask["id"], "value": "always"})
+        g.turn_done(m)
+
+        m = g.mark()
+        g.api("send", {"text": ASK2})
+        g.wait(lambda e: e["type"] == "tool_result", 120, m)  # Read selesai; langkah berikutnya sengaja lambat
+        time.sleep(1.5)
+        g.api("send", {"text": FOLLOW})
+        g.wait(lambda e: e["type"] == "status" and e.get("pending"), 30, m)
+        snap("typing")
+        g.turn_done(m, timeout=180)
+        snap("session")
+    finally:
+        if g is not None:
+            g.proc.terminate()
+        fake.terminate()
+
+    work = OUT / "shots"
+    work.mkdir(exist_ok=True)
+    dest.mkdir(parents=True, exist_ok=True)
+    for name, height in (("permission", 700), ("typing", 900), ("session", 1100)):
+        events, sessions = scenes[name]
+        for theme, suffix in (("light", ""), ("dark", "-dark")):
+            html_file = work / f"gui-{name}{suffix}.html"
+            html_file.write_text(page(gui_html, events, sessions, theme), encoding="utf-8")
+            png = dest / f"gui-{name}{suffix}.png"
+            shoot(html_file, png, height)
+            print(f"✓ {png.relative_to(ROOT) if png.is_relative_to(ROOT) else png}")
+
+
+if __name__ == "__main__":
+    main()

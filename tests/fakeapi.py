@@ -9,9 +9,16 @@ Mesin Claude Code yang asli diarahkan ke sini lewat ANTHROPIC_BASE_URL. Skenario
   [[read:PATH]]      tool Read PATH, lalu jawab "DIBACA"
   [[edit:PATH|LAMA|BARU]]  Read PATH, lalu Edit (LAMA -> BARU), lalu jawab "SELESAI"
   [[plan:TEKS]]      ExitPlanMode dengan rencana TEKS (di plan mode), lalu jawab "SELESAI"
+  [[readatt:]]       tool Read untuk lampiran pertama di pesan ("- PATH" di bawah baris "📎 Lampiran dari user"),
+                     lalu jawab "DIBACA"; tanpa lampiran: "TANPA LAMPIRAN"
   [[ask:Q|A|B||*Q2|C|D]]  AskUserQuestion: pertanyaan dipisah "||", pilihannya "|", awalan * = boleh pilih banyak;
                      lalu jawab "JAWABAN: " + isi tool_result-nya (jadi tes melihat jawaban yang sampai ke Claude)
   (tanpa penanda)    jawab "OK"
+
+Mode skrip (untuk demo/screenshot, lihat tests/screenshots.py): FAKEAPI_SCRIPT=<file.json> berisi daftar
+  {"match": "potongan pesan user", "steps": [{"tool": "Read", "input": {...}}, {"text": "jawaban"}, ...]}
+Pesan user tanpa penanda dicocokkan dengan "match"; langkah ke-N dipakai setelah N tool dipanggil. Langkah boleh
+punya "delay": detik menunggu sebelum menjawab (supaya ada waktu mengirim pesan susulan di tengah giliran).
 
 Jalankan: python fakeapi.py PORT LOGFILE
 """
@@ -23,7 +30,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-MARK = re.compile(r"\[\[(say|sh|ps|sleep|read|edit|plan|ask):(.*?)\]\]", re.S)
+MARK = re.compile(r"\[\[(say|sh|ps|sleep|read|readatt|edit|plan|ask):(.*?)\]\]", re.S)
 LOG_LOCK = threading.Lock()
 SEQ = [0]
 RUN = os.urandom(3).hex()  # ID unik per proses: restart server tiruan tidak membuat ID tool bentrok di percakapan lama
@@ -96,10 +103,35 @@ def plan_path(body):
     return None
 
 
+SCRIPT = []
+if os.environ.get("FAKEAPI_SCRIPT"):
+    with open(os.environ["FAKEAPI_SCRIPT"], encoding="utf-8") as _f:
+        SCRIPT = json.load(_f)
+WAIT = threading.local()  # jeda sebelum menjawab (mode skrip), per permintaan
+
+
+def scripted(msgs):
+    """Mode skrip: cari pesan user terakhir yang cocok dengan salah satu "match", lalu ambil langkah berikutnya."""
+    for i in range(len(msgs) - 1, -1, -1):
+        if msgs[i].get("role") not in ("user", "system"):
+            continue
+        text = "\n".join(texts_of(msgs[i]))
+        for entry in SCRIPT:
+            if entry["match"] in text:
+                done = sum(len(tool_uses_of(m)) for m in msgs[i + 1:] if m.get("role") == "assistant")
+                step = entry["steps"][min(done, len(entry["steps"]) - 1)]
+                WAIT.seconds = float(step.get("delay") or 0)
+                if "tool" in step:
+                    return ("tool", step["tool"], step.get("input") or {})
+                return ("text", step.get("text", "OK"))
+    return None
+
+
 def decide(body):
     """-> ("text", str) | ("tool", name, input)"""
     tools = [t.get("name") for t in body.get("tools") or [] if isinstance(t, dict)]
     msgs = body.get("messages") or []
+    WAIT.seconds = 0.0
     # cari penanda terakhir di pesan user (pesan susulan di tengah giliran dikirim mesin sebagai pesan role "system")
     where, mark = None, None
     for i in range(len(msgs) - 1, -1, -1):
@@ -112,7 +144,7 @@ def decide(body):
             where, mark = i, found[-1]
             break
     if mark is None:
-        return ("text", "OK")
+        return (scripted(msgs) if SCRIPT else None) or ("text", "OK")
     kind, arg = mark
     done = sum(len(tool_uses_of(m)) for m in msgs[where + 1:] if m.get("role") == "assistant")
     shell = "Bash" if "Bash" in tools else ("PowerShell" if "PowerShell" in tools else None)
@@ -133,6 +165,14 @@ def decide(body):
     if kind == "read":
         if done == 0 and "Read" in tools:
             return ("tool", "Read", {"file_path": arg})
+        return ("text", "DIBACA")
+    if kind == "readatt":
+        text = "\n".join(texts_of(msgs[where]))
+        m = re.search(r"📎 Lampiran dari user[^\n]*\n- (.+?)(?: \(gambar\))?\s*(?:\n|$)", text)
+        if not m:
+            return ("text", "TANPA LAMPIRAN")
+        if done == 0 and "Read" in tools:
+            return ("tool", "Read", {"file_path": m.group(1).strip()})
         return ("text", "DIBACA")
     if kind == "edit":
         path, old, new = (arg.split("|") + ["", ""])[:3]
@@ -220,6 +260,8 @@ class Handler(BaseHTTPRequestHandler):
         SEQ[0] += 1
         seq = SEQ[0]
         decision = decide(body)
+        if getattr(WAIT, "seconds", 0):
+            time.sleep(WAIT.seconds)
         last_user = next((m for m in reversed(body.get("messages") or []) if m.get("role") == "user"), {})
         log(self.logfile, {
             "seq": seq, "path": self.path, "model": body.get("model"), "stream": body.get("stream"),

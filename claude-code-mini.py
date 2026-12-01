@@ -368,6 +368,25 @@ def remember_rotated(*old_keys: str) -> None:
         f.write("\n".join(hashes[-50:]) + "\n")
 
 
+def http_open(req: Any, timeout: float) -> Any:
+    """urllib.request.urlopen yang juga jalan di Python tanpa sertifikat sistem (python.org di macOS sebelum
+    "Install Certificates.command" dijalankan): kalau verifikasi sertifikat gagal, coba lagi dengan certifi."""
+    import ssl
+    import urllib.error
+    import urllib.request
+
+    try:
+        return urllib.request.urlopen(req, timeout=timeout)
+    except urllib.error.URLError as e:
+        if not isinstance(getattr(e, "reason", None), ssl.SSLCertVerificationError):
+            raise
+        try:
+            import certifi  # ikut terpasang di venv (dependency httpx)
+        except ImportError:
+            raise e from None
+        return urllib.request.urlopen(req, timeout=timeout, context=ssl.create_default_context(cafile=certifi.where()))
+
+
 def check_api_key(key: str) -> int:
     """Kode HTTP GET /v1/models dengan key ini (200 = diterima; gratis), 0 kalau tidak tersambung."""
     import urllib.error
@@ -377,7 +396,7 @@ def check_api_key(key: str) -> int:
     req = urllib.request.Request(f"{base}/v1/models", headers={
         "x-api-key": key, "anthropic-version": "2023-06-01", "User-Agent": "claude-code-mini"})
     try:
-        with urllib.request.urlopen(req, timeout=20) as r:
+        with http_open(req, 20) as r:
             return r.status
     except urllib.error.HTTPError as e:
         return e.code
@@ -385,7 +404,9 @@ def check_api_key(key: str) -> int:
         return 0
 
 
-EXPORT_KEY_RE = re.compile(r"^\s*export\s+ANTHROPIC_API_KEY=")
+# Hanya baris yang isinya key literal (sk-ant-…). Baris seperti `export ANTHROPIC_API_KEY=$(op read …)` atau yang
+# meng-export variabel lain sekaligus tidak disentuh.
+EXPORT_KEY_RE = re.compile(r"""^\s*export\s+ANTHROPIC_API_KEY=(["']?)sk-ant-[A-Za-z0-9_-]+\1\s*(#.*)?$""")
 LOAD_KEY_LINE = ('if [ -r "$HOME/.config/claude-code-mini/api_key" ]; then '
                  'read -r ANTHROPIC_API_KEY < "$HOME/.config/claude-code-mini/api_key"; export ANTHROPIC_API_KEY; fi')
 
@@ -408,11 +429,13 @@ def replace_startup_exports(found: list[tuple[Path, int]]) -> None:
     """Ganti baris export manual dengan baris yang memuat key dari ~/.config/claude-code-mini/api_key."""
     for f in sorted({f for f, _ in found}):
         nums = {n for g, n in found if g == f}
+        f = f.resolve()  # ~/.zshrc yang berupa symlink ke repo dotfiles: file aslinya yang diubah, symlink-nya tetap
         text = f.read_text(encoding="utf-8")
         lines = text.splitlines(keepends=True)
-        for n in nums:
-            end = "\n" if lines[n - 1].endswith("\n") else ""
-            lines[n - 1] = LOAD_KEY_LINE + end
+        for n in nums:  # file bisa berubah sejak diperiksa: hanya baris yang masih berupa export key yang diganti
+            if n <= len(lines) and EXPORT_KEY_RE.match(lines[n - 1].rstrip("\r\n")):
+                end = "\n" if lines[n - 1].endswith("\n") else ""
+                lines[n - 1] = LOAD_KEY_LINE + end
         tmp = f.with_name(f".{f.name}.claude-code-mini.new")
         tmp.write_text("".join(lines), encoding="utf-8")
         with contextlib.suppress(OSError):
@@ -473,7 +496,11 @@ def set_key() -> None:
         sys.exit(1)
     try:
         place = store_key(key)
-        remember_rotated(*(k for k in (old, env) if k and k != key))
+        # Key di environment hanya dianggap "key lama" kalau memang key yang digantikan: sama dengan yang tersimpan,
+        # atau belum ada key tersimpan (instalasi manual dengan export). Key lain yang sengaja dipasang di terminal
+        # ini (mis. workspace lain lewat direnv) tetap dihormati.
+        replaced = [old] + ([env] if not old or env == old else [])
+        remember_rotated(*(k for k in replaced if k and k != key))
     except OSError as e:
         _say("✗", f"Gagal menyimpan API key: {e}", "red")
         sys.exit(1)
@@ -487,10 +514,12 @@ def set_key() -> None:
         spots = ", ".join(f"{tilde(f)}:{n}" for f, n in found)
         _say("!", f"Key juga di-export manual di {spots}. Program lain yang membaca ANTHROPIC_API_KEY masih "
                   "mendapat key dari baris itu.", "yellow")
-        answer = ""
+        answer = "n"  # Ctrl+C / Ctrl+D di pertanyaan ini = jangan ubah file startup
         if interactive:
-            with contextlib.suppress(EOFError, KeyboardInterrupt):
+            try:
                 answer = input("  Ganti baris itu supaya memuat key yang tersimpan? [Y/n] ").strip().lower()
+            except (EOFError, KeyboardInterrupt):
+                print()
         if interactive and answer in ("", "y", "ya", "yes"):
             try:
                 replace_startup_exports(found)
@@ -542,10 +571,14 @@ def _reexec_in_venv() -> None:
 
 def install_deps() -> bool:
     """Buat/perbarui virtualenv claude-code-mini dan pasang library yang dibutuhkan."""
-    if VENV_PY.exists():
-        # venv lama yang rusak / dibuat dengan Python < 3.10 (mis. /usr/bin/python3 macOS = 3.9) -> buat ulang
-        ok = subprocess.run([str(VENV_PY), "-c", "import sys; sys.exit(sys.version_info < (3, 10))"],
-                            capture_output=True).returncode == 0
+    if os.path.lexists(VENV_DIR):
+        # venv lama yang rusak -> buat ulang: Python < 3.10 (mis. /usr/bin/python3 macOS = 3.9), Python asalnya sudah
+        # dihapus (symlink menggantung), atau pembuatannya dulu terputus sebelum pip terpasang.
+        try:
+            ok = subprocess.run([str(VENV_PY), "-c", "import sys, pip; sys.exit(sys.version_info < (3, 10))"],
+                                capture_output=True, timeout=120).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            ok = False
         if not ok:
             import shutil
 
@@ -553,7 +586,13 @@ def install_deps() -> bool:
             shutil.rmtree(VENV_DIR, ignore_errors=True)
     if not VENV_PY.exists():
         print(f"→ Membuat virtualenv di {VENV_DIR} …", flush=True)
-        r = subprocess.run([sys.executable, "-m", "venv", str(VENV_DIR)], capture_output=True, text=True)
+        try:
+            r = subprocess.run([sys.executable, "-m", "venv", str(VENV_DIR)], capture_output=True, text=True)
+        except KeyboardInterrupt:  # venv setengah jadi (tanpa pip) jangan ditinggal
+            import shutil
+
+            shutil.rmtree(VENV_DIR, ignore_errors=True)
+            raise
         if r.returncode != 0 or not VENV_PY.exists():
             import shutil
 
@@ -694,15 +733,24 @@ def setup() -> None:
         sys.exit(1)
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     src, dst = Path(__file__).resolve(), DATA_DIR / "claude-code-mini.py"
-    if src != dst:
-        shutil.copy2(src, dst)
+    # Folder data bisa dicapai lewat symlink/junction ($HOME dipindah, /tmp di macOS): bandingkan file-nya, bukan teksnya.
+    same = dst.exists() and os.path.samefile(src, dst)
+    if not same:
+        tmp = dst.with_name(".claude-code-mini.py.copy")
+        shutil.copy2(src, tmp)
+        os.replace(tmp, dst)  # salinan yang terputus di tengah tidak meninggalkan script terpotong
     BIN_DIR.mkdir(parents=True, exist_ok=True)
     try:
         if WINDOWS:
             replace_file(build_windows_launcher(dst), LAUNCHER)
-        else:
-            LAUNCHER.write_text(f'#!/bin/sh\nexport CCMINI_LAUNCHER=1\nexec "{VENV_PY}" "{dst}" "$@"\n')
-            LAUNCHER.chmod(0o755)
+        else:  # ditulis ke file sementara lalu diganti: symlink lama di tempat itu tidak ikut tertimpa isinya
+            tmp = LAUNCHER.with_name(".claude-code-mini.new")
+            tmp.write_text(f'#!/bin/sh\nexport CCMINI_LAUNCHER=1\n'
+                           f'[ -x "{VENV_PY}" ] || {{ echo "claude-code-mini: virtualenv-nya rusak atau hilang. '
+                           f'Jalankan lagi installer atau: python3 \\"{dst}\\" --setup" >&2; exit 1; }}\n'
+                           f'exec "{VENV_PY}" "{dst}" "$@"\n')
+            tmp.chmod(0o755)
+            os.replace(tmp, LAUNCHER)
     except OSError as e:
         _say("✗", f"Gagal membuat perintah claude-code-mini: {e}", "red")
         print(f"  Tetap bisa dijalankan dengan: {quote_arg(str(VENV_PY))} {quote_arg(str(dst))} <folder-repo>")
@@ -728,7 +776,7 @@ def setup() -> None:
         _say("!", "ANTHROPIC_API_KEY belum di-set. Simpan sekali dengan (key tidak tampil di layar):", "yellow")
         print(f"    {key_hint()}")
     example = r"C:\path\ke\repo" if WINDOWS else "/path/ke/repo"
-    if src != dst:
+    if not same:
         print(f"\nCoba: claude-code-mini {example}\n"
               f"Versi baru (setelah git pull / edit {src.name}) dipasang dengan: {PY_CMD} {quote_arg(str(src))} --setup")
     else:
@@ -761,7 +809,7 @@ def update_self() -> None:
     print(f"→ Mengunduh claude-code-mini.py terbaru ({ref}) …", flush=True)
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "claude-code-mini"})
-        with urllib.request.urlopen(req, timeout=60) as r:
+        with http_open(req, 60) as r:
             data = r.read()
         ast.parse(data.decode("utf-8"))
         if b"def bootstrap" not in data:
@@ -784,6 +832,126 @@ def update_self() -> None:
     sys.exit(subprocess.call([sys.executable, str(dst), "--setup"]))
 
 
+def install_facts() -> dict[str, str]:
+    """Versi yang terpasang: script (awal sha blob git), library di venv, dan mesin Claude Code bawaan SDK."""
+    facts = {"script": "", "sdk": "", "rich": "", "prompt_toolkit": "", "engine": ""}
+    with contextlib.suppress(OSError):
+        facts["script"] = blob_sha(Path(__file__).read_bytes())[:7]
+    code = ("import json, importlib.metadata as m, pathlib\n"
+            "out = {}\n"
+            "for key, name in (('sdk', 'claude-agent-sdk'), ('rich', 'rich'), ('prompt_toolkit', 'prompt_toolkit')):\n"
+            "    try:\n        out[key] = m.version(name)\n    except Exception:\n        out[key] = ''\n"
+            "try:\n"
+            "    import claude_agent_sdk\n"
+            "    v = pathlib.Path(claude_agent_sdk.__file__).parent / '_bundled' / 'claude.version'\n"
+            "    out['engine'] = v.read_text().split()[0]\n"
+            "except Exception:\n    out['engine'] = ''\n"
+            "print(json.dumps(out))\n")
+    py = str(VENV_PY) if VENV_PY.exists() else sys.executable
+    with contextlib.suppress(Exception):
+        import json
+
+        r = subprocess.run([py, "-c", code], capture_output=True, text=True, timeout=60)
+        facts.update({k: str(v) for k, v in json.loads(r.stdout.strip().splitlines()[-1]).items()})
+    return facts
+
+
+def show_version() -> None:
+    f = install_facts()
+    print(f"claude-code-mini {f['script'] or '?'} · Python {sys.version.split()[0]}"
+          + (f" · claude-agent-sdk {f['sdk']}" if f["sdk"] else "")
+          + (f" · Claude Code {f['engine']}" if f["engine"] else ""))
+    sys.exit(0)
+
+
+def doctor() -> None:
+    """--doctor: periksa instalasi dari ujung ke ujung (versi, library, perintah, PATH, API key, koneksi) dan beri
+    tahu cara memperbaiki yang bermasalah. Hanya library bawaan Python; tidak ada yang diubah."""
+    import json
+    import platform
+    import urllib.request
+
+    setup_windows_console()
+    bad = warn = 0
+
+    def row(mark: str, label: str, text: str, hint: str = "") -> None:
+        nonlocal bad, warn
+        bad += mark == "✗"
+        warn += mark == "!"
+        _say(mark, f"{label:<10} {text}", {"✓": "green", "!": "yellow", "✗": "red"}[mark])
+        if hint:
+            print(f"             → {hint}")
+
+    print("✻ claude-code-mini --doctor")
+    f = install_facts()
+    remote = ""
+    offline = os.environ.get("CCMINI_NO_UPDATE_CHECK") or os.environ.get("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")
+    with contextlib.suppress(Exception):
+        if offline:
+            raise RuntimeError("cek versi dimatikan")
+        req = urllib.request.Request(
+            f"https://api.github.com/repos/{os.environ.get('CCMINI_REPO') or GITHUB_REPO}/contents/claude-code-mini.py"
+            f"?ref={os.environ.get('CCMINI_REF') or 'main'}",
+            headers={"User-Agent": "claude-code-mini", "Accept": "application/vnd.github+json"})
+        with http_open(req, 8) as r:
+            remote = str(json.load(r).get("sha") or "")
+    where = tilde(Path(__file__).resolve())
+    if remote and f["script"] and not remote.startswith(f["script"]):
+        row("!", "Versi", f"{f['script']} ({where}) · ada versi lebih baru di GitHub", "claude-code-mini --update")
+    else:
+        row("✓", "Versi", f"{f['script'] or '?'} ({where})" + (" · sama dengan GitHub" if remote else
+                                                               " · belum bisa dibandingkan dengan GitHub"))
+    row("✓", "Sistem", f"{platform.system()} {platform.release()} · {platform.machine()} · Python "
+                       f"{sys.version.split()[0]} ({sys.executable})")
+    if f["sdk"] and f["rich"] and f["prompt_toolkit"]:
+        row("✓", "Library", f"claude-agent-sdk {f['sdk']} · rich {f['rich']} · prompt_toolkit {f['prompt_toolkit']}")
+    else:
+        row("✗", "Library", "belum lengkap di " + tilde(VENV_DIR), f"{PY_CMD} {quote_arg(os.path.abspath(__file__))} --setup")
+    if f["engine"]:
+        row("✓", "Mesin", f"Claude Code {f['engine']} (bawaan claude-agent-sdk)")
+    elif shutil.which("claude"):
+        row("✓", "Mesin", f"Claude Code dari PATH ({shutil.which('claude')})")
+    else:
+        row("✗", "Mesin", "Claude Code tidak ditemukan", "jalankan --setup lagi; di Windows ARM64 pasang lewat: "
+                                                         "irm https://claude.ai/install.ps1 | iex")
+    on_path = any(same_dir(x, BIN_DIR) for x in os.environ.get("PATH", "").split(os.pathsep))
+    if LAUNCHER.exists() and on_path:
+        row("✓", "Perintah", f"{tilde(LAUNCHER)} (ada di PATH)")
+    elif LAUNCHER.exists():
+        row("!", "Perintah", f"{tilde(LAUNCHER)} ada, tapi {tilde(BIN_DIR)} belum ada di PATH", path_hint())
+    else:
+        row("✗", "Perintah", "perintah claude-code-mini belum dibuat", f"{PY_CMD} {quote_arg(os.path.abspath(__file__))} --setup")
+    env_key, stored = os.environ.get("ANTHROPIC_API_KEY", "").strip(), saved_key()
+    key = stored if stored and (not env_key or key_hash(env_key) in rotated_hashes()) else env_key
+    if not key:
+        row("✗", "API key", "belum ada", key_hint())
+    else:
+        src = "tersimpan" if key == stored else "dari environment terminal ini"
+        code = check_api_key(key)
+        if code == 200:
+            row("✓", "API key", f"{mask_key(key)} ({src}) · diterima Anthropic")
+        elif code in (401, 403):
+            row("✗", "API key", f"{mask_key(key)} ({src}) · ditolak Anthropic ({code})",
+                f"buat key baru di {CONSOLE_KEYS_URL}, lalu: {key_hint()}")
+        else:
+            row("!", "API key", f"{mask_key(key)} ({src}) · belum bisa dicek: api.anthropic.com tidak terjangkau "
+                                f"(kode {code})", "cek koneksi internet, proxy, atau firewall")
+    if shutil.which("git"):
+        row("✓", "Git", "terpasang" + (f" · Git Bash: {git_bash()}" if WINDOWS and git_bash() else ""))
+    else:
+        row("!", "Git", "belum terpasang (opsional; /rewind dan info branch butuh git)",
+            "winget install -e --id Git.Git" if WINDOWS else
+            ("xcode-select --install" if sys.platform == "darwin" else "sudo apt install -y git"))
+    print()
+    if bad:
+        _say("✗", f"{bad} masalah perlu diperbaiki" + (f", {warn} peringatan" if warn else "") + ".", "red")
+    elif warn:
+        _say("!", f"Bisa dipakai, dengan {warn} peringatan.", "yellow")
+    else:
+        _say("✓", "Semua beres.", "green")
+    sys.exit(1 if bad else 0)
+
+
 def bootstrap() -> None:
     setup_windows_console()
     if sys.version_info < (3, 10):
@@ -795,6 +963,10 @@ def bootstrap() -> None:
         update_self()
     if "--set-key" in sys.argv[1:]:  # cuma library bawaan: tetap jalan walau library belum terpasang
         set_key()
+    if "--doctor" in sys.argv[1:]:
+        doctor()
+    if "--version" in sys.argv[1:]:
+        show_version()
     if _deps_ok():
         return
     reqs = " ".join(quote_arg(r) for r in REQUIREMENTS)
@@ -846,6 +1018,7 @@ try:
     from prompt_toolkit.formatted_text import ANSI
     from prompt_toolkit.history import FileHistory
     from prompt_toolkit.key_binding import KeyBindings
+    from prompt_toolkit.keys import Keys
     from prompt_toolkit.styles import Style
 except ImportError:
     sys.exit(f"Library 'prompt_toolkit' belum terpasang. Jalankan: {PY_CMD} claude-code-mini.py --setup")
@@ -951,8 +1124,20 @@ MODEL_ALIASES = {
     "opus": "claude-opus-5-5",
     "sonnet": "claude-sonnet-5-5",
     "haiku": "claude-haiku-5-5",
-    "fable": "claude-fable-5-1",
+    "fable": "claude-fable-5-2",
 }
+# Tabel di atas hanya cadangan: begitu tersambung, alias dan keterangan model diambil dari mesin Claude Code sendiri
+# (load_models), jadi alias selalu menunjuk model terbaru yang dikenal mesinnya.
+MODEL_INFO: dict[str, dict[str, Any]] = {}  # id model -> {"alias", "desc", "efforts"}
+
+
+def model_label(model: str) -> str:
+    """Keterangan singkat sebuah model untuk daftar pilihan: 'Sonnet 5.5 · $2/$10 per Mtok'."""
+    parts = [x.strip() for x in str(MODEL_INFO.get(model, {}).get("desc") or "").split("·") if x.strip()]
+    if not parts:
+        return ""
+    price = parts[-1].split(" (")[0] if len(parts) > 1 and "$" in parts[-1] else ""  # tanpa catatan dalam kurung
+    return parts[0] + (f" · {price}" if price else "")
 # Batas ukuran satu pesan dari mesin Claude ke script. Bawaan SDK cuma 1 MB, jadi output
 # tool yang besar (file panjang, log, gambar) bikin error "exceeded maximum buffer size".
 DEFAULT_BUFFER_MB = 64
@@ -1006,6 +1191,7 @@ LOCAL_COMMANDS = {
     "/context": "pemakaian context window",
     "/copy": "salin jawaban terakhir Claude ( /copy 2 = blok kode nomor 2 )",
     "/export": "simpan percakapan ini ke file Markdown ( /export nama.md )",
+    "/mcp": "server MCP di proyek ini (.mcp.json) dan statusnya",
     "/model": "ganti model: opus, sonnet, haiku, fable, atau id lengkap",
     "/effort": "seberapa keras Claude berpikir: low, medium, high, xhigh, max ( /effort auto = bawaan model )",
     "/mode": "ganti mode izin (atau tekan Shift+Tab)",
@@ -1023,6 +1209,8 @@ SHORTCUTS_TEXT = """\
 [bold]Shortcut:[/]
   [cyan]![/][dim]command[/]        jalankan command shell langsung (output masuk konteks Claude)
   [cyan]@[/][dim]path[/]           lampirkan file/folder ke pesan (Tab untuk melengkapi)
+  [cyan]Ctrl+V[/]          tempel gambar/screenshot dari clipboard sebagai lampiran (Windows Terminal: [cyan]Alt+V[/]);
+                  file gambar yang diseret ke terminal juga otomatis jadi lampiran
   [cyan]#[/][dim] catatan[/]       simpan catatan ke CLAUDE.md (memori proyek)
   [cyan]Tab[/]             lengkapi /perintah dan @path
   [cyan]Shift+Tab[/]       ganti mode izin: default → acceptEdits → plan
@@ -1114,13 +1302,19 @@ def check_for_update(force: bool = False) -> str | None:
         return cache.get("remote")
     import urllib.request
 
-    url = f"https://api.github.com/repos/{GITHUB_REPO}/contents/claude-code-mini.py?ref=main"
+    # repo/ref yang sama dengan yang dipakai --update (instalasi dari fork atau ref tertentu tidak salah diberi tahu)
+    url = (f"https://api.github.com/repos/{os.environ.get('CCMINI_REPO') or GITHUB_REPO}/contents/claude-code-mini.py"
+           f"?ref={os.environ.get('CCMINI_REF') or 'main'}")
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "claude-code-mini",
                                                    "Accept": "application/vnd.github+json"})
-        with urllib.request.urlopen(req, timeout=8) as r:
+        with http_open(req, 8) as r:
             remote = json.loads(r.read().decode("utf-8")).get("sha")
     except Exception:
+        with contextlib.suppress(OSError):  # gagal (offline / batas API GitHub): coba lagi sejam lagi, bukan tiap start
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            UPDATE_FILE.write_text(json.dumps({"checked": time.time() - UPDATE_EVERY + 3600,
+                                               "remote": cache.get("remote")}), encoding="utf-8")
         return None
     with contextlib.suppress(OSError):
         DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -1297,18 +1491,24 @@ def copy_command(ui: Any, arg: str) -> None:
     console.rule(style="dim")
 
 
-def ago(ts: Any) -> str:
-    """Ubah timestamp (epoch detik/milidetik, ISO string, datetime) jadi '5 menit lalu'."""
+def epoch_seconds(ts: Any) -> float:
+    """Timestamp (epoch detik/milidetik, ISO string, datetime) -> epoch detik; 0 kalau tidak dikenali."""
     try:
         if isinstance(ts, datetime):
-            t = ts.timestamp()
-        elif isinstance(ts, (int, float)):
-            t = ts / 1000 if ts > 1e11 else float(ts)
-        elif isinstance(ts, str):
-            t = datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
-        else:
-            return ""
+            return ts.timestamp()
+        if isinstance(ts, (int, float)) and not isinstance(ts, bool):
+            return ts / 1000 if ts > 1e11 else float(ts)
+        if isinstance(ts, str):
+            return datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
     except (ValueError, OSError, OverflowError):
+        pass
+    return 0.0
+
+
+def ago(ts: Any) -> str:
+    """Ubah timestamp (epoch detik/milidetik, ISO string, datetime) jadi '5 menit lalu'."""
+    t = epoch_seconds(ts)
+    if not t:
         return ""
     d = max(time.time() - t, 0)
     if d < 60:
@@ -1552,6 +1752,26 @@ class BgTask:
 CANCEL = "\x03"  # jawaban ask() kalau user menekan Ctrl+C / Ctrl+D (BUKAN "Enter = ya")
 
 
+def kill_tree(proc: Any) -> None:
+    """Hentikan sebuah proses beserta anak-anaknya (mis. `npm run dev` yang dijalankan lewat !command)."""
+    with contextlib.suppress(Exception):
+        if WINDOWS:
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=10)
+        else:
+            try:
+                if os.getpgid(proc.pid) == proc.pid:  # grup proses sendiri (GUI): matikan seluruh grupnya
+                    os.killpg(proc.pid, signal.SIGTERM)
+                else:
+                    proc.terminate()
+            except ProcessLookupError:
+                return
+    with contextlib.suppress(Exception):
+        proc.wait(timeout=3)
+    with contextlib.suppress(Exception):
+        if proc.poll() is None:
+            proc.kill()
+
+
 def shell_command(cmd: str) -> list[str]:
     """argv untuk '!command'. Windows: PowerShell (pwsh kalau ada, kalau tidak Windows PowerShell bawaan) dengan
     output UTF-8; script dikirim sebagai -EncodedCommand supaya tanda kutip di dalamnya tidak rusak.
@@ -1720,7 +1940,7 @@ class Completions(Completer):
 
     def get_completions(self, document: Any, complete_event: Any) -> Any:
         before = document.text_before_cursor
-        word = re.search(r"\S*$", before).group(0)  # type: ignore[union-attr]
+        word = re.search(r"(?<!\S)\S*$", before).group(0)  # type: ignore[union-attr]  # lookbehind: tetap cepat untuk tempelan panjang
         if word.startswith("/") and before.lstrip() == word:
             for c in sorted(self.prompt.commands):
                 if c.startswith(word):
@@ -1729,7 +1949,7 @@ class Completions(Completer):
         elif word.startswith("@"):
             try:
                 matches = self.prompt.path_matches(word)
-            except OSError:
+            except (OSError, RuntimeError):  # RuntimeError: "@~namauser" yang tidak ada
                 return
             for m in matches:
                 yield Completion(m, start_position=-len(word), display=m.rstrip())
@@ -1753,7 +1973,7 @@ class PromptInput:
         self.gap = False  # cetak baris kosong sebelum prompt (tidak untuk prompt pertama, header sudah berjarak)
 
     def path_matches(self, text: str) -> list[str]:
-        frag = text[1:]
+        frag = text[1:].replace("\\ ", " ")  # "@laporan\ akhir" -> "laporan akhir"
         base = Path(frag).expanduser() if frag.startswith(("/", "~")) else self.repo / frag
         ends_sep = frag.endswith(("/", "\\") if WINDOWS else "/")  # Windows: @src\ juga berarti "isi folder src"
         folder, prefix = (base, "") if ends_sep or not frag else (base.parent, base.name)
@@ -1763,7 +1983,7 @@ class PromptInput:
                 continue
             if p.name.startswith(".") and not prefix.startswith("."):
                 continue
-            shown = frag[: len(frag) - len(prefix)] + p.name
+            shown = (frag[: len(frag) - len(prefix)] + p.name).replace(" ", "\\ ")  # spasi di nama: ditulis "\ "
             out.append("@" + shown + ("/" if p.is_dir() else " "))
             if len(out) >= 200:
                 break
@@ -1798,7 +2018,11 @@ class PromptInput:
                 buf.insert_text("\n")
                 return
             if state and is_cmd and state.current_completion is None and state.completions:
-                buf.apply_completion(state.completions[0])  # "/cont" + Enter -> /context
+                typed = buf.text.strip()
+                if len(state.completions) == 1:
+                    buf.apply_completion(state.completions[0])  # "/cont" + Enter -> /context
+                elif typed not in self.commands:
+                    return  # "/c" cocok dengan /clear, /compact, /cost, …: pilih dulu dari menunya (Tab)
             if ui.busy():  # Claude sedang bekerja: prompt tetap aktif, pesan dikirim / diantrekan dari sini
                 text = buf.text.strip()
                 if text:
@@ -1832,6 +2056,25 @@ class PromptInput:
                 asyncio.ensure_future(ui.confirm_exit_above())
             else:
                 event.app.exit(exception=EOFError(), style="class:exiting")
+
+        @kb.add("c-v")
+        @kb.add("escape", "v")
+        def _paste(event: Any) -> None:  # gambar di clipboard -> lampiran; tanpa gambar: tempel teksnya
+            tok = ui.paste_image()
+            if tok:
+                event.current_buffer.insert_text(tok + " ")
+                return
+            text = clipboard_text().replace("\r\n", "\n").replace("\r", "\n")
+            if text:
+                event.current_buffer.insert_text(ui.paste_paths(text) or text)
+            else:
+                ui.note("[dim]Clipboard tidak berisi gambar atau teks yang bisa ditempel di sini "
+                        "(lewat SSH clipboard komputermu tidak terjangkau: pakai @path atau --gui).[/]")
+
+        @kb.add(Keys.BracketedPaste)
+        def _bracketed(event: Any) -> None:  # file gambar yang diseret ke terminal (path-nya ditempel) -> lampiran
+            data = event.data.replace("\r\n", "\n").replace("\r", "\n")
+            event.current_buffer.insert_text(ui.paste_paths(data) or data)
 
         @kb.add("up", filter=Condition(lambda: bool(self.queue) and buffer_empty()))
         def _unqueue(event: Any) -> None:  # ↑ di kolom kosong: ambil kembali ketikan terakhir yang masih antre
@@ -1960,6 +2203,10 @@ class UI:
         self.keys = KeyWatcher()
         self.prompt = PromptInput(self)
         self.pending_context: list[str] = []
+        self.shell_proc: Any = None  # !command yang sedang jalan (GUI: bisa dihentikan dengan Stop)
+        self.shell_stopped = False
+        self.attachments: dict[int, Path] = {}  # lampiran yang ditempel/diseret: nomor di token "[Gambar #N]" -> file
+        self.att_seq = 0
         self.last_ctrl_c = 0.0
         self.auth_source = "(muncul setelah pesan pertama)"
         self.cli_version = ""
@@ -2289,9 +2536,18 @@ class UI:
                 if targets and client is not None:
                     asyncio.ensure_future(stop_bg(client, self, targets))
             elif name == "/mode" and arg in MODES:
-                self.args.mode = arg
+                prev, self.args.mode = self.args.mode, arg
+
+                async def apply_mode() -> None:  # mesin bisa menolak (mis. bypassPermissions tanpa --yolo)
+                    try:
+                        await client.set_permission_mode(arg)  # type: ignore[union-attr]
+                    except Exception as e:
+                        self.args.mode = prev
+                        self.note(f"[red]✗ Mode izin tidak bisa diganti ke {arg}: "
+                                  f"{rich_escape(clip(oneline(str(e)), 200))}[/]")
+
                 if client is not None:
-                    asyncio.ensure_future(self._call(client.set_permission_mode(arg)))
+                    asyncio.ensure_future(apply_mode())
                 console.print(f"[green]✓ Mode izin diganti ke {arg}[/]")
             elif client is not None:
                 await handle_command(text, client, self)
@@ -2389,10 +2645,17 @@ class UI:
         try:
             return str(Path(p).resolve().relative_to(self.repo))
         except (ValueError, OSError):
-            return p
+            pass
+        with contextlib.suppress(ValueError, OSError):  # lampiran (gambar ditempel, upload GUI): cukup namanya
+            if Path(p).resolve().is_relative_to(UPLOAD_DIR.resolve()):
+                return f"📎 {Path(p).name}"
+        return p
 
     def abs_path(self, p: str) -> Path:
-        path = Path(p).expanduser()
+        try:
+            path = Path(p).expanduser()
+        except RuntimeError:  # "~namauser" yang tidak ada di komputer ini
+            path = Path(p)
         return path if path.is_absolute() else self.repo / path
 
     def find_line(self, path: str, old: str, new: str) -> int:
@@ -2401,7 +2664,7 @@ class UI:
             f = self.abs_path(path)
             if f.stat().st_size > 5_000_000:
                 return 1
-            text = f.read_text(errors="replace")
+            text = f.read_text(encoding="utf-8", errors="replace")
         except OSError:
             return 1
         for needle in (old, new):
@@ -2546,6 +2809,9 @@ class UI:
 
     def on_stream(self, msg: Any) -> None:
         """Potongan jawaban yang sedang ditulis Claude. Terminal: tidak dipakai (jawaban dicetak utuh)."""
+
+    def models_changed(self) -> None:
+        """Daftar model dari mesin Claude Code sudah dimuat. GUI: daftar pilihan model diperbarui."""
 
     def new_view(self, kind: str, session_id: str | None) -> None:
         """Percakapan berganti ("clear" = baru, "resume" = lanjutkan). Terminal: cuplikan riwayat di bawah yang lama.
@@ -3026,6 +3292,7 @@ class UI:
         spent = max(total - self.cost_offset, 0.0)
         turn_cost = max(spent - self.cost_proc, 0.0)
         self.cost_proc = max(spent, self.cost_proc)
+        log_cost(turn_cost, self.args.model, self.repo)
 
         if self.result_ours:
             self.last_result = msg
@@ -3055,6 +3322,7 @@ class UI:
                 head = "[yellow]⏹ Respons otomatis dihentikan[/]"
             elif msg.is_error or msg.subtype != "success":
                 head = f"[red]✗ Respons otomatis berhenti ({msg.subtype})[/]"
+                self.auto_failed = True
             else:
                 head = "[green]✓ Respons otomatis selesai[/]"
             console.print(f"{head}[dim]  ·  {stats}[/]")
@@ -3088,7 +3356,7 @@ class UI:
         elif msg.is_error or msg.subtype != "success":
             console.print(f"[red]✗ Berhenti ({msg.subtype})[/]")
             if msg.result:
-                console.print(f"[red]{clip(msg.result, 500)}[/]")
+                console.print(f"[red]{rich_escape(clip(msg.result, 500))}[/]")
         elif g and self.turn_capped:
             console.print("[yellow]⏹ Giliran diakhiri paksa — goal dijeda[/]", end="")
         else:
@@ -3340,10 +3608,13 @@ class UI:
         if tool == "ExitPlanMode":
             inp = {**inp, "plan": await self.plan_text(inp)}
 
-        if tool == "AskUserQuestion" and not is_terminal(sys.stdin):
-            return self.no_answer()
+        if not is_terminal(sys.stdin):  # stdin berupa pipe/file: jangan memakan isinya sebagai jawaban
+            if tool == "AskUserQuestion":
+                return self.no_answer()
+            return self.cancelled("Persetujuan rencana" if tool == "ExitPlanMode" else f"Izin {tool}")
 
         def question() -> Any:
+            self.bell()
             if tool == "ExitPlanMode":
                 return self.ask_plan(inp)
             if tool == "AskUserQuestion":
@@ -3353,7 +3624,6 @@ class UI:
         if self.prompt.active():  # diminta agent background / giliran otomatis saat user sedang di prompt
             return await self.prompt.run_above(question)
         self.spin_stop()
-        self.bell()
         self.keys.pause()
         # Selama giliran berjalan, Ctrl+C ditangani asyncio (tidak memutus input()). Saat bertanya izin,
         # Ctrl+C harus langsung membatalkan pertanyaan -> pasang handler bawaan sementara.
@@ -3424,13 +3694,14 @@ class UI:
 
     def ask_tool(self, tool: str, inp: dict[str, Any], ctx: ToolPermissionContext) -> Any:
         title, body, suggestions, rules, where = self.permission_view(tool, inp, ctx)
-        console.print(Panel(body, title=f"🔐 {title}", title_align="left", border_style="yellow"))
+        console.print(Panel(body, title=f"🔐 {rich_escape(title)}", title_align="left", border_style="yellow"))
         console.print("  [bold]1[/] Ya")
         if rules:
-            console.print(f"  [bold]2[/] Ya, dan jangan tanya lagi untuk [bold]{rules}[/]"
-                          + (f" [dim](disimpan di {where})[/]" if where else ""))
+            console.print(f"  [bold]2[/] Ya, dan jangan tanya lagi untuk [bold]{rich_escape(rules)}[/]"
+                          + (f" [dim](disimpan di {rich_escape(where)})[/]" if where else ""))
         else:
-            console.print(f"  [bold]2[/] Ya, dan jangan tanya lagi untuk [bold]{tool}[/] [dim](sampai script ditutup)[/]")
+            console.print(f"  [bold]2[/] Ya, dan jangan tanya lagi untuk [bold]{rich_escape(tool)}[/] "
+                          "[dim](sampai script ditutup)[/]")
         console.print("  [bold]3[/] Tidak, dan beri tahu Claude harus bagaimana")
         ans = ask("[yellow]Pilih[/] [dim]\\[1/2/3, Enter=1][/] › ")
         if ans == CANCEL:
@@ -3447,13 +3718,13 @@ class UI:
             return PermissionResultAllow()
         if ans in ("2", "a", "always", "selalu"):
             if rules:
-                console.print(f"[dim]✓ Aturan ditambahkan: {rules}[/]")
+                console.print(f"[dim]✓ Aturan ditambahkan: {rich_escape(rules)}[/]")
                 for s in suggestions:  # saran bisa ikut mengganti mode (mis. acceptEdits) -> sinkronkan footer
                     if s.type == "setMode" and s.mode:
                         self.args.mode = s.mode
                 return PermissionResultAllow(updated_permissions=suggestions)
             self.session_allow.add(tool)
-            console.print(f"[dim]✓ {tool} diizinkan tanpa tanya sampai keluar dari script.[/]")
+            console.print(f"[dim]✓ {rich_escape(tool)} diizinkan tanpa tanya sampai keluar dari script.[/]")
             return PermissionResultAllow()
         return PermissionResultDeny(message=why or f"User menolak penggunaan {tool}. Tanyakan alternatifnya.")
 
@@ -3504,7 +3775,7 @@ class UI:
             body.append(Text.assemble((f"  {n + 1}. ", "bold"), ("Lainnya", "bold"),
                                       ("  ketik jawabanmu sendiri", "dim")))
             title = "❓ Claude bertanya" + (f" ({i}/{len(qs)})" if len(qs) > 1 else "") + \
-                    (f" · {q['header']}" if q["header"] else "")
+                    (f" · {rich_escape(q['header'])}" if q["header"] else "")
             console.print(Panel(Group(*body), title=title, title_align="left", border_style="cyan"))
             hint = (f"1-{n + 1}, boleh beberapa mis. 1,3" if q["multi"] else f"1-{n + 1}, Enter=1") + \
                    ", atau langsung ketik jawabanmu"
@@ -3535,7 +3806,7 @@ class UI:
         return self.questions_result(inp, answers)
 
     def ask_plan(self, inp: dict[str, Any]) -> Any:
-        console.print(Panel(Markdown(inp.get("plan", "(rencana kosong)")), title="📋 Rencana dari Claude",
+        console.print(Panel(Markdown(inp.get("plan") or "(rencana kosong)"), title="📋 Rencana dari Claude",
                             title_align="left", border_style="cyan"))
         console.print("  [bold]1[/] Ya, mulai dan auto-terima edit")
         console.print("  [bold]2[/] Ya, tapi tanya dulu setiap edit")
@@ -3569,15 +3840,32 @@ class UI:
         if not cmd:
             return
         console.print(Text.assemble(("! ", "bold magenta"), (cmd, "bold")))
+        own_group: dict[str, Any] = {}
+        if getattr(self, "gui", False):  # GUI: command jalan di grup proses sendiri supaya tombol Stop bisa mematikannya
+            own_group = ({"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)} if WINDOWS
+                         else {"start_new_session": True})
+        proc = None
         try:
-            r = subprocess.run(shell_command(cmd), cwd=self.repo, capture_output=True, encoding="utf-8",
-                               errors="replace", stdin=subprocess.DEVNULL, timeout=600)
-            out, err, code = r.stdout, r.stderr, r.returncode
+            proc = subprocess.Popen(shell_command(cmd), cwd=self.repo, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, **own_group)
+            self.shell_proc, self.shell_stopped = proc, False
+            out, err = proc.communicate(timeout=600)
+            code = proc.returncode
+            if self.shell_stopped:
+                err = (err + "\n" if err else "") + "dihentikan user"
         except KeyboardInterrupt:
+            if proc is not None:
+                kill_tree(proc)
             console.print("[yellow]  ⎿ dibatalkan[/]")
             return
         except subprocess.TimeoutExpired:
+            kill_tree(proc)
             out, err, code = "", "timeout setelah 600 detik", -1
+        except (OSError, ValueError) as e:
+            console.print(f"[red]  ⎿ Command tidak bisa dijalankan: {rich_escape(str(e))}[/]")
+            return
+        finally:
+            self.shell_proc = None
         combined = (out + ("\n" if out and err else "") + err).rstrip("\n")
         lines = combined.splitlines() or ["(tidak ada output)"]
         shown = "\n    ".join(clip(x, 200) for x in lines[:30])
@@ -3597,25 +3885,96 @@ class UI:
         """'# catatan': tambahkan ke CLAUDE.md di repo, seperti shortcut # di Claude Code."""
         path = self.repo / "CLAUDE.md"
         try:
-            existing = path.read_text() if path.exists() else ""
-            with path.open("a") as f:
+            existing = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+            with path.open("a", encoding="utf-8") as f:
                 if not existing:
                     f.write("# CLAUDE.md\n\n")
                 elif not existing.endswith("\n"):
                     f.write("\n")
                 f.write(f"- {note}\n")
-        except OSError as e:
-            console.print(f"[red]✗ Gagal menulis CLAUDE.md: {e}[/]")
+        except (OSError, ValueError) as e:
+            console.print(f"[red]✗ Gagal menulis CLAUDE.md: {rich_escape(str(e))}[/]")
             return
         console.print("[green]✓ Disimpan ke memori proyek[/] [dim](CLAUDE.md)[/]")
         self.pending_context.append(f"(User menambahkan catatan ke CLAUDE.md, ikuti mulai sekarang: {note})")
 
-    MENTION_RE = re.compile(r"(?<![\w`])@((?:[^\s`'\"]|\\ )+)")
+    # ---------- lampiran: gambar ditempel (Ctrl+V) atau file diseret ke terminal ----------
+    ATT_TOKEN_RE = re.compile(r"\[(?:Gambar|Lampiran) #(\d+)\]")
+
+    def add_attachment(self, path: Path) -> str:
+        """Daftarkan file lampiran; mengembalikan token yang ditaruh di ketikan user, mis. "[Gambar #1]"."""
+        self.att_seq += 1
+        self.attachments[self.att_seq] = path
+        return f"[{'Gambar' if path.suffix.lower() in IMAGE_TYPES else 'Lampiran'} #{self.att_seq}]"
+
+    def paste_image(self) -> str | None:
+        """Gambar di clipboard -> token lampiran (None kalau clipboard tidak berisi gambar)."""
+        path = clipboard_image()
+        if path is None:
+            return None
+        tok = self.add_attachment(path)
+        self.note(f"[dim]📎 {tok} ditempel dari clipboard ({fmt_size(path.stat().st_size)}) · hapus teksnya dari pesan "
+                  "untuk membatalkan[/]")
+        return tok
+
+    def paste_paths(self, data: str) -> str | None:
+        """Tempelan yang isinya hanya path file gambar/PDF (file diseret ke terminal, atau path disalin) -> token
+        lampiran. None kalau bukan itu: tempelannya diperlakukan sebagai teks biasa."""
+        text = data.strip()
+        if not text or "\n" in text or len(text) > 4000:
+            return None
+        try:
+            parts = shlex.split(text, posix=not WINDOWS)
+        except ValueError:
+            return None
+        files = []
+        for part in parts:
+            part = part.strip("\"'")
+            if part.startswith("file://"):
+                part = urllib.parse.unquote(urllib.parse.urlsplit(part).path)
+            f = Path(part).expanduser()
+            try:
+                if not (f.is_absolute() and f.suffix.lower() in ATTACH_EXTS and f.is_file()):
+                    return None
+            except OSError:
+                return None
+            files.append(f)
+        toks = []
+        for f in files:
+            stored = store_attachment(f)
+            if stored is None:
+                self.note(f"[yellow]📎 {rich_escape(f.name)} tidak bisa dilampirkan (maks "
+                          f"{UPLOAD_MAX // 1024 // 1024} MB).[/]")
+                return None
+            toks.append(self.add_attachment(stored))
+        if not toks:
+            return None
+        self.note(f"[dim]📎 {' '.join(toks)}: {rich_escape(', '.join(f.name for f in files))} dilampirkan · hapus "
+                  "teksnya dari pesan untuk membatalkan[/]")
+        return " ".join(toks) + " "
+
+    def expand_attachments(self, prompt: str, extra: list[Path] | None = None) -> str:
+        """Token "[Gambar #N]" yang masih ada di pesan -> daftar lampiran untuk Claude (format yang sama dengan GUI)."""
+        used: list[Path] = []
+        for m in self.ATT_TOKEN_RE.finditer(prompt):
+            f = self.attachments.pop(int(m.group(1)), None)
+            if f is not None and f not in used:
+                used.append(f)
+        used += [f for f in extra or [] if f not in used]
+        if not used:
+            return prompt
+        for f in used:
+            console.print(f"[dim]  ⎿ Melampirkan {rich_escape(f.name)}[/]")
+        return (prompt + "\n\n" + ATT_HEAD + "\n"
+                + "\n".join(f"- {f}" + (" (gambar)" if f.suffix.lower() in IMAGE_TYPES else "") for f in used))
+
+    MENTION_RE = re.compile(r"(?<![\w`])@((?:\\ |[^\s`'\"])+)")  # "\ " (spasi ber-escape) dicoba dulu
 
     def expand_mentions(self, prompt: str) -> str:
-        """'@path' -> isi file (atau daftar isi folder) dilampirkan ke pesan."""
+        """'@path' -> isi file (atau daftar isi folder) dilampirkan ke pesan; gambar/PDF jadi lampiran untuk Read."""
         blocks = []
         seen = set()
+        self.mention_files: list[Path] = []
         for m in self.MENTION_RE.finditer(prompt):
             raw = m.group(1).rstrip(".,;:!?)").replace("\\ ", " ")
             if raw in seen:
@@ -3624,7 +3983,11 @@ class UI:
             p = self.abs_path(raw)
             try:
                 if p.is_file():
-                    data = p.read_bytes()[: MAX_MENTION_BYTES + 1]
+                    if p.suffix.lower() in ATTACH_EXTS:  # gambar / PDF: Claude membacanya sendiri dengan tool Read
+                        self.mention_files.append(p)
+                        continue
+                    with p.open("rb") as fh:  # file berukuran GB tidak dimuat seluruhnya ke memori
+                        data = fh.read(MAX_MENTION_BYTES + 1)
                     if b"\0" in data[:8000]:
                         console.print(f"[dim]  ⎿ @{raw}: file biner, cuma path-nya yang disebut[/]")
                         continue
@@ -3693,10 +4056,33 @@ def pick_session(repo: Path, exclude: str | None = None) -> str | None:
     return None
 
 
+# Pesan ber-role "user" yang bukan ketikan user: obrolan internal Claude Code (/goal, hook, perintah lokal) dan
+# pembungkus seperti <command-name>, <system-reminder>, <local-command-stdout>, <task-notification>, <bash-input>.
+# Tag HTML/JSX yang diketik user sendiri (<Button>, <div>) tidak punya tanda hubung di namanya, jadi tetap tampil.
+INTERNAL_PREFIXES = ("Stop hook feedback:", "A session-scoped Stop hook is now active", "Goal check-in:", "Caveat:")
+INTERNAL_TAG_RE = re.compile(r"<[a-z]+[-_][a-z0-9_-]*[ >]")
+COMPACT_PREFIX = "This session is being continued from a previous conversation"
+
+
+def internal_user_text(text: str) -> bool:
+    t = text.lstrip()
+    return t.startswith(INTERNAL_PREFIXES) or bool(INTERNAL_TAG_RE.match(t))
+
+
+def visible_user_text(text: str) -> str:
+    """Pesan user seperti yang diketiknya: tanpa isi file @mention dan konteks tambahan yang disisipkan compose()
+    (daftar lampiran tetap ada; GUI menampilkannya sebagai gambar/label)."""
+    text = text.split("\n\nKonteks tambahan dari user:\n", 1)[0]
+    i = text.find("\n\nFile/folder yang disebut user dengan @")
+    if i >= 0:
+        j = text.find("\n\n" + ATT_HEAD, i)
+        text = text[:i] + (text[j:] if j >= 0 else "")
+    return text.strip()
+
+
 def conversation_markdown(ui: UI, session_id: str) -> str:
     """Percakapan (dari file sesi Claude Code) sebagai Markdown: pesan user, jawaban Claude, dan tool yang dipakai."""
     msgs = get_session_messages(session_id, directory=str(ui.repo)) if get_session_messages else []
-    hidden = ("<", "Stop hook feedback:", "A session-scoped Stop hook is now active", "Goal check-in:", "Caveat:")
     title = next((session_title(x) for x in session_infos(ui.repo) if x.session_id == session_id), "") or ui.repo.name
     out = [f"# {title}", "",
            f"*Diekspor dari claude-code-mini · {datetime.now():%Y-%m-%d %H:%M} · folder `{ui.repo}` · "
@@ -3714,8 +4100,18 @@ def conversation_markdown(ui: UI, session_id: str) -> str:
             kind = b.get("type")
             if kind == "text" and (b.get("text") or "").strip():
                 text = b["text"].strip()
-                if m.type == "user" and text.startswith(hidden):
+                if m.type == "user" and internal_user_text(text):
                     continue
+                if m.type == "user" and text.startswith(COMPACT_PREFIX):
+                    # Percakapan pernah dipadatkan (/compact atau otomatis): file sesi hanya memuat ringkasannya,
+                    # pesan-pesan sebelum itu tidak bisa diekspor.
+                    out += ["## 🗜 Ringkasan percakapan sebelumnya", "",
+                            "*Percakapan ini pernah dipadatkan (compact); pesan-pesan sebelum titik ini tidak tersimpan "
+                            "utuh, yang ada hanya ringkasan berikut.*", "", text, ""]
+                    last = ""
+                    continue
+                if m.type == "user":
+                    text = visible_user_text(text)
                 who = "## 🧑 Kamu" if m.type == "user" else "## ✻ Claude"
                 if who != last:
                     out += [who, ""]
@@ -3751,18 +4147,26 @@ def export_conversation(ui: UI, arg: str) -> Path | None:
     if not ui.session_id:
         console.print("[yellow]Belum ada percakapan untuk diekspor.[/]")
         return None
-    name = arg.strip().strip('"').strip("'") or f"percakapan-{datetime.now():%Y%m%d-%H%M%S}.md"
-    path = Path(name).expanduser()
-    if not path.is_absolute():
-        path = ui.repo / path
-    if path.suffix.lower() not in (".md", ".markdown", ".txt"):
-        path = path.with_name(path.name + ".md")
+    default = f"percakapan-{datetime.now():%Y%m%d-%H%M%S}.md"
+    name = arg.strip().strip('"').strip("'")
     try:
         text = conversation_markdown(ui, ui.session_id)
+        if "\n## " not in text:  # hanya kepala file: belum ada pesan yang bisa diekspor
+            console.print("[yellow]Belum ada pesan di percakapan ini untuk diekspor.[/]")
+            return None
+        path = ui.abs_path(name) if name else ui.repo / default
+        if name.endswith(("/", "\\")) or path.is_dir():  # tujuan berupa folder: nama file bawaan di dalamnya
+            path = path / default
+        elif path.suffix.lower() not in (".md", ".markdown", ".txt"):
+            path = path.with_name(path.name + ".md")
+        stem, n = path.stem, 1
+        while path.exists():  # jangan menimpa file yang sudah ada (mis. /export README.md)
+            n += 1
+            path = path.with_name(f"{stem}-{n}{path.suffix}")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
     except Exception as e:
-        console.print(f"[red]✗ Gagal mengekspor: {rich_escape(str(e))}[/]")
+        console.print(f"[red]✗ Gagal mengekspor: {rich_escape(str(e) or type(e).__name__)}[/]")
         return None
     shown = os.path.relpath(path, ui.repo) if path.is_relative_to(ui.repo) else str(path)
     console.print(f"[green]✓ Percakapan disimpan ke {rich_escape(shown)}[/] [dim]({len(text.splitlines())} baris)[/]")
@@ -3783,9 +4187,10 @@ def show_history(session_id: str, repo: Path, n: int = 6) -> None:
         content = m.message.get("content") if isinstance(m.message, dict) else None
         if isinstance(content, list):
             content = "\n".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
-        if (isinstance(content, str) and content.strip() and not content.lstrip().startswith(
-                ("<", "Stop hook feedback:", "A session-scoped Stop hook is now active", "Goal check-in:"))):  # obrolan /goal dilewati
-            rows.append((m.type, oneline(content)))
+        if isinstance(content, str) and content.strip() and not internal_user_text(content):  # obrolan /goal dilewati
+            shown = visible_user_text(content) if m.type == "user" else content
+            if shown and not shown.startswith(COMPACT_PREFIX):
+                rows.append((m.type, oneline(shown)))
     if not rows:
         return
     console.print("[dim]─── percakapan sebelumnya ───[/]")
@@ -3895,10 +4300,11 @@ async def goal_check(client: ClaudeSDKClient, ui: UI, why: str) -> None:
     except asyncio.TimeoutError:
         ui.goal_late = True  # jawabannya mungkin masih datang; on_goal_reply tetap mengenalinya
         if ui.auto_during_quiet or ui.cli_busy:
-            console.print("[dim]Status goal belum bisa dicek: Claude Code sedang menjalankan giliran otomatis · "
-                          "ketik /goal nanti untuk mengecek.[/]")
+            await ui.say("[dim]Status goal belum bisa dicek: Claude Code sedang menjalankan giliran otomatis · "
+                         "ketik /goal nanti untuk mengecek.[/]")
         else:
-            console.print("[yellow]⚠ Status goal tidak bisa dicek (Claude Code tidak menjawab) · ketik /goal untuk mencoba lagi.[/]")
+            await ui.say("[yellow]⚠ Status goal tidak bisa dicek (Claude Code tidak menjawab) · ketik /goal untuk "
+                         "mencoba lagi.[/]")
     finally:
         ui.goal_cmd = ui.goal_why = None
 
@@ -3915,7 +4321,8 @@ async def goal_after_turn(client: ClaudeSDKClient, ui: UI) -> None:
         return
     if ui.interrupted or res.terminal_reason in ("aborted_streaming", "aborted_tools"):
         g.paused, g.pause_cause = True, "dihentikan user"  # Esc / Ctrl+C: goal tetap aktif di Claude Code
-        console.print("[yellow]⏸ Goal dijeda · dihentikan user · kirim pesan untuk melanjutkan, /goal clear untuk membatalkan[/]")
+        await ui.say("[yellow]⏸ Goal dijeda · dihentikan user · kirim pesan untuk melanjutkan, /goal clear untuk "
+                     "membatalkan[/]")
         return
     if ui.turn_capped or ui.running_bg():
         return  # batas cek sudah dijelaskan / penilaian ditunda selama ada tugas background
@@ -3936,8 +4343,16 @@ async def wait_background(ui: UI) -> None:
     ui.keys.start(loop, stop.set)
     ui.spin_start()
     quiet_since: float | None = None
+    started = time.monotonic()
+    try:
+        limit = float(os.environ.get("CCMINI_BG_TIMEOUT", "1800") or 0)  # detik; 0 = tunggu tanpa batas
+    except ValueError:
+        limit = 1800.0
     try:
         while not stop.is_set() and not ui.pump_error:
+            if limit and time.monotonic() - started > limit:  # mis. dev server di background: tidak akan selesai
+                ui.bg_timed_out = True
+                break
             if ui.running_bg() or ui.cli_busy:
                 quiet_since = None
             elif quiet_since is None:
@@ -3953,6 +4368,10 @@ async def wait_background(ui: UI) -> None:
         release_ctrl_c()
     if stop.is_set() and ui.running_bg():
         console.print("[yellow]⏹ Berhenti menunggu tugas background.[/]")
+    elif getattr(ui, "bg_timed_out", False):
+        console.print(f"[yellow]⏹ {len(ui.running_bg())} tugas background masih berjalan setelah "
+                      f"{fmt_dur(limit)}: berhenti menunggu.[/] [dim](batasnya bisa diatur dengan CCMINI_BG_TIMEOUT, "
+                      "dalam detik; 0 = tanpa batas)[/]")
 
 
 def confirm_drop_tasks(ui: UI, action: str) -> bool:
@@ -3961,11 +4380,13 @@ def confirm_drop_tasks(ui: UI, action: str) -> bool:
     if getattr(ui, "gui", False):
         return True
     n = len(ui.running_bg())
-    if ui.busy():
+    if ui.busy() or ui.auto_running():
         lead = "Claude masih bekerja" + (f" dan {n} tugas background berjalan" if n else "")
     elif n:
         lead = f"Masih ada {n} tugas background berjalan"
     else:
+        return True
+    if not is_terminal(sys.stdin):  # stdin sudah habis (pipe): tidak ada yang bisa menjawab -> lanjut, jangan berputar
         return True
     ans = ask(f"[yellow]{lead}; {action} akan menghentikannya. Lanjut?[/] [dim]\\[y/N][/] › ")
     return ans in ("y", "ya", "yes")
@@ -3973,8 +4394,9 @@ def confirm_drop_tasks(ui: UI, action: str) -> bool:
 
 def show_tasks(ui: UI, arg: str) -> None:
     """/tasks: daftar tugas background & agent, /tasks N: detail, /tasks log: on/off log di layar."""
-    if arg == "log":
-        ui.bg_log = not ui.bg_log
+    if arg.split()[:1] == ["log"]:
+        word = arg.split()[1].lower() if len(arg.split()) > 1 else ""
+        ui.bg_log = {"on": True, "nyala": True, "off": False, "mati": False}.get(word, not ui.bg_log)
         console.print("[green]✓ Log aktivitas agent background di layar: " + ("nyala" if ui.bg_log else "mati")
                       + "[/] [dim](progres live di bawah prompt tetap tampil)[/]")
         return
@@ -4100,11 +4522,91 @@ def settings_rules(repo: Path) -> list[str]:
     rules = []
     for f in (repo / ".claude" / "settings.local.json", repo / ".claude" / "settings.json"):
         try:
-            data = json.loads(f.read_text())
+            data = json.loads(f.read_text(encoding="utf-8"))
             rules += [f"{r} [dim]({f.name})[/]" for r in data.get("permissions", {}).get("allow", [])]
         except (OSError, ValueError, AttributeError):
             continue
     return rules
+
+
+COST_LOG = DATA_DIR / "usage.jsonl"  # satu baris per giliran yang berbiaya: {"t", "cost", "model", "repo"}
+
+
+def log_cost(cost: float, model: str, repo: Path) -> None:
+    """Catat biaya satu giliran supaya /cost bisa merangkum pemakaian lintas sesi (hanya di komputer ini)."""
+    if cost <= 0:
+        return
+    with contextlib.suppress(OSError):
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        with open(COST_LOG, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"t": int(time.time()), "cost": round(cost, 6), "model": model, "repo": repo.name}) + "\n")
+
+
+def cost_history(now: float | None = None) -> dict[str, Any]:
+    """Jumlah biaya dari catatan lokal: hari ini, 7 hari, 30 hari terakhir, dan per model (30 hari)."""
+    now = now or time.time()
+    today = datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    out: dict[str, Any] = {"today": 0.0, "week": 0.0, "month": 0.0, "models": {}, "turns": 0}
+    try:
+        lines = COST_LOG.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        try:
+            row = json.loads(line)
+            t, cost = float(row["t"]), float(row["cost"])
+        except (ValueError, KeyError, TypeError):
+            continue
+        if t < now - 30 * 86400:
+            continue
+        out["month"] += cost
+        out["turns"] += 1
+        out["models"][str(row.get("model") or "?")] = out["models"].get(str(row.get("model") or "?"), 0.0) + cost
+        if t >= now - 7 * 86400:
+            out["week"] += cost
+        if t >= today:
+            out["today"] += cost
+    return out
+
+
+def show_cost_history() -> None:
+    h = cost_history()
+    if not h["turns"]:
+        return
+    console.print(f"[dim]Di komputer ini:[/] hari ini [bold]${h['today']:.2f}[/] · 7 hari [bold]${h['week']:.2f}[/] · "
+                  f"30 hari [bold]${h['month']:.2f}[/] [dim]({h['turns']} giliran)[/]")
+    top = sorted(h["models"].items(), key=lambda kv: -kv[1])[:4]
+    if top:
+        console.print("[dim]Per model (30 hari): " + " · ".join(f"{m.replace('claude-', '')} ${c:.2f}" for m, c in top)
+                      + "[/]")
+
+
+async def show_mcp(client: Any) -> None:
+    """/mcp: server MCP yang dimuat mesin Claude Code (dari .mcp.json proyek) dan statusnya."""
+    try:
+        status = await asyncio.wait_for(client.get_mcp_status(), 10)
+    except Exception as e:
+        console.print(f"[red]✗ Gagal membaca status MCP: {rich_escape(str(e) or type(e).__name__)}[/]")
+        return
+    servers = [x for x in (status or {}).get("mcpServers") or [] if isinstance(x, dict)]
+    if not servers:
+        console.print("Belum ada server MCP di proyek ini.\n[dim]Tambahkan lewat file .mcp.json di folder proyek "
+                      "(format Claude Code), lalu mulai ulang claude-code-mini.[/]")
+        return
+    marks = {"connected": "[green]●[/]", "failed": "[red]✗[/]", "needs-auth": "[yellow]![/]", "pending": "[yellow]…[/]",
+             "disabled": "[dim]○[/]"}
+    console.print("[bold]Server MCP:[/]")
+    for sv in servers:
+        st = str(sv.get("status") or "?")
+        tools = sv.get("tools") or []
+        line = f"  {marks.get(st, '[dim]?[/]')} [bold]{rich_escape(str(sv.get('name') or '?'))}[/] [dim]· {st}"
+        if tools:
+            line += f" · {len(tools)} tool"
+        if sv.get("scope"):
+            line += f" · {rich_escape(str(sv['scope']))}"
+        console.print(line + "[/]")
+        if sv.get("error"):
+            console.print(f"      [red]{rich_escape(clip(oneline(str(sv['error'])), 300))}[/]")
 
 
 async def set_effort(client: Any, ui: UI, level: str) -> bool:
@@ -4171,19 +4673,27 @@ async def handle_command(cmd: str, client: ClaudeSDKClient, ui: UI) -> Any:
     elif name == "/cost":
         console.print(f"Total biaya sesi ini: [bold]${ui.cost_total:.4f}[/]"
                       + (f" [dim](budget ${args.budget})[/]" if args.budget else ""))
+        show_cost_history()
     elif name == "/context":
         await show_context(client)
     elif name == "/model":
         if not arg:
             console.print(f"Model sekarang: [bold]{args.model}[/]")
-            console.print("[dim]Pilihan: " + ", ".join(f"{k} ({v})" for k, v in MODEL_ALIASES.items()) + "[/]")
+            for k, v in MODEL_ALIASES.items():
+                desc = model_label(v)
+                console.print(f"  [cyan]{k:<7}[/] {v}" + (f" [dim]· {rich_escape(desc)}[/]" if desc else ""))
+            console.print("[dim]Ganti dengan /model <alias atau id lengkap>, mis. /model sonnet[/]")
         else:
             model = MODEL_ALIASES.get(arg.lower(), arg)
             await client.set_model(model)
             args.model = model
-            console.print(f"[green]✓ Model diganti ke {model}[/]")
+            args.model_alias = arg.lower() if arg.lower() in MODEL_ALIASES else None
+            console.print(f"[green]✓ Model diganti ke {model}[/]"
+                          + (f" [dim]· {rich_escape(model_label(model))}[/]" if model_label(model) else ""))
     elif name == "/export":
         export_conversation(ui, arg)
+    elif name == "/mcp":
+        await show_mcp(client)
     elif name == "/effort":
         level = arg.lower()
         if not level:
@@ -4280,8 +4790,10 @@ async def handle_command(cmd: str, client: ClaudeSDKClient, ui: UI) -> Any:
         return "forward"
     elif name in ui.prompt.commands or (ui.repo / ".claude" / "commands" / f"{name[1:]}.md").exists():
         return "forward"  # /compact, /init, /review, perintah custom dari .claude/commands, skill, dll
+    elif "/" in name[1:] or "\\" in name[1:]:
+        return "prompt"  # path absolut (mis. file yang diseret ke terminal) di awal pesan: kirim sebagai pesan biasa
     else:
-        console.print(f"[red]Perintah tidak dikenal: {name}[/]. Ketik /help")
+        console.print(f"[red]Perintah tidak dikenal: {rich_escape(name)}[/]. Ketik /help")
     return None
 
 
@@ -4306,6 +4818,34 @@ async def load_commands(client: ClaudeSDKClient, ui: UI) -> None:
         if name:
             desc = c.get("description", "") if isinstance(c, dict) else ""
             ui.prompt.commands.setdefault("/" + str(name).lstrip("/"), desc)
+    await load_models(client, ui, info.get("models"))
+
+
+async def load_models(client: Any, ui: UI, models: Any) -> None:
+    """Daftar model dari mesin Claude Code: alias -> id terbaru, keterangan + harga, level effort yang didukung.
+    Kalau user memilih model lewat alias dan mesin memetakannya ke id yang lebih baru, model sesi ikut diganti."""
+    changed = False
+    for m in models or []:
+        if not isinstance(m, dict):
+            continue
+        alias, rid = str(m.get("value") or "").lower(), str(m.get("resolvedModel") or "")
+        if not alias or alias == "default" or not rid.startswith("claude-"):
+            continue
+        info = {"alias": alias, "desc": str(m.get("description") or ""),
+                "efforts": [e for e in m.get("supportedEffortLevels") or [] if e in EFFORTS]}
+        if MODEL_ALIASES.get(alias) != rid or MODEL_INFO.get(rid) != info:
+            changed = True
+        MODEL_ALIASES[alias] = rid
+        MODEL_INFO[rid] = info
+    alias = getattr(ui.args, "model_alias", None)
+    want = MODEL_ALIASES.get(alias or "")
+    if want and want != ui.args.model:  # alias (mis. "fable") sekarang menunjuk model yang lebih baru
+        with contextlib.suppress(Exception):
+            await client.set_model(want)
+            console.print(f"[dim]✻ Model {alias} sekarang {want} (sebelumnya {ui.args.model}).[/]")
+            ui.args.model = want
+    if changed:
+        ui.models_changed()
 
 
 def build_options(ui: UI, resume_id: str | None = None, continue_last: bool = False) -> ClaudeAgentOptions:
@@ -4326,10 +4866,11 @@ def build_options(ui: UI, resume_id: str | None = None, continue_last: bool = Fa
         extra_args={"replay-user-messages": None},
         stderr=on_cli_stderr,
     )
+    with contextlib.suppress(OSError):
+        UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+        kwargs["add_dirs"] = [str(UPLOAD_DIR)]  # lampiran (GUI, atau gambar yang ditempel di terminal) boleh dibaca Claude
     if getattr(ui, "gui", False):
         kwargs["include_partial_messages"] = True  # jawaban mengalir di browser saat ditulis
-        UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-        kwargs["add_dirs"] = [str(UPLOAD_DIR)]  # lampiran dari GUI boleh dibaca Claude
     if a.effort:
         kwargs["effort"] = a.effort
     if a.budget:
@@ -4355,6 +4896,7 @@ def explain_error(e: Exception, buffer_mb: int) -> str:
 def compose(ui: UI, prompt: str) -> str:
     """Gabungkan output '!command' / catatan yang tertunda + lampiran @file ke pesan user."""
     prompt = ui.expand_mentions(prompt)
+    prompt = ui.expand_attachments(prompt, getattr(ui, "mention_files", None))
     if ui.pending_context:
         # Teks user tetap di depan supaya judul sesi (/resume) = apa yang user ketik.
         prompt += "\n\nKonteks tambahan dari user:\n" + "\n\n".join(ui.pending_context)
@@ -4428,6 +4970,11 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
                 ui.exit_code = 1 if ui.perm_unanswerable else 130
             elif main_result is not None and (main_result.is_error or main_result.subtype != "success"):
                 ui.exit_code = 1  # error / budget habis: jangan terlihat sukses di script & CI
+            elif ui.pump_error is not None:  # mesin Claude mati saat menunggu tugas background
+                console.print(f"\n[red]✗ Terjadi error:[/] {explain_error(ui.pump_error, ui.args.buffer_mb)}")  # type: ignore[arg-type]
+                ui.exit_code = 1
+            elif getattr(ui, "auto_failed", False) or getattr(ui, "bg_timed_out", False):
+                ui.exit_code = 1  # tanggapan otomatis gagal / tugas background tidak selesai: bukan sukses
             return "exit"
 
         prefill = ""
@@ -4493,14 +5040,25 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
             if prompt.startswith("/"):
                 if prompt.lower().split() in [["/goal", w] for w in GOAL_CLEAR_ALIASES]:
                     prompt = "/goal clear"  # padanan Indonesia -> kata yang dimengerti Claude Code
-                action = await handle_command(prompt, client, ui)
-                if action != "forward":
+                try:
+                    action = await handle_command(prompt, client, ui)
+                except WrongAuthSource:
+                    raise
+                except Exception as e:  # mesin menolak (/mode, /model) atau argumen yang aneh: sesi tetap jalan
+                    console.print(f"[red]✗ {rich_escape(prompt.split()[0])} gagal: "
+                                  f"{rich_escape(clip(oneline(str(e) or type(e).__name__), 300))}[/]")
+                    continue
+                if action not in ("forward", "prompt"):
                     if action is not None:
                         return action
                     continue
-                to_send = prompt  # perintah slash harus tetap di awal pesan
+                to_send = prompt if action == "forward" else compose(ui, prompt)  # perintah slash tetap di awal pesan
             else:
-                to_send = compose(ui, prompt)
+                try:
+                    to_send = compose(ui, prompt)
+                except Exception as e:  # lampiran yang tidak bisa dibaca dll.: pesan tidak dikirim, sesi tetap jalan
+                    console.print(f"[red]✗ Pesan tidak bisa disiapkan: {rich_escape(str(e) or type(e).__name__)}[/]")
+                    continue
             if ui.prompt.interactive:
                 # Giliran jalan sebagai task: prompt langsung aktif lagi, jadi user bisa mengirim pesan susulan
                 # atau mengantrekan perintah selagi Claude bekerja (seperti Claude Code).
@@ -4587,6 +5145,7 @@ GUI_SHORTCUTS_TEXT = """\
 [bold]Lampiran:[/] tombol 📎, seret file ke halaman, atau tempel gambar ([cyan]Ctrl+V[/]); Claude membacanya dengan Read
 [bold]Notifikasi:[/] tombol 🔔 di bawah: bunyi + notifikasi saat Claude selesai atau minta izin selagi tab ini tidak dilihat
 [bold]Claude bertanya:[/] klik pilihannya (tombol 1-9), ketik jawaban sendiri di Lainnya, atau Biarkan Claude memutuskan
+[bold]Tema:[/] tombol bulan/matahari di bar atas: neon gelap, neon terang, atau ikuti sistem · gambar di pesan bisa diklik untuk diperbesar
 [bold]Effort:[/] pilihan Effort di bar bawah (atau [cyan]/effort high[/]) · [cyan]/export[/] simpan percakapan ke file Markdown
 [bold]Tugas background:[/] progres tampil di bawah · [cyan]/tasks[/] detail & log · [cyan]/stop 2[/] hentikan
 [bold]Goal:[/] [cyan]/goal[/] [dim]kondisi[/] kerja terus sampai terpenuhi · [cyan]/goal[/] status · [cyan]/goal clear[/] batal
@@ -4598,228 +5157,314 @@ GUI_HTML = r'''<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>claude-code-mini</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext x='50' y='78' font-size='90' text-anchor='middle' fill='%23c2603e'%3E%E2%9C%BB%3C/text%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext x='50' y='78' font-size='90' text-anchor='middle' fill='%2300e5ff'%3E%E2%9C%BB%3C/text%3E%3C/svg%3E">
+<script>(function(){try{var t=localStorage.getItem("ccmini.theme")||"dark";if(t==="auto")t=matchMedia("(prefers-color-scheme: light)").matches?"light":"dark";document.documentElement.dataset.theme=t==="light"?"light":"dark";}catch(e){document.documentElement.dataset.theme="dark";}})();</script>
 <style>
 :root {
-  color-scheme: light dark;
-  --bg:#f8f7f4; --panel:#ffffff; --raised:#fbfaf8; --text:#1f1e1d; --muted:#6d6a64; --faint:#9a968e;
-  --border:#e5e1d8; --accent:#c2603e; --accent-fg:#ffffff; --accent-soft:#f6e9e3; --user:#efebe3; --code:#f3f1ec;
-  --ok:#2e7d32; --err:#b3261e; --link:#1d4ed8; --shadow:0 1px 2px rgba(31,30,29,.06);
-  --c0:#1f1e1d; --c1:#b3261e; --c2:#2e7d32; --c3:#946200; --c4:#1d4ed8; --c5:#8e3fb0; --c6:#0e7490; --c7:#6d6a64; --c8:#8a877f; --c9:#d93025; --c10:#3b8f3f; --c11:#a87500; --c12:#3b6fe0; --c13:#a855c7; --c14:#0891b2; --c15:#1f1e1d;
-  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, "Cascadia Mono", Consolas, "Liberation Mono", monospace;
-  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  color-scheme: dark;
+  --bg:#06070d; --panel:#0c0e19; --raised:#121526; --hover:#191d33; --text:#e8ebff; --muted:#9aa2cc; --faint:#646c98;
+  --border:#1f2440; --border2:#2d3458; --accent:#00e5ff; --accent2:#ff2bd6; --accent3:#8b5cff; --lime:#b8ff3c;
+  --accent-fg:#04060c; --accent-soft:rgba(0,229,255,.09); --accent-line:rgba(0,229,255,.5);
+  --user-a:rgba(139,92,255,.22); --user-b:rgba(255,43,214,.13); --user-line:rgba(160,120,255,.45); --user:rgba(139,92,255,.14);
+  --code:#090b14; --ok:#3dffa0; --err:#ff5577; --warn:#ffd24a; --link:#62d0ff;
+  --grad:linear-gradient(120deg,#00e5ff 0%,#8b5cff 52%,#ff2bd6 100%);
+  --glow:0 0 0 1px rgba(0,229,255,.4), 0 0 22px rgba(0,229,255,.18);
+  --glow2:0 0 0 1px rgba(255,43,214,.45), 0 0 22px rgba(255,43,214,.18);
+  --halo-a:rgba(0,229,255,.075); --halo-b:rgba(255,43,214,.07); --glass:rgba(12,14,25,.82);
+  --shadow:0 10px 34px rgba(0,0,0,.5);
+  --c0:#e8ebff; --c1:#ff5577; --c2:#3dffa0; --c3:#ffd24a; --c4:#62a8ff; --c5:#c58bff; --c6:#4ff0ff; --c7:#b7bde0; --c8:#7c84ad; --c9:#ff7f98; --c10:#7dffc0; --c11:#ffe27d; --c12:#8fc2ff; --c13:#dcb0ff; --c14:#8ff6ff; --c15:#ffffff;
+  --mono: "JetBrains Mono", "Fira Code", ui-monospace, "SF Mono", SFMono-Regular, Menlo, "Cascadia Mono", Consolas, "Liberation Mono", monospace;
+  --sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg:#1d1c1a; --panel:#262523; --raised:#2b2a27; --text:#ecebe7; --muted:#a8a49c; --faint:#7d7a73;
-    --border:#3a3834; --accent:#d97757; --accent-fg:#1d1c1a; --accent-soft:#3a2b25; --user:#33312d; --code:#2d2b28;
-    --ok:#81c995; --err:#f28b82; --link:#8ab4f8; --shadow:none;
-    --c0:#ecebe7; --c1:#f28b82; --c2:#81c995; --c3:#f2c94c; --c4:#8ab4f8; --c5:#d7aefb; --c6:#78d9ec; --c7:#bdb9b1; --c8:#8a877f; --c9:#ff9a90; --c10:#a6e3b5; --c11:#ffd772; --c12:#a8c7fa; --c13:#e3c2ff; --c14:#9fe5f2; --c15:#ffffff;
-  }
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg:#f3f4fb; --panel:#ffffff; --raised:#f6f6fd; --hover:#eceefb; --text:#14162b; --muted:#565c85; --faint:#8a90b4;
+  --border:#dde0f1; --border2:#c6cbe6; --accent:#6a2cff; --accent2:#e6007e; --accent3:#0096c7; --lime:#3f9d00;
+  --accent-fg:#ffffff; --accent-soft:rgba(106,44,255,.08); --accent-line:rgba(106,44,255,.5);
+  --user-a:rgba(106,44,255,.11); --user-b:rgba(230,0,126,.07); --user-line:rgba(106,44,255,.32); --user:rgba(106,44,255,.08);
+  --code:#eff0fa; --ok:#00875a; --err:#d61f4b; --warn:#a96a00; --link:#2457e6;
+  --grad:linear-gradient(120deg,#0096c7 0%,#6a2cff 50%,#e6007e 100%);
+  --glow:0 0 0 1px rgba(106,44,255,.38), 0 4px 18px rgba(106,44,255,.16);
+  --glow2:0 0 0 1px rgba(230,0,126,.4), 0 4px 18px rgba(230,0,126,.14);
+  --halo-a:rgba(0,150,199,.10); --halo-b:rgba(230,0,126,.07); --glass:rgba(255,255,255,.86);
+  --shadow:0 8px 26px rgba(40,44,90,.12);
+  --c0:#14162b; --c1:#d61f4b; --c2:#00875a; --c3:#a96a00; --c4:#2457e6; --c5:#8a2be2; --c6:#0087a8; --c7:#565c85; --c8:#8a90b4; --c9:#ef3a63; --c10:#12a06e; --c11:#c07d00; --c12:#3b6fe0; --c13:#a44fe8; --c14:#0aa2c0; --c15:#14162b;
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
-body { background: var(--bg); color: var(--text); font: 15px/1.55 var(--sans); display: flex; flex-direction: column; }
-header { display: flex; align-items: center; gap: 12px; padding: 9px 16px; border-bottom: 1px solid var(--border);
-  background: var(--panel); flex-wrap: wrap; }
-.brand { font-weight: 600; display: flex; align-items: center; gap: 7px; white-space: nowrap; }
-.brand .star { color: var(--accent); font-size: 19px; line-height: 1; }
-.repo { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
-.actions { display: flex; gap: 6px; flex-wrap: wrap; }
-button { font: inherit; font-size: 13px; border: 1px solid var(--border); background: var(--raised); color: var(--text);
-  border-radius: 8px; padding: 5px 11px; cursor: pointer; }
-button:hover:not(:disabled) { border-color: var(--faint); }
-button:disabled { opacity: .55; cursor: default; }
-button:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 600; }
+body { color: var(--text); font: 15px/1.6 var(--sans); display: flex; flex-direction: column; -webkit-font-smoothing: antialiased;
+  background: radial-gradient(900px 520px at 8% -12%, var(--halo-a), transparent 62%),
+              radial-gradient(900px 620px at 104% 112%, var(--halo-b), transparent 60%), var(--bg);
+  background-attachment: fixed; }
+::selection { background: color-mix(in srgb, var(--accent3) 45%, transparent); color: var(--text); }
+* { scrollbar-width: thin; scrollbar-color: var(--border2) transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; } ::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 999px; border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background: var(--faint); background-clip: content-box; }
+header { position: relative; display: flex; align-items: center; gap: 12px; padding: 9px 16px; background: var(--glass);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-bottom: 1px solid var(--border); flex-wrap: wrap; z-index: 6; }
+header::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: var(--grad); opacity: .55; }
+.brand { font-weight: 700; letter-spacing: -.01em; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.brand .star { font-size: 20px; line-height: 1; color: var(--accent); text-shadow: 0 0 14px var(--accent-line); }
+.brand .name { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.repo { color: var(--muted); font: 12.5px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+.actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+button { font: inherit; font-size: 13px; border: 1px solid var(--border2); background: var(--raised); color: var(--text);
+  border-radius: 10px; padding: 5px 12px; cursor: pointer; transition: border-color .15s, box-shadow .15s, background .15s, color .15s, transform .08s; }
+button:hover:not(:disabled) { border-color: var(--accent-line); box-shadow: 0 0 14px var(--accent-soft); }
+button:active:not(:disabled) { transform: translateY(1px); }
+button:disabled { opacity: .5; cursor: default; }
+button:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button.primary { background: var(--grad); color: var(--accent-fg); border-color: transparent; font-weight: 700; box-shadow: 0 0 18px var(--accent-soft); }
+button.primary:hover:not(:disabled) { border-color: transparent; box-shadow: var(--glow); filter: brightness(1.06); }
 button.danger { color: var(--err); }
-main { flex: 1; overflow-y: auto; }
-#chat { max-width: 940px; margin: 0 auto; padding: 22px 16px 30px; display: flex; flex-direction: column; gap: 12px; }
-.empty { color: var(--muted); text-align: center; margin-top: 14vh; line-height: 1.8; }
+button.danger:hover:not(:disabled) { border-color: var(--err); box-shadow: 0 0 14px color-mix(in srgb, var(--err) 22%, transparent); }
+.actions button { display: inline-flex; align-items: center; gap: 6px; }
+.actions button svg { width: 15px; height: 15px; flex: none; }
+main { flex: 1; overflow-y: auto; position: relative; scroll-behavior: smooth; }
+#chat { max-width: 940px; margin: 0 auto; padding: 22px 16px 30px; display: flex; flex-direction: column; gap: 12px; transition: opacity .18s ease; }
+#chat > * { animation: rise .2s ease both; }
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } }
 /* pindah percakapan: lembar lama meredup, lembar baru masuk dengan halus */
-#chat { transition: opacity .18s ease; }
 #chat.switching { opacity: .35; pointer-events: none; }
 .convtitle { display: flex; align-items: center; gap: 12px; color: var(--faint); font-size: 12.5px; margin: 2px 0 6px; }
-.convtitle::before, .convtitle::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
+.convtitle::before, .convtitle::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, transparent, var(--border2)); }
+.convtitle::after { background: linear-gradient(270deg, transparent, var(--border2)); }
 .convtitle span { max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.empty .big { font-size: 34px; color: var(--accent); }
-.empty small { color: var(--faint); }
-.user { align-self: flex-end; max-width: 85%; background: var(--user); border-radius: 14px; padding: 8px 14px;
-  white-space: pre-wrap; overflow-wrap: anywhere; }
+/* layar kosong: sambutan + saran pembuka */
+.empty { color: var(--muted); text-align: center; margin: 9vh auto 0; max-width: 660px; line-height: 1.7; }
+.empty .big { font-size: 46px; line-height: 1; color: var(--accent); text-shadow: 0 0 26px var(--accent-line), 0 0 60px var(--halo-b); animation: pulse 3.2s ease-in-out infinite; }
+@keyframes pulse { 50% { text-shadow: 0 0 34px var(--accent-line), 0 0 80px var(--accent2); } }
+.empty h2 { margin: 14px 0 2px; font-size: 24px; letter-spacing: -.02em; font-weight: 700; background: var(--grad);
+  -webkit-background-clip: text; background-clip: text; color: transparent; }
+.empty p { margin: 0 0 16px; }
+.empty .ideas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; text-align: left; }
+.empty .ideas button { display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 10px 13px; border-radius: 14px;
+  background: var(--panel); border-color: var(--border); }
+.empty .ideas button:hover { border-color: var(--accent-line); box-shadow: var(--glow); }
+.empty .ideas b { font-size: 13.5px; font-weight: 600; color: var(--text); }
+.empty .ideas span { font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+.empty small { display: block; margin-top: 16px; color: var(--faint); font-size: 12.5px; }
+.empty kbd, .hintkeys kbd { font: 11.5px var(--mono); padding: 1px 6px; border-radius: 6px; border: 1px solid var(--border2); background: var(--raised); color: var(--muted); }
+.user { align-self: flex-end; max-width: 85%; border-radius: 16px 16px 4px 16px; padding: 9px 14px; white-space: pre-wrap; overflow-wrap: anywhere;
+  background: linear-gradient(135deg, var(--user-a), var(--user-b)); border: 1px solid var(--user-line); }
 .md { overflow-wrap: anywhere; }
 .md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
-.md pre { background: var(--code); padding: 10px 12px; border-radius: 8px; overflow: auto; font: 13px/1.5 var(--mono); }
-.md code { font: 13px var(--mono); background: var(--code); padding: 1px 5px; border-radius: 5px; }
-.md pre code { background: none; padding: 0; }
+.md h1, .md h2, .md h3 { letter-spacing: -.01em; line-height: 1.3; }
+.md pre { background: var(--code); padding: 11px 13px; border-radius: 12px; overflow: auto; font: 13px/1.55 var(--mono); border: 1px solid var(--border); }
+.md code { font: 13px var(--mono); background: var(--accent-soft); color: var(--accent); padding: 1px 6px; border-radius: 6px; }
+.md pre code { background: none; padding: 0; color: inherit; }
 .md table { border-collapse: collapse; display: block; overflow-x: auto; }
-.md th, .md td { border: 1px solid var(--border); padding: 4px 9px; }
-.md a { color: var(--link); }
-.md blockquote { margin: 0; padding-left: 12px; border-left: 3px solid var(--border); color: var(--muted); }
+.md th, .md td { border: 1px solid var(--border2); padding: 5px 10px; }
+.md th { background: var(--raised); }
+.md a { color: var(--link); text-underline-offset: 3px; }
+.md blockquote { margin: 0; padding: 2px 0 2px 14px; border-left: 3px solid var(--accent3); color: var(--muted); }
+.md hr { border: 0; height: 1px; background: var(--border2); }
 /* tombol salin: blok kode, jawaban Claude, command di kartu Bash */
 .codewrap { position: relative; }
 .codewrap > pre { padding-right: 48px; }
 .cpy { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none;
-  width: 30px; height: 30px; padding: 0; border-radius: 8px; color: var(--muted); background: var(--raised); }
+  width: 30px; height: 30px; padding: 0; border-radius: 9px; color: var(--muted); background: var(--raised); }
 .cpy svg { width: 16px; height: 16px; }
-.cpy:hover:not(:disabled) { color: var(--text); }
-.cpy.ok { color: var(--ok); } .cpy.fail { color: var(--err); }
+.cpy:hover:not(:disabled) { color: var(--accent); }
+.cpy.ok { color: var(--ok); border-color: var(--ok); } .cpy.fail { color: var(--err); }
 .cpy:hover::after, .cpy:focus-visible::after, .cpy.ok::after, .cpy.fail::after {
   content: attr(data-tip); position: absolute; bottom: calc(100% + 6px); right: 0; z-index: 5; white-space: nowrap;
-  background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 2px 9px;
-  font: 13px/1.6 var(--sans); box-shadow: 0 2px 8px rgba(0,0,0,.18); pointer-events: none; }
-.codewrap > .cpy { position: absolute; top: 7px; right: 7px; }
+  background: var(--panel); color: var(--text); border: 1px solid var(--border2); border-radius: 8px; padding: 2px 9px;
+  font: 12.5px/1.6 var(--sans); box-shadow: var(--shadow); pointer-events: none; }
+.codewrap > .cpy { position: absolute; top: 7px; right: 7px; opacity: .75; }
+.codewrap:hover > .cpy, .codewrap > .cpy:focus-visible, .codewrap > .cpy.ok { opacity: 1; }
 .reply { display: flex; flex-direction: column; gap: 4px; }
-.reply .acts { display: flex; gap: 6px; opacity: .5; transition: opacity .15s; }
+.reply .acts { display: flex; gap: 6px; opacity: .45; transition: opacity .15s; }
 .reply:hover .acts, .reply .acts:focus-within { opacity: 1; }
 .reply .acts .cpy { width: 26px; height: 26px; border-color: transparent; background: none; }
-.reply .acts .cpy:hover { border-color: var(--border); background: var(--raised); }
+.reply .acts .cpy:hover { border-color: var(--border2); background: var(--raised); }
 .reply .acts .cpy::after { right: auto; left: 0; }
 .tool .head .cpy { margin-left: auto; align-self: center; width: 26px; height: 26px; opacity: 0; }
 .tool:hover .head .cpy, .tool .head .cpy:focus-visible, .tool .head .cpy.ok { opacity: 1; }
 .tool .head .cpy::after { bottom: auto; top: 50%; right: calc(100% + 6px); transform: translateY(-50%); }
-@media (hover: none) { .tool .head .cpy, .reply .acts { opacity: 1; } }
-.toast { position: fixed; left: 50%; bottom: 150px; transform: translateX(-50%); z-index: 50; pointer-events: none;
-  background: var(--text); color: var(--bg); padding: 6px 14px; border-radius: 8px; font-size: 13px;
-  opacity: 0; transition: opacity .2s; }
-.toast.on { opacity: .94; }
+@media (hover: none) { .tool .head .cpy, .reply .acts, .codewrap > .cpy { opacity: 1; } }
+.toast { position: fixed; left: 50%; bottom: 160px; transform: translate(-50%, 8px); z-index: 50; pointer-events: none;
+  background: var(--panel); color: var(--text); border: 1px solid var(--accent-line); box-shadow: var(--glow);
+  padding: 7px 16px; border-radius: 999px; font-size: 13px; opacity: 0; transition: opacity .2s, transform .2s; }
+.toast.on { opacity: 1; transform: translate(-50%, 0); }
 /* sidebar riwayat obrolan */
 #body { flex: 1; display: flex; min-height: 0; }
-#pane { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-#side { display: flex; width: 0; flex: none; min-height: 0; overflow: hidden; background: var(--panel);
+#pane { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; }
+#side { display: flex; width: 0; flex: none; min-height: 0; overflow: hidden; background: var(--glass);
   border-right: 0 solid var(--border); transition: width .22s ease; }
-body.side-open #side { width: 264px; border-right-width: 1px; }
+body.side-open #side { width: 272px; border-right-width: 1px; }
 body.no-anim #side { transition: none; }
-.side-inner { width: 264px; flex: none; display: flex; flex-direction: column; min-height: 0; }
-.side-head { display: flex; align-items: center; gap: 6px; padding: 10px 8px 6px 12px;
-  font-size: 13px; font-weight: 600; color: var(--muted); }
+.side-inner { width: 272px; flex: none; display: flex; flex-direction: column; min-height: 0; }
+.side-head { display: flex; align-items: center; gap: 6px; padding: 12px 8px 8px 14px;
+  font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); }
 .side-head .grow { flex: 1; }
-.side-head button { font-size: 12.5px; padding: 3px 9px; }
+.side-head button { font-size: 12.5px; padding: 3px 10px; text-transform: none; letter-spacing: 0; font-weight: 500; }
 .side-head .iconbtn { padding: 0; width: 28px; height: 28px; }
-.iconbtn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0;
-  border-color: transparent; background: none; color: var(--muted); flex: none; }
-.iconbtn:hover:not(:disabled) { color: var(--text); background: var(--raised); border-color: var(--border); }
+.iconbtn { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0;
+  border-color: transparent; background: none; color: var(--muted); flex: none; border-radius: 10px; }
+.iconbtn:hover:not(:disabled) { color: var(--accent); background: var(--accent-soft); border-color: transparent; box-shadow: none; }
 .iconbtn svg { width: 18px; height: 18px; }
 #sidetoggle[aria-pressed="true"] { color: var(--accent); }
-#sessions { flex: 1; overflow-y: auto; padding: 2px 8px 14px; display: flex; flex-direction: column; gap: 1px; }
-.sess { display: flex; align-items: center; border-radius: 8px; }
-.sess:hover { background: var(--user); }
+#sessions { flex: 1; overflow-y: auto; padding: 2px 8px 14px; display: flex; flex-direction: column; gap: 2px; }
+.sess-group { font-size: 11px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--faint); padding: 10px 8px 3px; }
+.sess { display: flex; align-items: center; border-radius: 10px; border: 1px solid transparent; transition: background .12s, border-color .12s; }
+.sess:hover { background: var(--hover); }
 .sess .open { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; text-align: left; background: none;
-  border: 1px solid transparent; border-radius: 8px; padding: 6px 4px 6px 10px; }
-.sess .open:hover:not(:disabled) { border-color: transparent; }
+  border: 1px solid transparent; border-radius: 10px; padding: 7px 4px 7px 10px; box-shadow: none; }
+.sess .open:hover:not(:disabled) { border-color: transparent; box-shadow: none; }
 .sess .acts { display: flex; padding-right: 4px; opacity: 0; transition: opacity .12s; }
 .sess:hover .acts, .sess:focus-within .acts { opacity: 1; }
 .sess .acts .iconbtn { width: 26px; height: 26px; }
 .sess .acts .iconbtn svg { width: 15px; height: 15px; }
-.sess .acts .del:hover:not(:disabled) { color: var(--err); }
-.sess .rename { flex: 1; min-width: 0; margin: 4px 6px; font: 14px var(--sans); padding: 4px 7px; border-radius: 6px;
-  border: 1px solid var(--accent); background: var(--bg); color: var(--text); }
-#sesssearch { margin: 0 8px 6px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px;
-  background: var(--bg); color: var(--text); font: 13px var(--sans); }
+.sess .acts .del:hover:not(:disabled) { color: var(--err); background: color-mix(in srgb, var(--err) 12%, transparent); }
+.sess .rename { flex: 1; min-width: 0; margin: 4px 6px; font: 14px var(--sans); padding: 4px 8px; border-radius: 8px;
+  border: 1px solid var(--accent); background: var(--bg); color: var(--text); box-shadow: var(--glow); }
+#sesssearch { margin: 0 10px 6px; padding: 7px 11px; border: 1px solid var(--border2); border-radius: 10px;
+  background: var(--bg); color: var(--text); font: 13px var(--sans); transition: border-color .15s, box-shadow .15s; }
+#sesssearch:focus { outline: none; border-color: var(--accent-line); box-shadow: var(--glow); }
 @media (hover: none) { .sess .acts { opacity: 1; } }
-.sess.on { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.sess.on { background: var(--accent-soft); border-color: var(--accent-line); box-shadow: inset 3px 0 0 var(--accent), 0 0 16px var(--accent-soft); }
 .sess.on .t { font-weight: 600; }
-.sess .t { font-size: 14px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sess .w { font-size: 12px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sess .t { font-size: 13.5px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sess .w { font-size: 11.5px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sess-empty { color: var(--faint); font-size: 13px; padding: 8px 10px; }
-#histbtn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+#histbtn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); }
 @media (max-width: 859px) {  /* layar sempit: sidebar menggeser masuk di atas halaman */
   #side, body.side-open #side { position: fixed; z-index: 40; top: 0; bottom: 0; left: 0; width: min(300px, 86vw);
-    transform: translateX(-102%); transition: transform .22s ease; border-right-width: 1px; }
-  body.side-open #side { transform: none; box-shadow: 0 0 28px rgba(0,0,0,.28); }
+    transform: translateX(-102%); transition: transform .22s ease; border-right-width: 1px; background: var(--panel); }
+  body.side-open #side { transform: none; box-shadow: 0 0 40px rgba(0,0,0,.5); }
   .side-inner { width: 100%; }
 }
-details.thinking { color: var(--muted); font-style: italic; font-size: 14px; }
+details.thinking { color: var(--muted); font-style: italic; font-size: 14px; border-left: 2px solid var(--accent3); padding-left: 10px; }
 details.thinking summary { cursor: pointer; }
-details.thinking div { white-space: pre-wrap; padding: 4px 0 0 18px; }
-.tool { border: 1px solid var(--border); background: var(--panel); border-radius: 10px; box-shadow: var(--shadow); overflow: hidden; }
-.tool.nested { margin-left: 28px; }
-.tool .head { display: flex; gap: 8px; align-items: baseline; padding: 7px 12px; font-size: 14px; }
-.tool .dot { color: var(--ok); } .tool.nested .dot { color: var(--c5); } .tool.err .dot { color: var(--err); }
-.tool.run .dot { color: var(--faint); animation: blink 1.2s infinite; }
-.tool .name { font-weight: 600; white-space: nowrap; }
-.tool .sum { font-family: var(--mono); font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
-.tool pre, pre.log, .ask pre { margin: 0; font: 12.5px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-.tool .detail { padding: 0 12px 8px 30px; }
-.tool .result { border-top: 1px dashed var(--border); padding: 6px 12px 8px 30px; color: var(--muted); }
+details.thinking div { white-space: pre-wrap; padding: 4px 0 0 8px; }
+.tool { position: relative; border: 1px solid var(--border); background: var(--panel); border-radius: 14px; box-shadow: var(--shadow); overflow: hidden; }
+.tool::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--ok); opacity: .85; }
+.tool.nested { margin-left: 28px; } .tool.nested::before { background: var(--c5); }
+.tool.err::before { background: var(--err); }
+.tool.run { border-color: var(--accent-line); box-shadow: 0 0 20px var(--accent-soft); }
+.tool.run::before { background: var(--grad); background-size: 100% 300%; animation: flow 1.6s linear infinite; }
+@keyframes flow { to { background-position: 0 300%; } }
+.tool .head { display: flex; gap: 8px; align-items: baseline; padding: 8px 12px 8px 15px; font-size: 14px; }
+.tool .dot { color: var(--ok); text-shadow: 0 0 8px currentColor; } .tool.nested .dot { color: var(--c5); } .tool.err .dot { color: var(--err); }
+.tool.run .dot { color: var(--accent); animation: blink 1.2s infinite; }
+.tool .name { font-weight: 650; white-space: nowrap; }
+.tool .sum { font-family: var(--mono); font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+.tool pre, pre.log, .ask pre { margin: 0; font: 12.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.tool .detail { padding: 0 12px 9px 33px; }
+.tool .result { border-top: 1px dashed var(--border2); padding: 7px 12px 9px 33px; color: var(--muted); }
 .tool .result.err { color: var(--err); }
-.tool details summary { cursor: pointer; font-size: 12px; color: var(--faint); margin-top: 4px; }
-.tool details pre { max-height: 360px; overflow: auto; background: var(--code); padding: 8px; border-radius: 6px; margin-top: 4px; color: var(--text); }
-pre.log { padding: 0 2px; }
-.ask { border: 1.5px solid var(--accent); background: var(--panel); border-radius: 12px; padding: 12px 14px; box-shadow: var(--shadow); }
-.ask .title { font-weight: 600; margin-bottom: 8px; }
-.ask .body { background: var(--code); border-radius: 8px; padding: 8px 10px; margin: 0 0 10px; max-height: 50vh; overflow: auto; }
-.ask .opts { display: flex; flex-direction: column; gap: 6px; }
-.ask .opts button { text-align: left; padding: 7px 12px; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
-.ask .opts kbd { font: 12px var(--mono); color: var(--faint); }
+.tool details summary { cursor: pointer; font-size: 12px; color: var(--accent); margin-top: 4px; }
+.tool details pre { max-height: 360px; overflow: auto; background: var(--code); padding: 9px; border-radius: 9px; margin-top: 5px; color: var(--text); border: 1px solid var(--border); }
+pre.log { padding: 0 2px; color: var(--muted); }
+.ask { border: 1px solid var(--accent2); background: var(--panel); border-radius: 16px; padding: 14px 16px; box-shadow: var(--glow2); }
+.ask.questions { border-color: var(--accent); box-shadow: var(--glow); }
+.ask .title { font-weight: 700; margin-bottom: 9px; letter-spacing: -.01em; }
+.ask .body { background: var(--code); border: 1px solid var(--border); border-radius: 10px; padding: 9px 11px; margin: 0 0 11px; max-height: 50vh; overflow: auto; }
+.ask .opts { display: flex; flex-direction: column; gap: 7px; }
+.ask .opts button { text-align: left; padding: 8px 13px; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; border-radius: 11px; }
+.ask .opts kbd { font: 11.5px var(--mono); color: var(--accent); border: 1px solid var(--border2); border-radius: 6px; padding: 0 6px; background: var(--bg); }
 .ask .opts small { color: var(--muted); }
-.ask .opts button.chosen { border-color: var(--accent); background: var(--accent-soft); opacity: 1; }
-.ask.done { border-color: var(--border); }
+.ask .opts button.chosen { border-color: var(--accent); background: var(--accent-soft); opacity: 1; box-shadow: 0 0 14px var(--accent-soft); }
+.ask.done { border-color: var(--border); box-shadow: none; }
 .ask.done .opts button:not(.chosen) { display: none; }
-.ask .reason { display: flex; gap: 6px; margin-top: 8px; }
-.ask .reason input { flex: 1; font: inherit; font-size: 14px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border);
+.ask .reason { display: flex; gap: 6px; margin-top: 9px; }
+.ask .reason input, .ask .q .other { flex: 1; font: inherit; font-size: 14px; padding: 7px 11px; border-radius: 10px; border: 1px solid var(--border2);
   background: var(--bg); color: var(--text); min-width: 0; }
-.ask .q { margin: 2px 0 12px; }
-.ask .q .qhead { display: flex; gap: 8px; align-items: baseline; margin-bottom: 6px; flex-wrap: wrap; }
-.ask .q .chip { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--accent); border: 1px solid var(--accent);
-  border-radius: 999px; padding: 0 7px; }
+.ask .reason input:focus, .ask .q .other:focus { outline: none; border-color: var(--accent-line); box-shadow: var(--glow); }
+.ask .q { margin: 2px 0 13px; }
+.ask .q .qhead { display: flex; gap: 8px; align-items: baseline; margin-bottom: 7px; flex-wrap: wrap; }
+.ask .q .chip { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--accent); border: 1px solid var(--accent-line);
+  border-radius: 999px; padding: 1px 8px; background: var(--accent-soft); max-width: none; }
 .ask .q .multi { font-size: 12px; color: var(--muted); }
 .ask .q .opts button .tick { width: 14px; display: inline-block; color: var(--accent); font-weight: 700; }
 .ask .q .opts button:not(.chosen) .tick { visibility: hidden; }
-.ask .q .other { font: inherit; font-size: 14px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border);
-  background: var(--bg); color: var(--text); width: 100%; box-sizing: border-box; margin-top: 2px; }
+.ask .q .other { width: 100%; margin-top: 3px; }
 .ask .qactions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .ask .qactions .hint { font-size: 12px; color: var(--muted); }
 .ask.done .q .other, .ask.done .qactions, .ask.done .q .multi { display: none; }
 .answer { font-size: 13px; color: var(--muted); margin-top: 6px; }
-.banner { background: var(--accent-soft); color: var(--text); border-bottom: 1px solid var(--border); padding: 8px 16px; font-size: 14px; text-align: center; }
-.banner.err { color: var(--err); }
-#dock { border-top: 1px solid var(--border); background: var(--panel); }
-#dock .inner { max-width: 940px; margin: 0 auto; padding: 8px 16px 10px; }
-#working { display: flex; align-items: center; gap: 10px; padding: 1px 0 7px; }
-#working .spin { width: 13px; height: 13px; border: 2px solid var(--accent-soft); border-top-color: var(--accent); border-radius: 50%;
-  animation: spin .8s linear infinite; flex: none; }
+.banner { background: var(--accent-soft); color: var(--text); border-bottom: 1px solid var(--accent-line); padding: 8px 16px; font-size: 14px; text-align: center; }
+.banner.err { color: var(--err); background: color-mix(in srgb, var(--err) 10%, transparent); border-bottom-color: var(--err); }
+#tobottom { position: absolute; right: 22px; bottom: calc(100% + 12px); z-index: 5; width: 38px; height: 38px; padding: 0; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center; background: var(--panel); color: var(--accent);
+  border-color: var(--accent-line); box-shadow: var(--glow); }
+#tobottom svg { width: 18px; height: 18px; }
+#tobottom.new::after { content: ""; position: absolute; top: 3px; right: 3px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent2); box-shadow: 0 0 10px var(--accent2); }
+#dockwrap { position: relative; }
+#dock { background: var(--glass); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-top: 1px solid var(--border); }
+#dock .inner { max-width: 940px; margin: 0 auto; padding: 9px 16px 10px; }
+#working { display: flex; align-items: center; gap: 10px; padding: 1px 2px 8px; }
+#working .spin { width: 15px; height: 15px; border-radius: 50%; flex: none; animation: spin .9s linear infinite;
+  background: conic-gradient(from 0deg, transparent 10%, var(--accent), var(--accent3), var(--accent2));
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px)); mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px)); }
 #working .txt { flex: 1; min-width: 0; font: 12.5px var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#working button { padding: 3px 10px; }
-.rows { font: 12.5px/1.5 var(--mono); color: var(--muted); padding-bottom: 5px; }
+#working button { padding: 3px 11px; }
+.rows { font: 12.5px/1.5 var(--mono); color: var(--muted); padding: 0 2px 6px; }
 .rows:empty { display: none; }
 .rows div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.composer { position: relative; display: flex; gap: 8px; align-items: flex-end; }
-#attach { height: 44px; width: 38px; }
+.composer { position: relative; display: flex; gap: 6px; align-items: flex-end; padding: 6px 6px 6px 4px; border-radius: 18px;
+  background: var(--panel); border: 1px solid var(--border2); transition: border-color .15s, box-shadow .15s; }
+.composer:focus-within { border-color: var(--accent-line); box-shadow: var(--glow); }
+#attach { height: 40px; width: 38px; }
 #attach svg { width: 20px; height: 20px; }
-#chips { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 7px; }
+#chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 2px 8px; }
 #chips:empty { display: none; }
 .chip { display: inline-flex; align-items: center; gap: 6px; max-width: 280px; padding: 3px 3px 3px 7px; font-size: 12.5px;
-  border: 1px solid var(--border); border-radius: 8px; background: var(--raised); }
-.chip img { width: 26px; height: 26px; object-fit: cover; border-radius: 4px; }
+  border: 1px solid var(--border2); border-radius: 10px; background: var(--raised); }
+.chip img { width: 30px; height: 30px; object-fit: cover; border-radius: 6px; }
 .chip .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chip.busy { opacity: .6; } .chip.err { border-color: var(--err); color: var(--err); }
-.chip button { border: 0; background: none; padding: 0 5px; color: var(--muted); font-size: 15px; }
-.user .att { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.user .att span { font-size: 12.5px; padding: 2px 8px; border-radius: 6px; background: var(--bg); border: 1px solid var(--border); }
+.chip button { border: 0; background: none; padding: 0 5px; color: var(--muted); font-size: 15px; box-shadow: none; }
+.chip button:hover:not(:disabled) { color: var(--err); box-shadow: none; }
+.user .att { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+.user .att span { font-size: 12.5px; padding: 2px 9px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border2); }
+.user .att img { display: block; max-width: 220px; max-height: 160px; border-radius: 10px; border: 1px solid var(--user-line); cursor: zoom-in; object-fit: cover; }
+#lightbox { position: fixed; inset: 0; z-index: 70; display: none; align-items: center; justify-content: center; padding: 24px;
+  background: rgba(3,4,9,.86); cursor: zoom-out; }
+#lightbox.on { display: flex; }
+#lightbox img { max-width: 100%; max-height: 100%; border-radius: 12px; box-shadow: var(--glow); }
 #drop { position: fixed; inset: 0; z-index: 60; display: none; align-items: center; justify-content: center;
-  background: rgba(0,0,0,.38); color: #fff; font-size: 18px; font-weight: 600; pointer-events: none; }
-#drop div { padding: 20px 28px; border: 2px dashed #fff; border-radius: 14px; }
+  background: rgba(3,4,9,.6); color: #fff; font-size: 18px; font-weight: 600; pointer-events: none; }
+#drop div { padding: 22px 30px; border: 2px dashed var(--accent); border-radius: 18px; box-shadow: var(--glow); background: rgba(0,229,255,.06); }
 body.dragging #drop { display: flex; }
-.reply.draft .md::after { content: "▍"; color: var(--accent); animation: caret 1s steps(2, start) infinite; }
+.reply.draft .md::after { content: "▍"; color: var(--accent); text-shadow: 0 0 10px var(--accent); animation: caret 1s steps(2, start) infinite; }
 @keyframes caret { to { visibility: hidden; } }
 .notice { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 6px 16px; font-size: 13.5px;
-  background: var(--accent-soft); border-bottom: 1px solid var(--border); }
+  background: var(--accent-soft); border-bottom: 1px solid var(--accent-line); }
 .notice[hidden] { display: none; }
 .notice .cpy { width: 26px; height: 26px; }
-#notifybtn { width: 26px; height: 26px; } #notifybtn svg { width: 16px; height: 16px; }
+#notifybtn, #themebtn { width: 28px; height: 28px; } #notifybtn svg, #themebtn svg { width: 16px; height: 16px; }
 #notifybtn.off { color: var(--faint); }
-textarea { flex: 1; resize: none; font: 15px/1.45 var(--sans); padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border);
-  background: var(--bg); color: var(--text); max-height: 40vh; min-height: 44px; }
-#send { height: 44px; padding: 0 18px; }
-#sugg { position: absolute; left: 0; right: 86px; bottom: 100%; margin-bottom: 6px; background: var(--panel); border: 1px solid var(--border);
-  border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.14); max-height: 280px; overflow: auto; z-index: 5; }
-#sugg div { padding: 6px 10px; font: 13px var(--mono); cursor: pointer; display: flex; gap: 14px; }
+textarea { flex: 1; resize: none; font: 15px/1.5 var(--sans); padding: 9px 8px; border: 0; background: none; color: var(--text);
+  max-height: 40vh; min-height: 40px; }
+textarea:focus, textarea:focus-visible { outline: none; }
+textarea::placeholder, input::placeholder { color: var(--faint); }
+#send { height: 40px; width: 44px; padding: 0; border-radius: 13px; display: inline-flex; align-items: center; justify-content: center; }
+#send svg { width: 19px; height: 19px; }
+#sugg { position: absolute; left: 0; right: 0; bottom: 100%; margin-bottom: 8px; background: var(--panel); border: 1px solid var(--border2);
+  border-radius: 14px; box-shadow: var(--shadow); max-height: 280px; overflow: auto; z-index: 5; padding: 4px; }
+#sugg div { padding: 6px 10px; font: 13px var(--mono); cursor: pointer; display: flex; gap: 14px; border-radius: 9px; }
 #sugg div span { color: var(--muted); font-family: var(--sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#sugg div.on { background: var(--accent-soft); }
-footer { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; font-size: 12.5px; color: var(--muted); padding-top: 8px; }
-footer select { font: inherit; font-size: 12.5px; background: var(--raised); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 2px 4px; max-width: 260px; }
-footer select.yolo { color: var(--err); font-weight: 600; }
-#conn::before { content: "● "; color: var(--ok); } #conn.lost::before { color: var(--err); }
+#sugg div.on { background: var(--accent-soft); color: var(--accent); }
+footer { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; font-size: 12px; color: var(--muted); padding: 8px 2px 0; }
+footer label { display: inline-flex; align-items: center; gap: 6px; }
+footer select { font: inherit; font-size: 12px; background: var(--raised); color: var(--text); border: 1px solid var(--border2); border-radius: 999px;
+  padding: 3px 8px; max-width: 230px; cursor: pointer; transition: border-color .15s, box-shadow .15s; }
+footer select:hover { border-color: var(--accent-line); }
+footer select.yolo { color: var(--err); font-weight: 700; border-color: var(--err); }
+footer .pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--border); background: var(--raised); font-family: var(--mono); font-size: 11.5px; }
+footer .pill:empty { display: none; }
+#ctx { position: relative; overflow: hidden; }
+#ctx::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: calc(var(--pct, 0) * 1%); background: var(--accent-soft); border-right: 1px solid var(--accent-line); }
+#ctx.high::before { background: color-mix(in srgb, var(--err) 18%, transparent); border-right-color: var(--err); }
+#goal { color: var(--accent); }
+footer .fstat { display: inline-flex; align-items: center; gap: 6px 8px; flex-wrap: wrap; margin-left: auto; }  /* pindah baris bersama-sama */
+#mode { max-width: 170px; } #effort { max-width: 150px; }
+#conn { display: inline-flex; align-items: center; gap: 6px; }
+#conn::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 9px var(--ok); }
+#conn.lost::before { background: var(--err); box-shadow: 0 0 9px var(--err); }
 [hidden] { display: none !important; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes blink { 50% { opacity: .3; } }
@@ -4827,21 +5472,28 @@ footer select.yolo { color: var(--err); font-weight: 600; }
 .c0{color:var(--c0)}.c1{color:var(--c1)}.c2{color:var(--c2)}.c3{color:var(--c3)}.c4{color:var(--c4)}.c5{color:var(--c5)}.c6{color:var(--c6)}.c7{color:var(--c7)}.c8{color:var(--c8)}.c9{color:var(--c9)}.c10{color:var(--c10)}.c11{color:var(--c11)}.c12{color:var(--c12)}.c13{color:var(--c13)}.c14{color:var(--c14)}.c15{color:var(--c15)}.bg0{background:var(--c0)}.bg1{background:var(--c1)}.bg2{background:var(--c2)}.bg3{background:var(--c3)}.bg4{background:var(--c4)}.bg5{background:var(--c5)}.bg6{background:var(--c6)}.bg7{background:var(--c7)}.bg8{background:var(--c8)}.bg9{background:var(--c9)}.bg10{background:var(--c10)}.bg11{background:var(--c11)}.bg12{background:var(--c12)}.bg13{background:var(--c13)}.bg14{background:var(--c14)}.bg15{background:var(--c15)}
 @media (max-width: 640px) {
   body { font-size: 14px; } .user { max-width: 95%; } .tool.nested { margin-left: 10px; }
-  .tool .detail, .tool .result { padding-left: 12px; } #chat { padding: 14px 10px 24px; } #dock .inner { padding: 8px 10px 10px; }
+  .tool .detail, .tool .result { padding-left: 15px; } #chat { padding: 14px 10px 24px; } #dock .inner { padding: 8px 10px 10px; }
+  .actions button span { display: none; } .actions button { padding: 6px 8px; } .repo { display: none; }
+  .empty .ideas { grid-template-columns: 1fr; } .empty { margin-top: 5vh; } footer select { max-width: 132px; }
+  footer label span { display: none; } header { gap: 8px; padding: 8px 10px; flex-wrap: nowrap; } .actions { flex-wrap: nowrap; gap: 4px; margin-left: auto; }
+  #tobottom { right: 12px; }
 }
+@media (max-width: 460px) { .brand .name { display: none; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } main { scroll-behavior: auto; } }
 </style>
 </head>
 <body>
 <header>
   <button id="sidetoggle" class="iconbtn" aria-controls="side" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></svg></button>
-  <div class="brand"><span class="star">✻</span>claude-code-mini</div>
+  <div class="brand"><span class="star">✻</span><span class="name">claude-code-mini</span></div>
   <div class="repo" id="repo"></div>
   <div class="actions">
-    <button data-cmd="/clear" title="Mulai percakapan baru (konteks lama dibuang)">Baru</button>
-    <button id="histbtn" title="Riwayat obrolan di folder ini (tampilkan/sembunyikan)" aria-controls="side" aria-pressed="false">Riwayat</button>
-    <button data-cmd="/rewind" title="Kembalikan file ke kondisi sebelum prompt tertentu">Rewind</button>
-    <button data-cmd="/help">Bantuan</button>
-    <button data-cmd="/exit" class="danger" title="Tutup claude-code-mini (percakapan tetap tersimpan)">Keluar</button>
+    <button data-cmd="/clear" title="Mulai percakapan baru (konteks lama dibuang)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Baru</span></button>
+    <button id="histbtn" title="Riwayat obrolan di folder ini (tampilkan/sembunyikan)" aria-controls="side" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 8v4l3 2"/></svg><span>Riwayat</span></button>
+    <button data-cmd="/rewind" title="Kembalikan file ke kondisi sebelum prompt tertentu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg><span>Rewind</span></button>
+    <button data-cmd="/help" title="Bantuan: perintah dan pintasan"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1-1 1.7"/><path d="M12 17h.01"/></svg><span>Bantuan</span></button>
+    <button id="themebtn" class="iconbtn" type="button"></button>
+    <button data-cmd="/exit" class="danger" title="Tutup claude-code-mini (percakapan tetap tersimpan)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l5-5-5-5"/><path d="M15 12H4"/></svg><span>Keluar</span></button>
   </div>
 </header>
 <div id="banner" class="banner" hidden></div>
@@ -4849,6 +5501,7 @@ footer select.yolo { color: var(--err); font-weight: 600; }
 <div id="notice" class="notice" hidden><span id="noticeText"></span><span id="noticeCopy"></span>
   <button id="noticeClose" class="iconbtn" title="Tutup" aria-label="Tutup">×</button></div>
 <div id="drop"><div>Lepaskan untuk melampirkan</div></div>
+<div id="lightbox" role="dialog" aria-label="Pratinjau gambar"><img alt=""></div>
 <div id="body">
 <aside id="side" aria-label="Riwayat obrolan">
   <div class="side-inner">
@@ -4861,6 +5514,8 @@ footer select.yolo { color: var(--err); font-weight: 600; }
 </aside>
 <div id="pane">
 <main id="main"><div id="chat"></div></main>
+<div id="dockwrap">
+<button id="tobottom" type="button" hidden title="Ke pesan terbaru" aria-label="Ke pesan terbaru"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M6 13l6 6 6-6"/></svg></button>
 <div id="dock"><div class="inner">
   <div id="working" hidden aria-live="polite"><div class="spin"></div><div class="txt" id="workingText"></div>
     <button id="stop" class="danger" title="Hentikan Claude (Esc)">■ Stop</button></div>
@@ -4871,17 +5526,18 @@ footer select.yolo { color: var(--err); font-weight: 600; }
     <button id="attach" class="iconbtn" title="Lampirkan file atau gambar (bisa juga diseret ke jendela atau ditempel)" aria-label="Lampirkan file"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.5 3.5 0 0 1 5 5l-8.6 8.6a2 2 0 0 1-2.8-2.8l7.9-7.9"/></svg></button>
     <input id="fileinput" type="file" multiple hidden>
     <textarea id="input" rows="1" aria-label="Pesan" autofocus></textarea>
-    <button id="send" class="primary" title="Kirim (Enter)">Kirim</button>
+    <button id="send" class="primary" title="Kirim (Enter)" aria-label="Kirim"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg></button>
   </div>
   <footer>
-    <label>Mode <select id="mode" title="Ganti mode izin (Shift+Tab)"></select></label>
-    <label>Model <select id="model"></select></label>
-    <label title="Seberapa keras Claude berpikir: makin tinggi makin teliti, tapi lebih lambat dan lebih mahal">Effort <select id="effort"></select></label>
-    <span id="ctx"></span><span id="cost"></span><span id="goal"></span>
-    <button id="notifybtn" class="iconbtn" type="button"></button>
-    <span id="conn">menyambung…</span>
+    <label><span>Mode</span><select id="mode" title="Mode izin (Shift+Tab untuk ganti)" aria-label="Mode izin"></select></label>
+    <label><span>Model</span><select id="model" title="Model Claude" aria-label="Model"></select></label>
+    <label title="Seberapa keras Claude berpikir: makin tinggi makin teliti, tapi lebih lambat dan lebih mahal"><span>Effort</span><select id="effort" aria-label="Effort"></select></label>
+    <span class="fstat"><span id="goal" class="pill"></span><span id="ctx" class="pill"></span><span id="cost" class="pill"></span>
+      <button id="notifybtn" class="iconbtn" type="button"></button>
+      <span id="conn">menyambung…</span></span>
   </footer>
 </div></div>
+</div>
 </div>
 </div>
 <script>
@@ -4892,14 +5548,16 @@ const $ = (id) => document.getElementById(id);
 const chat = $("chat"), main = $("main"), input = $("input"), sugg = $("sugg");
 const st = { busy: false, asking: false, tasks: [], modes: {}, cycle: [], models: {}, efforts: {}, name: "", mode: "", model: "", effort: "" };
 const tools = new Map(), asks = new Map(), sent = [];
-let lastSeq = 0, lastLog = null, es = null, closed = false, histIdx = -1;
+let lastSeq = 0, lastLog = null, es = null, closed = false, histIdx = -1, replaying = true;
 let suggItems = [], suggIdx = 0, suggTimer = null;
 
 if (location.search) history.replaceState(null, "", location.pathname);  // token tidak terlihat di address bar
 
 function post(action, body) {
   return fetch("/api/" + action, { method: "POST", headers: { "Content-Type": "application/json", "X-CCMini-Token": TOKEN },
-    body: JSON.stringify(body || {}) }).then(r => r.json()).catch(() => ({}));
+    body: JSON.stringify(body || {}) })
+    .then(r => r.json().catch(() => ({})).then(j => r.ok ? j : Object.assign({ ok: false, failed: true, error: "ditolak (" + r.status + ")" }, j)))
+    .catch(() => ({ ok: false, failed: true, error: "tidak tersambung ke claude-code-mini" }));
 }
 function mk(tag, cls, text) {
   const e = document.createElement(tag);
@@ -4908,7 +5566,8 @@ function mk(tag, cls, text) {
   return e;
 }
 function nearBottom() { return main.scrollHeight - main.scrollTop - main.clientHeight < 160; }
-function toBottom(stick) { if (stick) main.scrollTop = main.scrollHeight; }
+function jump() { const sb = main.style.scrollBehavior; main.style.scrollBehavior = "auto"; main.scrollTop = main.scrollHeight; main.style.scrollBehavior = sb; }
+function toBottom(stick) { if (stick) jump(); else if (!nearBottom()) { $("tobottom").hidden = false; $("tobottom").classList.add("new"); } }
 function add(node, isLog) {
   const stick = nearBottom();
   const empty = chat.querySelector(".empty");
@@ -4918,13 +5577,61 @@ function add(node, isLog) {
   toBottom(stick);
   return node;
 }
+main.addEventListener("scroll", () => {  // tombol "ke pesan terbaru" muncul saat layar digulir ke atas
+  const near = nearBottom(), b = $("tobottom");
+  b.hidden = near;
+  if (near) b.classList.remove("new");
+}, { passive: true });
+$("tobottom").onclick = () => { main.scrollTop = main.scrollHeight; input.focus({ preventScroll: true }); };
+const IDEAS = [
+  ["Jelaskan proyek ini", "Struktur folder, teknologi, dan cara menjalankannya",
+   "Jelaskan struktur proyek ini: teknologi yang dipakai, folder penting, dan cara menjalankannya."],
+  ["Cari bug", "Periksa kode dan tunjukkan masalah yang paling berisiko",
+   "Periksa kode di proyek ini dan tunjukkan bug atau masalah yang paling berisiko, urut dari yang terpenting."],
+  ["Tulis test", "Tambahkan test untuk bagian yang belum teruji",
+   "Cari bagian kode yang belum punya test, lalu tulis test-nya dan jalankan."],
+  ["Ringkas perubahan", "Rangkum perubahan git terakhir dalam beberapa poin",
+   "Ringkas perubahan terakhir di repo ini (git log dan diff) dalam beberapa poin."],
+];
 function emptyState() {
   const d = mk("div", "empty");
   d.appendChild(mk("div", "big", "✻"));
-  d.appendChild(mk("div", null, "Ketik pesan di bawah untuk mulai."));
-  d.appendChild(mk("small", null, "/ perintah · @ lampirkan file · ! jalankan command · # simpan catatan ke CLAUDE.md"));
+  d.appendChild(mk("h2", null, "Apa yang mau dikerjakan?"));
+  d.appendChild(mk("p", null, "Claude bekerja langsung di folder proyekmu: membaca, mengedit, dan menjalankan command."));
+  const ideas = mk("div", "ideas");
+  IDEAS.forEach(([head, sub, prompt]) => {
+    const b = mk("button"); b.type = "button";
+    b.appendChild(mk("b", null, head)); b.appendChild(mk("span", null, sub));
+    b.onclick = () => { input.value = prompt; autosize(); input.focus(); input.setSelectionRange(prompt.length, prompt.length); };
+    ideas.appendChild(b);
+  });
+  d.appendChild(ideas);
+  const tips = mk("small");
+  [["Enter", " kirim · "], ["/", " perintah · "], ["@", " file · "], ["!", " command · "], ["Ctrl+V", " tempel gambar, atau seret file ke sini"]]
+    .forEach(([k, t]) => { tips.appendChild(mk("kbd", null, k)); tips.appendChild(document.createTextNode(t)); });
+  d.appendChild(tips);
   return d;
 }
+
+// ---------- tema: neon gelap (bawaan), neon terang, atau ikuti sistem ----------
+const ICON_MOON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a7 7 0 1 0 10.5 10.5z"/></svg>';
+const ICON_SUN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
+const ICON_AUTO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>';
+const THEMES = { dark: ["Tema: neon gelap", ICON_MOON], light: ["Tema: neon terang", ICON_SUN], auto: ["Tema: ikuti sistem", ICON_AUTO] };
+const sysLight = window.matchMedia("(prefers-color-scheme: light)");
+function themeMode() { try { const t = localStorage.getItem("ccmini.theme"); return THEMES[t] ? t : "dark"; } catch (e) { return "dark"; } }
+function applyTheme() {
+  const mode = themeMode(), b = $("themebtn");
+  document.documentElement.dataset.theme = mode === "auto" ? (sysLight.matches ? "light" : "dark") : mode;
+  b.innerHTML = THEMES[mode][1];
+  b.title = THEMES[mode][0] + " (klik untuk ganti)"; b.setAttribute("aria-label", b.title);
+}
+$("themebtn").onclick = () => {
+  const order = ["dark", "light", "auto"], next = order[(order.indexOf(themeMode()) + 1) % order.length];
+  try { localStorage.setItem("ccmini.theme", next); } catch (e) {}
+  applyTheme(); toast(THEMES[next][0]);
+};
+sysLight.addEventListener("change", applyTheme);
 function links(root) { root.querySelectorAll("a[href]").forEach(a => { a.target = "_blank"; a.rel = "noopener noreferrer"; }); }
 
 // ---------- menyalin: tombol salin + /copy ----------
@@ -5008,7 +5715,20 @@ function renderSessions() {
     nav.appendChild(mk("div", "sess-empty", q ? "Tidak ada percakapan yang cocok." : "Belum ada percakapan di folder ini."));
     return;
   }
-  items.forEach(it => nav.appendChild(sessRow(it)));
+  let last = "";
+  items.forEach(it => {
+    const g = q ? "" : sessGroup(it.ts);
+    if (g && g !== last) { nav.appendChild(mk("div", "sess-group", g)); last = g; }
+    nav.appendChild(sessRow(it));
+  });
+}
+function sessGroup(ts) {  // Hari ini / Kemarin / 7 hari terakhir / Lebih lama
+  if (!ts) return "";
+  const d = new Date(), start = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() / 1000;
+  if (ts >= start) return "Hari ini";
+  if (ts >= start - 86400) return "Kemarin";
+  if (ts >= start - 6 * 86400) return "7 hari terakhir";
+  return "Lebih lama";
 }
 function iconBtn(svg, tip, fn, cls) {
   const b = mk("button", "iconbtn" + (cls ? " " + cls : "")); b.type = "button"; b.innerHTML = svg;
@@ -5107,6 +5827,7 @@ function chime() {  // dua nada pendek dan pelan
   });
 }
 function notify(head, body) {
+  if (replaying) return;  // event lama yang diputar ulang saat tab (ter)sambung: bukan kejadian baru
   if (!notifyOn() || (!document.hidden && document.hasFocus())) return;  // sedang dilihat: tidak perlu
   chime();
   if ("Notification" in window && Notification.permission === "granted") {
@@ -5147,6 +5868,10 @@ function renderChips() {
 }
 function addFiles(files) {
   [...files].forEach(f => {
+    if (f.size > 25 * 1024 * 1024) {  // jangan memuat file raksasa ke memori hanya untuk ditolak server
+      pending.push({ name: f.name || "file", state: "err", error: "terlalu besar (maks 25 MB)", url: "" }); renderChips();
+      return;
+    }
     const a = { name: f.name || "gambar.png", state: "busy", url: (f.type || "").startsWith("image/") ? URL.createObjectURL(f) : "" };
     pending.push(a); renderChips();
     const rd = new FileReader();
@@ -5160,6 +5885,12 @@ function addFiles(files) {
     rd.readAsDataURL(f);
   });
 }
+
+function showImage(src, name) {
+  const lb = $("lightbox"), im = lb.querySelector("img");
+  im.src = src; im.alt = name || ""; lb.classList.add("on");
+}
+$("lightbox").onclick = () => $("lightbox").classList.remove("on");
 
 // ---------- streaming: jawaban yang sedang ditulis ----------
 function dropDraft() { const d = chat.querySelector(".reply.draft"); if (d) d.remove(); }
@@ -5182,12 +5913,19 @@ const H = {
       const att = mk("div", "att");
       text.slice(i).split("\n").filter(l => l.startsWith("- ")).forEach(l => {
         const img = / \(gambar\)$/.test(l), path = l.slice(2).replace(/ \(gambar\)$/, "");
-        const span = mk("span", null, (img ? "🖼 " : "📄 ") + path.split(/[\\/]/).pop()); span.title = path;
-        att.appendChild(span);
+        const name = path.split(/[\\/]/).pop();
+        const span = mk("span", null, (img ? "🖼 " : "📄 ") + name); span.title = path;
+        if (!img) { att.appendChild(span); return; }
+        const im = mk("img"); im.alt = name; im.title = name + " (klik untuk memperbesar)"; im.loading = "lazy";
+        im.src = "/upload?p=" + encodeURIComponent(path);
+        im.onerror = () => im.replaceWith(span);  // file sudah dihapus / bukan lampiran tersimpan: label saja
+        im.onclick = () => showImage(im.src, name);
+        att.appendChild(im);
       });
       d.appendChild(att);
     }
     add(d);
+    jump();  // pesan sendiri selalu terlihat, walau layar sedang digulir ke atas
   },
   draft(ev) {  // teks yang sedang ditulis Claude; diganti jawaban final (event assistant)
     let d = chat.querySelector(".reply.draft");
@@ -5197,6 +5935,7 @@ const H = {
     toBottom(stick);
   },
   update(ev) { showUpdate(ev.text); },
+  models(ev) { st.models = ev.models || {}; st.modelInfo = ev.model_info || {}; selects(); },
   reset(ev) {  // percakapan berganti: lembar baru, bukan lanjut di bawah percakapan sebelumnya
     switching(false);
     chat.textContent = ""; tools.clear(); asks.clear(); lastLog = null; answers.length = 0;
@@ -5338,11 +6077,14 @@ const H = {
     (s.tasks || []).forEach(t => rows.appendChild(mk("div", null, t)));
     selects();
     $("ctx").textContent = s.ctx == null ? "" : "konteks " + s.ctx + "%";
+    $("ctx").style.setProperty("--pct", s.ctx == null ? 0 : Math.min(100, s.ctx));
+    $("ctx").classList.toggle("high", s.ctx != null && s.ctx >= 80);
     $("cost").textContent = s.cost || "";
     $("goal").textContent = s.goal || "";
+    const narrow = window.innerWidth < 640;
     input.placeholder = s.busy
-      ? "Ketik pesan susulan… Enter = kirim (dibaca Claude setelah langkah ini) · Esc = hentikan"
-      : "Ketik pesan… Enter kirim · Shift+Enter baris baru · / perintah · @ file · ! command";
+      ? (narrow ? "Pesan susulan… (Esc = hentikan)" : "Ketik pesan susulan… Enter = kirim (dibaca Claude setelah langkah ini) · Esc = hentikan")
+      : (narrow ? "Ketik pesan…" : "Ketik pesan… Enter kirim · Shift+Enter baris baru · / perintah · @ file · ! command");
     title();
   },
   fatal(ev) { banner(ev.text, "err"); },
@@ -5358,16 +6100,18 @@ const H = {
 function handle(ev) {
   if (ev.type === "hello") {
     chat.textContent = ""; chat.appendChild(emptyState());
-    tools.clear(); asks.clear(); lastLog = null; lastSeq = 0;
+    tools.clear(); asks.clear(); lastLog = null; lastSeq = 0; replaying = true;
     st.modes = ev.modes || {}; st.cycle = ev.cycle || []; st.models = ev.models || {}; st.efforts = ev.efforts || {};
+    st.modelInfo = ev.model_info || {};
     st.name = ev.name || "";
     $("repo").textContent = "📂 " + ev.repo; $("repo").title = ev.repo;
     showUpdate(ev.update);
     title();
     return;
   }
+  if (ev.type === "ready") { replaying = false; return; }
   if (ev.seq) { if (ev.seq <= lastSeq) return; lastSeq = ev.seq; }
-  if (!["draft", "status", "update", "copy"].includes(ev.type)) dropDraft();
+  if (!["draft", "status", "update", "copy", "models"].includes(ev.type)) dropDraft();
   const f = H[ev.type];
   if (f) f(ev);
 }
@@ -5378,7 +6122,9 @@ function connect() {
   es.onerror = () => {
     if (closed) return;
     $("conn").textContent = "terputus"; $("conn").classList.add("lost");
-    banner("Koneksi ke claude-code-mini terputus — mencoba lagi…", "err");
+    banner(es.readyState === 2
+      ? "Koneksi ke claude-code-mini terputus dan tidak bisa disambung lagi. Kalau claude-code-mini dijalankan ulang, buka URL baru yang dicetak di terminal."
+      : "Koneksi ke claude-code-mini terputus — mencoba lagi…", "err");
   };
   es.onmessage = (e) => {
     let ev;
@@ -5534,7 +6280,12 @@ function send() {
     if (!guard(text)) return;
     if (copyCmd(text)) { sent.push(text); histIdx = -1; input.value = ""; autosize(); hideSugg(); return; }
   }
-  post("send", { text });
+  const typed = input.value;
+  post("send", { text }).then(r => {
+    if (!r.failed) return;  // tidak sampai ke claude-code-mini: kembalikan ketikannya, jangan hilang diam-diam
+    if (!input.value) { input.value = typed; autosize(); }
+    toast("Pesan tidak terkirim: " + r.error);
+  });
   sent.push(text); histIdx = -1;
   input.value = ""; autosize(); hideSugg();
 }
@@ -5547,9 +6298,12 @@ document.querySelectorAll("[data-cmd]").forEach(b => b.onclick = () => {
 });
 $("send").onclick = send;
 $("stop").onclick = () => post("stop");
-$("mode").onchange = (e) => post("mode", { mode: e.target.value });
-$("model").onchange = (e) => post("model", { model: e.target.value });
-$("effort").onchange = (e) => post("effort", { effort: e.target.value });
+function pickSetting(action, body) {
+  post(action, body).then(r => { if (r.ok === false) { toast("Tidak bisa diganti: " + (r.error || "ditolak")); selects(); } });
+}
+$("mode").onchange = (e) => pickSetting("mode", { mode: e.target.value });
+$("model").onchange = (e) => pickSetting("model", { model: e.target.value });
+$("effort").onchange = (e) => pickSetting("effort", { effort: e.target.value });
 
 function selects() {
   const m = $("mode"), want = st.cycle.slice();
@@ -5563,14 +6317,19 @@ function selects() {
   m.classList.toggle("yolo", st.mode === "bypassPermissions");
   const md = $("model"), entries = Object.entries(st.models);
   if (st.model && !entries.some(([, v]) => v === st.model)) entries.push([st.model, st.model]);
-  const sig = entries.map(e => e.join("=")).join();
+  const sig = entries.map(e => e.join("=") + ((st.modelInfo || {})[e[1]] || {}).label).join();
   if (md.dataset.sig !== sig) {
     md.textContent = "";
-    entries.forEach(([k, v]) => { const o = mk("option", null, k === v ? v : k + " · " + v); o.value = v; md.appendChild(o); });
+    entries.forEach(([k, v]) => {
+      const info = (st.modelInfo || {})[v] || {};
+      const o = mk("option", null, info.label || (k === v ? v : k + " · " + v)); o.value = v; o.title = k + " · " + v; md.appendChild(o);
+    });
     md.dataset.sig = sig;
   }
   md.value = st.model;
-  const ef = $("effort"), levels = Object.keys(st.efforts);
+  md.title = "Model Claude: " + st.model;
+  const ok = ((st.modelInfo || {})[st.model] || {}).efforts || [];  // level effort yang didukung model ini
+  const ef = $("effort"), levels = Object.keys(st.efforts).filter(k => !k || !ok.length || ok.includes(k));
   if (st.effort && !levels.includes(st.effort)) levels.push(st.effort);
   if (ef.dataset.sig !== levels.join()) {
     ef.textContent = "";
@@ -5585,7 +6344,7 @@ function hideSugg() { sugg.hidden = true; suggItems = []; }
 function scheduleSugg() { clearTimeout(suggTimer); suggTimer = setTimeout(updateSugg, 90); }
 async function updateSugg() {
   const before = input.value.slice(0, input.selectionStart);
-  const word = (before.match(/\S*$/) || [""])[0];
+  const word = (before.match(/(?<!\S)\S*$/) || [""])[0];
   if (!((word.startsWith("/") && before.trimStart() === word) || word.startsWith("@"))) { hideSugg(); return; }
   const r = await post("complete", { text: before });
   if (input.value.slice(0, input.selectionStart) !== before) return;  // sudah berubah lagi
@@ -5608,7 +6367,7 @@ function moveSugg(d) {
 }
 function applySugg(it) {
   const pos = input.selectionStart, before = input.value.slice(0, pos), after = input.value.slice(pos);
-  const word = (before.match(/\S*$/) || [""])[0], start = before.length - word.length;
+  const word = (before.match(/(?<!\S)\S*$/) || [""])[0], start = before.length - word.length;
   input.value = before.slice(0, start) + it.value + after;
   const np = start + it.value.length;
   input.setSelectionRange(np, np);
@@ -5616,22 +6375,23 @@ function applySugg(it) {
   if (it.value.endsWith("/") || it.value.endsWith("\\")) scheduleSugg();  // folder: lanjut ke isinya
 }
 
-input.addEventListener("input", () => { autosize(); scheduleSugg(); });
+input.addEventListener("input", () => { if (histIdx >= 0 && input.value !== sent[histIdx]) histIdx = -1; autosize(); scheduleSugg(); });
 input.addEventListener("blur", () => setTimeout(hideSugg, 150));
 input.addEventListener("keydown", (e) => {
   if (!sugg.hidden && suggItems.length) {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); moveSugg(e.key === "ArrowDown" ? 1 : -1); return; }
     if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
       const it = suggItems[suggIdx];
-      const word = (input.value.slice(0, input.selectionStart).match(/\S*$/) || [""])[0];
-      if (!(e.key === "Enter" && word === it.label)) { e.preventDefault(); applySugg(it); return; }
+      const word = (input.value.slice(0, input.selectionStart).match(/(?<!\S)\S*$/) || [""])[0];
+      if (!it.label.startsWith(word)) hideSugg();  // saran sudah basi (ketikan lebih cepat dari jawabannya)
+      else if (!(e.key === "Enter" && word === it.label)) { e.preventDefault(); applySugg(it); return; }
     }
     if (e.key === "Escape") { e.preventDefault(); hideSugg(); return; }
   }
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); return; }
   if (e.key === "Tab" && e.shiftKey) { e.preventDefault(); post("mode", { mode: "cycle" }); return; }
   if (e.key === "Escape") { if (st.busy || st.asking) { e.preventDefault(); post("stop"); } return; }
-  if (e.key === "ArrowUp" && !input.value && sent.length) {
+  if (e.key === "ArrowUp" && sent.length && (!input.value || (histIdx >= 0 && input.value === sent[histIdx]))) {
     e.preventDefault(); histIdx = histIdx < 0 ? sent.length - 1 : Math.max(0, histIdx - 1);
     input.value = sent[histIdx]; autosize();
   } else if (e.key === "ArrowDown" && histIdx >= 0 && input.selectionStart === input.value.length) {
@@ -5643,6 +6403,7 @@ document.addEventListener("keydown", (e) => {
   const t = e.target, typing = t === input || t.tagName === "INPUT" || t.tagName === "SELECT";
   if (typing) return;
   if (e.key === "Escape" && (st.busy || st.asking)) { e.preventDefault(); post("stop"); return; }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;  // Ctrl/⌘+2 = pindah tab browser, bukan jawaban izin
   if (/^[1-9]$/.test(e.key) && asks.size) {
     const a = [...asks.values()].pop();
     if (a.ev.kind === "questions") { e.preventDefault(); a.card.pickKey(Number(e.key)); return; }
@@ -5650,7 +6411,7 @@ document.addEventListener("keydown", (e) => {
     if (o) { e.preventDefault(); choose(a.ev.id, o); }
     return;
   }
-  if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) input.focus();
+  if (e.key.length === 1 && e.key !== " " && t.tagName !== "BUTTON") input.focus();  // mengetik di mana saja -> kolom pesan
 });
 
 $("histbtn").onclick = () => setSide(!sideOpen(), true);
@@ -5688,10 +6449,22 @@ document.addEventListener("pointerdown", unlockAudio, { once: true });
 $("noticeClose").onclick = () => { $("notice").hidden = true; };
 $("attach").onclick = () => $("fileinput").click();
 $("fileinput").onchange = (e) => { addFiles(e.target.files); e.target.value = ""; input.focus(); };
-input.addEventListener("paste", (e) => {
-  const fs = [...((e.clipboardData && e.clipboardData.files) || [])];
-  if (fs.length) { e.preventDefault(); addFiles(fs); }
+document.addEventListener("paste", (e) => {
+  const cd = e.clipboardData, plain = cd ? cd.getData("text/plain") : "";
+  const fs = plain.trim() ? [] : [...((cd && cd.files) || [])];  // teks + gambar sekaligus (Excel, Numbers): pakai teksnya
+  if (fs.length) {  // gambar/screenshot/file di clipboard: jadi lampiran, di mana pun kursor berada
+    e.preventDefault(); addFiles(fs); input.focus();
+    toast("📎 " + (fs.length > 1 ? fs.length + " file" : (fs[0].type || "").startsWith("image/") ? "Gambar" : "File") + " ditempel sebagai lampiran");
+    return;
+  }
+  const t = e.target, typing = t === input || t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT";
+  const text = cd ? cd.getData("text/plain") : "";
+  if (!typing && text) {  // tempel teks saat fokus di luar kolom pesan: masuk ke kolom pesan
+    e.preventDefault(); input.focus();
+    input.setRangeText(text, input.selectionStart, input.selectionEnd, "end"); autosize();
+  }
 });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("lightbox").classList.contains("on")) { e.stopPropagation(); $("lightbox").classList.remove("on"); } }, true);
 {
   let depth = 0;
   const hasFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes("Files");
@@ -5705,6 +6478,7 @@ input.addEventListener("paste", (e) => {
   });
 }
 
+applyTheme();
 chat.appendChild(emptyState());
 autosize();
 connect();
@@ -5717,10 +6491,9 @@ connect();
 GUI_LOCKED_HTML = r'''<!doctype html>
 <html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>claude-code-mini</title>
-<style>body{font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif;background:#f8f7f4;color:#1f1e1d;display:flex;
+<style>body{font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif;background:#06070d;color:#e8ebff;display:flex;
 align-items:center;justify-content:center;min-height:100vh;margin:0;padding:16px;box-sizing:border-box}
-@media (prefers-color-scheme: dark){body{background:#1d1c1a;color:#ecebe7}}
-div{max-width:560px}b{color:#c2603e}</style></head>
+div{max-width:560px}b{color:#00e5ff;text-shadow:0 0 14px rgba(0,229,255,.5)}code{color:#ff2bd6}</style></head>
 <body><div><p><b>✻ claude-code-mini</b></p>
 <p>Halaman ini butuh token. Buka lewat URL lengkap yang dicetak di terminal saat menjalankan
 <code>claude-code-mini --gui</code> (alamat yang berakhiran <code>/?t=…</code>).</p></div></body></html>
@@ -5783,14 +6556,145 @@ def save_upload(name: str, data: str) -> dict[str, Any]:
     base = re.sub(r"[^\w.\- ]", "_", Path(name.replace("\\", "/")).name).strip(" .") or "lampiran"
     stem, ext = os.path.splitext(base)
     safe = stem[:80] + ext[:12]
-    folder = UPLOAD_DIR / f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
     try:
-        folder.mkdir(parents=True, exist_ok=True)
-        path = folder / safe
+        path = upload_folder() / safe
         path.write_bytes(raw)
     except OSError as e:
         return {"ok": False, "error": f"Gagal menyimpan: {e}"}
     return {"ok": True, "path": str(path), "name": safe, "size": len(raw), "image": ext.lower() in IMAGE_EXTS}
+
+
+IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+               ".webp": "image/webp", ".bmp": "image/bmp"}
+
+
+ATT_HEAD = "📎 Lampiran dari user (baca dengan tool Read):"  # sama dengan ATT_HEAD di JavaScript GUI
+ATTACH_EXTS = set(IMAGE_TYPES) | {".pdf"}
+
+
+def fmt_size(n: int) -> str:
+    return f"{n / 1024 / 1024:.1f} MB" if n >= 1024 * 1024 else f"{max(1, round(n / 1024))} KB"
+
+
+def upload_folder() -> Path:
+    folder = UPLOAD_DIR / f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def store_attachment(src: Path) -> Path | None:
+    """Salin file yang dilampirkan dari terminal ke UPLOAD_DIR (boleh dibaca Claude, dan tetap ada walau aslinya
+    dipindah). None kalau terlalu besar atau tidak bisa dibaca."""
+    try:
+        if src.stat().st_size > UPLOAD_MAX:
+            return None
+        if src.resolve().is_relative_to(UPLOAD_DIR.resolve()):
+            return src
+        name = re.sub(r"[^\w.\- ]", "_", src.name).strip(" .") or "lampiran"
+        dest = upload_folder() / name
+        shutil.copyfile(src, dest)
+        return dest
+    except (OSError, ValueError):
+        return None
+
+
+def clipboard_blocked() -> bool:
+    """Tes (CCMINI_CLIPBOARD=osc52/none) tidak boleh membaca clipboard asli komputer."""
+    return os.environ.get("CCMINI_CLIPBOARD", "").lower() in ("osc52", "none")
+
+
+def clipboard_image() -> Path | None:
+    """Gambar di clipboard sistem -> file PNG di UPLOAD_DIR. None kalau clipboard tidak berisi gambar atau tidak
+    terjangkau (mis. lewat SSH). CCMINI_CLIPBOARD_IMAGE=<file> (tes): "clipboard" dibaca dari file itu."""
+    fake = os.environ.get("CCMINI_CLIPBOARD_IMAGE")
+    if fake is None and clipboard_blocked():
+        return None
+    dest: Path | None = None
+    try:
+        dest = upload_folder() / f"tempel-{time.strftime('%H%M%S')}.png"
+        if fake is not None:
+            if fake and Path(fake).is_file():
+                shutil.copyfile(fake, dest)
+        elif sys.platform == "darwin":
+            for cls in ("PNGf", "TIFF"):  # screenshot = PNG; gambar yang disalin dari aplikasi lain kadang hanya TIFF
+                out = dest if cls == "PNGf" else dest.with_suffix(".tiff")
+                esc = str(out).replace("\\", "\\\\").replace('"', '\\"')
+                args = ["osascript"]
+                for line in (f"set d to the clipboard as «class {cls}»",
+                             f'set f to open for access POSIX file "{esc}" with write permission',
+                             "set eof f to 0", "write d to f", "close access f"):
+                    args += ["-e", line]
+                r = subprocess.run(args, capture_output=True, timeout=15)
+                if r.returncode == 0 and out.is_file() and out.stat().st_size > 0:
+                    if out != dest:
+                        subprocess.run(["sips", "-s", "format", "png", str(out), "--out", str(dest)],
+                                       capture_output=True, timeout=30)
+                        out.unlink(missing_ok=True)
+                    break
+        elif WINDOWS:
+            ps = ("Add-Type -AssemblyName System.Windows.Forms,System.Drawing; "
+                  "$i = [Windows.Forms.Clipboard]::GetImage(); "
+                  "if ($i) { $i.Save($env:CCMINI_PASTE_OUT, [Drawing.Imaging.ImageFormat]::Png) }")
+            subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-STA", "-Command", ps],
+                           env={**os.environ, "CCMINI_PASTE_OUT": str(dest)}, capture_output=True, timeout=20)
+        else:
+            for probe, grab in ((["wl-paste", "--list-types"], ["wl-paste", "--type", "image/png"]),
+                                (["xclip", "-selection", "clipboard", "-t", "TARGETS", "-o"],
+                                 ["xclip", "-selection", "clipboard", "-t", "image/png", "-o"])):
+                if not shutil.which(probe[0]):
+                    continue
+                r = subprocess.run(probe, capture_output=True, timeout=5)
+                if r.returncode == 0 and b"image/png" in r.stdout:
+                    g = subprocess.run(grab, capture_output=True, timeout=15)
+                    if g.returncode == 0 and g.stdout.startswith(b"\x89PNG"):
+                        dest.write_bytes(g.stdout)
+                        break
+        if dest.is_file() and 0 < dest.stat().st_size <= UPLOAD_MAX:
+            return dest
+    except (OSError, subprocess.SubprocessError):
+        pass
+    if dest is not None:  # tidak ada gambar: jangan tinggalkan folder kosong
+        with contextlib.suppress(OSError):
+            dest.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            dest.parent.rmdir()
+    return None
+
+
+def clipboard_text() -> str:
+    """Teks di clipboard sistem ("" kalau kosong / tidak terjangkau)."""
+    if clipboard_blocked():
+        return ""
+    if sys.platform == "darwin":
+        cmds = [["pbpaste"]]
+    elif WINDOWS:
+        cmds = [["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                 "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); Get-Clipboard -Raw"]]
+    else:
+        cmds = [["wl-paste", "--no-newline"], ["xclip", "-selection", "clipboard", "-o"], ["xsel", "-b", "-o"]]
+    for cmd in cmds:
+        if not shutil.which(cmd[0]):
+            continue
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            r = subprocess.run(cmd, capture_output=True, timeout=10)
+            if r.returncode == 0 and r.stdout:
+                return r.stdout.decode("utf-8", "replace")[:200_000].rstrip("\r\n") if WINDOWS else \
+                    r.stdout.decode("utf-8", "replace")[:200_000]
+    return ""
+
+
+def read_upload_image(raw: str) -> tuple[bytes, str] | None:
+    """Isi + Content-Type sebuah gambar lampiran, hanya kalau file-nya benar-benar di dalam UPLOAD_DIR."""
+    try:
+        path, root = Path(raw).resolve(), UPLOAD_DIR.resolve()
+        ctype = IMAGE_TYPES.get(path.suffix.lower())
+        if not raw or ctype is None or not path.is_relative_to(root) or not path.is_file():
+            return None
+        if path.stat().st_size > UPLOAD_MAX:
+            return None
+        return path.read_bytes(), ctype
+    except (OSError, ValueError):
+        return None
 
 
 def clean_uploads(days: int = 14) -> None:
@@ -5882,7 +6786,7 @@ class WebHub:
         ev["seq"] = self.seq
         if ev["type"] == "status":
             self.status = ev
-        elif ev["type"] not in ("draft", "update"):  # sementara: tidak diputar ulang di tab baru
+        elif ev["type"] not in ("draft", "update", "models"):  # sementara: tidak diputar ulang di tab baru
             self.log.append(ev)
         for q in list(self.clients):
             q.put_nowait(ev)
@@ -5942,6 +6846,10 @@ class WebPrompt:
                 continue
             if isinstance(item, BaseException):
                 raise item
+            if self.ui.busy():  # tiba saat loop utama sibuk (pemilih /resume, sambung ulang) dan giliran sudah jalan
+                self.queue.append(item)
+                continue
+            self.ui.show_user(item)
             return item
 
     def drain(self) -> None:
@@ -6038,7 +6946,6 @@ class WebUI(UI):
             return
         msgs = [m for m in get_session_messages(session_id, directory=str(self.repo))
                 if not m.parent_tool_use_id and m.type in ("user", "assistant")][-limit:]
-        hidden = ("<", "Stop hook feedback:", "A session-scoped Stop hook is now active", "Goal check-in:", "Caveat:")
         for m in msgs:
             content = m.message.get("content") if isinstance(m.message, dict) else None
             blocks = [{"type": "text", "text": content}] if isinstance(content, str) else (content or [])
@@ -6050,8 +6957,13 @@ class WebUI(UI):
                     text = b["text"]
                     if m.type == "assistant":
                         self.show_text(text)
-                    elif not text.lstrip().startswith(hidden):  # obrolan internal (/goal, hook) tidak ditampilkan
-                        self.hub.emit("user", {"text": text.strip()})
+                    elif text.lstrip().startswith(COMPACT_PREFIX):
+                        console.print("[dim]─── percakapan ini pernah dipadatkan (compact): pesan sebelum titik ini "
+                                      "diringkas ───[/]")
+                    elif not internal_user_text(text):  # obrolan internal (/goal, hook) tidak ditampilkan
+                        shown = visible_user_text(text)  # tanpa isi file @mention / konteks yang disisipkan
+                        if shown:
+                            self.hub.emit("user", {"text": shown})
                 elif kind == "tool_use" and m.type == "assistant":
                     name, inp = b.get("name") or "", b.get("input") or {}
                     self.tool_names[b.get("id", "")] = name
@@ -6107,6 +7019,9 @@ class WebUI(UI):
         self.hub.emit("ask", {"id": qid, "kind": kind, "title": title, "body": body, "options": opts, "reason": reason})
         try:
             value, why = await fut
+        except BaseException:  # mesin Claude mati / sesi disambung ulang saat kartu terbuka: tutup kartunya
+            self.hub.emit("answered", {"id": qid, "value": None, "label": "Dibatalkan"})
+            raise
         finally:
             self.waiters.pop(qid, None)
         label = next((o["label"] for o in opts if o["value"] == value), "Dibatalkan")
@@ -6126,6 +7041,14 @@ class WebUI(UI):
             fut.set_result((None, ""))
         return bool(pending)
 
+    def models_payload(self) -> dict[str, Any]:
+        return {"models": dict(MODEL_ALIASES),
+                "model_info": {v: {"label": model_label(v), "efforts": MODEL_INFO.get(v, {}).get("efforts") or []}
+                               for v in MODEL_ALIASES.values()}}
+
+    def models_changed(self) -> None:
+        self.hub.emit("models", self.models_payload())
+
     async def ask_questions_web(self, inp: dict[str, Any]) -> Any:
         """AskUserQuestion di browser: kartu pilihan per pertanyaan; jawabannya JSON {pertanyaan: jawaban}."""
         qs = self.questions_of(inp)
@@ -6137,6 +7060,9 @@ class WebUI(UI):
                               "options": [], "questions": qs, "reason": None})
         try:
             value, _ = await fut
+        except BaseException:
+            self.hub.emit("answered", {"id": qid, "value": None, "label": "Dibatalkan"})
+            raise
         finally:
             self.waiters.pop(qid, None)
         answers: dict[str, str] = {}
@@ -6144,7 +7070,8 @@ class WebUI(UI):
             with contextlib.suppress(ValueError, TypeError):
                 raw = json.loads(value)
                 texts = {q["question"] for q in qs}
-                answers = {str(k): oneline(str(v))[:2000] for k, v in raw.items() if k in texts and str(v).strip()}
+                if isinstance(raw, dict):
+                    answers = {str(k): oneline(str(v))[:2000] for k, v in raw.items() if k in texts and str(v).strip()}
         if value is None:
             self.hub.emit("answered", {"id": qid, "value": None, "label": "Dibatalkan"})
             return self.cancelled("Pertanyaan Claude")
@@ -6180,8 +7107,15 @@ class WebUI(UI):
             self.interrupted = True
         return PermissionResultDeny(message="User membatalkan permintaan ini.", interrupt=self.fg_active)
 
+    def busy(self) -> bool:
+        return super().busy() or self.shell_proc is not None  # !command yang sedang jalan juga "sibuk"
+
     def interrupt_turn(self) -> bool:
         if self.cancel_questions():  # pertanyaan izin yang menunggu dibatalkan (sekaligus menghentikan giliran)
+            return True
+        if self.shell_proc is not None:  # !command yang sedang jalan: Stop / Esc mematikannya
+            self.shell_stopped = True
+            threading.Thread(target=kill_tree, args=(self.shell_proc,), daemon=True).start()
             return True
         return super().interrupt_turn()
 
@@ -6204,6 +7138,8 @@ class WebUI(UI):
             working = self.status_text().plain
         elif auto:
             working = f"✻ Claude menanggapi tugas background… ({fmt_dur(time.monotonic() - self.auto_start)} · esc untuk berhenti)"
+        elif self.shell_proc is not None:
+            working = "! command sedang berjalan… (esc untuk berhenti)"
         else:
             working = ""
         g = self.goal
@@ -6219,17 +7155,17 @@ class WebUI(UI):
 
     def hello(self) -> dict[str, Any]:
         return {"repo": str(self.repo), "name": self.repo.name or str(self.repo), "modes": MODE_LABEL,
-                "cycle": MODE_CYCLE, "models": MODEL_ALIASES, "efforts": EFFORT_LABEL, "windows": WINDOWS,
+                "cycle": MODE_CYCLE, **self.models_payload(), "efforts": EFFORT_LABEL, "windows": WINDOWS,
                 "update": update_notice() or ""}
 
     def completions(self, text: str) -> list[dict[str, str]]:
         """Saran untuk kolom chat: /perintah di awal baris, @path di mana saja."""
-        word = re.search(r"\S*$", text).group(0)  # type: ignore[union-attr]
+        word = re.search(r"(?<!\S)\S*$", text).group(0)  # type: ignore[union-attr]
         if word.startswith("/") and text.lstrip() == word:
             return [{"value": c + " ", "label": c, "meta": clip(self.prompt.commands.get(c) or "", 70)}
                     for c in sorted(self.prompt.commands) if c.startswith(word)][:60]
         if word.startswith("@"):
-            with contextlib.suppress(OSError):
+            with contextlib.suppress(OSError, RuntimeError):
                 return [{"value": m, "label": m.strip(), "meta": ""} for m in self.prompt.path_matches(word)][:60]
         return []
 
@@ -6241,8 +7177,7 @@ class WebUI(UI):
             if self.busy():  # Claude bekerja: pesan susulan / antre / perintah ringan, sama seperti di terminal
                 self.submit_while_busy(text)
             else:
-                self.show_user(text)
-                self.prompt.submit(text)
+                self.prompt.submit(text)  # gemanya dicetak saat pesan diambil loop utama (WebPrompt.read)
         elif action == "stop":
             self.interrupt_turn()
         elif action == "answer":
@@ -6257,12 +7192,15 @@ class WebUI(UI):
                     asyncio.ensure_future(self._call(self.client.set_permission_mode(mode)))
         elif action == "model":
             model = str(body.get("model") or "")
+            alias = model.lower() if model.lower() in MODEL_ALIASES else next(
+                (k for k, v in MODEL_ALIASES.items() if v == model), None)
             model = MODEL_ALIASES.get(model.lower(), model)
             if model and model != self.args.model:
                 try:
                     if self.client:
                         await self.client.set_model(model)
                     self.args.model = model
+                    self.args.model_alias = alias
                     console.print(f"[green]✓ Model diganti ke {model}[/]")
                 except Exception as e:
                     console.print(f"[red]✗ Gagal mengganti model: {e}[/]")
@@ -6302,15 +7240,15 @@ class WebUI(UI):
             infos = await asyncio.to_thread(session_infos, self.repo, 60)
             return {"current": self.session_id or "", "items": [
                 {"id": s.session_id, "title": clip(session_title(s), 120), "when": ago(s.last_modified),
-                 "branch": s.git_branch or ""} for s in infos]}
+                 "ts": epoch_seconds(s.last_modified), "branch": s.git_branch or ""} for s in infos]}
         else:
             return {"ok": False, "error": "unknown action"}
         return {"ok": True}
 
 
-def build_web_app(ui: WebUI, hub: WebHub, token: str, cookie: str) -> Any:
+def build_web_app(ui: WebUI, hub: WebHub, token: str, cookie: str, launch: list[str] | None = None) -> Any:
     from starlette.applications import Starlette
-    from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
+    from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
     from starlette.routing import Route
 
     loopback = {"127.0.0.1", "localhost", "::1"}
@@ -6318,7 +7256,7 @@ def build_web_app(ui: WebUI, hub: WebHub, token: str, cookie: str) -> Any:
         "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
         "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-                                    "img-src data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
+                                    "img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
                                     "form-action 'none'"),
     }
 
@@ -6339,6 +7277,10 @@ def build_web_app(ui: WebUI, hub: WebHub, token: str, cookie: str) -> Any:
         if not host_ok(request):
             return PlainTextResponse("forbidden", status_code=403)
         via_url = token_ok(request.query_params.get("t"))
+        code = str(request.query_params.get("c") or "")
+        if launch and code and secrets.compare_digest(code.encode(), launch[0].encode()):
+            launch.clear()  # kode peluncuran hanya berlaku untuk satu kali buka
+            via_url = True
         if not (via_url or token_ok(request.cookies.get(cookie))):
             return HTMLResponse(GUI_LOCKED_HTML, status_code=403, headers=secure_headers)
         html = GUI_HTML.replace("__CCM_TOKEN__", json.dumps(token))
@@ -6353,16 +7295,17 @@ def build_web_app(ui: WebUI, hub: WebHub, token: str, cookie: str) -> Any:
         q: asyncio.Queue = asyncio.Queue()
         hub.clients.add(q)
 
-        def sse(ev: dict[str, Any]) -> str:
-            return "data: " + json.dumps(ev, ensure_ascii=False) + "\n\n"
+        def sse(ev: dict[str, Any]) -> str:  # ASCII saja: surrogate yang terpotong di output tool tidak memutus stream
+            return "data: " + json.dumps(ev) + "\n\n"
 
         async def gen() -> Any:
             try:
                 yield sse({"type": "hello", **ui.hello()})
                 for ev in list(hub.log):
                     yield sse(ev)
-                if hub.status:
-                    yield sse(hub.status)
+                if hub.status:  # tanpa seq lama: kalau tidak, browser membuangnya sebagai event basi
+                    yield sse({**hub.status, "seq": 0})
+                yield sse({"type": "ready"})  # akhir putar ulang: mulai dari sini event adalah kejadian baru
                 while True:
                     try:
                         ev = await asyncio.wait_for(q.get(), 15)
@@ -6382,6 +7325,13 @@ def build_web_app(ui: WebUI, hub: WebHub, token: str, cookie: str) -> Any:
         if not (host_ok(request) and token_ok(request.headers.get("x-ccmini-token"))):
             return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
         try:
+            size = int(request.headers.get("content-length") or 0)
+        except ValueError:
+            size = 0
+        if size > UPLOAD_MAX * 3 // 2:  # base64 dari file 25 MB ~ 34 MB; lebih dari itu ditolak sebelum dibaca
+            return JSONResponse({"ok": False, "error": f"File terlalu besar (maks {UPLOAD_MAX // 1024 // 1024} MB)."},
+                                status_code=413)
+        try:
             body = await request.json()
         except Exception:
             body = {}
@@ -6389,7 +7339,19 @@ def build_web_app(ui: WebUI, hub: WebHub, token: str, cookie: str) -> Any:
             body = {}
         return JSONResponse(await ui.handle_api(request.path_params["action"], body))
 
-    return Starlette(routes=[Route("/", page), Route("/events", events),
+    async def upload_file(request: Any) -> Any:
+        """Pratinjau gambar lampiran di gelembung pesan. Hanya file gambar di dalam UPLOAD_DIR, dengan Content-Type
+        tetap dari ekstensinya (bukan HTML/SVG: tidak ada yang bisa dijalankan browser dari sini)."""
+        if not (host_ok(request) and (token_ok(request.cookies.get(cookie)) or token_ok(request.query_params.get("t")))):
+            return PlainTextResponse("forbidden", status_code=403)
+        data = await asyncio.to_thread(read_upload_image, request.query_params.get("p") or "")
+        if data is None:
+            return PlainTextResponse("not found", status_code=404)
+        return Response(data[0], media_type=data[1], headers={
+            "Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'", "Content-Disposition": "inline"})
+
+    return Starlette(routes=[Route("/", page), Route("/events", events), Route("/upload", upload_file),
                              Route("/api/{action}", api, methods=["POST"])])
 
 
@@ -6497,10 +7459,13 @@ def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continu
         server = task = None
         try:
             # cookie per port: dua GUI di port berbeda tidak saling menimpa
+            launch = [secrets.token_urlsafe(18)]
             server, task, port = await start_web_server(
-                lambda p: build_web_app(ui, hub, token, f"ccmini_{p}"), args.port)
+                lambda p: build_web_app(ui, hub, token, f"ccmini_{p}", launch), args.port)
             url = f"http://127.0.0.1:{port}/?t={token}"
-            opened = not args.no_browser and open_browser(url)
+            # Browser dibuka dengan kode sekali pakai: baris perintah proses browser bisa dilihat proses lain (ps),
+            # token permanennya tidak ikut di sana. URL ber-token hanya dicetak di terminal ini.
+            opened = not args.no_browser and open_browser(f"http://127.0.0.1:{port}/?c={launch[0]}")
             term.print(f"[bold cyan]✻ claude-code-mini GUI[/] · 📂 {rich_escape(str(repo))}")
             term.print(f"  {url}", soft_wrap=True, highlight=False)
             term.print("[dim]  " + ("Browser sudah dibuka. " if opened else "Buka URL di atas di browser. ")
@@ -6534,6 +7499,10 @@ def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continu
             asyncio.ensure_future(update_watch())
             try:
                 rid, cont = resume_id, continue_last
+                if cont and not rid:  # -c: lembar riwayat percakapan terakhir ikut ditampilkan
+                    latest = await asyncio.to_thread(session_infos, repo, 1)
+                    if latest:
+                        ui.new_view("resume", latest[0].session_id)
                 if rid:
                     ui.new_view("resume", rid)
                 while True:
@@ -6572,8 +7541,10 @@ def after_session(ui: UI, action: Any, repo: Path) -> tuple[bool, str | None]:
     if action == "exit":
         return True, None
     if action == "clear":
-        had_goal = ui.goal
+        had_goal, cost = ui.goal, ui.cost_total
         ui.reset()
+        ui.cost_base = cost  # biaya yang sudah keluar di sesi ini tetap terhitung (seperti saat /resume)
+        ui.pending_context.clear()  # output !command / catatan milik percakapan lama
         ui.new_view("clear", None)
         if had_goal or not getattr(ui, "gui", False):  # GUI: lembar baru yang kosong sudah cukup jelas
             console.print("[dim]✻ Percakapan baru dimulai (konteks lama dibuang"
@@ -6584,6 +7555,7 @@ def after_session(ui: UI, action: Any, repo: Path) -> tuple[bool, str | None]:
         cost, had_goal = ui.cost_total, ui.goal
         ui.reset()
         ui.cost_base = cost
+        ui.pending_context.clear()
         ui.new_view("resume", action[1])
         console.print("[dim]✻ Percakapan lama dilanjutkan"
                       + (f' · goal "{rich_escape(clip(oneline(had_goal.condition), 60))}" tetap tersimpan di percakapan tadi'
@@ -6633,6 +7605,9 @@ def main() -> None:
                    help="update ke versi terbaru dari GitHub (script + library)")
     p.add_argument("--set-key", action="store_true",
                    help="simpan / ganti API key (rotate); key dicek dulu ke Anthropic dan tidak tampil di layar")
+    p.add_argument("--doctor", action="store_true",
+                   help="periksa instalasi: versi, library, perintah, PATH, API key, koneksi")
+    p.add_argument("--version", action="store_true", help="tampilkan versi claude-code-mini, SDK, dan Claude Code")
     p.add_argument("--gui", action="store_true",
                    help="buka tampilan GUI di browser (server lokal di 127.0.0.1, tanpa library tambahan)")
     p.add_argument("--port", type=int, default=GUI_PORT,
@@ -6642,10 +7617,13 @@ def main() -> None:
     args = p.parse_args()
     if args.update:  # biasanya sudah ditangani bootstrap()
         update_self()
+    if args.print is not None and not args.print.strip():
+        p.error("-p butuh isi prompt, mis. -p \"jalankan test\"")
     if args.gui and args.print:
         p.error("--gui tidak bisa digabung dengan -p")
     if args.yolo:
         args.mode = "bypassPermissions"
+    args.model_alias = args.model.lower() if args.model.lower() in MODEL_ALIASES else None
     args.model = MODEL_ALIASES.get(args.model.lower(), args.model)
 
     repo = Path(args.repo).expanduser().resolve()
@@ -6695,7 +7673,13 @@ def main() -> None:
     resume_id: str | None = None
     continue_last = args.cont
     if args.resume is not None:
-        resume_id = args.resume or pick_session(repo)
+        rid = args.resume
+        if rid and args.repo == "." and Path(rid).expanduser().is_dir():  # `-r ~/proyek`: itu folder, bukan ID
+            repo, rid = Path(rid).expanduser().resolve(), ""
+        if rid and list_sessions is not None and rid not in {s.session_id for s in session_infos(repo, 500)}:
+            sys.exit(f"✗ Percakapan {rid} tidak ada di folder ini ({repo}).\n"
+                     f"  Pilih dari daftarnya dengan: {self_command()} {quote_arg(str(repo))} --resume")
+        resume_id = rid or pick_session(repo)
         if not resume_id:
             sys.exit(0)
 
@@ -6735,7 +7719,8 @@ def main() -> None:
         console.print(f"[red]Error SDK: {e}[/]")
         sys.exit(1)
     except KeyboardInterrupt:
-        pass
+        if args.print:  # dihentikan sebelum giliran selesai (mis. saat menyambung): bukan sukses
+            sys.exit(130)
 
     if ui is None:
         return

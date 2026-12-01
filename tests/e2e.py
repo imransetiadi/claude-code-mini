@@ -413,6 +413,106 @@ def test_questions():
           and "Claude bertanya" in out and "Pilih sendiri" in out, f"rc={rc} {out[-600:]}")
 
 
+def tiny_png():
+    import struct
+    import zlib
+
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    raw = b"".join(b"\x00" + bytes((0, 229, 255)) * 8 for _ in range(6))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 8, 6, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def test_paste_and_tools():
+    """Tempel gambar (Ctrl+V), file diseret ke terminal, path di awal pesan, /mode yang ditolak mesin, /cost, /mcp,
+    /model, lalu --version / --doctor / -p kosong / --resume yang salah."""
+    clip_img = OUT / "clipboard.png"
+    clip_img.write_bytes(tiny_png())
+    desk = OUT / "desk top"
+    desk.mkdir(exist_ok=True)
+    (desk / "foto uji.png").write_bytes(tiny_png())
+    # "clipboard" dibaca dari file ini; clipboard asli komputer tidak pernah disentuh
+    t = Term(APP + [str(REPO), "--model", "haiku"], env=env(CCMINI_CLIPBOARD_IMAGE=str(clip_img)), log=str(OUT / "tui-paste.raw"))
+    try:
+        t.wait(r"shift\+tab", timeout=90)
+        time.sleep(1.0)
+        t.key("C-v")
+        t.wait(r"\[Gambar #1\] ditempel dari clipboard", timeout=30)
+        t.type("lihat ini [[readatt:]]")
+        t.key("Enter")
+        t.wait(r"✓ Selesai", timeout=90)
+        hist = t.history()
+        check("V1 Ctrl+V: gambar di clipboard jadi [Gambar #1], dibaca Claude tanpa pertanyaan izin",
+              "Melampirkan tempel-" in hist and "DIBACA" in hist and "Claude minta izin" not in hist and "📎 tempel-" in hist,
+              hist[-900:])
+        if not WIN:  # bracketed paste (file diseret ke jendela terminal) tidak lewat ConPTY di tes
+            n = t.count(r"✓ Selesai")
+            t.type("\x1b[200~" + str(desk).replace(" ", "\\ ") + "/foto\\ uji.png" + "\x1b[201~")
+            t.wait(r"\[Gambar #2\]: foto uji\.png dilampirkan", timeout=30)
+            t.type("dan ini [[readatt:]]")
+            t.key("Enter")
+            t.wait(r"✓ Selesai", after=n, timeout=90)
+            hist = t.history()
+            check("V2 file gambar diseret ke terminal (nama ber-spasi): jadi lampiran dan dibaca",
+                  "Melampirkan foto uji.png" in hist and hist.count("DIBACA") >= 2 and "Claude minta izin" not in hist, hist[-900:])
+
+        n = t.count(r"✓ Selesai")
+        t.type(f"{REPO / 'catatan.txt'} [[say:pesan-diawali-path]]")
+        t.key("Enter")
+        t.wait(r"✓ Selesai", after=n, timeout=90)
+        hist = t.history()
+        check("V3 pesan yang diawali path absolut dikirim ke Claude, bukan 'Perintah tidak dikenal'",
+              hist.count("pesan-diawali-path") >= 2 and "Perintah tidak dikenal" not in hist, hist[-600:])
+
+        t.type("/mode bypassPermissions")
+        t.key("Enter")
+        t.wait(r"/mode gagal", timeout=30)
+        n = t.count(r"✓ Selesai")
+        t.type("[[say:masih-hidup-setelah-mode]]")
+        t.key("Enter")
+        t.wait(r"✓ Selesai", after=n, timeout=90)
+        hist = t.history()
+        check("V4 /mode yang ditolak mesin Claude: pesan error, sesi tetap hidup",
+              "masih-hidup-setelah-mode" in hist and "Traceback" not in hist and "Mode izin diganti ke bypassPermissions" not in hist,
+              hist[-700:])
+
+        t.type("/cost")
+        t.key("Enter")
+        t.wait(r"Di komputer ini:", timeout=30)
+        t.type("/mcp")
+        t.key("Enter")
+        t.wait(r"Belum ada server MCP", timeout=30)
+        t.type("/model")
+        t.key("Enter")
+        t.wait(r"Ganti dengan /model", timeout=30)
+        time.sleep(0.5)
+        hist = t.history()
+        check("V5 /cost merangkum hari ini/7 hari/30 hari, /mcp tanpa server, /model berisi daftar + harga dari mesin",
+              "hari ini $" in hist and "30 hari $" in hist and "per Mtok" in hist and "claude-sonnet" in hist, hist[-900:])
+    finally:
+        t.kill()
+
+    r = subprocess.run(APP + ["--version"], env=env(), stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+    out = (r.stdout + r.stderr).decode("utf-8", "replace")
+    check("V6 --version: versi script, Python, SDK, dan Claude Code dalam satu baris",
+          r.returncode == 0 and re.search(r"^claude-code-mini [0-9a-f]{7} · Python \d+\.\d+", out, re.M) is not None
+          and "claude-agent-sdk" in out and "Claude Code" in out, out[-300:])
+    r = subprocess.run(APP + ["--doctor"], env=env(), stdin=subprocess.DEVNULL, capture_output=True, timeout=180)
+    out = (r.stdout + r.stderr).decode("utf-8", "replace")
+    check("V7 --doctor: memeriksa versi, library, mesin, perintah, API key (dicek, tersamar), git",
+          all(x in out for x in ("Versi", "Library", "claude-agent-sdk", "Mesin", "Perintah", "API key", "diterima Anthropic", "Git"))
+          and "sk-ant-fake-test-key" not in out and r.returncode in (0, 1), out[-900:])
+    r = subprocess.run(APP + [str(REPO), "-p", "   "], env=env(), stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+    out = (r.stdout + r.stderr).decode("utf-8", "replace")
+    check("V8 -p tanpa isi: ditolak (exit 2), bukan diam-diam masuk mode interaktif", r.returncode == 2 and "butuh isi prompt" in out, out[-300:])
+    r = subprocess.run(APP + [str(REPO), "--resume", "00000000-0000-0000-0000-000000000000", "-p", "[[say:x]]"],
+                       env=env(), stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+    out = (r.stdout + r.stderr).decode("utf-8", "replace")
+    check("V9 --resume dengan ID yang tidak ada: pesan jelas, bukan 'mesin gagal start'",
+          r.returncode != 0 and "tidak ada di folder ini" in out, out[-400:])
+
+
 def test_nogit():
     """Windows tanpa Git Bash (folder Git disingkirkan oleh workflow): Claude Code harus memakai tool PowerShell."""
     rc, out = run_p("[[sh:Write-Output tanpa-git-bash]]", "--yolo")
@@ -432,6 +532,7 @@ def main():
             test_print_mode()
             test_interactive()
             test_questions()
+            test_paste_and_tools()
     finally:
         fake.terminate()
     (OUT / "results.txt").write_text("\n".join(results) + f"\nFAILS: {fails or 'none'}\n", encoding="utf-8")

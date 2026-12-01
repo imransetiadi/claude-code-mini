@@ -428,8 +428,13 @@ browser. The terminal stays open and shows the address:
 ("The browser is open. Keep this terminal open; Ctrl+C (or /exit in the GUI) to stop.") Everything works as in the
 terminal; only the presentation differs:
 
+- **Theme.** The GUI has a neon theme: dark by default, with a light variant. The moon/sun button in the top bar
+  switches between neon dark, neon light and "follow my system"; the choice is remembered.
+- **Start page.** A new conversation opens with four starter prompts you can click (explain the project, find
+  bugs, write tests, summarize changes); the text lands in the message box, where you can edit it first.
 - **Conversation.** Your messages appear as bubbles, and Claude's answers are rendered as Markdown (headings, lists,
   tables, code blocks) that streams in while Claude writes it. Claude's thinking (`✻ Berpikir…`) can be expanded.
+  When you have scrolled up, the arrow button at the bottom right takes you to the newest message.
 - **Tool cards.** Each tool call is a card: `Bash` with its command, `Update` with a colored, line-numbered diff,
   `Read`, `Write`, the todo list, sub-agents. Results appear under their card; long output opens with "Lihat output
   lengkap" ("show full output").
@@ -453,9 +458,10 @@ terminal; only the presentation differs:
   panel button at the top left, the ‹ button next to **+ Baru**, or Ctrl+B (⌘B on a Mac); the choice is remembered.
   In a narrow window the sidebar slides in over the page.
 - **Attachments.** Click 📎 left of the message box, drag files onto the page, or paste an image or screenshot with
-  Ctrl+V. Each file shows as a chip above the message box (× removes it), images with a thumbnail. When you send,
-  the files are saved under `~/.local/share/claude-code-mini/uploads/` (up to 25 MB each, deleted after 14 days) and
-  Claude reads them with its `Read` tool, which handles images, PDFs and text. Your bubble lists the attachments.
+  Ctrl+V (wherever the cursor is, not only in the message box). Each file shows as a chip above the message box
+  (× removes it), images with a thumbnail. When you send, the files are saved under
+  `~/.local/share/claude-code-mini/uploads/` (up to 25 MB each, deleted after 14 days) and Claude reads them with
+  its `Read` tool, which handles images, PDFs and text. Your bubble shows the images; click one to enlarge it.
   (For files already in the project folder, `@path` is still handier, section 7.2.)
 - **Notifications.** The 🔔 button in the bottom bar turns on a soft chime plus a browser notification
   (`✓ Claude selesai`, "Claude is done"; `🔐 Claude minta izin`, "Claude asks for permission") when Claude finishes
@@ -471,7 +477,9 @@ terminal; only the presentation differs:
 - **Bottom bar.** Permission mode, model and effort selectors (section 10), context usage, cost, goal, and
   background tasks.
 - **Top bar.** **Baru** ("new", `/clear`), **Riwayat** ("history": show or hide the history sidebar), **Rewind**,
-  **Bantuan** ("help") and **Keluar** ("quit").
+  **Bantuan** ("help"), the theme button and **Keluar** ("quit").
+- **`!command`.** A command started with `!` shows as running above the message box and can be stopped with
+  **■ Stop** or Esc.
 
 | Key | What it does |
 |---|---|
@@ -689,6 +697,7 @@ In the GUI the question appears as a card with buttons (section 4.1).
 | `\` at the end of a line, then Enter, or Alt+Enter | new line (multi-line message) |
 | ↑ / ↓ | message history (stored in `~/.claude-code-mini_history`) |
 | Tab | complete `/commands` and `@paths` |
+| Ctrl+V (Windows Terminal: Alt+V) | paste the clipboard image as an attachment (section 7.2) |
 | `?` | same as `/help` |
 | `!command` | run a shell command yourself |
 | `@path` | attach a file or folder |
@@ -723,8 +732,30 @@ Windows Terminal, Alt+Enter toggles full screen, so use `\` and then Enter.
 
 - A file's content is attached ("attaching … (120 lines)"), up to 200 KB; the rest is cut off. Binary files are
   skipped.
+- Images and PDFs (`@design.png`, `@report.pdf`) are handed to Claude as attachments: Claude reads them itself
+  with its `Read` tool.
 - For a folder, its listing is attached (without `.git`, `node_modules`, `__pycache__`).
 - Tab completes paths. For paths with spaces, write `\ `, e.g. `@final\ report.md`.
+
+#### Pasting images: Ctrl+V or drag a file
+
+```text
+📎 [Gambar #1] ditempel dari clipboard (182 KB) · hapus teksnya dari pesan untuk membatalkan
+› [Gambar #1] kenapa tampilan halaman ini berantakan?
+  ⎿ Melampirkan tempel-104512.png
+```
+
+(`[Gambar #1]` = "image #1"; `ditempel dari clipboard` = "pasted from the clipboard"; `hapus teksnya dari pesan
+untuk membatalkan` = "delete its text from the message to cancel"; `Melampirkan` = "attaching".)
+
+- Take a screenshot to the clipboard (macOS: Ctrl+⌘+Shift+4; Windows: Win+Shift+S), then press **Ctrl+V** at the
+  prompt. In Windows Terminal, Ctrl+V belongs to the terminal itself, so use **Alt+V**.
+- The image is saved as an attachment and `[Gambar #1]` appears in your message. Type your question around it and
+  press Enter. Delete the `[Gambar #1]` text to drop the attachment.
+- **Drag an image or PDF file into the terminal window**: its path turns into an attachment (`[Gambar #2]`).
+- With no image on the clipboard, Ctrl+V pastes the text as usual.
+- Over SSH the server cannot see your computer's clipboard: use `@path` for a file on the server, or the GUI
+  through an SSH tunnel (section 16.1). On Linux this needs `wl-paste` (Wayland) or `xclip` (X11).
 
 ### 7.3 `# note`: project memory
 
@@ -887,10 +918,14 @@ on: when the context is nearly full, the conversation is summarized automaticall
 | `opus` (default) | `claude-opus-5-5` |
 | `sonnet` | `claude-sonnet-5-5` |
 | `haiku` | `claude-haiku-5-5` |
-| `fable` | `claude-fable-5-1` |
+| `fable` | `claude-fable-5-2` |
+
+This list is refreshed from the Claude Code engine every time it connects, so an alias always points to the newest
+model the engine knows.
 
 - At startup: `claude-code-mini --model sonnet` (or the full ID of any other model).
-- During a session: `/model` shows the current model, `/model haiku` switches.
+- During a session: `/model` shows the current model with the list of models and their prices, `/model haiku`
+  switches. In the GUI: the **Model** menu in the bottom bar, with the price per million tokens.
 - `--effort low|medium|high|xhigh|max` sets how hard Claude thinks (default: the model's own setting). Higher is
   more thorough, but slower and more expensive.
 - Mid-session: `/effort` shows the current effort, `/effort high` changes it from the next request on (no restart,
@@ -898,7 +933,10 @@ on: when the context is nearly full, the conversation is summarized automaticall
   bottom bar.
 - `--budget 5` caps this session's cost at $5. When it is reached, Claude stops with
   `✗ Berhenti: batas budget $5 tercapai.` ("stopped: budget limit of $5 reached").
-- `/cost` shows the total cost. `/status` summarizes the session: folder, model, mode, auth source, session ID,
+- `/cost` shows this session's total, then a summary from the record on your computer: today, the last 7 and the
+  last 30 days, and per model. The record is `~/.local/share/claude-code-mini/usage.jsonl` (only time, cost, model
+  and folder name; no conversation content).
+- The first line of `/cost` is still the session total. `/status` summarizes the session: folder, model, mode, auth source, session ID,
   Claude Code version, background tasks, goal, and cost.
 
 Saving money:
@@ -1013,7 +1051,8 @@ claude-code-mini . --budget 3 -p "/goal all tests pass (pytest -q exits 0), at m
 
 - The banner is not shown; Claude's activity and answer are printed as plain text.
 - Prompts that start with `/` are sent as they are, e.g. `-p "/compact"` or `-p "/goal …"`.
-- claude-code-mini waits for background tasks to finish before it exits.
+- claude-code-mini waits for background tasks to finish before it exits, for at most 30 minutes (change it with
+  `CCMINI_BG_TIMEOUT`, in seconds; `0` = no limit). If the wait runs out, the exit code is 1.
 - If a goal is unfinished, it prints the command to continue: `claude-code-mini <folder> --resume <ID>`. Continue
   interactively, or keep it unattended with `claude-code-mini <folder> --resume <ID> -p "lanjutkan"`.
 
@@ -1245,6 +1284,31 @@ scripts: without a terminal, `--set-key` reads the key from its input, for examp
 
 ## 18. Troubleshooting
 
+Start with the self-check. It verifies the version, the libraries, the Claude Code engine, the command and your
+PATH, the API key (with one free request to Anthropic) and Git, and prints the fix next to anything that is wrong:
+
+```bash
+claude-code-mini --doctor
+```
+
+```text
+✻ claude-code-mini --doctor
+✓ Versi      5d6dbc3 (~/.local/share/claude-code-mini/claude-code-mini.py) · sama dengan GitHub
+✓ Sistem     Darwin 25.6.0 · arm64 · Python 3.13.5 (…/venv/bin/python)
+✓ Library    claude-agent-sdk 0.2.189 · rich 15.0.0 · prompt_toolkit 3.0.53
+✓ Mesin      Claude Code 2.1.332 (bawaan claude-agent-sdk)
+✓ Perintah   ~/.local/bin/claude-code-mini (ada di PATH)
+✓ API key    sk-ant-…a1b2 (tersimpan) · diterima Anthropic
+✓ Git        terpasang
+
+✓ Semua beres.
+```
+
+(`Versi` = version, `Sistem` = system, `Mesin` = engine, `Perintah` = command, `tersimpan` = saved, `diterima` =
+accepted, `terpasang` = installed, `Semua beres` = all good.) `✓` is fine, `!` is a warning, `✗` needs fixing; the
+line after `→` is the command to run. When you ask someone for help, send them this output (the key is masked).
+`claude-code-mini --version` prints the versions on one line.
+
 | Symptom | Cause and fix |
 |---|---|
 | `ANTHROPIC_API_KEY belum di-set.` ("not set") | No key is saved yet. Save one with `claude-code-mini --set-key` (section 3.3). |
@@ -1307,8 +1371,8 @@ usage: claude-code-mini [-h] [--model MODEL]
                         [--effort {low,medium,high,xhigh,max}]
                         [--budget BUDGET] [--yolo] [-c] [-r [SESSION_ID]]
                         [-p PROMPT] [--buffer-mb BUFFER_MB] [--setup]
-                        [--update] [--set-key] [--gui] [--port PORT]
-                        [--no-browser]
+                        [--update] [--set-key] [--doctor] [--version] [--gui]
+                        [--port PORT] [--no-browser]
                         [repo]
 ```
 
@@ -1327,6 +1391,8 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `--setup` | install/update the libraries and the `claude-code-mini` command |
 | `--update` | download the newest version from GitHub, then update the libraries (section 17) |
 | `--set-key` | save or replace the API key; checked with Anthropic first, never shown on screen (section 17.1) |
+| `--doctor` | check the installation end to end and show how to fix what is wrong (section 18) |
+| `--version` | the versions of claude-code-mini, the SDK and Claude Code |
 | `--gui` | open the GUI in your browser (section 4.1) |
 | `--port PORT` | GUI port (default: 8765; if it is taken, the next free one is used) |
 | `--no-browser` | GUI: don't open a browser (e.g. on a server, section 16.1) |
@@ -1337,9 +1403,10 @@ usage: claude-code-mini [-h] [--model MODEL]
 |---|---|
 | `/help` (or `?`) | help |
 | `/status` | session info: model, mode, folder, session ID, auth, Claude Code version, background tasks, goal, cost |
-| `/cost` | the session's total cost |
+| `/cost` | the session's total cost, plus today / 7 days / 30 days |
+| `/mcp` | this project's MCP servers (from `.mcp.json`) and their status |
 | `/context` | context window usage |
-| `/model [alias or ID]` | show or switch the model |
+| `/model [alias or ID]` | show the models and prices, or switch the model |
 | `/effort [level]` | show or change the effort: low, medium, high, xhigh, max, auto (section 10) |
 | `/export [file]` | save the conversation as a Markdown file (section 9) |
 | `/mode [name]` | show or switch the permission mode |
@@ -1360,6 +1427,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | Enter | send the message; while Claude works = follow-up message (read after the current step), `/commands` and `!command` queue |
 | `\` + Enter, Alt+Enter | new line (Windows Terminal: `\` + Enter only) |
 | Tab | complete `/commands` and `@paths` |
+| Ctrl+V (Windows Terminal: Alt+V) | paste the clipboard image as an attachment (section 7.2) |
 | ↑ / ↓ | message history; ↑ in the empty field with a queue = take the queued entry back |
 | Shift+Tab | switch the permission mode |
 | Esc | stop Claude, or close the completion menu |
@@ -1375,6 +1443,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `~/.local/share/claude-code-mini/venv/` | libraries: claude-agent-sdk (with the Claude Code engine), rich, prompt_toolkit |
 | `~/.local/share/claude-code-mini/uploads/` | attachments from the GUI (deleted after 14 days) |
 | `~/.local/share/claude-code-mini/update-check.json` | the result of the last version check |
+| `~/.local/share/claude-code-mini/usage.jsonl` | cost per turn for `/cost` (time, cost, model, folder name) |
 | `~/.config/claude-code-mini/api_key` | the API key (macOS/Linux; readable only by your account) |
 | `~/.config/claude-code-mini/rotated_keys` | SHA-256 fingerprints of replaced keys (not the keys) |
 | `~/.claude-code-mini_history` | your typing history |
@@ -1391,6 +1460,7 @@ If `XDG_DATA_HOME` is set, the data folder moves to `$XDG_DATA_HOME/claude-code-
 | `ANTHROPIC_API_KEY` | the API key (required) |
 | `CCMINI_NO_CAFFEINATE=1` | macOS/Windows: don't keep the computer awake |
 | `CCMINI_NO_BELL=1` | don't ring the terminal bell when Claude finishes or asks (section 8.4) |
+| `CCMINI_BG_TIMEOUT` | `-p` mode: how long to wait for background tasks, in seconds (default 1800; `0` = no limit) |
 | `CCMINI_NO_UPDATE_CHECK=1` | don't check GitHub for a new version (section 17) |
 | `CLAUDE_CODE_GIT_BASH_PATH` | Windows: where `bash.exe` is, if Git for Windows is installed in an unusual place |
 | `IS_SANDBOX=1` | allow YOLO mode as root (disposable containers/VMs only) |

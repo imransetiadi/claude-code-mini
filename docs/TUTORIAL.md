@@ -414,9 +414,13 @@ bawaan. Terminalnya tetap terbuka dan menampilkan alamatnya:
 
 Isinya sama dengan versi terminal, hanya tampilannya berbeda:
 
+- **Tema.** Tampilannya bertema neon: gelap sebagai bawaan, dengan varian terang. Tombol bulan/matahari di bar
+  atas berganti antara neon gelap, neon terang, dan "ikuti sistem"; pilihannya diingat.
+- **Halaman awal.** Percakapan baru dibuka dengan empat saran pembuka yang bisa diklik (jelaskan proyek, cari bug,
+  tulis test, ringkas perubahan); teksnya masuk ke kolom pesan dan bisa kamu ubah dulu.
 - **Percakapan.** Pesanmu tampil sebagai gelembung, jawaban Claude dirender sebagai markdown (judul, daftar, tabel,
   blok kode) dan mengalir sedikit demi sedikit selagi Claude menulisnya. Pikiran Claude (`✻ Berpikir…`) bisa
-  dibuka-tutup.
+  dibuka-tutup. Kalau layar sedang digulir ke atas, tombol panah di kanan bawah membawa ke pesan terbaru.
 - **Kartu tool.** Setiap tool tampil sebagai kartu: `Bash` dengan command-nya, `Update` dengan diff berwarna dan
   nomor baris, `Read`, `Write`, todo list, sub-agent. Hasilnya muncul di bawah kartunya; output yang panjang bisa
   dibuka lewat "Lihat output lengkap".
@@ -438,11 +442,12 @@ Isinya sama dengan versi terminal, hanya tampilannya berbeda:
   memunculkan ✎ (ganti nama; Enter simpan, Esc batal) dan 🗑 (hapus permanen, setelah konfirmasi; percakapan yang
   sedang dibuka tidak bisa dihapus). Untuk menyembunyikan sidebar: tombol panel di kiri atas, tombol ‹ di sebelah **+ Baru**, atau Ctrl+B (⌘B di Mac);
   pilihannya diingat. Di jendela sempit, sidebar menggeser masuk menutupi halaman.
-- **Lampiran.** Klik 📎 di kiri kolom pesan, seret file ke halaman, atau tempel gambar/screenshot dengan Ctrl+V.
-  Tiap file tampil sebagai chip di atas kolom pesan (× untuk membatalkan), gambar dengan thumbnail-nya. Saat dikirim,
-  file disimpan di `~/.local/share/claude-code-mini/uploads/` (maks. 25 MB per file, dihapus otomatis setelah 14
-  hari) dan Claude membacanya dengan tool `Read`, yang bisa membaca gambar, PDF, dan teks. Gelembung pesanmu
-  mencantumkan lampirannya. (Untuk file yang sudah ada di folder proyek, `@path` tetap lebih praktis, bagian 7.2.)
+- **Lampiran.** Klik 📎 di kiri kolom pesan, seret file ke halaman, atau tempel gambar/screenshot dengan Ctrl+V
+  (di mana pun kursor berada, tidak harus di kolom pesan). Tiap file tampil sebagai chip di atas kolom pesan (×
+  untuk membatalkan), gambar dengan thumbnail-nya. Saat dikirim, file disimpan di
+  `~/.local/share/claude-code-mini/uploads/` (maks. 25 MB per file, dihapus otomatis setelah 14 hari) dan Claude
+  membacanya dengan tool `Read`, yang bisa membaca gambar, PDF, dan teks. Gelembung pesanmu menampilkan gambarnya;
+  klik untuk memperbesar. (Untuk file yang sudah ada di folder proyek, `@path` tetap lebih praktis, bagian 7.2.)
 - **Notifikasi.** Tombol 🔔 di bar bawah menyalakan bunyi lembut plus notifikasi browser (`✓ Claude selesai`,
   `🔐 Claude minta izin`) saat Claude selesai atau minta izin sementara kamu sedang di tab atau jendela lain.
   Browser meminta izin notifikasi saat pertama kali kamu mengirim pesan; klik 🔔 lagi untuk mematikannya.
@@ -454,7 +459,9 @@ Isinya sama dengan versi terminal, hanya tampilannya berbeda:
   perintah `claude-code-mini --update` (bagian 17).
 - **Bawah.** Pilihan mode izin, model, dan effort (bagian 10), pemakaian konteks, biaya, goal, dan tugas background.
 - **Atas.** Tombol **Baru** (`/clear`), **Riwayat** (tampilkan/sembunyikan sidebar riwayat), **Rewind**,
-  **Bantuan**, dan **Keluar**.
+  **Bantuan**, tombol tema, dan **Keluar**.
+- **`!command`.** Command yang dijalankan dengan `!` terlihat sedang berjalan di atas kolom pesan dan bisa
+  dihentikan dengan **■ Stop** atau Esc.
 
 | Tombol keyboard | Fungsi |
 |---|---|
@@ -663,6 +670,7 @@ Di GUI, pertanyaannya tampil sebagai kartu dengan tombol (bagian 4.1).
 | `\` di akhir baris lalu Enter, atau Alt+Enter | baris baru (pesan multi-baris) |
 | ↑ / ↓ | riwayat pesan (tersimpan di `~/.claude-code-mini_history`) |
 | Tab | lengkapi `/perintah` dan `@path` |
+| Ctrl+V (Windows Terminal: Alt+V) | tempel gambar dari clipboard sebagai lampiran (bagian 7.2) |
 | `?` | sama dengan `/help` |
 | `!command` | jalankan command shell langsung |
 | `@path` | lampirkan file atau folder |
@@ -695,8 +703,27 @@ Enter. Di Windows Terminal, Alt+Enter dipakai untuk layar penuh, jadi pakai `\` 
 ```
 
 - Isi file ikut dilampirkan (maksimal 200 KB; sisanya dipotong). File biner dilewati.
+- Gambar dan PDF (`@desain.png`, `@laporan.pdf`) diserahkan ke Claude sebagai lampiran: Claude membacanya sendiri
+  dengan tool `Read`.
 - Untuk folder, yang dilampirkan adalah daftar isinya (tanpa `.git`, `node_modules`, `__pycache__`).
 - Tab melengkapi path. Untuk path berspasi, tulis `\ `, misalnya `@laporan\ akhir.md`.
+
+#### Menempel gambar: Ctrl+V atau seret file
+
+```text
+📎 [Gambar #1] ditempel dari clipboard (182 KB) · hapus teksnya dari pesan untuk membatalkan
+› [Gambar #1] kenapa tampilan halaman ini berantakan?
+  ⎿ Melampirkan tempel-104512.png
+```
+
+- Ambil screenshot ke clipboard (macOS: Ctrl+⌘+Shift+4; Windows: Win+Shift+S), lalu tekan **Ctrl+V** di prompt. Di
+  Windows Terminal, Ctrl+V dipakai terminalnya sendiri, jadi pakai **Alt+V**.
+- Gambarnya disimpan sebagai lampiran dan `[Gambar #1]` muncul di pesanmu. Tulis pertanyaanmu di sekitarnya lalu
+  Enter. Hapus teks `[Gambar #1]` kalau batal melampirkan.
+- **Seret file gambar atau PDF ke jendela terminal**: path-nya otomatis berubah menjadi lampiran (`[Gambar #2]`).
+- Tanpa gambar di clipboard, Ctrl+V menempel teksnya seperti biasa.
+- Lewat SSH, server tidak bisa melihat clipboard komputermu: pakai `@path` untuk file di server, atau GUI lewat SSH
+  tunnel (bagian 16.1). Di Linux butuh `wl-paste` (Wayland) atau `xclip` (X11).
 
 ### 7.3 `# catatan`: memori proyek
 
@@ -850,10 +877,14 @@ tetap aktif: kalau konteks hampir penuh, percakapan diringkas otomatis.
 | `opus` (bawaan) | `claude-opus-5-5` |
 | `sonnet` | `claude-sonnet-5-5` |
 | `haiku` | `claude-haiku-5-5` |
-| `fable` | `claude-fable-5-1` |
+| `fable` | `claude-fable-5-2` |
+
+Daftar di atas diperbarui otomatis dari mesin Claude Code setiap kali tersambung, jadi alias selalu menunjuk model
+terbaru yang dikenalnya.
 
 - Saat start: `claude-code-mini --model sonnet` (atau ID lengkap model lain).
-- Di tengah sesi: `/model` menampilkan model sekarang, `/model haiku` menggantinya.
+- Di tengah sesi: `/model` menampilkan model sekarang beserta daftar model dan harganya, `/model haiku`
+  menggantinya. Di GUI: pilihan **Model** di bar bawah, lengkap dengan harga per juta token.
 - `--effort low|medium|high|xhigh|max` mengatur seberapa keras Claude berpikir (bawaan: setelan model). Makin
   tinggi makin teliti, tapi lebih lambat dan lebih mahal.
 - Di tengah sesi: `/effort` menampilkan effort sekarang, `/effort high` menggantinya mulai permintaan berikutnya
@@ -861,7 +892,10 @@ tetap aktif: kalau konteks hampir penuh, percakapan diringkas otomatis.
   bawah.
 - `--budget 5` membatasi biaya sesi ini sampai $5. Kalau tercapai, Claude berhenti dengan pesan
   `✗ Berhenti: batas budget $5 tercapai.`
-- `/cost` menampilkan total biaya. `/status` merangkum sesi: folder, model, mode, sumber auth, session ID, versi
+- `/cost` menampilkan total biaya sesi ini, lalu rangkuman dari catatan di komputermu: hari ini, 7 hari, dan 30 hari
+  terakhir, serta per model. Catatannya ada di `~/.local/share/claude-code-mini/usage.jsonl` (hanya waktu, biaya,
+  model, dan nama folder; bukan isi percakapan).
+- Baris pertama `/cost` tetap total sesi. `/status` merangkum sesi: folder, model, mode, sumber auth, session ID, versi
   Claude Code, tugas background, goal, dan biaya.
 
 Tips hemat:
@@ -972,7 +1006,8 @@ claude-code-mini . --budget 3 -p "/goal semua test lulus (pytest -q exit 0), mak
 
 - Banner tidak ditampilkan; aktivitas dan jawaban Claude dicetak sebagai teks biasa.
 - Prompt yang diawali `/` dikirim apa adanya, misalnya `-p "/compact"` atau `-p "/goal …"`.
-- claude-code-mini menunggu tugas background selesai sebelum keluar.
+- claude-code-mini menunggu tugas background selesai sebelum keluar, paling lama 30 menit (atur dengan
+  `CCMINI_BG_TIMEOUT`, dalam detik; `0` = tanpa batas). Kalau batasnya terlewati, exit code-nya 1.
 - Kalau goal belum selesai, perintah untuk melanjutkannya ikut ditampilkan:
   `claude-code-mini <folder> --resume <ID>`. Lanjutkan secara interaktif, atau tetap otomatis dengan
   `claude-code-mini <folder> --resume <ID> -p "lanjutkan"`.
@@ -1203,6 +1238,30 @@ Untuk script: tanpa terminal, `--set-key` membaca key dari input, misalnya
 
 ## 18. Troubleshooting
 
+Mulai dari pemeriksaan otomatis. Perintah ini mengecek versi, library, mesin Claude Code, perintah dan PATH, API key
+(dengan satu permintaan gratis ke Anthropic), dan Git, lalu menulis cara memperbaikinya di samping yang bermasalah:
+
+```bash
+claude-code-mini --doctor
+```
+
+```text
+✻ claude-code-mini --doctor
+✓ Versi      5d6dbc3 (~/.local/share/claude-code-mini/claude-code-mini.py) · sama dengan GitHub
+✓ Sistem     Darwin 25.6.0 · arm64 · Python 3.13.5 (…/venv/bin/python)
+✓ Library    claude-agent-sdk 0.2.189 · rich 15.0.0 · prompt_toolkit 3.0.53
+✓ Mesin      Claude Code 2.1.332 (bawaan claude-agent-sdk)
+✓ Perintah   ~/.local/bin/claude-code-mini (ada di PATH)
+✓ API key    sk-ant-…a1b2 (tersimpan) · diterima Anthropic
+✓ Git        terpasang
+
+✓ Semua beres.
+```
+
+`✓` beres, `!` peringatan, `✗` perlu diperbaiki; baris sesudah `→` adalah perintah yang perlu dijalankan. Kalau minta
+bantuan orang lain, kirim output ini (key-nya sudah disamarkan). `claude-code-mini --version` mencetak versinya
+dalam satu baris.
+
 | Gejala | Penyebab dan solusi |
 |---|---|
 | `ANTHROPIC_API_KEY belum di-set.` | Belum ada key tersimpan. Simpan dengan `claude-code-mini --set-key` (bagian 3.3). |
@@ -1266,8 +1325,8 @@ usage: claude-code-mini [-h] [--model MODEL]
                         [--effort {low,medium,high,xhigh,max}]
                         [--budget BUDGET] [--yolo] [-c] [-r [SESSION_ID]]
                         [-p PROMPT] [--buffer-mb BUFFER_MB] [--setup]
-                        [--update] [--set-key] [--gui] [--port PORT]
-                        [--no-browser]
+                        [--update] [--set-key] [--doctor] [--version] [--gui]
+                        [--port PORT] [--no-browser]
                         [repo]
 ```
 
@@ -1286,6 +1345,8 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `--setup` | pasang/update library dan perintah `claude-code-mini` |
 | `--update` | unduh versi terbaru dari GitHub, lalu perbarui library (bagian 17) |
 | `--set-key` | simpan atau ganti API key; dicek dulu ke Anthropic, tidak tampil di layar (bagian 17.1) |
+| `--doctor` | periksa instalasi dari ujung ke ujung dan tunjukkan cara memperbaikinya (bagian 18) |
+| `--version` | versi claude-code-mini, SDK, dan Claude Code |
 | `--gui` | buka tampilan GUI di browser (bagian 4.1) |
 | `--port PORT` | port GUI (bawaan: 8765; kalau terpakai, dipilih port berikutnya) |
 | `--no-browser` | GUI: jangan buka browser otomatis (mis. di server, bagian 16.1) |
@@ -1296,9 +1357,10 @@ usage: claude-code-mini [-h] [--model MODEL]
 |---|---|
 | `/help` (atau `?`) | bantuan |
 | `/status` | info sesi: model, mode, folder, session ID, auth, versi Claude Code, background, goal, biaya |
-| `/cost` | total biaya sesi |
+| `/cost` | total biaya sesi, plus hari ini / 7 hari / 30 hari |
+| `/mcp` | server MCP proyek ini (dari `.mcp.json`) dan statusnya |
 | `/context` | pemakaian context window |
-| `/model [alias atau ID]` | lihat atau ganti model |
+| `/model [alias atau ID]` | lihat daftar model + harga, atau ganti model |
 | `/effort [level]` | lihat atau ganti effort: low, medium, high, xhigh, max, auto (bagian 10) |
 | `/export [file]` | simpan percakapan ke file Markdown (bagian 9) |
 | `/mode [nama]` | lihat atau ganti mode izin |
@@ -1319,6 +1381,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | Enter | kirim pesan; saat Claude bekerja = pesan susulan (dibaca setelah langkah ini), `/perintah` dan `!command` antre |
 | `\` + Enter, Alt+Enter | baris baru (Windows Terminal: hanya `\` + Enter) |
 | Tab | lengkapi `/perintah` dan `@path` |
+| Ctrl+V (Windows Terminal: Alt+V) | tempel gambar dari clipboard sebagai lampiran (bagian 7.2) |
 | ↑ / ↓ | riwayat pesan; ↑ di kolom kosong saat ada antrean = ambil kembali antrean |
 | Shift+Tab | ganti mode izin |
 | Esc | hentikan Claude, atau tutup menu pelengkapan |
@@ -1334,6 +1397,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `~/.local/share/claude-code-mini/venv/` | library: claude-agent-sdk (dengan mesin Claude Code), rich, prompt_toolkit |
 | `~/.local/share/claude-code-mini/uploads/` | lampiran dari GUI (dihapus otomatis setelah 14 hari) |
 | `~/.local/share/claude-code-mini/update-check.json` | hasil pengecekan versi terakhir |
+| `~/.local/share/claude-code-mini/usage.jsonl` | catatan biaya per giliran untuk `/cost` (waktu, biaya, model, nama folder) |
 | `~/.config/claude-code-mini/api_key` | API key (macOS/Linux; hanya bisa dibaca akunmu) |
 | `~/.config/claude-code-mini/rotated_keys` | sidik jari SHA-256 key lama yang sudah diganti (bukan key-nya) |
 | `~/.claude-code-mini_history` | riwayat ketikan |
@@ -1350,6 +1414,7 @@ Kalau `XDG_DATA_HOME` di-set, folder data pindah ke `$XDG_DATA_HOME/claude-code-
 | `ANTHROPIC_API_KEY` | API key (wajib) |
 | `CCMINI_NO_CAFFEINATE=1` | macOS/Windows: jangan cegah komputer tidur |
 | `CCMINI_NO_BELL=1` | jangan bunyikan bel terminal saat Claude selesai / bertanya (bagian 8.4) |
+| `CCMINI_BG_TIMEOUT` | mode `-p`: batas menunggu tugas background, dalam detik (bawaan 1800; `0` = tanpa batas) |
 | `CCMINI_NO_UPDATE_CHECK=1` | jangan cek versi baru di GitHub (bagian 17) |
 | `CLAUDE_CODE_GIT_BASH_PATH` | Windows: lokasi `bash.exe` kalau Git for Windows terpasang di tempat yang tidak biasa |
 | `IS_SANDBOX=1` | izinkan mode YOLO sebagai root (hanya untuk container/VM sekali pakai) |

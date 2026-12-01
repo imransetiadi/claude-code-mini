@@ -56,14 +56,22 @@ the tests again. Every part of the screen is explained in [Your first session](#
   reconnect after a crash.
 - **Copy answers and commands**: every code block in Claude's answers gets a number (`📋 /copy 2` in the terminal,
   a copy button in the GUI). `/copy` copies the last answer and `/copy 2` that code block, also over SSH.
-- **A GUI that feels like a chat app**: answers stream in as Claude writes them; a history sidebar lists the
-  conversations in the project folder, with search, rename and delete; attach files and images with 📎, drag and
-  drop, or paste; a soft chime and a browser notification when Claude finishes or needs your permission while you
-  are in another tab.
+- **A GUI that feels like a chat app**: a modern neon theme (dark, light, or following your system); answers
+  stream in as Claude writes them; a history sidebar lists the conversations in the project folder, grouped by day,
+  with search, rename and delete; attach files and images with 📎, drag and drop, or paste, with previews in the
+  chat; a soft chime and a browser notification when Claude finishes or needs your permission while you are in
+  another tab.
+- **Paste images anywhere**: in the terminal, Ctrl+V turns the screenshot on your clipboard into an attachment
+  (`[Gambar #1]`), and an image file dragged into the terminal is attached too; in the GUI, paste or drop works
+  wherever the cursor is.
 - **Claude asks when it needs you**: multiple-choice questions from Claude (Claude Code's `AskUserQuestion`)
   appear as a numbered panel in the terminal and as clickable cards in the GUI, with room for your own answer.
 - **Effort on the fly**: change how hard Claude thinks mid-session with `/effort high` or the GUI's Effort menu.
 - **Export**: `/export` saves the conversation as a Markdown file.
+- **Know what you spend**: live cost per turn and session, and `/cost` adds today, the last 7 and the last 30 days,
+  per model. The model menu shows each model's price.
+- **Self-check**: `claude-code-mini --doctor` checks the whole installation (version, libraries, the command, PATH,
+  your API key, the connection) and says how to fix what is wrong.
 - **Input shortcuts**: `!command` runs a shell command and hands the output to Claude, `@path` attaches files or
   folders, `# note` saves a note to `CLAUDE.md`.
 - **Scriptable**: `-p` one-shot mode with meaningful exit codes for scripts and CI.
@@ -463,19 +471,21 @@ open. Keep this terminal open; Ctrl+C, or /exit in the GUI, stops it."):
   Browser sudah dibuka. Biarkan terminal ini terbuka; Ctrl+C (atau /exit di GUI) untuk berhenti.
 ```
 
-Everything works as in the terminal; only the presentation differs. The GUI follows your system's light or dark
-theme, and so do the screenshots below, which change with GitHub's theme.
+Everything works as in the terminal; only the presentation differs. The GUI has a neon theme: dark by default,
+with a light variant. The moon/sun button in the top bar switches between dark, light and "follow my system", and
+your choice is remembered. The screenshots below show the dark theme, or the light one when GitHub is in light mode.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/gui-permission-dark.png">
-  <img src="docs/images/gui-permission.png" width="100%" alt="The GUI asking for permission: the top bar with the folder and the buttons Baru, Riwayat, Rewind, Bantuan and Keluar; on the left the history sidebar 'Riwayat obrolan' with the conversation in this folder; the message as a chat bubble; a Bash tool card; a permission card with the buttons 1 Ya, 2 Ya dan jangan tanya lagi, and 3 Tidak; above the message box, the status line with a Stop button; at the bottom, the Mode and Model selectors, the cost and the connection status.">
+  <img src="docs/images/gui-permission.png" width="100%" alt="The GUI in its neon theme, asking for permission: the top bar with the folder and the buttons Baru, Riwayat, Rewind, Bantuan, the theme button and Keluar; on the left the history sidebar 'Riwayat obrolan' with a search box and the conversation under 'Hari ini'; a Bash tool card with the command python3 -m unittest -v; a glowing permission card with the buttons 1 Ya, 2 Ya dan jangan tanya lagi, and 3 Tidak; above the message box, the status line with a Stop button; at the bottom, the Mode, Model (with its price) and Effort selectors, the cost and the connection status.">
 </picture>
 
 *The same first request in the GUI, waiting for permission.*
 
-1. **Top bar**: the project folder and five buttons: **Baru** ("new", a fresh conversation, like `/clear`),
+1. **Top bar**: the project folder and the buttons **Baru** ("new", a fresh conversation, like `/clear`),
    **Riwayat** ("history", shows or hides the history sidebar), **Rewind** (undo file changes), **Bantuan**
-   ("help") and **Keluar** ("quit").
+   ("help"), the theme button, and **Keluar** ("quit"). A new conversation starts with four starter prompts you
+   can click (explain the project, find bugs, write tests, summarize recent changes).
 2. **History sidebar** (`Riwayat obrolan`): the conversations in the project folder, newest first, with the open one
    marked. Click one to continue it, or **+ Baru** to start a new one. Each switch opens a clean page: a new
    conversation starts empty, and a continued one shows its own messages, answers and tool cards from the start,
@@ -495,13 +505,13 @@ theme, and so do the screenshots below, which change with GitHub's theme.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/gui-typing-dark.png">
-  <img src="docs/images/gui-typing.png" width="100%" alt="The GUI while Claude works on the second request, with the history sidebar on the left: tool cards with a colored diff and test output with 'Lihat output lengkap', Claude's Markdown answer with a copy button under it, the Selesai line, the next request as a bubble, a Read card, and above the message box the status line plus the waiting follow-up 'dibaca Claude setelah langkah ini: pakai assertRaises ya'.">
+  <img src="docs/images/gui-typing.png" width="100%" alt="The GUI while Claude works on the second request, with the history sidebar on the left: the answered permission card, Claude's Markdown answer with a list, a code block with a copy button and a copy button under the answer, the Selesai line with the cost, the next request as a bubble, a Read card, and above the message box the status line with a Stop button plus the waiting follow-up 'dibaca Claude setelah langkah ini: pakai assertRaises ya'.">
 </picture>
 
 *The first turn finished; Claude is working on the second request, and a follow-up is waiting.*
 
-1. **Tool cards** show diffs in color with line numbers, and command output under the command. Long output is cut
-   short, and **Lihat output lengkap** ("show full output") opens the rest.
+1. **Tool cards** show diffs in color with line numbers, and command output under the command (see the last
+   screenshot). Long output is cut short, and **Lihat output lengkap** ("show full output") opens the rest.
 2. **Claude's answers are rendered as Markdown** and stream in while Claude writes them (a blinking caret marks
    the end); `✓ Selesai` sums up each turn, as in the terminal.
 3. **Copy buttons.** Every code block in an answer has a copy button in its top-right corner (tooltip
@@ -510,9 +520,11 @@ theme, and so do the screenshots below, which change with GitHub's theme.
 4. **The message box stays usable** while Claude works, with the same rules as in the terminal: the follow-up waits
    above the box (`⏳ dibaca Claude setelah langkah ini`) until Claude reads it after the current step.
 5. **Attachments.** Click 📎 left of the message box, drag files onto the page, or paste an image or a screenshot
-   with Ctrl+V. Each file shows as a chip above the box (× removes it); images get a thumbnail. When you send, the
-   files are saved under `~/.local/share/claude-code-mini/uploads/` (up to 25 MB each, cleaned up after 14 days)
-   and Claude reads them with its `Read` tool, which handles images, PDFs and text. Your bubble lists them.
+   with Ctrl+V; pasting works wherever the cursor is, not only in the message box. Each file shows as a chip above
+   the box (× removes it); images get a thumbnail. When you send, the files are saved under
+   `~/.local/share/claude-code-mini/uploads/` (up to 25 MB each, cleaned up after 14 days) and Claude reads them
+   with its `Read` tool, which handles images, PDFs and text. Your bubble shows the images themselves; click one to
+   enlarge it.
 6. **Claude's questions.** When Claude asks a multiple-choice question, it appears as a card: click an option
    (or press its number), tick several where the card says `boleh pilih lebih dari satu` ("pick more than one"),
    or type your own answer under `Lainnya` ("other"). Then click **Kirim jawaban** ("send answer"); a single
@@ -525,7 +537,7 @@ theme, and so do the screenshots below, which change with GitHub's theme.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/gui-session-dark.png">
-  <img src="docs/images/gui-session.png" width="100%" alt="The end of the GUI session, with the history sidebar on the left: the Update card adding test_bagi_dengan_nol with assertRaises, the Bash card with three passing tests, the follow-up 'pakai assertRaises ya' as a bubble, Claude's answer, and the Selesai line with a turn cost of $0.0143 and a session total of $0.0374; the bottom bar shows konteks 2% and $0.0374.">
+  <img src="docs/images/gui-session.png" width="100%" alt="The end of the GUI session, with the history sidebar on the left: an Update card with a colored, line-numbered diff adding the division-by-zero check to kalkulator.py, the follow-up 'pakai assertRaises ya' as a bubble, an Update card adding test_bagi_dengan_nol with assertRaises, the Bash card with four passing tests and 'Lihat output lengkap', Claude's answer, and the Selesai line with the turn cost and the session total; the bottom bar shows konteks 2% and the session cost.">
 </picture>
 
 *The end of the session: the follow-up appears where Claude read it, followed by Claude's answer and the totals.*
@@ -540,7 +552,7 @@ Keys in the GUI:
 | Tab | Pick the `/command` or `@path` suggestion shown while typing |
 | ↑ in the empty message box | Bring back the last message you sent |
 | Ctrl+B (⌘B on a Mac) | Show or hide the history sidebar |
-| Ctrl+V with an image or file copied | Attach it |
+| Ctrl+V with an image or file copied | Attach it (anywhere on the page) |
 | 1 / 2 / 3 | Answer the permission question on screen, or pick an option in Claude's question card |
 
 Everything else, such as `!command`, `@file`, `# note`, `/goal`, `/tasks`, `/model` or `/copy 2`, is typed into the
@@ -580,7 +592,9 @@ computer, and open the printed address in your browser.
 |---|---|
 | `?` or `/help` | Show help |
 | `!git status` | Run a shell command; its output goes to Claude with your next message |
-| `@src/app.py` | Attach a file or folder (Tab completes paths) |
+| `@src/app.py` | Attach a file or folder (Tab completes paths); an image or PDF is handed to Claude to read |
+| Ctrl+V (Alt+V in Windows Terminal) | Paste the image on your clipboard as an attachment, shown as `[Gambar #1]` in your message. Without an image it pastes the clipboard text |
+| Drag an image or PDF into the terminal | Attach it (delete the `[Gambar #1]` text to drop it again) |
 | `# always use pytest` | Save a note to `CLAUDE.md` (project memory) |
 | Shift+Tab | Cycle the permission mode: default → acceptEdits → plan |
 | Enter while Claude works | Send a follow-up message mid-turn; Claude reads it after the current step. Commands wait until the turn ends |
@@ -594,7 +608,8 @@ computer, and open the printed address in your browser.
 | `/effort high` | Change how hard Claude thinks from the next request on: `low`, `medium`, `high`, `xhigh`, `max`, or `auto` (the model's default) |
 | `/rewind` | Restore files to how they were before an earlier prompt |
 | `/resume`, `/clear` | Switch to an older conversation (`/resume ID` goes straight to one), or start a fresh one |
-| `/model`, `/mode`, `/status`, `/cost`, `/context` | Model, permission mode, session info, cost, context usage |
+| `/model`, `/mode`, `/status`, `/cost`, `/context` | Model (with a list of models and prices), permission mode, session info, cost (this session, today, 7 and 30 days), context usage |
+| `/mcp` | The MCP servers of this project (from `.mcp.json`) and their status |
 | Ctrl+D, `/exit` (or Ctrl+C twice) | Quit |
 
 Other Claude Code commands, such as `/compact` and `/init`, and your own `.claude/commands/*.md` are passed through
@@ -607,6 +622,12 @@ answer. In `-p` mode, with nobody to ask, Claude is told to choose itself and sa
 
 **A bell when Claude needs you.** When a turn has run for at least 30 seconds, the terminal beeps once when Claude
 finishes or asks a question, in case you switched to another window. Set `CCMINI_NO_BELL=1` to turn it off.
+
+**Pasting images.** Take a screenshot to the clipboard (macOS: Ctrl+⌘+Shift+4; Windows: Win+Shift+S), then press
+Ctrl+V at the prompt (Alt+V in Windows Terminal, where Ctrl+V belongs to the terminal). The image is saved as an
+attachment and `[Gambar #1]` ("image #1") appears in your message; type your question around it and press Enter.
+Dragging an image file into the terminal does the same. Over SSH the server cannot see your computer's clipboard:
+use `@path` for a file on the server, or the GUI through an SSH tunnel. On Linux this needs `wl-paste` or `xclip`.
 
 ### Copying answers and commands
 
@@ -645,9 +666,12 @@ remembered per project in `.claude/settings.local.json`.
 | Code | Meaning |
 |---|---|
 | `0` | Success |
-| `1` | Error, budget exhausted, a permission prompt with no terminal to answer it, missing API key, or the engine failed to start |
+| `1` | Error, budget exhausted, a permission prompt with no terminal to answer it, missing API key, the engine failed to start, or a background task that was still running when the wait ran out |
 | `3` | A `/goal` is unfinished, was refused, or was dropped after an error |
 | `130` | Interrupted with Ctrl+C |
+
+If Claude starts background tasks, `-p` waits for them (and for Claude's follow-up) before it exits, for at most
+30 minutes; set `CCMINI_BG_TIMEOUT` (seconds, `0` = no limit) to change that. An empty `-p ""` is an error.
 
 ## What the Indonesian labels mean
 
@@ -676,6 +700,11 @@ remembered per project in `.claude/settings.local.json`.
 | `? untuk bantuan` | ? for help |
 | `Total biaya · Lanjutkan nanti dengan:` | Total cost · Continue later with: |
 | `Baru` · `Riwayat` · `Bantuan` · `Keluar` · `Kirim` | New · History · Help · Quit · Send (GUI buttons) |
+| `Apa yang mau dikerjakan?` | What do you want to work on? (GUI start page) |
+| `Hari ini` · `Kemarin` · `7 hari terakhir` · `Lebih lama` | Today · Yesterday · Last 7 days · Older (history groups) |
+| `Tema: neon gelap` · `neon terang` · `ikuti sistem` | Theme: neon dark · neon light · follow the system |
+| `[Gambar #1]` · `ditempel dari clipboard` | [Image #1] · pasted from the clipboard |
+| `Semua beres.` · `masalah perlu diperbaiki` | All good. · problems to fix (`--doctor`) |
 | `Lihat output lengkap` | Show full output |
 | `Salin kode` · `Salin jawaban` · `Salin command` · `Disalin` | Copy code · Copy answer · Copy command · Copied (GUI) |
 | `Riwayat obrolan` · `Cari percakapan…` · `Tidak ada percakapan yang cocok` | Chat history (GUI sidebar) · Search conversations… · No matching conversation |
@@ -788,6 +817,29 @@ official Claude Code; delete them by hand if you want to.
 
 ## Troubleshooting
 
+Start with the self-check. It verifies the version, the libraries, the Claude Code engine, the command and your
+PATH, the API key (with a free request to Anthropic) and Git, and prints the fix next to anything that is wrong:
+
+```bash
+claude-code-mini --doctor
+```
+
+```text
+✻ claude-code-mini --doctor
+✓ Versi      5d6dbc3 (~/.local/share/claude-code-mini/claude-code-mini.py) · sama dengan GitHub
+✓ Sistem     Darwin 25.6.0 · arm64 · Python 3.13.5 (…/venv/bin/python)
+✓ Library    claude-agent-sdk 0.2.189 · rich 15.0.0 · prompt_toolkit 3.0.53
+✓ Mesin      Claude Code 2.1.332 (bawaan claude-agent-sdk)
+✓ Perintah   ~/.local/bin/claude-code-mini (ada di PATH)
+✓ API key    sk-ant-…a1b2 (tersimpan) · diterima Anthropic
+✓ Git        terpasang
+
+✓ Semua beres.
+```
+
+`✓` is fine, `!` is a warning, `✗` needs fixing; the line after `→` is the command to run. When you ask someone for
+help, send them this output (the key is masked). `claude-code-mini --version` prints the versions on one line.
+
 | Symptom | Cause and fix |
 |---|---|
 | `claude-code-mini: command not found`, or on Windows `The term 'claude-code-mini' is not recognized…` | The terminal was opened before the installation: open a new one, or run `source ~/.zshrc` (or `~/.bashrc`). After a manual install, `~/.local/bin` may not be on your PATH yet ([step 5](#step-5-put-the-command-on-your-path)). |
@@ -868,12 +920,15 @@ On Windows, install `pyte pywinpty` instead, and use `.venv\Scripts\python` and
 `test-out/`, so your prompt history and conversations are left alone. On Windows, `tests/install.py` only runs in CI
 (or with `--force`), because the installer writes to your user environment variables.
 
+The GUI screenshots in this README are generated, not taken by hand: `.venv/bin/python tests/screenshots.py` runs a
+scripted demo session against the fake API (no API key) and photographs it with headless Chrome in both themes.
+
 ## Notes
 
 - API usage is billed to the Anthropic account that owns the key. Use `--budget` to cap a session.
 - `--yolo` lets Claude run any command without asking. Use it only in a disposable sandbox.
-- The screenshots in this README come from real sessions with Claude Sonnet; only the project folder's path was
-  replaced with a generic one.
+- The terminal screenshots in this README come from a real session with Claude Sonnet; only the project folder's
+  path was replaced with a generic one. The GUI screenshots show a scripted demo session.
 - Use of Claude is subject to [Anthropic's terms](https://www.anthropic.com/legal/commercial-terms).
 
 ## License

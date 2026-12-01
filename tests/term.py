@@ -12,7 +12,7 @@ import time
 import pyte
 
 KEYS = {"Enter": "\r", "Escape": "\x1b", "C-c": "\x03", "C-d": "\x04", "C-u": "\x15", "Up": "\x1b[A",
-        "Down": "\x1b[B", "BTab": "\x1b[Z", "Backspace": "\x7f"}
+        "Down": "\x1b[B", "BTab": "\x1b[Z", "Backspace": "\x7f", "C-v": "\x16"}
 
 
 class Term:

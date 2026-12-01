@@ -62,15 +62,20 @@ ask() {
 }
 
 download() { # download URL FILE
-    if command -v curl >/dev/null 2>&1; then
-        curl -fsSL --retry 2 -o "$2" "$1"
-    elif command -v wget >/dev/null 2>&1; then
-        wget -qO "$2" "$1"
-    elif [ -n "${PY:-}" ]; then
-        "$PY" -c 'import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], sys.argv[2])' "$1" "$2"
-    else
-        return 1
+    # Dicoba berurutan sampai ada yang berhasil: curl dari snap, misalnya, tidak boleh menulis ke folder
+    # tersembunyi di $HOME atau ke /tmp, padahal URL-nya baik-baik saja.
+    if command -v curl >/dev/null 2>&1 && curl -fsSL --retry 2 -o "$2" "$1" 2>/dev/null && [ -s "$2" ]; then
+        return 0
     fi
+    if command -v wget >/dev/null 2>&1 && wget -qO "$2" "$1" 2>/dev/null && [ -s "$2" ]; then
+        return 0
+    fi
+    if [ -n "${PY:-}" ] &&
+        "$PY" -c 'import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], sys.argv[2])' "$1" "$2" 2>/dev/null &&
+        [ -s "$2" ]; then
+        return 0
+    fi
+    return 1
 }
 
 # ---------------------------------------------------------------- Python
@@ -275,7 +280,14 @@ write_rc_block() {
             printf '%s\n' 'case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac'
             printf '%s\n' 'if [ -r "$HOME/.config/claude-code-mini/api_key" ]; then read -r ANTHROPIC_API_KEY < "$HOME/.config/claude-code-mini/api_key"; export ANTHROPIC_API_KEY; fi'
             printf '%s\n' "$RC_END"
-        } >>"$f" || fail "Gagal menulis $f"
+        } >>"$f" 2>/dev/null || {
+            # File startup yang tidak bisa ditulis (read-only, dikelola home-manager): instalasinya sendiri sudah
+            # berhasil, jadi cukup beri tahu apa yang perlu ditambahkan sendiri, lalu lanjut ke API key.
+            warn "Tidak bisa menulis $(tilde "$f"). Tambahkan sendiri dua baris ini ke file startup shell-mu:"
+            printf '    %s\n' 'export PATH="$HOME/.local/bin:$PATH"'
+            printf '    %s\n' '[ -r "$HOME/.config/claude-code-mini/api_key" ] && read -r ANTHROPIC_API_KEY < "$HOME/.config/claude-code-mini/api_key" && export ANTHROPIC_API_KEY'
+            continue
+        }
         done_files="${done_files:+$done_files, }$(tilde "$f")"
     done
     [ -z "$had_files" ] || ok "PATH dan API key sudah dimuat oleh $had_files"
@@ -462,7 +474,8 @@ main() {
     API_URL="${ANTHROPIC_BASE_URL:-https://api.anthropic.com}"
     API_URL="${API_URL%/}"
     TMP="$(mktemp -d 2>/dev/null || mktemp -d -t ccmini)" || fail "Tidak bisa membuat folder sementara"
-    trap 'rm -rf "$TMP"' EXIT
+    # Ctrl+C saat key diketik (read -s mematikan echo): kembalikan echo terminal sebelum keluar
+    trap 'if [ "$HAVE_TTY" = 1 ]; then stty echo </dev/tty 2>/dev/null; fi; rm -rf "$TMP"' EXIT
 
     printf '%s✻ claude-code-mini%s · installer (%s)\n' "$C_B" "$C_0" "$OS"
     ensure_python

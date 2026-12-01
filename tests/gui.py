@@ -370,7 +370,33 @@ def test_flow(g):
           r.get("ok") and st and efforts and set(efforts) == {"high"} and not bad.get("ok"), repr([r, efforts, bad]))
     g.api("effort", {"effort": ""})
 
+    # !command di GUI: terlihat sedang jalan (busy) dan bisa dihentikan dengan Stop
+    m = g.mark()
+    g.api("send", {"text": f'!{PY} -c "import time; time.sleep(60)"'})
+    busy = g.wait(lambda e: e["type"] == "status" and e.get("busy") and "command sedang berjalan" in (e.get("working") or ""), 30, m)
+    t0 = time.time()
+    stopped = g.api("stop")
+    g.wait(lambda e: e["type"] == "log" and "dihentikan user" in e["html"], 30, m)
+    idle = g.wait(lambda e: e["type"] == "status" and not e.get("busy"), 30, len(g.events) - 1)
+    check("G22 !command di GUI: status sibuk + tombol Stop mematikannya (tidak menunggu 60 detik)",
+          bool(busy) and stopped.get("ok") is not False and bool(idle) and time.time() - t0 < 25, f"{time.time() - t0:.1f}s")
+
+    # daftar model dari mesin Claude Code (alias -> id, keterangan + harga) dan riwayat ber-timestamp
+    info = {}
+    for e in g.replay() + g.events:
+        if e["type"] in ("hello", "models") and e.get("model_info"):
+            info = e
+    labels = [v.get("label", "") for v in (info.get("model_info") or {}).values()]
+    items = g.api("sessions", {}).get("items", [])
+    check("G23 pilihan model dari mesin (dengan harga) + riwayat membawa waktu untuk pengelompokan",
+          info.get("models", {}).get("sonnet", "").startswith("claude-sonnet") and any("$" in x for x in labels)
+          and items and all(it.get("ts", 0) > 1e9 for it in items), json.dumps([info.get("models"), labels])[:400])
+
     replay = g.replay()
+    st_ev = [e for e in replay if e["type"] == "status"]
+    check("G24 tab baru: status selalu ikut diputar ulang (seq 0) dan diakhiri penanda 'ready'",
+          st_ev and st_ev[-1].get("seq") == 0 and replay[-1].get("type") == "ready"
+          and any(e["type"] == "hello" for e in replay[:1]), json.dumps([e.get("type") for e in replay[-4:]]))
     check("G15b reload halaman sesudah pindah: hanya percakapan yang sedang dibuka yang diputar ulang",
           [e["type"] for e in replay[:2]] == ["hello", "reset"] and not any("jawaban-kedua" in e.get("html", "")
                                                                           for e in replay),
