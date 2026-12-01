@@ -461,9 +461,15 @@ terminal; only the presentation differs:
   (`✓ Claude selesai`, "Claude is done"; `🔐 Claude minta izin`, "Claude asks for permission") when Claude finishes
   or asks for permission while you are in another tab or window. The browser asks for notification permission the
   first time you send a message; click 🔔 again to turn it off.
+- **Claude's questions.** When Claude needs a decision, the question appears as a card: click an option (or press
+  its number), tick several where it says `boleh pilih lebih dari satu` ("pick more than one"), or type your own
+  answer under `Lainnya` ("other"), then click **Kirim jawaban** ("send answer"). A single question with one choice
+  is sent as soon as you click. **Biarkan Claude memutuskan** ("let Claude decide") hands the choice back to Claude
+  (section 6.7).
 - **New version.** When a newer version is on GitHub, a strip at the top of the page says so, with a button that
   copies the `claude-code-mini --update` command (section 17).
-- **Bottom bar.** Permission mode and model selectors, context usage, cost, goal, and background tasks.
+- **Bottom bar.** Permission mode, model and effort selectors (section 10), context usage, cost, goal, and
+  background tasks.
 - **Top bar.** **Baru** ("new", `/clear`), **Riwayat** ("history": show or hide the history sidebar), **Rewind**,
   **Bantuan** ("help") and **Keluar** ("quit").
 
@@ -476,7 +482,7 @@ terminal; only the presentation differs:
 | ↑ (empty box) | the last message you sent |
 | Ctrl+B (⌘B on a Mac) | show or hide the history sidebar |
 | Ctrl+V (an image or file on the clipboard) | attach it |
-| 1 / 2 / 3 | answer the permission question on screen |
+| 1 / 2 / 3 | answer the permission question on screen, or pick an option in Claude's question card |
 
 All other commands and shortcuts (`!command`, `@file`, `# note`, `/goal`, `/tasks`, `/model`, …) are typed into the
 message box, as in the terminal. Conversations from the GUI and the terminal are stored in the same place, so you can
@@ -565,7 +571,7 @@ type.
 | Read-only and notes: `Read`, `Glob`, `Grep`, `TodoWrite`, `WebSearch`, `WebFetch` | always run without asking (including opening web pages) |
 | File edits: `Edit`, `Write`, … | applied right away in `acceptEdits` mode (the starting mode); asked in `default` mode |
 | `Bash` and other tools | asked, unless already allowed |
-| `AskUserQuestion` | disabled; Claude asks in plain text instead |
+| `AskUserQuestion` (Claude's multiple-choice questions) | always asked of you (section 6.7) |
 
 ### 6.2 The permission panel
 
@@ -647,6 +653,33 @@ there is a shortcut: `IS_SANDBOX=1 claude-code-mini . --yolo`.
   `.claude/settings*.json`.
 - `/allow reset` clears this session's permissions (the rule files are not changed).
 - To revoke a permanent rule, edit the project's `.claude/settings.local.json` (the `permissions.allow` list).
+
+### 6.7 When Claude asks you (multiple choice)
+
+Sometimes Claude needs a decision only you can make, such as which database to use. It then asks with numbered
+options:
+
+```text
+● Pertanyaan(Pakai database apa?)
+╭─ ❓ Claude bertanya · Database ─────────────────────────────────╮
+│ Pakai database apa?                                             │
+│   1. Postgres  cocok untuk banyak user                          │
+│   2. SQLite  satu file, tanpa server                            │
+│   3. Lainnya  ketik jawabanmu sendiri                           │
+╰─────────────────────────────────────────────────────────────────╯
+Jawab [1-3, Enter=1, atau langsung ketik jawabanmu] › 2
+  → SQLite
+```
+
+(`Claude bertanya` = "Claude asks", `Lainnya` = "other: type your own answer", `Jawab` = "answer".)
+
+- Type the number and press Enter (Enter alone picks 1).
+- Where it says `boleh beberapa` ("several allowed"), type several numbers at once, for example `1,3`.
+- Want something else? Just type your own answer (or pick `Lainnya`).
+- Ctrl+C cancels the question and stops Claude.
+- In `-p` mode without a terminal nobody can answer, so Claude is told to choose itself and state its assumption.
+
+In the GUI the question appears as a card with buttons (section 4.1).
 
 ## 7. Typing messages
 
@@ -814,6 +847,12 @@ when you quit. To turn it off, set the environment variable `CCMINI_NO_CAFFEINAT
 `CCMINI_NO_CAFFEINATE=1 claude-code-mini` (in PowerShell: `$env:CCMINI_NO_CAFFEINATE = 1`, then
 `claude-code-mini`).
 
+### 8.4 A bell when Claude needs you
+
+When a turn has run for at least 30 seconds, the terminal beeps once when Claude finishes or asks something
+(permission, a plan, or a multiple-choice question), in case you are in another window. Turn it off with
+`CCMINI_NO_BELL=1`. In the GUI, use the 🔔 button (section 4.1).
+
 ## 9. Managing conversations
 
 Claude Code saves every conversation automatically, per folder, in `~/.claude/projects/`.
@@ -827,6 +866,7 @@ Claude Code saves every conversation automatically, per folder, in `~/.claude/pr
 | `/clear` | start a new conversation (the old context is dropped) |
 | `/compact [instructions]` | summarize the conversation to free up context (a Claude Code command) |
 | `/context` | show context usage, broken down by category |
+| `/export` / `/export notes.md` | save this conversation as a Markdown file in the project folder |
 
 Example list from `/resume` or `-r` ("older conversations in this folder", with how long ago and the git branch):
 
@@ -851,7 +891,11 @@ on: when the context is nearly full, the conversation is summarized automaticall
 
 - At startup: `claude-code-mini --model sonnet` (or the full ID of any other model).
 - During a session: `/model` shows the current model, `/model haiku` switches.
-- `--effort low|medium|high|xhigh|max` sets how hard Claude thinks (default: the model's own setting).
+- `--effort low|medium|high|xhigh|max` sets how hard Claude thinks (default: the model's own setting). Higher is
+  more thorough, but slower and more expensive.
+- Mid-session: `/effort` shows the current effort, `/effort high` changes it from the next request on (no restart,
+  this session only), and `/effort auto` goes back to the model's default. In the GUI: the **Effort** menu in the
+  bottom bar.
 - `--budget 5` caps this session's cost at $5. When it is reached, Claude stops with
   `✗ Berhenti: batas budget $5 tercapai.` ("stopped: budget limit of $5 reached").
 - `/cost` shows the total cost. `/status` summarizes the session: folder, model, mode, auth source, session ID,
@@ -1243,8 +1287,8 @@ Yes: `claude-code-mini --gui` opens the interface in your browser, with the same
 
 **How is it different from the official Claude Code?**
 The engine is the same. claude-code-mini adds an Indonesian interface, live cost and token info, background-task
-monitoring in the toolbar, and the API key safeguard. On the other hand, a few things are not available: the
-multiple-choice question tool (`AskUserQuestion`), IDE integration, subscription login, and user-level settings.
+monitoring in the toolbar, and the API key safeguard. On the other hand, a few things are not available: IDE
+integration, subscription login, and user-level settings.
 
 **Does it work on Windows?**
 Yes, on Windows 11 (sections 2.3 and 3.5). Git for Windows is recommended so that Claude can use Bash. WSL (Ubuntu)
@@ -1296,6 +1340,8 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `/cost` | the session's total cost |
 | `/context` | context window usage |
 | `/model [alias or ID]` | show or switch the model |
+| `/effort [level]` | show or change the effort: low, medium, high, xhigh, max, auto (section 10) |
+| `/export [file]` | save the conversation as a Markdown file (section 9) |
 | `/mode [name]` | show or switch the permission mode |
 | `/allow` / `/allow reset` | show permissions / clear this session's permissions |
 | `/tasks` / `/tasks <no>` / `/tasks log` | list background tasks / details / log on-off |
@@ -1344,6 +1390,7 @@ If `XDG_DATA_HOME` is set, the data folder moves to `$XDG_DATA_HOME/claude-code-
 |---|---|
 | `ANTHROPIC_API_KEY` | the API key (required) |
 | `CCMINI_NO_CAFFEINATE=1` | macOS/Windows: don't keep the computer awake |
+| `CCMINI_NO_BELL=1` | don't ring the terminal bell when Claude finishes or asks (section 8.4) |
 | `CCMINI_NO_UPDATE_CHECK=1` | don't check GitHub for a new version (section 17) |
 | `CLAUDE_CODE_GIT_BASH_PATH` | Windows: where `bash.exe` is, if Git for Windows is installed in an unusual place |
 | `IS_SANDBOX=1` | allow YOLO mode as root (disposable containers/VMs only) |

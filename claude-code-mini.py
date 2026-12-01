@@ -968,13 +968,22 @@ MODE_LABEL = {
     "dontAsk": "dontAsk",
 }
 EFFORTS = ["low", "medium", "high", "xhigh", "max"]
+EFFORT_LABEL = {"": "bawaan model", "low": "low · cepat", "medium": "medium", "high": "high",
+                "xhigh": "xhigh", "max": "max · paling teliti"}
+EFFORT_DEFAULT_WORDS = ("auto", "bawaan", "default", "reset")
 
 # Tool yang aman (cuma baca / catatan) -> langsung jalan tanpa tanya.
 # Edit file otomatis diizinkan oleh mode "acceptEdits". Sisanya (Bash, dll) ditanya dulu.
 AUTO_TOOLS = ["Read", "Glob", "Grep", "TodoWrite", "WebSearch", "WebFetch"]
 
-# Tool ini butuh UI tanya-jawab khusus yang tidak ada di script ini.
-BLOCKED_TOOLS = ["AskUserQuestion"]
+BELL_AFTER = 30.0  # detik: bunyi bel terminal kalau Claude selesai / bertanya setelah bekerja selama ini
+# Tool yang tidak boleh dipakai Claude di sini (kosong: AskUserQuestion dijawab lewat panel pertanyaan).
+BLOCKED_TOOLS: list[str] = []
+# AskUserQuestion tanpa ada yang bisa menjawab (mode -p tanpa terminal): Claude diminta memutuskan sendiri.
+SKIP_ANSWER_MSG = ("User memilih tidak menjawab dan menyerahkan keputusannya kepadamu. Pilih opsi yang paling masuk "
+                   "akal, sebutkan pilihanmu dan alasannya singkat, lalu lanjutkan.")
+NO_ANSWER_MSG = ("Tidak ada user yang bisa menjawab pertanyaan ini sekarang (berjalan tanpa terminal). Pilih sendiri "
+                 "opsi yang paling masuk akal, sebutkan asumsimu di jawaban, lalu lanjutkan.")
 
 # Riwayat prompt (format prompt_toolkit). Riwayat lama dari versi readline dipindahkan sekali.
 HISTORY_FILE = Path.home() / ".claude-code-mini_history"
@@ -984,7 +993,7 @@ OLD_HISTORY_FILES = (Path.home() / ".ngoding_history", Path.home() / ".ngoding_h
 MAX_MENTION_BYTES = 200_000  # batas isi satu file yang dilampirkan lewat @mention
 MAX_SHELL_CONTEXT = 30_000  # batas output "!command" yang dikirim ke Claude
 SPINNER_VERBS = ["Berpikir", "Mengulik", "Meracik", "Menimbang", "Ngoding", "Merenung", "Menelusuri", "Menyusun"]
-TOOL_LABEL = {"TodoWrite": "Update Todos", "Edit": "Update", "MultiEdit": "Update"}
+TOOL_LABEL = {"TodoWrite": "Update Todos", "Edit": "Update", "MultiEdit": "Update", "AskUserQuestion": "Pertanyaan"}
 MAX_TASK_LINES = 4  # baris tugas background yang tampil live di bawah prompt / spinner
 TERMINAL_STATUSES = {"completed", "failed", "stopped", "killed"}
 PROMPT_TEXT = "\x1b[1;36m› \x1b[0m"
@@ -996,7 +1005,9 @@ LOCAL_COMMANDS = {
     "/cost": "total biaya sesi ini",
     "/context": "pemakaian context window",
     "/copy": "salin jawaban terakhir Claude ( /copy 2 = blok kode nomor 2 )",
+    "/export": "simpan percakapan ini ke file Markdown ( /export nama.md )",
     "/model": "ganti model: opus, sonnet, haiku, fable, atau id lengkap",
+    "/effort": "seberapa keras Claude berpikir: low, medium, high, xhigh, max ( /effort auto = bawaan model )",
     "/mode": "ganti mode izin (atau tekan Shift+Tab)",
     "/allow": "lihat tool yang diizinkan ( /allow reset = hapus izin sesi )",
     "/tasks": "pantau agent/command background ( /tasks 2 = detail & log, /tasks log = on/off log )",
@@ -1554,13 +1565,15 @@ def shell_command(cmd: str) -> list[str]:
     return [os.environ.get("SHELL") or "/bin/sh", "-c", cmd]
 
 
-def ask(question: str) -> str:
-    """Pertanyaan singkat (izin, pilihan nomor). Jawabannya tidak masuk riwayat input."""
+def ask(question: str, raw: bool = False) -> str:
+    """Pertanyaan singkat (izin, pilihan nomor). Jawabannya tidak masuk riwayat input. raw=True: huruf besar/kecil
+    dipertahankan (jawaban bebas yang diketik user)."""
     if readline:
         readline.set_auto_history(False)
     try:
         console.print(question, end="")
-        return input().strip().lower()
+        ans = input().strip()
+        return ans if raw else ans.lower()
     except (EOFError, KeyboardInterrupt):
         console.print()
         return CANCEL
@@ -2024,6 +2037,15 @@ class UI:
     def cost_total(self) -> float:
         return self.cost_base + self.cost_proc
 
+    def bell(self) -> None:
+        """Bunyi bel terminal (Claude selesai / menunggu jawaban) kalau gilirannya sudah lama: kemungkinan user
+        sedang di jendela lain. Hanya di terminal interaktif; matikan dengan CCMINI_NO_BELL=1."""
+        if (getattr(self, "gui", False) or self.args.print or os.environ.get("CCMINI_NO_BELL")
+                or not is_terminal(sys.stdout)):
+            return
+        if time.monotonic() - getattr(self, "turn_start", time.monotonic()) >= BELL_AFTER:
+            console.bell()
+
     # ---------- spinner + status kerja ----------
     def begin_turn(self, label: str | None) -> None:
         self.turn_start = time.monotonic()
@@ -2136,7 +2158,7 @@ class UI:
         t.append(MODE_LABEL.get(mode, mode), style="bold red" if mode == "bypassPermissions" else "magenta")
         if mode in MODE_CYCLE:
             t.append(" (shift+tab)", style="dim")
-        extra = [self.args.model.replace("claude-", "")]
+        extra = [self.args.model.replace("claude-", "") + (f" · effort {self.args.effort}" if self.args.effort else "")]
         if self.ctx_pct is not None:
             extra.append(f"konteks {self.ctx_pct:.0f}%")
         extra.append(f"${self.cost_total:.4f}")
@@ -2517,6 +2539,9 @@ class UI:
             return inp.get("query", ""), None
         if name == "ExitPlanMode":
             return "", None  # rencananya ditampilkan di panel persetujuan
+        if name == "AskUserQuestion":  # pertanyaannya tampil di panel pertanyaan
+            qs = [q for q in inp.get("questions") or [] if isinstance(q, dict)]
+            return clip(oneline(str(qs[0].get("question") or "")), 120) if len(qs) == 1 else f"{len(qs)} pertanyaan", None
         return clip(json.dumps(inp, ensure_ascii=False), 400 if full else 160), None
 
     def on_stream(self, msg: Any) -> None:
@@ -2596,6 +2621,8 @@ class UI:
     def result_summary(self, block: ToolResultBlock) -> str | None:
         """Ringkasan hasil tool (baris "⎿ …"); None = tidak perlu ditampilkan."""
         name = self.tool_names.get(block.tool_use_id, "")
+        if name == "AskUserQuestion":  # pertanyaan & jawabannya (atau "Claude memutuskan sendiri") sudah tampil
+            return None
         text = self.result_text(block).strip("\n")
         if block.is_error:
             return "Error: " + clip(text.splitlines()[0] if text else "gagal", 300)
@@ -3070,6 +3097,7 @@ class UI:
                 self.show_text(msg.result)
             console.print("[green]✓ Selesai[/]", end="")
         console.print(f"[dim]  ·  {stats}[/]")
+        self.bell()
         n = len(self.running_bg())
         if n:
             console.print(f"[yellow]⧗ {n} tugas background masih berjalan[/] [dim]— progresnya tampil live di bawah "
@@ -3312,14 +3340,20 @@ class UI:
         if tool == "ExitPlanMode":
             inp = {**inp, "plan": await self.plan_text(inp)}
 
+        if tool == "AskUserQuestion" and not is_terminal(sys.stdin):
+            return self.no_answer()
+
         def question() -> Any:
             if tool == "ExitPlanMode":
                 return self.ask_plan(inp)
+            if tool == "AskUserQuestion":
+                return self.ask_questions(inp)
             return self.ask_tool(tool, inp, ctx)
 
         if self.prompt.active():  # diminta agent background / giliran otomatis saat user sedang di prompt
             return await self.prompt.run_above(question)
         self.spin_stop()
+        self.bell()
         self.keys.pause()
         # Selama giliran berjalan, Ctrl+C ditangani asyncio (tidak memutus input()). Saat bertanya izin,
         # Ctrl+C harus langsung membatalkan pertanyaan -> pasang handler bawaan sementara.
@@ -3422,6 +3456,83 @@ class UI:
             console.print(f"[dim]✓ {tool} diizinkan tanpa tanya sampai keluar dari script.[/]")
             return PermissionResultAllow()
         return PermissionResultDeny(message=why or f"User menolak penggunaan {tool}. Tanyakan alternatifnya.")
+
+    # ---------- AskUserQuestion: Claude bertanya, user memilih ----------
+    @staticmethod
+    def questions_of(inp: dict[str, Any]) -> list[dict[str, Any]]:
+        """Pertanyaan AskUserQuestion yang rapi: [{question, header, multi, options: [{label, description}]}]."""
+        out = []
+        for q in inp.get("questions") or []:
+            if not isinstance(q, dict) or not str(q.get("question") or "").strip():
+                continue
+            opts = [{"label": str(o.get("label") or "").strip(), "description": str(o.get("description") or "").strip()}
+                    for o in q.get("options") or [] if isinstance(o, dict) and str(o.get("label") or "").strip()]
+            out.append({"question": str(q["question"]).strip(), "header": str(q.get("header") or "").strip(),
+                        "multi": bool(q.get("multiSelect")), "options": opts})
+        return out
+
+    @staticmethod
+    def parse_choice(ans: str, n: int, multi: bool) -> list[int] | None:
+        """'2' / '1,3' / '1 3' -> nomor pilihan (1-based, n+1 = Lainnya); None kalau bukan daftar nomor yang sah."""
+        if not re.fullmatch(r"\d+(?:\s*[, ]\s*\d+)*", ans):
+            return None
+        picks = list(dict.fromkeys(int(x) for x in re.findall(r"\d+", ans)))
+        if not all(1 <= k <= n + 1 for k in picks) or (not multi and len(picks) > 1):
+            return None
+        return picks
+
+    def questions_result(self, inp: dict[str, Any], answers: dict[str, str]) -> Any:
+        """Jawaban -> hasil untuk Claude Code: input asli + "answers" {teks pertanyaan: label (dipisah koma)}."""
+        return PermissionResultAllow(updated_input={**inp, "answers": answers})
+
+    def no_answer(self) -> Any:
+        console.print("[yellow]? Claude bertanya, tapi tidak ada terminal untuk menjawab: Claude diminta "
+                      "memutuskan sendiri.[/]")
+        return PermissionResultDeny(message=NO_ANSWER_MSG)
+
+    def ask_questions(self, inp: dict[str, Any]) -> Any:
+        qs = self.questions_of(inp)
+        answers: dict[str, str] = {}
+        for i, q in enumerate(qs, 1):
+            opts, n = q["options"], len(q["options"])
+            body: list[Any] = [Text(q["question"], style="bold")]
+            for k, o in enumerate(opts, 1):
+                line = Text.assemble((f"  {k}. ", "bold"), (o["label"], "bold"))
+                if o["description"]:
+                    line.append(f"  {o['description']}", style="dim")
+                body.append(line)
+            body.append(Text.assemble((f"  {n + 1}. ", "bold"), ("Lainnya", "bold"),
+                                      ("  ketik jawabanmu sendiri", "dim")))
+            title = "❓ Claude bertanya" + (f" ({i}/{len(qs)})" if len(qs) > 1 else "") + \
+                    (f" · {q['header']}" if q["header"] else "")
+            console.print(Panel(Group(*body), title=title, title_align="left", border_style="cyan"))
+            hint = (f"1-{n + 1}, boleh beberapa mis. 1,3" if q["multi"] else f"1-{n + 1}, Enter=1") + \
+                   ", atau langsung ketik jawabanmu"
+            while True:
+                ans = ask(f"[cyan]Jawab[/] [dim]\\[{hint}][/] › ", raw=True)
+                if ans == CANCEL:
+                    return self.cancelled("Pertanyaan Claude")
+                picks = [1] if not ans and n else self.parse_choice(ans, n, q["multi"])
+                if picks is None and re.fullmatch(r"[\d,\s]+", ans):
+                    console.print(f"[yellow]Pilih nomor 1-{n + 1}" + ("" if q["multi"] else " (satu saja)") + ".[/]")
+                    continue
+                if picks is None:  # teks bebas = jawaban sendiri
+                    answer = ans
+                else:
+                    labels = [opts[k - 1]["label"] for k in picks if k <= n]
+                    if n + 1 in picks:
+                        own = ask("[dim]Jawabanmu:[/] ", raw=True)
+                        if own == CANCEL:
+                            return self.cancelled("Pertanyaan Claude")
+                        if own:
+                            labels.append(own)
+                    answer = ", ".join(labels)
+                if answer:
+                    break
+                console.print("[yellow]Jawabannya kosong. Pilih nomor atau ketik jawabanmu.[/]")
+            answers[q["question"]] = answer
+            console.print(f"[dim]  → {rich_escape(answer)}[/]")
+        return self.questions_result(inp, answers)
 
     def ask_plan(self, inp: dict[str, Any]) -> Any:
         console.print(Panel(Markdown(inp.get("plan", "(rencana kosong)")), title="📋 Rencana dari Claude",
@@ -3580,6 +3691,82 @@ def pick_session(repo: Path, exclude: str | None = None) -> str | None:
     if ans.isdigit() and 1 <= int(ans) <= len(sessions):
         return sessions[int(ans) - 1][0]
     return None
+
+
+def conversation_markdown(ui: UI, session_id: str) -> str:
+    """Percakapan (dari file sesi Claude Code) sebagai Markdown: pesan user, jawaban Claude, dan tool yang dipakai."""
+    msgs = get_session_messages(session_id, directory=str(ui.repo)) if get_session_messages else []
+    hidden = ("<", "Stop hook feedback:", "A session-scoped Stop hook is now active", "Goal check-in:", "Caveat:")
+    title = next((session_title(x) for x in session_infos(ui.repo) if x.session_id == session_id), "") or ui.repo.name
+    out = [f"# {title}", "",
+           f"*Diekspor dari claude-code-mini · {datetime.now():%Y-%m-%d %H:%M} · folder `{ui.repo}` · "
+           f"model {ui.args.model} · session `{session_id}`*", ""]
+    names: dict[str, str] = {}
+    last = ""
+    for m in msgs:
+        if m.parent_tool_use_id or m.type not in ("user", "assistant"):
+            continue
+        content = m.message.get("content") if isinstance(m.message, dict) else None
+        blocks = [{"type": "text", "text": content}] if isinstance(content, str) else (content or [])
+        for b in blocks:
+            if not isinstance(b, dict):
+                continue
+            kind = b.get("type")
+            if kind == "text" and (b.get("text") or "").strip():
+                text = b["text"].strip()
+                if m.type == "user" and text.startswith(hidden):
+                    continue
+                who = "## 🧑 Kamu" if m.type == "user" else "## ✻ Claude"
+                if who != last:
+                    out += [who, ""]
+                    last = who
+                out += [text, ""]
+            elif kind == "tool_use" and m.type == "assistant":
+                name, inp = b.get("name") or "", b.get("input") or {}
+                names[b.get("id", "")] = name
+                summary, _ = ui.describe_tool(name, inp)
+                label = TOOL_LABEL.get(name, name)
+                if last != "## ✻ Claude":
+                    out += ["## ✻ Claude", ""]
+                    last = "## ✻ Claude"
+                out += [f"- 🔧 **{label}**" + (f" `{oneline(summary)}`" if summary else ""), ""]
+            elif kind == "tool_result" and m.type == "user":
+                tid = b.get("tool_use_id", "")
+                name = names.get(tid, "")
+                if name == "AskUserQuestion" and not b.get("is_error"):
+                    val = b.get("content")
+                    val = " ".join(x.get("text", "") for x in val if isinstance(x, dict)) if isinstance(val, list) else str(val or "")
+                    pairs = re.findall(r'"([^"]+)"="([^"]*)"', val)  # 'User answered: "Q"="A", …' dari Claude Code
+                    out += ([f"  - {q} → **{ans}**" for q, ans in pairs] if pairs else [f"  - Jawaban: {oneline(val)}"])
+                    out.append("")
+                elif b.get("is_error"):
+                    val = b.get("content")
+                    val = " ".join(x.get("text", "") for x in val if isinstance(x, dict)) if isinstance(val, list) else str(val or "")
+                    out += [f"  - ✗ {clip(oneline(val), 300)}", ""]
+    return "\n".join(out).rstrip() + "\n"
+
+
+def export_conversation(ui: UI, arg: str) -> Path | None:
+    """/export [file]: tulis percakapan ini ke file Markdown (bawaan: di folder proyek)."""
+    if not ui.session_id:
+        console.print("[yellow]Belum ada percakapan untuk diekspor.[/]")
+        return None
+    name = arg.strip().strip('"').strip("'") or f"percakapan-{datetime.now():%Y%m%d-%H%M%S}.md"
+    path = Path(name).expanduser()
+    if not path.is_absolute():
+        path = ui.repo / path
+    if path.suffix.lower() not in (".md", ".markdown", ".txt"):
+        path = path.with_name(path.name + ".md")
+    try:
+        text = conversation_markdown(ui, ui.session_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    except Exception as e:
+        console.print(f"[red]✗ Gagal mengekspor: {rich_escape(str(e))}[/]")
+        return None
+    shown = os.path.relpath(path, ui.repo) if path.is_relative_to(ui.repo) else str(path)
+    console.print(f"[green]✓ Percakapan disimpan ke {rich_escape(shown)}[/] [dim]({len(text.splitlines())} baris)[/]")
+    return path
 
 
 def show_history(session_id: str, repo: Path, n: int = 6) -> None:
@@ -3920,6 +4107,23 @@ def settings_rules(repo: Path) -> list[str]:
     return rules
 
 
+async def set_effort(client: Any, ui: UI, level: str) -> bool:
+    """Ganti effort di tengah sesi lewat control request "apply_flag_settings" (belum ada method-nya di SDK
+    Python). Hanya untuk sesi ini: tidak ada pengaturan yang ditulis ke file. level "" = bawaan model."""
+    query = getattr(client, "_query", None)
+    try:
+        if query is None or not hasattr(query, "_send_control_request"):
+            raise RuntimeError("SDK ini belum mendukung ganti effort di tengah sesi; jalankan ulang dengan --effort")
+        await asyncio.wait_for(query._send_control_request(
+            {"subtype": "apply_flag_settings", "settings": {"effortLevel": level or None}}), 10)
+    except Exception as e:
+        console.print(f"[red]✗ Gagal mengganti effort: {rich_escape(str(e) or type(e).__name__)}[/]")
+        return False
+    ui.args.effort = level or None
+    console.print(f"[green]✓ Effort diganti ke {level or 'bawaan model'}[/] [dim](mulai permintaan berikutnya)[/]")
+    return True
+
+
 async def handle_command(cmd: str, client: ClaudeSDKClient, ui: UI) -> Any:
     """Return None (selesai), "exit", "clear", "forward" (kirim ke Claude), atau ("resume", id)."""
     name, _, arg = cmd.partition(" ")
@@ -3948,6 +4152,7 @@ async def handle_command(cmd: str, client: ClaudeSDKClient, ui: UI) -> Any:
         console.print(
             f"  📂 Folder       {ui.repo}\n"
             f"  🤖 Model        {args.model}\n"
+            f"  🧠 Effort       {args.effort or 'bawaan model'}\n"
             f"  🔐 Mode         {args.mode}\n"
             f"  🔑 Auth         {ui.auth_source}\n"
             f"  🧾 Session      {ui.session_id or '(belum ada)'}\n"
@@ -3977,6 +4182,17 @@ async def handle_command(cmd: str, client: ClaudeSDKClient, ui: UI) -> Any:
             await client.set_model(model)
             args.model = model
             console.print(f"[green]✓ Model diganti ke {model}[/]")
+    elif name == "/export":
+        export_conversation(ui, arg)
+    elif name == "/effort":
+        level = arg.lower()
+        if not level:
+            console.print(f"Effort sekarang: [bold]{args.effort or 'bawaan model'}[/]")
+            console.print(f"[dim]Pilihan: {', '.join(EFFORTS)}, atau auto (bawaan model)[/]")
+        elif level not in EFFORTS and level not in EFFORT_DEFAULT_WORDS:
+            console.print(f"[yellow]Effort tidak dikenal: {rich_escape(arg)}.[/] Pilihan: {', '.join(EFFORTS)}, auto")
+        else:
+            await set_effort(client, ui, "" if level in EFFORT_DEFAULT_WORDS else level)
     elif name == "/mode":
         if arg not in MODES:
             console.print(f"Mode sekarang: [bold]{args.mode}[/]. Pilihan: {', '.join(MODES)}")
@@ -4370,6 +4586,8 @@ GUI_SHORTCUTS_TEXT = """\
   sembunyikan/tampilkan: tombol panel di kiri atas, Riwayat, atau [cyan]Ctrl+B[/] (⌘B di Mac)
 [bold]Lampiran:[/] tombol 📎, seret file ke halaman, atau tempel gambar ([cyan]Ctrl+V[/]); Claude membacanya dengan Read
 [bold]Notifikasi:[/] tombol 🔔 di bawah: bunyi + notifikasi saat Claude selesai atau minta izin selagi tab ini tidak dilihat
+[bold]Claude bertanya:[/] klik pilihannya (tombol 1-9), ketik jawaban sendiri di Lainnya, atau Biarkan Claude memutuskan
+[bold]Effort:[/] pilihan Effort di bar bawah (atau [cyan]/effort high[/]) · [cyan]/export[/] simpan percakapan ke file Markdown
 [bold]Tugas background:[/] progres tampil di bawah · [cyan]/tasks[/] detail & log · [cyan]/stop 2[/] hentikan
 [bold]Goal:[/] [cyan]/goal[/] [dim]kondisi[/] kerja terus sampai terpenuhi · [cyan]/goal[/] status · [cyan]/goal clear[/] batal
 """
@@ -4540,6 +4758,18 @@ pre.log { padding: 0 2px; }
 .ask .reason { display: flex; gap: 6px; margin-top: 8px; }
 .ask .reason input { flex: 1; font: inherit; font-size: 14px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border);
   background: var(--bg); color: var(--text); min-width: 0; }
+.ask .q { margin: 2px 0 12px; }
+.ask .q .qhead { display: flex; gap: 8px; align-items: baseline; margin-bottom: 6px; flex-wrap: wrap; }
+.ask .q .chip { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--accent); border: 1px solid var(--accent);
+  border-radius: 999px; padding: 0 7px; }
+.ask .q .multi { font-size: 12px; color: var(--muted); }
+.ask .q .opts button .tick { width: 14px; display: inline-block; color: var(--accent); font-weight: 700; }
+.ask .q .opts button:not(.chosen) .tick { visibility: hidden; }
+.ask .q .other { font: inherit; font-size: 14px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--bg); color: var(--text); width: 100%; box-sizing: border-box; margin-top: 2px; }
+.ask .qactions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.ask .qactions .hint { font-size: 12px; color: var(--muted); }
+.ask.done .q .other, .ask.done .qactions, .ask.done .q .multi { display: none; }
 .answer { font-size: 13px; color: var(--muted); margin-top: 6px; }
 .banner { background: var(--accent-soft); color: var(--text); border-bottom: 1px solid var(--border); padding: 8px 16px; font-size: 14px; text-align: center; }
 .banner.err { color: var(--err); }
@@ -4646,6 +4876,7 @@ footer select.yolo { color: var(--err); font-weight: 600; }
   <footer>
     <label>Mode <select id="mode" title="Ganti mode izin (Shift+Tab)"></select></label>
     <label>Model <select id="model"></select></label>
+    <label title="Seberapa keras Claude berpikir: makin tinggi makin teliti, tapi lebih lambat dan lebih mahal">Effort <select id="effort"></select></label>
     <span id="ctx"></span><span id="cost"></span><span id="goal"></span>
     <button id="notifybtn" class="iconbtn" type="button"></button>
     <span id="conn">menyambung…</span>
@@ -4659,7 +4890,7 @@ footer select.yolo { color: var(--err); font-weight: 600; }
 const TOKEN = __CCM_TOKEN__;
 const $ = (id) => document.getElementById(id);
 const chat = $("chat"), main = $("main"), input = $("input"), sugg = $("sugg");
-const st = { busy: false, asking: false, tasks: [], modes: {}, cycle: [], models: {}, name: "", mode: "", model: "" };
+const st = { busy: false, asking: false, tasks: [], modes: {}, cycle: [], models: {}, efforts: {}, name: "", mode: "", model: "", effort: "" };
 const tools = new Map(), asks = new Map(), sent = [];
 let lastSeq = 0, lastLog = null, es = null, closed = false, histIdx = -1;
 let suggItems = [], suggIdx = 0, suggTimer = null;
@@ -4849,7 +5080,7 @@ function banner(text, kind) {
   b.hidden = !text; b.textContent = text || ""; b.className = "banner" + (kind ? " " + kind : "");
 }
 function title() {
-  const pre = asks.size ? "🔐 " : st.busy ? "⏳ " : "";
+  const pre = asks.size ? ([...asks.values()].some(a => a.ev.kind === "questions") ? "❓ " : "🔐 ") : st.busy ? "⏳ " : "";
   document.title = pre + (st.name ? st.name + " · " : "") + "claude-code-mini";
 }
 
@@ -5043,6 +5274,7 @@ const H = {
     add(pre, true);
   },
   ask(ev) {
+    if (ev.kind === "questions") { questionsCard(ev); return; }
     notify("🔐 Claude minta izin", (st.name ? st.name + ": " : "") + (ev.title || "pertanyaan menunggu jawaban"));
     const card = mk("div", "ask");
     card.appendChild(mk("div", "title", ev.title));
@@ -5074,6 +5306,13 @@ const H = {
     if (!a) return;
     asks.delete(ev.id);
     a.card.classList.add("done");
+    if (a.ev.kind === "questions") {  // tandai pilihan yang terkirim (juga di tab lain / setelah reload)
+      a.card.querySelectorAll(".q").forEach(qd => {
+        const ans = (ev.answers || {})[qd.dataset.q];
+        const picked = ans == null ? [] : ans.split(", ");
+        qd.querySelectorAll(".opts button").forEach(b => b.classList.toggle("chosen", picked.includes(b.dataset.label)));
+      });
+    }
     a.card.querySelectorAll(".opts button").forEach(b => {
       b.disabled = true;
       if (b.dataset.value === String(ev.value)) b.classList.add("chosen");
@@ -5089,7 +5328,7 @@ const H = {
     if (s.session !== st.session || (st.busy && !s.busy)) refreshSessions();
     if (st.busy && !s.busy && !s.asking) notify("✓ Claude selesai", st.name || "claude-code-mini");
     st.session = s.session;
-    st.busy = s.busy; st.asking = s.asking; st.tasks = s.tasks || []; st.mode = s.mode; st.model = s.model;
+    st.busy = s.busy; st.asking = s.asking; st.tasks = s.tasks || []; st.mode = s.mode; st.model = s.model; st.effort = s.effort || "";
     $("working").hidden = !(s.busy || s.asking);
     $("workingText").textContent = s.working || (s.asking ? "Menunggu jawabanmu…" : "Claude bekerja…");
     const rows = $("rows");
@@ -5120,7 +5359,8 @@ function handle(ev) {
   if (ev.type === "hello") {
     chat.textContent = ""; chat.appendChild(emptyState());
     tools.clear(); asks.clear(); lastLog = null; lastSeq = 0;
-    st.modes = ev.modes || {}; st.cycle = ev.cycle || []; st.models = ev.models || {}; st.name = ev.name || "";
+    st.modes = ev.modes || {}; st.cycle = ev.cycle || []; st.models = ev.models || {}; st.efforts = ev.efforts || {};
+    st.name = ev.name || "";
     $("repo").textContent = "📂 " + ev.repo; $("repo").title = ev.repo;
     showUpdate(ev.update);
     title();
@@ -5145,6 +5385,100 @@ function connect() {
     try { ev = JSON.parse(e.data); } catch (err) { return; }
     try { handle(ev); } catch (err) { console.error(err); }
   };
+}
+
+// ---------- AskUserQuestion: Claude bertanya pilihan ganda ----------
+function questionsCard(ev) {
+  notify("❓ Claude bertanya", (st.name ? st.name + ": " : "") + ((ev.questions[0] || {}).question || ""));
+  const card = mk("div", "ask questions");
+  card.appendChild(mk("div", "title", ev.title));
+  const qs = ev.questions || [], single = qs.length === 1 && !qs[0].multi;
+  const blocks = qs.map((q) => {
+    const qd = mk("div", "q");
+    qd.dataset.q = q.question;
+    const head = mk("div", "qhead");
+    if (q.header) head.appendChild(mk("span", "chip", q.header));
+    head.appendChild(mk("strong", null, q.question));
+    if (q.multi) head.appendChild(mk("span", "multi", "boleh pilih lebih dari satu"));
+    qd.appendChild(head);
+    const opts = mk("div", "opts");
+    q.options.forEach((o, i) => {
+      const btn = mk("button");
+      btn.type = "button";
+      btn.dataset.label = o.label;
+      btn.appendChild(mk("span", "tick", "✓"));
+      btn.appendChild(mk("kbd", null, String(i + 1)));
+      btn.appendChild(mk("span", null, o.label));
+      if (o.description) btn.appendChild(mk("small", null, o.description));
+      btn.onclick = () => pick(qd, q, btn);
+      opts.appendChild(btn);
+    });
+    qd.appendChild(opts);
+    const other = mk("input", "other");
+    other.placeholder = "Lainnya: ketik jawabanmu sendiri…";
+    other.oninput = () => { if (!q.multi && other.value.trim()) opts.querySelectorAll("button").forEach(b => b.classList.remove("chosen")); refresh(); };
+    other.onkeydown = (e) => {
+      if (e.key === "Enter") { e.preventDefault(); if (ready()) submit(); }
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); other.value = ""; other.blur(); refresh(); }
+    };
+    qd.appendChild(other);
+    card.appendChild(qd);
+    return { qd, q, opts, other };
+  });
+  const actions = mk("div", "qactions");
+  const send = mk("button", "primary", "Kirim jawaban");
+  send.type = "button";
+  const skip = mk("button", null, "Biarkan Claude memutuskan");
+  skip.type = "button";
+  const hint = mk("span", "hint", "");
+  actions.append(send, skip, hint);
+  card.appendChild(actions);
+  const answerOf = (b) => {
+    const picked = [...b.opts.querySelectorAll("button.chosen")].map(x => x.dataset.label);
+    const own = b.other.value.trim();
+    if (own) picked.push(own);
+    return picked.join(", ");
+  };
+  const ready = () => blocks.every(b => answerOf(b));
+  function refresh() {
+    const left = blocks.filter(b => !answerOf(b)).length;
+    send.disabled = left > 0;
+    hint.textContent = left ? (qs.length > 1 ? left + " pertanyaan belum dijawab" : "pilih jawaban dulu") : "";
+  }
+  function submit() {
+    if (!ready()) return;
+    const answers = {};
+    blocks.forEach(b => { answers[b.q.question] = answerOf(b); });
+    post("answer", { id: ev.id, value: JSON.stringify(answers) });
+  }
+  function pick(qd, q, btn) {
+    if (card.classList.contains("done")) return;
+    const b = blocks.find(x => x.qd === qd);
+    if (q.multi) btn.classList.toggle("chosen");
+    else {
+      b.opts.querySelectorAll("button").forEach(x => x.classList.toggle("chosen", x === btn));
+      b.other.value = "";
+    }
+    refresh();
+    if (single) { submit(); return; }
+    if (!q.multi) {  // lanjut ke pertanyaan berikutnya yang belum dijawab
+      const next = blocks.find(x => !answerOf(x));
+      if (next) (next.opts.firstChild || next.other).focus({ preventScroll: true });
+      else send.focus({ preventScroll: true });
+    }
+  }
+  send.onclick = submit;
+  skip.onclick = () => post("answer", { id: ev.id, value: "skip" });
+  card.pickKey = (n) => {  // tombol 1-9: pilihan di pertanyaan pertama yang belum dijawab
+    const b = blocks.find(x => !answerOf(x)) || blocks[blocks.length - 1];
+    const btn = b && b.opts.children[n - 1];
+    if (btn) btn.click();
+  };
+  refresh();
+  asks.set(ev.id, { card, ev });
+  add(card);
+  if (!input.value && blocks[0]) (blocks[0].opts.firstChild || blocks[0].other).focus({ preventScroll: true });
+  title();
 }
 
 // ---------- pertanyaan izin / pilihan ----------
@@ -5215,6 +5549,7 @@ $("send").onclick = send;
 $("stop").onclick = () => post("stop");
 $("mode").onchange = (e) => post("mode", { mode: e.target.value });
 $("model").onchange = (e) => post("model", { model: e.target.value });
+$("effort").onchange = (e) => post("effort", { effort: e.target.value });
 
 function selects() {
   const m = $("mode"), want = st.cycle.slice();
@@ -5235,6 +5570,14 @@ function selects() {
     md.dataset.sig = sig;
   }
   md.value = st.model;
+  const ef = $("effort"), levels = Object.keys(st.efforts);
+  if (st.effort && !levels.includes(st.effort)) levels.push(st.effort);
+  if (ef.dataset.sig !== levels.join()) {
+    ef.textContent = "";
+    levels.forEach(k => { const o = mk("option", null, st.efforts[k] || k); o.value = k; ef.appendChild(o); });
+    ef.dataset.sig = levels.join();
+  }
+  ef.value = st.effort;
 }
 
 // saran /perintah dan @path
@@ -5301,7 +5644,9 @@ document.addEventListener("keydown", (e) => {
   if (typing) return;
   if (e.key === "Escape" && (st.busy || st.asking)) { e.preventDefault(); post("stop"); return; }
   if (/^[1-9]$/.test(e.key) && asks.size) {
-    const a = [...asks.values()].pop(), o = a.ev.options[Number(e.key) - 1];
+    const a = [...asks.values()].pop();
+    if (a.ev.kind === "questions") { e.preventDefault(); a.card.pickKey(Number(e.key)); return; }
+    const o = a.ev.options[Number(e.key) - 1];
     if (o) { e.preventDefault(); choose(a.ev.id, o); }
     return;
   }
@@ -5781,7 +6126,37 @@ class WebUI(UI):
             fut.set_result((None, ""))
         return bool(pending)
 
+    async def ask_questions_web(self, inp: dict[str, Any]) -> Any:
+        """AskUserQuestion di browser: kartu pilihan per pertanyaan; jawabannya JSON {pertanyaan: jawaban}."""
+        qs = self.questions_of(inp)
+        self.ask_seq += 1
+        qid = f"q{self.ask_seq}"
+        fut = asyncio.get_running_loop().create_future()
+        self.waiters[qid] = fut
+        self.hub.emit("ask", {"id": qid, "kind": "questions", "title": "❓ Claude bertanya", "body": "",
+                              "options": [], "questions": qs, "reason": None})
+        try:
+            value, _ = await fut
+        finally:
+            self.waiters.pop(qid, None)
+        answers: dict[str, str] = {}
+        if value not in (None, "skip"):
+            with contextlib.suppress(ValueError, TypeError):
+                raw = json.loads(value)
+                texts = {q["question"] for q in qs}
+                answers = {str(k): oneline(str(v))[:2000] for k, v in raw.items() if k in texts and str(v).strip()}
+        if value is None:
+            self.hub.emit("answered", {"id": qid, "value": None, "label": "Dibatalkan"})
+            return self.cancelled("Pertanyaan Claude")
+        if not answers:
+            self.hub.emit("answered", {"id": qid, "value": "skip", "label": "Claude memutuskan sendiri"})
+            return PermissionResultDeny(message=SKIP_ANSWER_MSG)
+        self.hub.emit("answered", {"id": qid, "value": "", "answers": answers, "label": " · ".join(answers.values())})
+        return self.questions_result(inp, answers)
+
     async def can_use_tool(self, tool: str, inp: dict[str, Any], ctx: ToolPermissionContext) -> Any:
+        if tool == "AskUserQuestion":
+            return await self.ask_questions_web(inp)
         if tool in self.session_allow:
             return PermissionResultAllow()
         if tool == "ExitPlanMode":
@@ -5834,7 +6209,7 @@ class WebUI(UI):
         g = self.goal
         return {
             "busy": self.busy() or auto, "working": working, "asking": bool(self.waiters),
-            "mode": self.args.mode, "mode_label": MODE_LABEL.get(self.args.mode, self.args.mode), "model": self.args.model,
+            "mode": self.args.mode, "mode_label": MODE_LABEL.get(self.args.mode, self.args.mode), "model": self.args.model, "effort": self.args.effort or "",
             "cost": f"${self.cost_total:.4f}", "ctx": None if self.ctx_pct is None else round(self.ctx_pct),
             "goal": (f"🎯 {clip(oneline(g.condition), 60)} · {g.checks} cek" + (" · ⏸ dijeda" if g.paused else "")) if g else "",
             "pending": [label for _, label in list(self.sent_pending)], "queued": list(self.prompt.queue),
@@ -5844,7 +6219,8 @@ class WebUI(UI):
 
     def hello(self) -> dict[str, Any]:
         return {"repo": str(self.repo), "name": self.repo.name or str(self.repo), "modes": MODE_LABEL,
-                "cycle": MODE_CYCLE, "models": MODEL_ALIASES, "windows": WINDOWS, "update": update_notice() or ""}
+                "cycle": MODE_CYCLE, "models": MODEL_ALIASES, "efforts": EFFORT_LABEL, "windows": WINDOWS,
+                "update": update_notice() or ""}
 
     def completions(self, text: str) -> list[dict[str, str]]:
         """Saran untuk kolom chat: /perintah di awal baris, @path di mana saja."""
@@ -5890,6 +6266,14 @@ class WebUI(UI):
                     console.print(f"[green]✓ Model diganti ke {model}[/]")
                 except Exception as e:
                     console.print(f"[red]✗ Gagal mengganti model: {e}[/]")
+        elif action == "effort":
+            level = str(body.get("effort") or "")
+            if level not in EFFORTS and level != "":
+                return {"ok": False, "error": "effort tidak dikenal"}
+            if level != (self.args.effort or ""):
+                if not self.client:
+                    return {"ok": False, "error": "Claude belum tersambung"}
+                return {"ok": await set_effort(self.client, self, level)}
         elif action == "complete":
             return {"items": self.completions(str(body.get("text") or ""))}
         elif action == "rename":  # sidebar: ganti nama percakapan

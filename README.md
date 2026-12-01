@@ -60,6 +60,10 @@ the tests again. Every part of the screen is explained in [Your first session](#
   conversations in the project folder, with search, rename and delete; attach files and images with 📎, drag and
   drop, or paste; a soft chime and a browser notification when Claude finishes or needs your permission while you
   are in another tab.
+- **Claude asks when it needs you**: multiple-choice questions from Claude (Claude Code's `AskUserQuestion`)
+  appear as a numbered panel in the terminal and as clickable cards in the GUI, with room for your own answer.
+- **Effort on the fly**: change how hard Claude thinks mid-session with `/effort high` or the GUI's Effort menu.
+- **Export**: `/export` saves the conversation as a Markdown file.
 - **Input shortcuts**: `!command` runs a shell command and hands the output to Claude, `@path` attaches files or
   folders, `# note` saves a note to `CLAUDE.md`.
 - **Scriptable**: `-p` one-shot mode with meaningful exit codes for scripts and CI.
@@ -485,8 +489,9 @@ theme, and so do the screenshots below, which change with GitHub's theme.
 4. **Permission questions are cards with buttons.** Click one or press `1`, `2` or `3`. Choosing `3`
    ("Tidak", "no") opens a field for what Claude should do instead. While a question waits, the tab title shows 🔐.
 5. **Above the message box**: what Claude is doing, for how long, and a **■ Stop** button (Esc does the same).
-6. **Bottom bar**: the permission mode and model selectors, the session cost (the context usage joins it after the
-   first answer), and the connection status (`terhubung`, "connected").
+6. **Bottom bar**: the permission mode, model and effort selectors, the session cost (the context usage joins it
+   after the first answer), and the connection status (`terhubung`, "connected"). A new effort applies from Claude's
+   next request on, without restarting anything.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/gui-typing-dark.png">
@@ -508,7 +513,12 @@ theme, and so do the screenshots below, which change with GitHub's theme.
    with Ctrl+V. Each file shows as a chip above the box (× removes it); images get a thumbnail. When you send, the
    files are saved under `~/.local/share/claude-code-mini/uploads/` (up to 25 MB each, cleaned up after 14 days)
    and Claude reads them with its `Read` tool, which handles images, PDFs and text. Your bubble lists them.
-6. **Notifications.** The 🔔 button in the bottom bar turns on a soft chime plus a browser notification
+6. **Claude's questions.** When Claude asks a multiple-choice question, it appears as a card: click an option
+   (or press its number), tick several where the card says `boleh pilih lebih dari satu` ("pick more than one"),
+   or type your own answer under `Lainnya` ("other"). Then click **Kirim jawaban** ("send answer"); a single
+   question with one choice is sent as soon as you click. **Biarkan Claude memutuskan** ("let Claude decide") hands
+   the choice back to Claude.
+7. **Notifications.** The 🔔 button in the bottom bar turns on a soft chime plus a browser notification
    (`✓ Claude selesai`, `🔐 Claude minta izin`) for when Claude finishes or asks for permission while you are in
    another tab or window. The browser asks for permission the first time you send a message; click 🔔 to turn it
    off.
@@ -531,7 +541,7 @@ Keys in the GUI:
 | ↑ in the empty message box | Bring back the last message you sent |
 | Ctrl+B (⌘B on a Mac) | Show or hide the history sidebar |
 | Ctrl+V with an image or file copied | Attach it |
-| 1 / 2 / 3 | Answer the permission question on screen |
+| 1 / 2 / 3 | Answer the permission question on screen, or pick an option in Claude's question card |
 
 Everything else, such as `!command`, `@file`, `# note`, `/goal`, `/tasks`, `/model` or `/copy 2`, is typed into the
 message box as in the terminal. Conversations from the GUI and the terminal are stored in the same place, so you can
@@ -580,6 +590,8 @@ computer, and open the printed address in your browser.
 | `/tasks`, `/stop 2` | Watch or stop background agents and commands |
 | `/goal <condition>` | Keep working until the condition is met (`/goal` shows status, `/goal clear` cancels) |
 | `/copy`, `/copy 2` | Copy Claude's last answer, or code block 2 (see [Copying answers and commands](#copying-answers-and-commands)) |
+| `/export`, `/export notes.md` | Save this conversation as a Markdown file in the project folder |
+| `/effort high` | Change how hard Claude thinks from the next request on: `low`, `medium`, `high`, `xhigh`, `max`, or `auto` (the model's default) |
 | `/rewind` | Restore files to how they were before an earlier prompt |
 | `/resume`, `/clear` | Switch to an older conversation (`/resume ID` goes straight to one), or start a fresh one |
 | `/model`, `/mode`, `/status`, `/cost`, `/context` | Model, permission mode, session info, cost, context usage |
@@ -587,6 +599,14 @@ computer, and open the printed address in your browser.
 
 Other Claude Code commands, such as `/compact` and `/init`, and your own `.claude/commands/*.md` are passed through
 to Claude Code.
+
+**When Claude asks you something.** Sometimes Claude needs a decision only you can make, such as which database to
+use. It then shows a question with numbered options (`❓ Claude bertanya`, "Claude asks"). Type a number and press
+Enter (Enter alone picks 1), several numbers like `1,3` when the panel allows more than one, or just type your own
+answer. In `-p` mode, with nobody to ask, Claude is told to choose itself and say what it assumed.
+
+**A bell when Claude needs you.** When a turn has run for at least 30 seconds, the terminal beeps once when Claude
+finishes or asks a question, in case you switched to another window. Set `CCMINI_NO_BELL=1` to turn it off.
 
 ### Copying answers and commands
 
@@ -662,6 +682,10 @@ remembered per project in `.claude/settings.local.json`.
 | `Ganti nama` · `Hapus` | Rename · Delete (GUI sidebar) |
 | `Lampirkan file` · `Lampiran dari user (baca dengan tool Read)` | Attach a file · Attachments from the user (read them with the Read tool) |
 | `Claude selesai` · `Claude minta izin` | Claude is done · Claude asks for permission (GUI notifications) |
+| `❓ Claude bertanya` · `Jawab` · `Lainnya` | Claude asks · Answer · Other (your own answer) |
+| `Kirim jawaban` · `Biarkan Claude memutuskan` | Send answer · Let Claude decide (GUI) |
+| `Effort diganti ke high` · `bawaan model` | Effort changed to high · the model's default |
+| `Percakapan disimpan ke …` | The conversation was saved to … (`/export`) |
 | `Versi baru claude-code-mini tersedia. Update dengan: claude-code-mini --update` | A new version is out; update with `claude-code-mini --update` |
 | `clipboard tidak tersedia di sini, blok teks di bawah ini dengan mouse` | No clipboard here; select the text below with the mouse |
 

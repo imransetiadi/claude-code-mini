@@ -338,6 +338,81 @@ def test_interactive():
         t.kill()
 
 
+ASK = "[[ask:Pakai database apa?|Postgres|SQLite||*Fitur apa saja?|Login|Export|Cari]]"
+
+
+def test_questions():
+    """AskUserQuestion: Claude bertanya pilihan ganda; jawabannya sampai ke Claude (dilihat dari tool_result)."""
+    t = Term(APP + [str(REPO), "--model", "haiku"], env=env(), log=str(OUT / "tui-ask.raw"))
+    try:
+        t.wait(r"shift\+tab", timeout=90)
+        time.sleep(1.0)
+        t.type(ASK)
+        t.key("Enter")
+        t.wait(r"Pakai database apa\?", timeout=90)
+        t.wait(r"Jawab", timeout=30)
+        time.sleep(0.5)
+        check("Q1 panel pertanyaan: pilihan bernomor + Lainnya",
+              t.has(r"1\. Postgres") and t.has(r"2\. SQLite") and t.has(r"3\. Lainnya"), t.screen_text()[-800:])
+        t.type("2")
+        t.key("Enter")
+        t.wait(r"Fitur apa saja\?", timeout=30)
+        t.wait(r"boleh beberapa", timeout=30)
+        time.sleep(0.5)
+        t.type("1,3")
+        t.key("Enter")
+        t.wait(r"JAWABAN:", timeout=90)
+        t.wait(r"✓ Selesai", timeout=60)
+        hist = t.history()
+        got = hist[hist.find("JAWABAN:"):][:600]
+        check("Q2 jawaban (satu pilihan + pilih banyak) sampai ke Claude",
+              "SQLite" in got and "Login, Cari" in got and "Postgres" not in got and "Export" not in got, got)
+        n, nj = t.count(r"✓ Selesai"), t.count(r"Jawab \[")
+        t.type("[[ask:Nama proyeknya?|alpha|beta]]")
+        t.key("Enter")
+        t.wait(r"Nama proyeknya\?", timeout=90)
+        t.wait(r"Jawab \[", after=nj, timeout=30)
+        time.sleep(0.5)
+        t.type("Kalkulator Pajak")
+        t.key("Enter")
+        t.wait(r"✓ Selesai", after=n, timeout=90)
+        hist = t.history()
+        got = hist[hist.rfind("JAWABAN:"):][:400]
+        check("Q3 jawaban yang diketik sendiri (huruf besar tetap)", "Kalkulator Pajak" in got, got)
+
+        # /effort: diganti di tengah sesi (tanpa restart), terlihat di permintaan ke API
+        t.type("/effort high")
+        t.key("Enter")
+        t.wait(r"Effort diganti ke high", timeout=30)
+        log = OUT / "fakeapi.log"
+        start = len(log.read_text(encoding="utf-8").splitlines())
+        n = t.count(r"✓ Selesai")
+        t.type("[[say:effort-tinggi]]")
+        t.key("Enter")
+        t.wait(r"✓ Selesai", after=n, timeout=90)
+        efforts = [json.loads(x).get("effort") for x in log.read_text(encoding="utf-8").splitlines()[start:]
+                   if '"effort"' in x]
+        check("Q5 /effort high: permintaan berikutnya ke API memakai effort high", efforts and set(efforts) == {"high"},
+              repr(efforts))
+
+        # /export: percakapan ke file Markdown di folder proyek
+        out_md = REPO / "ekspor-tes.md"
+        if out_md.exists():
+            out_md.unlink()
+        t.type("/export ekspor-tes.md")
+        t.key("Enter")
+        t.wait(r"Percakapan disimpan ke ekspor-tes\.md", timeout=30)
+        md = out_md.read_text(encoding="utf-8") if out_md.exists() else ""
+        check("Q6 /export: Markdown berisi pesan user, jawaban Claude, pertanyaan + jawabannya",
+              "## 🧑 Kamu" in md and "## ✻ Claude" in md and "effort-tinggi" in md and "Pertanyaan" in md
+              and "Kalkulator Pajak" in md, md[-800:])
+    finally:
+        t.kill()
+    rc, out = run_p(ASK)
+    check("Q4 -p tanpa terminal: Claude diminta memutuskan sendiri, tidak macet", rc == 0 and "JAWABAN:" in out
+          and "Claude bertanya" in out and "Pilih sendiri" in out, f"rc={rc} {out[-600:]}")
+
+
 def test_nogit():
     """Windows tanpa Git Bash (folder Git disingkirkan oleh workflow): Claude Code harus memakai tool PowerShell."""
     rc, out = run_p("[[sh:Write-Output tanpa-git-bash]]", "--yolo")
@@ -356,6 +431,7 @@ def main():
             test_setup()
             test_print_mode()
             test_interactive()
+            test_questions()
     finally:
         fake.terminate()
     (OUT / "results.txt").write_text("\n".join(results) + f"\nFAILS: {fails or 'none'}\n", encoding="utf-8")

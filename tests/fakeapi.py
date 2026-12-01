@@ -9,6 +9,8 @@ Mesin Claude Code yang asli diarahkan ke sini lewat ANTHROPIC_BASE_URL. Skenario
   [[read:PATH]]      tool Read PATH, lalu jawab "DIBACA"
   [[edit:PATH|LAMA|BARU]]  Read PATH, lalu Edit (LAMA -> BARU), lalu jawab "SELESAI"
   [[plan:TEKS]]      ExitPlanMode dengan rencana TEKS (di plan mode), lalu jawab "SELESAI"
+  [[ask:Q|A|B||*Q2|C|D]]  AskUserQuestion: pertanyaan dipisah "||", pilihannya "|", awalan * = boleh pilih banyak;
+                     lalu jawab "JAWABAN: " + isi tool_result-nya (jadi tes melihat jawaban yang sampai ke Claude)
   (tanpa penanda)    jawab "OK"
 
 Jalankan: python fakeapi.py PORT LOGFILE
@@ -21,7 +23,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-MARK = re.compile(r"\[\[(say|sh|ps|sleep|read|edit|plan):(.*?)\]\]", re.S)
+MARK = re.compile(r"\[\[(say|sh|ps|sleep|read|edit|plan|ask):(.*?)\]\]", re.S)
 LOG_LOCK = threading.Lock()
 SEQ = [0]
 RUN = os.urandom(3).hex()  # ID unik per proses: restart server tiruan tidak membuat ID tool bentrok di percakapan lama
@@ -57,6 +59,32 @@ def all_texts(body):
     for m in body.get("messages") or []:
         out += texts_of(m)
     return out
+
+
+def last_tool_result(msgs):
+    """Teks tool_result terakhir (jawaban AskUserQuestion yang dikirim mesin ke model)."""
+    for m in reversed(msgs):
+        c = m.get("content")
+        if m.get("role") != "user" or not isinstance(c, list):
+            continue
+        for b in reversed(c):
+            if isinstance(b, dict) and b.get("type") == "tool_result":
+                v = b.get("content")
+                if isinstance(v, list):
+                    v = " ".join(x.get("text", "") for x in v if isinstance(x, dict))
+                return ("ERROR " if b.get("is_error") else "") + str(v or "")
+    return ""
+
+
+def ask_input(arg):
+    qs = []
+    for part in arg.split("||"):
+        q, *opts = part.split("|")
+        multi = q.startswith("*")
+        q = q.lstrip("*")
+        qs.append({"question": q, "header": q[:12], "multiSelect": multi,
+                   "options": [{"label": o, "description": f"pilihan {o}"} for o in opts]})
+    return {"questions": qs}
 
 
 def plan_path(body):
@@ -125,6 +153,15 @@ def decide(body):
         if "ToolSearch" in tools and "ToolSearch" not in used:
             return ("tool", "ToolSearch", {"query": "select:ExitPlanMode", "max_results": 1})
         return ("text", "SELESAI")
+    if kind == "ask":  # AskUserQuestion bisa berupa tool tertunda (dimuat lewat ToolSearch), seperti ExitPlanMode
+        used = [b.get("name") for m in msgs[where + 1:] if m.get("role") == "assistant" for b in tool_uses_of(m)]
+        if "AskUserQuestion" in used:
+            return ("text", "JAWABAN: " + last_tool_result(msgs)[:1500])
+        if "AskUserQuestion" in tools:
+            return ("tool", "AskUserQuestion", ask_input(arg))
+        if "ToolSearch" in tools and "ToolSearch" not in used:
+            return ("tool", "ToolSearch", {"query": "select:AskUserQuestion", "max_results": 1})
+        return ("text", "TIDAK ADA AskUserQuestion")
     return ("text", "OK")
 
 
@@ -194,6 +231,7 @@ class Handler(BaseHTTPRequestHandler):
                      for m in (body.get("messages") or [])[-4:]],
             "decision": decision,
             "key_tail": (self.headers.get("x-api-key") or "")[-6:],  # tes --set-key: key mana yang dipakai
+            "effort": (body.get("output_config") or {}).get("effort"),  # tes pilihan effort
         })
         model = body.get("model") or "claude-haiku-5-5"
         msg_id = f"msg_fake{RUN}{seq:04d}"

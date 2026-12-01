@@ -446,9 +446,13 @@ Isinya sama dengan versi terminal, hanya tampilannya berbeda:
 - **Notifikasi.** Tombol 🔔 di bar bawah menyalakan bunyi lembut plus notifikasi browser (`✓ Claude selesai`,
   `🔐 Claude minta izin`) saat Claude selesai atau minta izin sementara kamu sedang di tab atau jendela lain.
   Browser meminta izin notifikasi saat pertama kali kamu mengirim pesan; klik 🔔 lagi untuk mematikannya.
+- **Claude bertanya.** Kalau Claude butuh keputusanmu, pertanyaannya tampil sebagai kartu: klik pilihannya (atau
+  tekan nomornya), centang beberapa kalau tertulis `boleh pilih lebih dari satu`, atau ketik jawaban sendiri di
+  kolom `Lainnya`, lalu klik **Kirim jawaban**. Satu pertanyaan dengan satu pilihan langsung terkirim saat diklik.
+  **Biarkan Claude memutuskan** menyerahkan pilihannya ke Claude (bagian 6.7).
 - **Versi baru.** Kalau ada versi baru di GitHub, strip di atas halaman memberi tahu, dengan tombol untuk menyalin
   perintah `claude-code-mini --update` (bagian 17).
-- **Bawah.** Pilihan mode izin dan model, pemakaian konteks, biaya, goal, dan tugas background.
+- **Bawah.** Pilihan mode izin, model, dan effort (bagian 10), pemakaian konteks, biaya, goal, dan tugas background.
 - **Atas.** Tombol **Baru** (`/clear`), **Riwayat** (tampilkan/sembunyikan sidebar riwayat), **Rewind**,
   **Bantuan**, dan **Keluar**.
 
@@ -461,7 +465,7 @@ Isinya sama dengan versi terminal, hanya tampilannya berbeda:
 | ↑ (kolom kosong) | pesan yang terakhir dikirim |
 | Ctrl+B (⌘B di Mac) | tampilkan / sembunyikan sidebar riwayat |
 | Ctrl+V (ada gambar/file di clipboard) | lampirkan |
-| 1 / 2 / 3 | jawab pertanyaan izin yang sedang tampil |
+| 1 / 2 / 3 | jawab pertanyaan izin yang sedang tampil, atau pilih opsi di kartu pertanyaan Claude |
 
 Semua perintah dan shortcut lain (`!command`, `@file`, `# catatan`, `/goal`, `/tasks`, `/model`, …) diketik di
 kolom pesan, sama seperti di terminal. Percakapan dari GUI dan terminal tersimpan di tempat yang sama, jadi bisa
@@ -547,7 +551,7 @@ kamu sedang mengetik.
 | Baca-saja dan catatan: `Read`, `Glob`, `Grep`, `TodoWrite`, `WebSearch`, `WebFetch` | selalu langsung jalan (termasuk membuka halaman web) |
 | Edit file: `Edit`, `Write`, … | langsung diterapkan di mode `acceptEdits` (mode awal); ditanya di mode `default` |
 | `Bash` dan tool lain | ditanya, kecuali sudah diizinkan |
-| `AskUserQuestion` | dimatikan; Claude bertanya lewat teks biasa |
+| `AskUserQuestion` (Claude bertanya pilihan ganda) | selalu ditanyakan ke kamu (bagian 6.7) |
 
 ### 6.2 Panel izin
 
@@ -624,6 +628,32 @@ container/VM sekali pakai, ada jalan pintas: `IS_SANDBOX=1 claude-code-mini . --
 - `/allow` menampilkan tool yang otomatis diizinkan, izin sesi, dan aturan yang tersimpan di `.claude/settings*.json`.
 - `/allow reset` menghapus izin sesi (file aturan tidak diubah).
 - Aturan permanen dicabut dengan mengedit `.claude/settings.local.json` di proyek (bagian `permissions.allow`).
+
+### 6.7 Claude bertanya (pilihan ganda)
+
+Kadang Claude butuh keputusan yang hanya bisa kamu ambil, misalnya database mana yang dipakai. Claude lalu bertanya
+dengan pilihan bernomor:
+
+```text
+● Pertanyaan(Pakai database apa?)
+╭─ ❓ Claude bertanya · Database ─────────────────────────────────╮
+│ Pakai database apa?                                             │
+│   1. Postgres  cocok untuk banyak user                          │
+│   2. SQLite  satu file, tanpa server                            │
+│   3. Lainnya  ketik jawabanmu sendiri                           │
+╰─────────────────────────────────────────────────────────────────╯
+Jawab [1-3, Enter=1, atau langsung ketik jawabanmu] › 2
+  → SQLite
+```
+
+- Ketik nomornya lalu Enter (Enter saja = pilihan 1).
+- Kalau tertulis `boleh beberapa`, ketik beberapa nomor sekaligus, misalnya `1,3`.
+- Mau jawaban lain? Langsung ketik jawabanmu (atau pilih `Lainnya`).
+- Ctrl+C membatalkan pertanyaan dan menghentikan Claude.
+- Di mode `-p` tanpa terminal, tidak ada yang bisa menjawab: Claude diminta memilih sendiri dan menyebutkan
+  asumsinya.
+
+Di GUI, pertanyaannya tampil sebagai kartu dengan tombol (bagian 4.1).
 
 ## 7. Cara mengetik pesan
 
@@ -780,6 +810,12 @@ di Windows layar tetap boleh mati) supaya pekerjaan panjang tidak terputus. Penc
 kamu keluar. Kalau tidak mau, set environment variable `CCMINI_NO_CAFFEINATE=1`, misalnya
 `CCMINI_NO_CAFFEINATE=1 claude-code-mini` (di PowerShell: `$env:CCMINI_NO_CAFFEINATE = 1` lalu `claude-code-mini`).
 
+### 8.4 Bunyi saat Claude butuh kamu
+
+Kalau satu giliran sudah berjalan minimal 30 detik, terminal berbunyi sekali saat Claude selesai atau bertanya
+(izin, rencana, atau pertanyaan pilihan), siapa tahu kamu sedang di jendela lain. Matikan dengan
+`CCMINI_NO_BELL=1`. Di GUI, gunakan tombol 🔔 (bagian 4.1).
+
 ## 9. Mengelola percakapan
 
 Setiap percakapan tersimpan otomatis per folder oleh Claude Code, di `~/.claude/projects/`.
@@ -793,6 +829,7 @@ Setiap percakapan tersimpan otomatis per folder oleh Claude Code, di `~/.claude/
 | `/clear` | mulai percakapan baru (konteks lama dibuang) |
 | `/compact [instruksi]` | ringkas percakapan supaya konteks lega (perintah Claude Code) |
 | `/context` | lihat pemakaian konteks dan rinciannya per kategori |
+| `/export` / `/export catatan.md` | simpan percakapan ini sebagai file Markdown di folder proyek |
 
 Contoh daftar di `/resume` atau `-r`:
 
@@ -817,7 +854,11 @@ tetap aktif: kalau konteks hampir penuh, percakapan diringkas otomatis.
 
 - Saat start: `claude-code-mini --model sonnet` (atau ID lengkap model lain).
 - Di tengah sesi: `/model` menampilkan model sekarang, `/model haiku` menggantinya.
-- `--effort low|medium|high|xhigh|max` mengatur seberapa keras Claude berpikir (bawaan: setelan model).
+- `--effort low|medium|high|xhigh|max` mengatur seberapa keras Claude berpikir (bawaan: setelan model). Makin
+  tinggi makin teliti, tapi lebih lambat dan lebih mahal.
+- Di tengah sesi: `/effort` menampilkan effort sekarang, `/effort high` menggantinya mulai permintaan berikutnya
+  (tanpa restart, hanya untuk sesi ini), `/effort auto` kembali ke bawaan model. Di GUI: pilihan **Effort** di bar
+  bawah.
 - `--budget 5` membatasi biaya sesi ini sampai $5. Kalau tercapai, Claude berhenti dengan pesan
   `✗ Berhenti: batas budget $5 tercapai.`
 - `/cost` menampilkan total biaya. `/status` merangkum sesi: folder, model, mode, sumber auth, session ID, versi
@@ -1205,8 +1246,8 @@ Ada: `claude-code-mini --gui` membuka tampilan di browser, dengan fitur yang sam
 
 **Apa bedanya dengan Claude Code resmi?**
 Mesinnya sama. claude-code-mini menambahkan tampilan berbahasa Indonesia, info biaya dan token yang live,
-pemantauan tugas background di toolbar, dan pengaman API key. Sebaliknya, beberapa hal tidak tersedia: tool tanya
-jawab pilihan ganda (`AskUserQuestion`), integrasi IDE, login langganan, dan pengaturan tingkat user.
+pemantauan tugas background di toolbar, dan pengaman API key. Sebaliknya, beberapa hal tidak tersedia: integrasi
+IDE, login langganan, dan pengaturan tingkat user.
 
 **Apakah bisa di Windows?**
 Bisa, di Windows 11 (bagian 2.3 dan 3.5). Git for Windows disarankan supaya Claude bisa memakai Bash. Lewat WSL
@@ -1258,6 +1299,8 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `/cost` | total biaya sesi |
 | `/context` | pemakaian context window |
 | `/model [alias atau ID]` | lihat atau ganti model |
+| `/effort [level]` | lihat atau ganti effort: low, medium, high, xhigh, max, auto (bagian 10) |
+| `/export [file]` | simpan percakapan ke file Markdown (bagian 9) |
 | `/mode [nama]` | lihat atau ganti mode izin |
 | `/allow` / `/allow reset` | lihat izin / hapus izin sesi |
 | `/tasks` / `/tasks <no>` / `/tasks log` | daftar tugas background / detail / log on-off |
@@ -1306,6 +1349,7 @@ Kalau `XDG_DATA_HOME` di-set, folder data pindah ke `$XDG_DATA_HOME/claude-code-
 |---|---|
 | `ANTHROPIC_API_KEY` | API key (wajib) |
 | `CCMINI_NO_CAFFEINATE=1` | macOS/Windows: jangan cegah komputer tidur |
+| `CCMINI_NO_BELL=1` | jangan bunyikan bel terminal saat Claude selesai / bertanya (bagian 8.4) |
 | `CCMINI_NO_UPDATE_CHECK=1` | jangan cek versi baru di GitHub (bagian 17) |
 | `CLAUDE_CODE_GIT_BASH_PATH` | Windows: lokasi `bash.exe` kalau Git for Windows terpasang di tempat yang tidak biasa |
 | `IS_SANDBOX=1` | izinkan mode YOLO sebagai root (hanya untuk container/VM sekali pakai) |

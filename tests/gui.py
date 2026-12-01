@@ -325,6 +325,51 @@ def test_flow(g):
           and any(e["type"] == "tool" and e["name"] == "Read" for e in evs) and not any(e["type"] == "ask" for e in evs),
           json.dumps(up)[:200])
 
+    # AskUserQuestion: kartu pertanyaan di browser, jawaban (JSON) sampai ke Claude
+    m = g.mark()
+    g.api("send", {"text": "[[ask:Pakai database apa?|Postgres|SQLite||*Fitur apa saja?|Login|Export|Cari]]"})
+    ev = g.wait(lambda e: e["type"] == "ask" and e.get("kind") == "questions", 90, m)
+    qs = ev.get("questions") or []
+    ok_card = (len(qs) == 2 and not qs[0]["multi"] and qs[1]["multi"]
+               and [o["label"] for o in qs[1]["options"]] == ["Login", "Export", "Cari"])
+    r = g.api("answer", {"id": ev["id"], "value": json.dumps({"Pakai database apa?": "SQLite",
+                                                              "Fitur apa saja?": "Login, Cari"})})
+    g.wait(is_type("assistant", html="JAWABAN"), 90, m)
+    g.turn_done(m)
+    evs = g.events[m:]
+    final = next(e for e in evs if e["type"] == "assistant" and "JAWABAN" in e["html"])
+    answered = next((e for e in evs if e["type"] == "answered" and e.get("id") == ev["id"]), {})
+    check("G19 Claude bertanya pilihan ganda di GUI: kartu, jawaban sampai ke Claude",
+          ok_card and r.get("ok") and "SQLite" in final["html"] and "Login, Cari" in final["html"]
+          and answered.get("answers", {}).get("Fitur apa saja?") == "Login, Cari", json.dumps([ev, answered])[:600])
+
+    m = g.mark()
+    g.api("send", {"text": "[[ask:Nama proyek?|alpha|beta]]"})
+    ev = g.wait(lambda e: e["type"] == "ask" and e.get("kind") == "questions", 90, m)
+    g.api("answer", {"id": ev["id"], "value": "skip"})
+    g.wait(is_type("assistant", html="JAWABAN"), 90, m)
+    g.turn_done(m)
+    evs = g.events[m:]
+    final = next(e for e in evs if e["type"] == "assistant" and "JAWABAN" in e["html"])
+    check("G20 'Biarkan Claude memutuskan': Claude diminta memilih sendiri, tanpa kartu error",
+          "keputusannya" in final["html"] and not any(e["type"] == "tool_result" and e.get("error") for e in evs),
+          final["html"][:300])
+
+    # effort dari GUI: berlaku mulai permintaan berikutnya, tampil di status
+    r = g.api("effort", {"effort": "high"})
+    st = g.wait(lambda e: e["type"] == "status" and e.get("effort") == "high", 30)
+    log = OUT / "fakeapi.log"
+    start = len(log.read_text(encoding="utf-8").splitlines())
+    m = g.mark()
+    g.api("send", {"text": "[[say:effort dari gui]]"})
+    g.wait(is_type("assistant", html="effort dari gui"), 90, m)
+    g.turn_done(m)
+    efforts = [json.loads(x).get("effort") for x in log.read_text(encoding="utf-8").splitlines()[start:] if '"effort"' in x]
+    bad = g.api("effort", {"effort": "turbo"})
+    check("G21 pilih effort dari GUI: status + permintaan ke API memakai effort itu, nilai asing ditolak",
+          r.get("ok") and st and efforts and set(efforts) == {"high"} and not bad.get("ok"), repr([r, efforts, bad]))
+    g.api("effort", {"effort": ""})
+
     replay = g.replay()
     check("G15b reload halaman sesudah pindah: hanya percakapan yang sedang dibuka yang diputar ulang",
           [e["type"] for e in replay[:2]] == ["hello", "reset"] and not any("jawaban-kedua" in e.get("html", "")

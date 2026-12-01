@@ -514,4 +514,18 @@ if saved_w[4] is not None:
     os.environ["ANTHROPIC_API_KEY"] = saved_w[4]
 print("\nFAILS (api key):", fails or "none")
 
+# ============ X) AskUserQuestion: penguraian jawaban ============
+pc = ng.UI.parse_choice
+check("X1 nomor pilihan: '2' / '1,3' / '1 3' / Lainnya (n+1)",
+      pc("2", 3, False) == [2] and pc("1,3", 3, True) == [1, 3] and pc("1 3", 3, True) == [1, 3] and pc("4", 3, False) == [4])
+check("X2 bukan pilihan sah: teks bebas, di luar rentang, banyak nomor untuk pilihan tunggal",
+      pc("pakai redis", 3, False) is None and pc("9", 3, False) is None and pc("1,2", 3, False) is None
+      and pc("0", 3, True) is None)
+qs = ng.UI.questions_of({"questions": [{"question": " Q? ", "header": "H", "multiSelect": True,
+                                        "options": [{"label": "A", "description": "d"}, {"label": ""}, "x"]},
+                                       {"question": ""}, "rusak"]})
+check("X3 pertanyaan dirapikan: kosong/rusak dibuang, opsi tanpa label dibuang",
+      qs == [{"question": "Q?", "header": "H", "multi": True, "options": [{"label": "A", "description": "d"}]}], repr(qs))
+print("\nFAILS (questions):", fails or "none")
+
 sys.exit(1 if fails else 0)
