@@ -365,7 +365,7 @@ setup_key() {
     KEY_STATE=missing
     if [ -z "${CCMINI_NEW_KEY:-}" ]; then
         if [ -s "$KEY_FILE" ]; then
-            ok "API key sudah tersimpan ($(tilde "$KEY_FILE"))"
+            ok "API key sudah tersimpan ($(tilde "$KEY_FILE")); ganti dengan: claude-code-mini --set-key"
             KEY_STATE=saved
             return 0
         fi
@@ -416,7 +416,8 @@ finish() {
             printf '  Opsional: git belum ada. Pasang dengan  sudo apt install -y git\n'
         fi
     fi
-    printf '  Update ke versi terbaru: jalankan perintah instalasi yang sama lagi.\n'
+    printf '  Update ke versi terbaru: claude-code-mini --update (atau jalankan perintah instalasi ini lagi).\n'
+    printf '  Ganti API key (rotate): claude-code-mini --set-key\n'
 }
 
 # Terminal bash di Windows (Git Bash, MSYS2, Cygwin, terminal lokal MobaXterm): bukan console Windows, jadi

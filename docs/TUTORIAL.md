@@ -164,8 +164,8 @@ Yang dikerjakan installer:
 4. Menyimpan API key di `~/.config/claude-code-mini/api_key`, yang hanya bisa dibaca akunmu dan dimuat oleh blok tadi.
    Di Windows, key disimpan sebagai environment variable user `ANTHROPIC_API_KEY`.
 
-Update ke versi terbaru: jalankan perintah yang sama lagi; key yang sudah tersimpan tidak ditanya lagi. Untuk
-mengganti key: `curl -fsSL … | CCMINI_NEW_KEY=1 bash` (di Windows, jalankan `$env:CCMINI_NEW_KEY = "1"` dulu).
+Update ke versi terbaru: `claude-code-mini --update`, atau jalankan perintah yang sama lagi; key yang sudah
+tersimpan tidak ditanya lagi. Untuk mengganti key: `claude-code-mini --set-key` (bagian 17.1).
 Tanpa terminal (CI, Docker), installer tidak bertanya apa pun dan melewati API key.
 
 Ingin membaca script-nya dulu? Unduh dengan `curl -fsSLO https://raw.githubusercontent.com/imransetiadi/claude-code-mini/main/install.sh`,
@@ -186,7 +186,7 @@ python3 claude-code-mini.py --setup
 
 1. Membuat virtualenv di `~/.local/share/claude-code-mini/venv`.
 2. Memasang `claude-agent-sdk` (sudah membawa mesin Claude Code), `rich`, dan `prompt_toolkit` (plus `gnureadline`
-   di macOS).
+   di macOS kalau paket siap pakainya ada untuk Python-mu; opsional).
 3. Menyalin script ke `~/.local/share/claude-code-mini/claude-code-mini.py`.
 4. Membuat perintah `~/.local/bin/claude-code-mini`.
 5. Mengecek PATH dan API key. Kalau ada yang belum beres, ditampilkan perintah untuk membereskannya.
@@ -195,13 +195,13 @@ Contoh output di Ubuntu 26.04 yang masih bersih:
 
 ```text
 → Membuat virtualenv di /home/dev/.local/share/claude-code-mini/venv …
-→ Memasang claude-agent-sdk>=0.2.178, rich>=13, prompt_toolkit>=3.0.40, gnureadline; sys_platform == 'darwin' …
+→ Memasang claude-agent-sdk>=0.2.178, rich>=13, prompt_toolkit>=3.0.40 …
 ✓ Library terpasang (/home/dev/.local/share/claude-code-mini/venv)
 ✓ Perintah claude-code-mini dibuat (/home/dev/.local/bin/claude-code-mini → /home/dev/.local/share/claude-code-mini/claude-code-mini.py)
 ! ~/.local/bin belum ada di PATH. Jalankan ini (sekali saja):
     echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && source ~/.bashrc
-! ANTHROPIC_API_KEY belum di-set. Tambahkan ke ~/.bashrc (key tidak tampil di layar):
-    read -rsp "API key: " K; echo; echo "export ANTHROPIC_API_KEY=\"$K\"" >> ~/.bashrc; unset K; source ~/.bashrc
+! ANTHROPIC_API_KEY belum di-set. Simpan sekali dengan (key tidak tampil di layar):
+    /home/dev/.local/bin/claude-code-mini --set-key
 
 Coba: claude-code-mini /path/ke/repo
 Versi baru (setelah git pull / edit claude-code-mini.py) dipasang dengan: python3 /home/dev/claude-code-mini/claude-code-mini.py --setup
@@ -223,25 +223,15 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && source ~/.bashrc
 
 ### 3.3 Simpan API key (sekali saja)
 
-Perintah ini membaca key tanpa menampilkannya di layar, lalu menyimpannya ke file konfigurasi shell. Untuk macOS
-(zsh):
-
 ```bash
-read -rs "K?API key: "; echo; echo "export ANTHROPIC_API_KEY=\"$K\"" >> ~/.zshrc; unset K; source ~/.zshrc
+claude-code-mini --set-key
 ```
 
-Untuk Ubuntu (bash):
-
-```bash
-read -rsp "API key: " K; echo; echo "export ANTHROPIC_API_KEY=\"$K\"" >> ~/.bashrc; unset K; source ~/.bashrc
-```
-
-Kalau kamu memakai bash di macOS, ganti `~/.zshrc` dengan `~/.bash_profile`. Untuk mengecek tanpa membuka seluruh
-key:
-
-```bash
-echo "${ANTHROPIC_API_KEY:0:7}…"   # harus muncul: sk-ant-…
-```
+Tempel key-mu saat diminta `Tempel API key baru` lalu Enter. Key tidak tampil di layar dan tidak masuk riwayat
+shell. claude-code-mini mengeceknya dulu ke Anthropic (gratis), lalu menyimpannya di
+`~/.config/claude-code-mini/api_key`, yang hanya bisa dibaca akunmu. File itu dibaca claude-code-mini sendiri setiap
+kali `ANTHROPIC_API_KEY` tidak di-set, jadi tidak perlu mengubah `~/.zshrc` atau `~/.bashrc`. Kalau nanti ingin
+mengganti key, lihat bagian 17.1.
 
 ### 3.4 Cek instalasi
 
@@ -249,7 +239,12 @@ echo "${ANTHROPIC_API_KEY:0:7}…"   # harus muncul: sk-ant-…
 claude-code-mini --help
 ```
 
-Kalau muncul `usage: claude-code-mini …`, instalasi selesai.
+Kalau muncul `usage: claude-code-mini …`, instalasi selesai. Untuk menguji key-nya sekalian, kirim satu permintaan
+dengan model termurah:
+
+```bash
+claude-code-mini -p "Jawab satu kata: halo" --model haiku
+```
 
 > **Tanpa `--setup`?** `python3 claude-code-mini.py` juga bisa dijalankan langsung. Kalau library belum ada, kamu
 > akan ditawari memasangnya (`Pasang otomatis ke …? [Y/n]`). Hanya saja, perintah `claude-code-mini` baru dibuat
@@ -275,15 +270,15 @@ mengecek mesin Claude Code dan Git Bash. Contoh output di Windows yang masih ber
 
 ```text
 → Membuat virtualenv di C:\Users\budi\.local\share\claude-code-mini\venv …
-→ Memasang claude-agent-sdk>=0.2.178, rich>=13, prompt_toolkit>=3.0.40, gnureadline; sys_platform == 'darwin' …
+→ Memasang claude-agent-sdk>=0.2.178, rich>=13, prompt_toolkit>=3.0.40 …
 ✓ Library terpasang (C:\Users\budi\.local\share\claude-code-mini\venv)
 ✓ Perintah claude-code-mini dibuat (C:\Users\budi\.local\bin\claude-code-mini.exe → C:\Users\budi\.local\share\claude-code-mini\claude-code-mini.py)
 ✓ Mesin Claude Code: claude.exe bawaan claude-agent-sdk
 ✓ Git Bash: C:\Program Files\Git\bin\bash.exe (Claude menjalankan command lewat Bash)
 ! C:\Users\budi\.local\bin belum ada di PATH. Jalankan ini di PowerShell (sekali saja):
     $p = [Environment]::GetEnvironmentVariable("Path", "User"); [Environment]::SetEnvironmentVariable("Path", "$p;$HOME\.local\bin", "User"); $env:Path += ";$HOME\.local\bin"
-! ANTHROPIC_API_KEY belum di-set. Simpan lewat PowerShell (key tidak tampil di layar):
-    $s = Read-Host "API key" -AsSecureString; $k = [Net.NetworkCredential]::new("", $s).Password; [Environment]::SetEnvironmentVariable("ANTHROPIC_API_KEY", $k, "User"); $env:ANTHROPIC_API_KEY = $k; Remove-Variable s, k
+! ANTHROPIC_API_KEY belum di-set. Simpan sekali dengan (key tidak tampil di layar):
+    C:\Users\budi\.local\bin\claude-code-mini.exe --set-key
 
 Coba: claude-code-mini C:\path\ke\repo
 Versi baru (setelah git pull / edit claude-code-mini.py) dipasang dengan: py C:\Users\budi\claude-code-mini\claude-code-mini.py --setup
@@ -295,18 +290,17 @@ Lalu jalankan perintah yang ditampilkan, sekali saja. Yang pertama menambahkan `
 $p = [Environment]::GetEnvironmentVariable("Path", "User"); [Environment]::SetEnvironmentVariable("Path", "$p;$HOME\.local\bin", "User"); $env:Path += ";$HOME\.local\bin"
 ```
 
-Yang kedua menyimpan API key sebagai environment variable user. Key dibaca tanpa ditampilkan di layar dan tidak
-masuk riwayat PowerShell:
+Yang kedua menyimpan API key sebagai environment variable user. Key tidak tampil di layar dan dicek dulu ke
+Anthropic:
 
 ```powershell
-$s = Read-Host "API key" -AsSecureString; $k = [Net.NetworkCredential]::new("", $s).Password; [Environment]::SetEnvironmentVariable("ANTHROPIC_API_KEY", $k, "User"); $env:ANTHROPIC_API_KEY = $k; Remove-Variable s, k
+claude-code-mini --set-key
 ```
 
 Keduanya langsung berlaku di jendela itu dan di semua terminal yang dibuka sesudahnya. Cek instalasinya:
 
 ```powershell
 claude-code-mini --help
-$env:ANTHROPIC_API_KEY.Substring(0, 7) + "…"    # harus muncul: sk-ant-…
 ```
 
 Selebihnya sama dengan di macOS dan Linux. Beberapa hal yang berbeda di Windows:
@@ -1042,9 +1036,10 @@ Tips:
 - Jangan jalankan sebagai root. Mode YOLO ditolak Claude Code untuk root (kecuali `IS_SANDBOX=1` di container/VM
   sekali pakai).
 - Mau menjalankan langsung dari laptop tanpa masuk shell, misalnya `ssh server 'claude-code-mini … -p …'`?
-  `~/.bashrc` bawaan Ubuntu berhenti lebih awal untuk shell non-interaktif, jadi `ANTHROPIC_API_KEY` yang ditaruh di
-  bagian bawahnya tidak terbaca. Pindahkan baris `export ANTHROPIC_API_KEY=…` dan PATH ke paling atas `~/.bashrc`,
-  atau jalankan lewat `bash -lic '…'`.
+  `~/.bashrc` bawaan Ubuntu berhenti lebih awal untuk shell non-interaktif, jadi PATH yang ditaruh di bagian
+  bawahnya tidak terbaca. Pakai path lengkapnya: `ssh server '~/.local/bin/claude-code-mini … -p …'`. Key yang
+  disimpan dengan `--set-key` (atau installer) tetap terbaca karena claude-code-mini membacanya sendiri dari
+  `~/.config/claude-code-mini/api_key`.
 
 ### 16.1 GUI di server lewat SSH tunnel
 
@@ -1125,17 +1120,58 @@ Remove-Item -Recurse -Force "$HOME\.local\share\claude-code-mini"
 [Environment]::SetEnvironmentVariable("ANTHROPIC_API_KEY", $null, "User")    # kalau key-nya tidak dipakai lagi
 ```
 
+### 17.1 Mengganti API key (rotate)
+
+Ingin mengganti API key, misalnya rutin diganti berkala atau karena key lama bocor? Buat key baru di halaman
+[API keys](https://platform.claude.com/settings/keys), lalu jalankan:
+
+```bash
+claude-code-mini --set-key
+```
+
+```text
+API key sekarang: sk-ant-…a1b2 (~/.config/claude-code-mini/api_key)
+Buat key baru di https://platform.claude.com/settings/keys (awalnya sk-ant-…).
+Tempel API key baru (tidak tampil di layar; Enter kosong = batal):
+→ Mengecek key ke Anthropic …
+✓ Key diterima Anthropic
+✓ API key baru disimpan: sk-ant-…c3d4 (~/.config/claude-code-mini/api_key)
+  claude-code-mini langsung memakai key baru, juga di terminal yang sudah terbuka.
+  claude-code-mini (atau GUI) yang sedang jalan masih memakai key lama sampai ditutup dan dibuka lagi.
+  Sudah dicoba dan jalan? Hapus key lama (sk-ant-…a1b2) di https://platform.claude.com/settings/keys
+```
+
+Key hanya pernah ditampilkan tersamar: awalan `sk-ant-` dan 4 karakter terakhir, cukup untuk mengenalinya di halaman
+API keys. Yang terjadi:
+
+1. Key baru dicek dulu ke Anthropic. Key yang ditolak (`Key ditolak Anthropic (401)`) tidak disimpan, dan key lama
+   tetap dipakai. Enter kosong = batal.
+2. Key baru menggantikan key lama di tempat yang sama: `~/.config/claude-code-mini/api_key` di macOS dan Linux,
+   environment variable user `ANTHROPIC_API_KEY` di Windows.
+3. Terminal yang sudah terbuka masih membawa key lama di environment-nya. claude-code-mini mengenali bahwa itu key
+   yang sudah diganti (yang dicatat hanya sidik jari SHA-256-nya, bukan key-nya) lalu memakai key baru, jadi tidak
+   perlu membuka terminal baru. claude-code-mini yang sedang jalan, termasuk GUI, tetap memakai key lama sampai
+   dibuka ulang.
+4. Kalau `~/.zshrc` atau `~/.bashrc` masih berisi baris `export ANTHROPIC_API_KEY=…` yang ditulis manual (dari cara
+   instalasi lama), kamu ditawari mengganti baris itu dengan baris yang memuat key tersimpan, supaya program lain
+   juga mendapat key baru.
+
+Setelah key baru terbukti jalan, hapus key lama di halaman [API keys](https://platform.claude.com/settings/keys).
+Untuk script: tanpa terminal, `--set-key` membaca key dari input, misalnya
+`claude-code-mini --set-key < key-baru.txt`.
+
 ## 18. Troubleshooting
 
 | Gejala | Penyebab dan solusi |
 |---|---|
-| `ANTHROPIC_API_KEY belum di-set.` | Key belum di-export di shell ini. Ulangi bagian 3.3 (Windows: 3.5), atau buka terminal baru. |
+| `ANTHROPIC_API_KEY belum di-set.` | Belum ada key tersimpan. Simpan dengan `claude-code-mini --set-key` (bagian 3.3). |
 | `✗ Dihentikan: Claude memakai auth '…', bukan ANTHROPIC_API_KEY.` | Mesin Claude memakai sumber login lain, jadi claude-code-mini sengaja berhenti supaya tidak memotong kuota langganan. Pastikan `ANTHROPIC_API_KEY` ter-export di terminal yang sama. |
 | `✗ Butuh Python 3.10 atau lebih baru` | Pasang Python yang lebih baru (bagian 2.1–2.3), lalu jalankan `--setup` dengan Python itu. |
 | `✗ Gagal membuat virtualenv`, atau error tentang `ensurepip` | Ubuntu/Debian: `sudo apt install -y python3-venv`, lalu ulangi `--setup`. |
 | `✗ pip install gagal` | Cek koneksi internet/proxy ke PyPI, lalu ulangi `--setup`. |
 | `claude-code-mini: command not found` | `~/.local/bin` belum ada di PATH (bagian 3.2). Atau buka terminal baru. |
 | Installer: `Key ditolak Anthropic (401)` | Key salah ketik, sudah dihapus, atau dari workspace lain. Buat key baru (bagian 2.4) lalu tempel lagi. |
+| Error API key tidak valid / sudah dihapus | Buat key baru (bagian 2.4), lalu simpan dengan `claude-code-mini --set-key` (bagian 17.1). |
 | Installer: `Key belum bisa dicek` | Installer tidak bisa menghubungi `api.anthropic.com`. Key tetap disimpan; cek internet, proxy, atau firewall. |
 | Windows: `running scripts is disabled on this system` | File `install.ps1` yang diunduh dijalankan langsung. Pakai baris `irm … \| iex`, atau `powershell -ExecutionPolicy Bypass -File install.ps1`. |
 | `Binary Claude Code tidak ditemukan.` | Instalasi library tidak lengkap. Jalankan `python3 claude-code-mini.py --setup`. |
@@ -1189,7 +1225,8 @@ usage: claude-code-mini [-h] [--model MODEL]
                         [--effort {low,medium,high,xhigh,max}]
                         [--budget BUDGET] [--yolo] [-c] [-r [SESSION_ID]]
                         [-p PROMPT] [--buffer-mb BUFFER_MB] [--setup]
-                        [--update] [--gui] [--port PORT] [--no-browser]
+                        [--update] [--set-key] [--gui] [--port PORT]
+                        [--no-browser]
                         [repo]
 ```
 
@@ -1207,6 +1244,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `--buffer-mb MB` | batas ukuran output tool (bawaan: 64) |
 | `--setup` | pasang/update library dan perintah `claude-code-mini` |
 | `--update` | unduh versi terbaru dari GitHub, lalu perbarui library (bagian 17) |
+| `--set-key` | simpan atau ganti API key; dicek dulu ke Anthropic, tidak tampil di layar (bagian 17.1) |
 | `--gui` | buka tampilan GUI di browser (bagian 4.1) |
 | `--port PORT` | port GUI (bawaan: 8765; kalau terpakai, dipilih port berikutnya) |
 | `--no-browser` | GUI: jangan buka browser otomatis (mis. di server, bagian 16.1) |
@@ -1253,6 +1291,8 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `~/.local/share/claude-code-mini/venv/` | library: claude-agent-sdk (dengan mesin Claude Code), rich, prompt_toolkit |
 | `~/.local/share/claude-code-mini/uploads/` | lampiran dari GUI (dihapus otomatis setelah 14 hari) |
 | `~/.local/share/claude-code-mini/update-check.json` | hasil pengecekan versi terakhir |
+| `~/.config/claude-code-mini/api_key` | API key (macOS/Linux; hanya bisa dibaca akunmu) |
+| `~/.config/claude-code-mini/rotated_keys` | sidik jari SHA-256 key lama yang sudah diganti (bukan key-nya) |
 | `~/.claude-code-mini_history` | riwayat ketikan |
 | `~/.claude/projects/` | percakapan (format Claude Code) |
 | `<proyek>/CLAUDE.md`, `<proyek>/.claude/` | pengaturan proyek (bagian 15) |

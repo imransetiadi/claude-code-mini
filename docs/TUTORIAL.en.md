@@ -167,9 +167,9 @@ What the installer does:
 4. It saves the API key in `~/.config/claude-code-mini/api_key`, which only your account can read and which that
    block loads. On Windows, it is saved as the user environment variable `ANTHROPIC_API_KEY`.
 
-To update to the latest version, run the same command again; a saved key is not asked for again. To replace the
-key: `curl -fsSL … | CCMINI_NEW_KEY=1 bash` (on Windows, run `$env:CCMINI_NEW_KEY = "1"` first). Without a terminal
-(CI, Docker), the installer asks nothing and skips the API key.
+To update to the latest version, run `claude-code-mini --update`, or the same command again; a saved key is not
+asked for again. To replace the key: `claude-code-mini --set-key` (section 17.1). Without a terminal (CI, Docker),
+the installer asks nothing and skips the API key.
 
 Want to read the script first? Download it with `curl -fsSLO https://raw.githubusercontent.com/imransetiadi/claude-code-mini/main/install.sh`,
 read it, then run `bash install.sh`. The manual steps below still work, and they explain what the installer does.
@@ -188,7 +188,7 @@ python3 claude-code-mini.py --setup
 
 1. Creates a virtualenv in `~/.local/share/claude-code-mini/venv`.
 2. Installs `claude-agent-sdk` (which bundles the Claude Code engine), `rich`, and `prompt_toolkit` (plus
-   `gnureadline` on macOS).
+   `gnureadline` on macOS when a ready-made package exists for your Python; it is optional).
 3. Copies the script to `~/.local/share/claude-code-mini/claude-code-mini.py`.
 4. Creates the `~/.local/bin/claude-code-mini` command.
 5. Checks your PATH and API key. If something is still missing, it prints the command that fixes it.
@@ -197,13 +197,13 @@ Example output on a clean Ubuntu 26.04 machine:
 
 ```text
 → Membuat virtualenv di /home/dev/.local/share/claude-code-mini/venv …
-→ Memasang claude-agent-sdk>=0.2.178, rich>=13, prompt_toolkit>=3.0.40, gnureadline; sys_platform == 'darwin' …
+→ Memasang claude-agent-sdk>=0.2.178, rich>=13, prompt_toolkit>=3.0.40 …
 ✓ Library terpasang (/home/dev/.local/share/claude-code-mini/venv)
 ✓ Perintah claude-code-mini dibuat (/home/dev/.local/bin/claude-code-mini → /home/dev/.local/share/claude-code-mini/claude-code-mini.py)
 ! ~/.local/bin belum ada di PATH. Jalankan ini (sekali saja):
     echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && source ~/.bashrc
-! ANTHROPIC_API_KEY belum di-set. Tambahkan ke ~/.bashrc (key tidak tampil di layar):
-    read -rsp "API key: " K; echo; echo "export ANTHROPIC_API_KEY=\"$K\"" >> ~/.bashrc; unset K; source ~/.bashrc
+! ANTHROPIC_API_KEY belum di-set. Simpan sekali dengan (key tidak tampil di layar):
+    /home/dev/.local/bin/claude-code-mini --set-key
 
 Coba: claude-code-mini /path/ke/repo
 Versi baru (setelah git pull / edit claude-code-mini.py) dipasang dengan: python3 /home/dev/claude-code-mini/claude-code-mini.py --setup
@@ -231,24 +231,15 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && source ~/.bashrc
 
 ### 3.3 Store your API key (once)
 
-These commands read the key without echoing it to the screen, then save it to your shell configuration. For macOS
-(zsh):
-
 ```bash
-read -rs "K?API key: "; echo; echo "export ANTHROPIC_API_KEY=\"$K\"" >> ~/.zshrc; unset K; source ~/.zshrc
+claude-code-mini --set-key
 ```
 
-For Ubuntu (bash):
-
-```bash
-read -rsp "API key: " K; echo; echo "export ANTHROPIC_API_KEY=\"$K\"" >> ~/.bashrc; unset K; source ~/.bashrc
-```
-
-If you use bash on macOS, replace `~/.zshrc` with `~/.bash_profile`. To check it without revealing the whole key:
-
-```bash
-echo "${ANTHROPIC_API_KEY:0:7}…"   # should print: sk-ant-…
-```
+Paste your key when it asks `Tempel API key baru` ("paste the new API key") and press Enter. The key is not shown on
+screen and doesn't end up in your shell history. claude-code-mini checks it with Anthropic first (free), then saves
+it in `~/.config/claude-code-mini/api_key`, which only your account can read. claude-code-mini reads that file by
+itself whenever `ANTHROPIC_API_KEY` isn't set, so there is nothing to add to `~/.zshrc` or `~/.bashrc`. To replace
+the key later, see section 17.1.
 
 ### 3.4 Check the installation
 
@@ -256,7 +247,12 @@ echo "${ANTHROPIC_API_KEY:0:7}…"   # should print: sk-ant-…
 claude-code-mini --help
 ```
 
-If you see `usage: claude-code-mini …`, the installation is done.
+If you see `usage: claude-code-mini …`, the installation is done. To test the key as well, send one request with
+the cheapest model:
+
+```bash
+claude-code-mini -p "Reply with one word: hello" --model haiku
+```
 
 > **Without `--setup`?** You can also run `python3 claude-code-mini.py` directly. If the libraries are missing, it
 > offers to install them (`Pasang otomatis ke …? [Y/n]`, "install automatically into …?"). Only `--setup` creates
@@ -282,15 +278,15 @@ Claude Code engine and Git Bash. Example output on a fresh Windows:
 
 ```text
 → Membuat virtualenv di C:\Users\budi\.local\share\claude-code-mini\venv …
-→ Memasang claude-agent-sdk>=0.2.178, rich>=13, prompt_toolkit>=3.0.40, gnureadline; sys_platform == 'darwin' …
+→ Memasang claude-agent-sdk>=0.2.178, rich>=13, prompt_toolkit>=3.0.40 …
 ✓ Library terpasang (C:\Users\budi\.local\share\claude-code-mini\venv)
 ✓ Perintah claude-code-mini dibuat (C:\Users\budi\.local\bin\claude-code-mini.exe → C:\Users\budi\.local\share\claude-code-mini\claude-code-mini.py)
 ✓ Mesin Claude Code: claude.exe bawaan claude-agent-sdk
 ✓ Git Bash: C:\Program Files\Git\bin\bash.exe (Claude menjalankan command lewat Bash)
 ! C:\Users\budi\.local\bin belum ada di PATH. Jalankan ini di PowerShell (sekali saja):
     $p = [Environment]::GetEnvironmentVariable("Path", "User"); [Environment]::SetEnvironmentVariable("Path", "$p;$HOME\.local\bin", "User"); $env:Path += ";$HOME\.local\bin"
-! ANTHROPIC_API_KEY belum di-set. Simpan lewat PowerShell (key tidak tampil di layar):
-    $s = Read-Host "API key" -AsSecureString; $k = [Net.NetworkCredential]::new("", $s).Password; [Environment]::SetEnvironmentVariable("ANTHROPIC_API_KEY", $k, "User"); $env:ANTHROPIC_API_KEY = $k; Remove-Variable s, k
+! ANTHROPIC_API_KEY belum di-set. Simpan sekali dengan (key tidak tampil di layar):
+    C:\Users\budi\.local\bin\claude-code-mini.exe --set-key
 
 Coba: claude-code-mini C:\path\ke\repo
 Versi baru (setelah git pull / edit claude-code-mini.py) dipasang dengan: py C:\Users\budi\claude-code-mini\claude-code-mini.py --setup
@@ -304,18 +300,17 @@ once. The first adds `.local\bin` to your user PATH:
 $p = [Environment]::GetEnvironmentVariable("Path", "User"); [Environment]::SetEnvironmentVariable("Path", "$p;$HOME\.local\bin", "User"); $env:Path += ";$HOME\.local\bin"
 ```
 
-The second stores your API key as a user environment variable. The key is read without being shown on screen and
-does not end up in your PowerShell history:
+The second stores your API key as a user environment variable. The key is not shown on screen and is checked with
+Anthropic first:
 
 ```powershell
-$s = Read-Host "API key" -AsSecureString; $k = [Net.NetworkCredential]::new("", $s).Password; [Environment]::SetEnvironmentVariable("ANTHROPIC_API_KEY", $k, "User"); $env:ANTHROPIC_API_KEY = $k; Remove-Variable s, k
+claude-code-mini --set-key
 ```
 
 Both take effect in that window and in every terminal you open afterwards. Check the install:
 
 ```powershell
 claude-code-mini --help
-$env:ANTHROPIC_API_KEY.Substring(0, 7) + "…"    # should print: sk-ant-…
 ```
 
 Everything else works as on macOS and Linux. What is different on Windows:
@@ -1078,9 +1073,10 @@ Tips:
 - Don't run it as root. Claude Code refuses YOLO mode for root (except with `IS_SANDBOX=1` in a disposable
   container/VM).
 - Want to run it straight from your laptop without opening a shell, like `ssh server 'claude-code-mini … -p …'`?
-  Ubuntu's default `~/.bashrc` returns early for non-interactive shells, so an `ANTHROPIC_API_KEY` placed near the
-  bottom is never read. Move the `export ANTHROPIC_API_KEY=…` and PATH lines to the very top of `~/.bashrc`, or run
-  it through `bash -lic '…'`.
+  Ubuntu's default `~/.bashrc` returns early for non-interactive shells, so a PATH line near the bottom is never
+  read. Use the full path: `ssh server '~/.local/bin/claude-code-mini … -p …'`. A key saved with `--set-key` (or
+  the installer) is still found, because claude-code-mini reads it from `~/.config/claude-code-mini/api_key` by
+  itself.
 
 ### 16.1 The GUI on a server through an SSH tunnel
 
@@ -1162,17 +1158,59 @@ Remove-Item -Recurse -Force "$HOME\.local\share\claude-code-mini"
 [Environment]::SetEnvironmentVariable("ANTHROPIC_API_KEY", $null, "User")    # if you no longer need the key
 ```
 
+### 17.1 Changing your API key (rotate)
+
+Want to replace your API key, for example to rotate it regularly or because the old one leaked? Create a new key on
+the [API keys](https://platform.claude.com/settings/keys) page, then run:
+
+```bash
+claude-code-mini --set-key
+```
+
+```text
+API key sekarang: sk-ant-…a1b2 (~/.config/claude-code-mini/api_key)
+Buat key baru di https://platform.claude.com/settings/keys (awalnya sk-ant-…).
+Tempel API key baru (tidak tampil di layar; Enter kosong = batal):
+→ Mengecek key ke Anthropic …
+✓ Key diterima Anthropic
+✓ API key baru disimpan: sk-ant-…c3d4 (~/.config/claude-code-mini/api_key)
+  claude-code-mini langsung memakai key baru, juga di terminal yang sudah terbuka.
+  claude-code-mini (atau GUI) yang sedang jalan masih memakai key lama sampai ditutup dan dibuka lagi.
+  Sudah dicoba dan jalan? Hapus key lama (sk-ant-…a1b2) di https://platform.claude.com/settings/keys
+```
+
+That reads: the current key; paste the new key; checking it with Anthropic; key accepted; new key saved;
+claude-code-mini uses the new key right away, also in terminals that are already open; a claude-code-mini (or GUI)
+that is running keeps the old key until you close and reopen it; once it works, delete the old key on the API keys
+page. Keys are only ever shown masked: the `sk-ant-` prefix and the last 4 characters. What happens:
+
+1. The new key is checked with Anthropic first. A rejected key (`Key ditolak Anthropic (401)`) is not saved, and the
+   old one stays in use. An empty Enter cancels.
+2. The new key replaces the old one in the same place: `~/.config/claude-code-mini/api_key` on macOS and Linux, the
+   user environment variable `ANTHROPIC_API_KEY` on Windows.
+3. Terminals that are already open still carry the old key in their environment. claude-code-mini recognizes it as
+   a replaced key (it only remembers its SHA-256 fingerprint, never the key) and uses the new one, so you don't have
+   to open new terminals. A claude-code-mini that is running, the GUI included, keeps the old key until restarted.
+4. If `~/.zshrc` or `~/.bashrc` still has a hand-written `export ANTHROPIC_API_KEY=…` line (from the older manual
+   install), it offers to replace that line with one that loads the saved key, so other programs get the new key
+   too.
+
+Once the new key works, delete the old one on the [API keys](https://platform.claude.com/settings/keys) page. For
+scripts: without a terminal, `--set-key` reads the key from its input, for example
+`claude-code-mini --set-key < new-key.txt`.
+
 ## 18. Troubleshooting
 
 | Symptom | Cause and fix |
 |---|---|
-| `ANTHROPIC_API_KEY belum di-set.` ("not set") | The key is not exported in this shell. Repeat section 3.3 (Windows: 3.5), or open a new terminal. |
+| `ANTHROPIC_API_KEY belum di-set.` ("not set") | No key is saved yet. Save one with `claude-code-mini --set-key` (section 3.3). |
 | `✗ Dihentikan: Claude memakai auth '…', bukan ANTHROPIC_API_KEY.` ("stopped: Claude uses auth '…', not ANTHROPIC_API_KEY") | The Claude engine is using another login, so claude-code-mini stops on purpose to avoid drawing on a subscription. Make sure `ANTHROPIC_API_KEY` is exported in the same terminal. |
 | `✗ Butuh Python 3.10 atau lebih baru` ("needs Python 3.10 or newer") | Install a newer Python (sections 2.1–2.3), then run `--setup` with it. |
 | `✗ Gagal membuat virtualenv` ("failed to create the virtualenv"), or an error about `ensurepip` | Ubuntu/Debian: `sudo apt install -y python3-venv`, then repeat `--setup`. |
 | `✗ pip install gagal` ("pip install failed") | Check your internet/proxy access to PyPI, then repeat `--setup`. |
 | `claude-code-mini: command not found` | `~/.local/bin` is not on your PATH (section 3.2), or open a new terminal. |
 | Installer: `Key ditolak Anthropic (401)` ("Anthropic rejected the key") | The key is mistyped, was deleted, or belongs to another workspace. Create a new one (section 2.4) and paste it again. |
+| An invalid or deleted API key | Create a new key (section 2.4) and save it with `claude-code-mini --set-key` (section 17.1). |
 | Installer: `Key belum bisa dicek` ("the key couldn't be checked yet") | The installer couldn't reach `api.anthropic.com`. The key is saved anyway; check your internet, proxy or firewall. |
 | Windows: `running scripts is disabled on this system` | You ran the downloaded `install.ps1` file directly. Use the `irm … \| iex` line, or `powershell -ExecutionPolicy Bypass -File install.ps1`. |
 | `Binary Claude Code tidak ditemukan.` ("Claude Code binary not found") | The library install is incomplete. Run `python3 claude-code-mini.py --setup`. |
@@ -1225,7 +1263,8 @@ usage: claude-code-mini [-h] [--model MODEL]
                         [--effort {low,medium,high,xhigh,max}]
                         [--budget BUDGET] [--yolo] [-c] [-r [SESSION_ID]]
                         [-p PROMPT] [--buffer-mb BUFFER_MB] [--setup]
-                        [--update] [--gui] [--port PORT] [--no-browser]
+                        [--update] [--set-key] [--gui] [--port PORT]
+                        [--no-browser]
                         [repo]
 ```
 
@@ -1243,6 +1282,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `--buffer-mb MB` | the tool-output size limit (default: 64) |
 | `--setup` | install/update the libraries and the `claude-code-mini` command |
 | `--update` | download the newest version from GitHub, then update the libraries (section 17) |
+| `--set-key` | save or replace the API key; checked with Anthropic first, never shown on screen (section 17.1) |
 | `--gui` | open the GUI in your browser (section 4.1) |
 | `--port PORT` | GUI port (default: 8765; if it is taken, the next free one is used) |
 | `--no-browser` | GUI: don't open a browser (e.g. on a server, section 16.1) |
@@ -1289,6 +1329,8 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `~/.local/share/claude-code-mini/venv/` | libraries: claude-agent-sdk (with the Claude Code engine), rich, prompt_toolkit |
 | `~/.local/share/claude-code-mini/uploads/` | attachments from the GUI (deleted after 14 days) |
 | `~/.local/share/claude-code-mini/update-check.json` | the result of the last version check |
+| `~/.config/claude-code-mini/api_key` | the API key (macOS/Linux; readable only by your account) |
+| `~/.config/claude-code-mini/rotated_keys` | SHA-256 fingerprints of replaced keys (not the keys) |
 | `~/.claude-code-mini_history` | your typing history |
 | `~/.claude/projects/` | conversations (Claude Code format) |
 | `<project>/CLAUDE.md`, `<project>/.claude/` | project settings (section 15) |

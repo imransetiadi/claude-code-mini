@@ -479,4 +479,39 @@ check("V2 gnureadline terpisah dari library wajib dan hanya dari wheel (tanpa co
       and "--only-binary=:all:" in pips[1] and "gnureadline" in pips[1] and "gnureadline" not in pips[0], repr(pips))
 print("\nFAILS (optional deps):", fails or "none")
 
+# ============ W) API key: --set-key / rotate ============
+saved_w = (ng.WINDOWS, ng.CONFIG_DIR, ng.KEY_FILE, ng.ROTATED_FILE, os.environ.get("ANTHROPIC_API_KEY"))
+kd = tmpd / "cfg"
+ng.WINDOWS, ng.CONFIG_DIR, ng.KEY_FILE, ng.ROTATED_FILE = False, kd, kd / "api_key", kd / "rotated_keys"
+OLD, NEW, OTHER = "sk-ant-fake-old-0123456789aaaa", "sk-ant-fake-new-0123456789bbbb", "sk-ant-fake-own-0123456789cccc"
+check("W1 key disamarkan: awalan + 4 karakter terakhir", ng.mask_key(NEW) == "sk-ant-…bbbb" and NEW not in ng.mask_key(NEW))
+ng.store_key(NEW)
+ng.remember_rotated(OLD)
+check("W2 key tersimpan di file 600, key lama hanya dicatat hash-nya",
+      ng.saved_key() == NEW and (os.name == "nt" or (ng.KEY_FILE.stat().st_mode & 0o777) == 0o600)
+      and OLD not in ng.ROTATED_FILE.read_text() and ng.key_hash(OLD) in ng.rotated_hashes())
+os.environ["ANTHROPIC_API_KEY"] = OLD
+note = ng.resolve_api_key()
+check("W3 terminal lama (env = key lama yang sudah diganti) -> key baru dipakai, dengan catatan",
+      os.environ["ANTHROPIC_API_KEY"] == NEW and note and "key baru" in note and NEW not in note, repr(note))
+os.environ["ANTHROPIC_API_KEY"] = OTHER
+check("W4 key lain yang sengaja di-set di environment tetap dihormati",
+      ng.resolve_api_key() is None and os.environ["ANTHROPIC_API_KEY"] == OTHER)
+os.environ.pop("ANTHROPIC_API_KEY")
+ng.resolve_api_key()
+check("W5 environment kosong -> key tersimpan dipakai (mis. cron / ssh tanpa login shell)",
+      os.environ.get("ANTHROPIC_API_KEY") == NEW)
+rcf = tmpd / ".bashrc"
+rcf.write_text(f'export PATH=x\n  export ANTHROPIC_API_KEY="{OLD}"\nalias ll=ls\n', encoding="utf-8")
+ng.replace_startup_exports([(rcf, 2)])
+txt = rcf.read_text(encoding="utf-8")
+check("W6 baris export manual diganti baris yang memuat key tersimpan, baris lain utuh",
+      OLD not in txt and ng.LOAD_KEY_LINE in txt and txt.startswith("export PATH=x\n") and txt.endswith("alias ll=ls\n"),
+      txt)
+ng.WINDOWS, ng.CONFIG_DIR, ng.KEY_FILE, ng.ROTATED_FILE = saved_w[:4]
+os.environ.pop("ANTHROPIC_API_KEY", None)
+if saved_w[4] is not None:
+    os.environ["ANTHROPIC_API_KEY"] = saved_w[4]
+print("\nFAILS (api key):", fails or "none")
+
 sys.exit(1 if fails else 0)

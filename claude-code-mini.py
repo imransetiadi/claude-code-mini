@@ -255,13 +255,251 @@ def path_hint() -> str:
 
 
 def key_hint() -> str:
-    """Perintah untuk menyimpan ANTHROPIC_API_KEY secara permanen tanpa menampilkan key-nya di layar."""
-    if WINDOWS:  # Read-Host -AsSecureString: tidak tampil di layar dan tidak masuk riwayat PowerShell
-        return ('$s = Read-Host "API key" -AsSecureString; $k = [Net.NetworkCredential]::new("", $s).Password; '
-                '[Environment]::SetEnvironmentVariable("ANTHROPIC_API_KEY", $k, "User"); '
-                '$env:ANTHROPIC_API_KEY = $k; Remove-Variable s, k')
-    rc = shell_rc()
-    return f"{read_secret_cmd()}; echo; echo \"export ANTHROPIC_API_KEY=\\\"$K\\\"\" >> {rc}; unset K; source {rc}"
+    """Perintah untuk menyimpan (atau mengganti) API key tanpa menampilkannya di layar: --set-key."""
+    on_path = any(same_dir(p, BIN_DIR) for p in os.environ.get("PATH", "").split(os.pathsep))
+    if LAUNCHER.exists():
+        return f"{'claude-code-mini' if on_path else quote_arg(str(LAUNCHER))} --set-key"
+    return f"{PY_CMD} {quote_arg(os.path.abspath(sys.argv[0] or __file__))} --set-key"
+
+
+# ---------- API key tersimpan: --set-key (ganti / rotate key) ----------
+# macOS/Linux: ~/.config/claude-code-mini/api_key (600), dimuat blok installer di ~/.zshrc / ~/.bashrc dan juga dibaca
+# claude-code-mini sendiri kalau ANTHROPIC_API_KEY kosong. Windows: environment variable user ANTHROPIC_API_KEY.
+# rotated_keys berisi SHA-256 key lama yang sudah diganti (bukan key-nya): terminal yang dibuka sebelum key diganti
+# masih membawa key lama di environment-nya, dan claude-code-mini lalu memakai key baru yang tersimpan.
+CONFIG_DIR = Path.home() / ".config" / "claude-code-mini"
+KEY_FILE = CONFIG_DIR / "api_key"
+ROTATED_FILE = CONFIG_DIR / "rotated_keys"
+KEY_RE = re.compile(r"^sk-ant-[A-Za-z0-9_-]{10,}$")
+CONSOLE_KEYS_URL = "https://platform.claude.com/settings/keys"
+
+
+def tilde(path: Path) -> str:
+    """~/… untuk path di dalam folder home (lebih pendek dan tidak menampilkan nama user), path utuh kalau tidak."""
+    try:
+        return "~/" + path.relative_to(Path.home()).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def mask_key(key: str) -> str:
+    """sk-ant-…wxyz: cukup untuk mengenali key di Console tanpa membocorkannya."""
+    key = key.strip()
+    return f"{key[:7]}…{key[-4:]}" if len(key) > 16 else "sk-ant-…"
+
+
+def key_hash(key: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(key.strip().encode()).hexdigest()
+
+
+def saved_key() -> str:
+    """Key yang tersimpan permanen (bukan yang ada di environment proses ini)."""
+    if WINDOWS:
+        return win_user_env("ANTHROPIC_API_KEY").strip()
+    try:
+        return KEY_FILE.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
+def rotated_hashes() -> set[str]:
+    try:
+        return set(ROTATED_FILE.read_text(encoding="utf-8").split())
+    except OSError:
+        return set()
+
+
+def resolve_api_key() -> str | None:
+    """Pilih key yang dipakai: ANTHROPIC_API_KEY dari environment, kecuali kosong atau key lama yang sudah diganti
+    lewat --set-key; dalam dua kasus itu key yang tersimpan dipakai. Mengembalikan catatan untuk user, atau None."""
+    env = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+    saved = saved_key()
+    if not saved or env == saved:
+        return None
+    if not env:
+        os.environ["ANTHROPIC_API_KEY"] = saved
+        return None
+    if key_hash(env) in rotated_hashes():
+        os.environ["ANTHROPIC_API_KEY"] = saved
+        return (f"Memakai API key baru ({mask_key(saved)}); terminal ini masih membawa key lama di environment-nya. "
+                "Buka terminal baru supaya program lain juga memakai key baru.")
+    return None
+
+
+def win_set_user_env(name: str, value: str) -> None:
+    """Windows: simpan environment variable user (seperti [Environment]::SetEnvironmentVariable(..., "User"))."""
+    import ctypes
+    import winreg
+
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE) as k:
+        winreg.SetValueEx(k, name, 0, winreg.REG_SZ, value)
+    with contextlib.suppress(Exception):  # beri tahu Explorer: jendela yang dibuka sesudah ini membaca nilai baru
+        ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x1A, 0, "Environment", 2, 5000, None)
+
+
+def store_key(key: str) -> str:
+    """Simpan key secara permanen; mengembalikan tempatnya (untuk ditampilkan)."""
+    if WINDOWS:
+        win_set_user_env("ANTHROPIC_API_KEY", key)
+        return "environment variable user ANTHROPIC_API_KEY"
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    with contextlib.suppress(OSError):
+        CONFIG_DIR.chmod(0o700)
+    tmp = KEY_FILE.with_name(".api_key.new")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(key + "\n")
+    os.replace(tmp, KEY_FILE)
+    KEY_FILE.chmod(0o600)
+    return tilde(KEY_FILE)
+
+
+def remember_rotated(*old_keys: str) -> None:
+    """Catat SHA-256 key lama (maks. 50 terakhir) supaya terminal lama otomatis memakai key baru."""
+    hashes = [h for h in (ROTATED_FILE.read_text(encoding="utf-8").split() if ROTATED_FILE.exists() else [])]
+    for k in old_keys:
+        if k and key_hash(k) not in hashes:
+            hashes.append(key_hash(k))
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    fd = os.open(ROTATED_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write("\n".join(hashes[-50:]) + "\n")
+
+
+def check_api_key(key: str) -> int:
+    """Kode HTTP GET /v1/models dengan key ini (200 = diterima; gratis), 0 kalau tidak tersambung."""
+    import urllib.error
+    import urllib.request
+
+    base = (os.environ.get("ANTHROPIC_BASE_URL") or "https://api.anthropic.com").rstrip("/")
+    req = urllib.request.Request(f"{base}/v1/models", headers={
+        "x-api-key": key, "anthropic-version": "2023-06-01", "User-Agent": "claude-code-mini"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+    except Exception:
+        return 0
+
+
+EXPORT_KEY_RE = re.compile(r"^\s*export\s+ANTHROPIC_API_KEY=")
+LOAD_KEY_LINE = ('if [ -r "$HOME/.config/claude-code-mini/api_key" ]; then '
+                 'read -r ANTHROPIC_API_KEY < "$HOME/.config/claude-code-mini/api_key"; export ANTHROPIC_API_KEY; fi')
+
+
+def startup_key_exports() -> list[tuple[Path, int]]:
+    """Baris `export ANTHROPIC_API_KEY=…` yang ditulis manual di file startup shell (file, nomor baris)."""
+    zdot = Path(os.environ.get("ZDOTDIR") or Path.home())
+    found = []
+    for f in (zdot / ".zshrc", zdot / ".zshenv", zdot / ".zprofile", Path.home() / ".bashrc",
+              Path.home() / ".bash_profile", Path.home() / ".profile"):
+        try:
+            lines = f.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError):
+            continue
+        found += [(f, i) for i, line in enumerate(lines, 1) if EXPORT_KEY_RE.match(line)]
+    return found
+
+
+def replace_startup_exports(found: list[tuple[Path, int]]) -> None:
+    """Ganti baris export manual dengan baris yang memuat key dari ~/.config/claude-code-mini/api_key."""
+    for f in sorted({f for f, _ in found}):
+        nums = {n for g, n in found if g == f}
+        text = f.read_text(encoding="utf-8")
+        lines = text.splitlines(keepends=True)
+        for n in nums:
+            end = "\n" if lines[n - 1].endswith("\n") else ""
+            lines[n - 1] = LOAD_KEY_LINE + end
+        tmp = f.with_name(f".{f.name}.claude-code-mini.new")
+        tmp.write_text("".join(lines), encoding="utf-8")
+        with contextlib.suppress(OSError):
+            os.chmod(tmp, f.stat().st_mode & 0o777)
+        os.replace(tmp, f)
+
+
+def set_key() -> None:
+    """--set-key: ganti API key yang tersimpan (rotate). Key tidak pernah tampil di layar; dicek dulu ke Anthropic.
+    Tanpa terminal (mis. `… --set-key < file`), key dibaca dari baris pertama stdin."""
+    import getpass
+
+    setup_windows_console()
+    old = saved_key()
+    env = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+    where = "environment variable user ANTHROPIC_API_KEY" if WINDOWS else "~/.config/claude-code-mini/api_key"
+    if old:
+        print(f"API key sekarang: {mask_key(old)} ({where})")
+    elif env:
+        print(f"API key di terminal ini: {mask_key(env)} (belum tersimpan permanen)")
+    else:
+        print("Belum ada API key tersimpan.")
+    interactive = is_terminal(sys.stdin)
+    if interactive:
+        print(f"Buat key baru di {CONSOLE_KEYS_URL} (awalnya sk-ant-…).")
+    key = ""
+    for _ in range(3 if interactive else 1):
+        try:
+            raw = (getpass.getpass("Tempel API key baru (tidak tampil di layar; Enter kosong = batal): ")
+                   if interactive else sys.stdin.readline())
+        except (EOFError, KeyboardInterrupt):
+            print()
+            raw = ""
+        k = re.sub(r"\s", "", raw)
+        if not k:
+            _say("!", "Dibatalkan: key lama tetap dipakai.", "yellow")
+            sys.exit(1)
+        if not KEY_RE.match(k):
+            _say("!", "Itu bukan API key Anthropic (harus diawali sk-ant-).", "yellow")
+            continue
+        if k == old:
+            _say("✓", "Key ini sudah yang tersimpan; tidak ada yang diubah.", "green")
+            sys.exit(0)
+        print("→ Mengecek key ke Anthropic …", flush=True)
+        code = check_api_key(k)
+        if code == 200:
+            _say("✓", "Key diterima Anthropic", "green")
+        elif code in (401, 403):
+            _say("!", f"Key ditolak Anthropic ({code}): salah ketik, sudah dihapus, atau dari workspace lain.",
+                 "yellow")
+            continue
+        else:
+            _say("!", f"Key belum bisa dicek (tidak tersambung, kode {code}). Key tetap disimpan.", "yellow")
+        key = k
+        break
+    if not key:
+        _say("✗", "Key tidak diganti: key lama tetap dipakai.", "red")
+        sys.exit(1)
+    try:
+        place = store_key(key)
+        remember_rotated(*(k for k in (old, env) if k and k != key))
+    except OSError as e:
+        _say("✗", f"Gagal menyimpan API key: {e}", "red")
+        sys.exit(1)
+    _say("✓", f"API key baru disimpan: {mask_key(key)} ({place})", "green")
+    print("  claude-code-mini langsung memakai key baru, juga di terminal yang sudah terbuka.\n"
+          "  claude-code-mini (atau GUI) yang sedang jalan masih memakai key lama sampai ditutup dan dibuka lagi.")
+    if old or env:
+        print(f"  Sudah dicoba dan jalan? Hapus key lama ({mask_key(old or env)}) di {CONSOLE_KEYS_URL}")
+    found = [] if WINDOWS else startup_key_exports()
+    if found:
+        spots = ", ".join(f"{tilde(f)}:{n}" for f, n in found)
+        _say("!", f"Key juga di-export manual di {spots}. Program lain yang membaca ANTHROPIC_API_KEY masih "
+                  "mendapat key dari baris itu.", "yellow")
+        answer = ""
+        if interactive:
+            with contextlib.suppress(EOFError, KeyboardInterrupt):
+                answer = input("  Ganti baris itu supaya memuat key yang tersimpan? [Y/n] ").strip().lower()
+        if interactive and answer in ("", "y", "ya", "yes"):
+            try:
+                replace_startup_exports(found)
+                _say("✓", "Diganti. Terminal baru memuat key yang tersimpan.", "green")
+            except OSError as e:
+                _say("!", f"Gagal mengubah file: {e}", "yellow")
+        else:
+            print(f"  Ganti sendiri baris itu dengan:\n    {LOAD_KEY_LINE}")
+    sys.exit(0)
 
 
 def shell_rc() -> str:
@@ -272,13 +510,6 @@ def shell_rc() -> str:
     if shell == "bash" and sys.platform == "darwin":
         return "~/.bash_profile"
     return "~/.bashrc"
-
-
-def read_secret_cmd() -> str:
-    """Perintah shell untuk membaca API key ke variabel K tanpa menampilkannya (zsh & bash beda sintaks)."""
-    if os.path.basename(os.environ.get("SHELL", "")) == "zsh":
-        return 'read -rs "K?API key: "'
-    return 'read -rsp "API key: " K'
 
 
 def _deps_ok() -> bool:
@@ -493,17 +724,9 @@ def setup() -> None:
         else:
             _say("!", "~/.local/bin belum ada di PATH. Jalankan ini (sekali saja):", "yellow")
             print(f"    {path_hint()}")
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        if WINDOWS and win_user_env("ANTHROPIC_API_KEY"):
-            _say("!", "ANTHROPIC_API_KEY sudah tersimpan, tapi belum terbaca di terminal ini: buka terminal baru.",
-                 "yellow")
-        elif WINDOWS:
-            _say("!", "ANTHROPIC_API_KEY belum di-set. Simpan lewat PowerShell (key tidak tampil di layar):", "yellow")
-            print(f"    {key_hint()}")
-        else:
-            _say("!", f"ANTHROPIC_API_KEY belum di-set. Tambahkan ke {shell_rc()} (key tidak tampil di layar):",
-                 "yellow")
-            print(f"    {key_hint()}")
+    if not os.environ.get("ANTHROPIC_API_KEY") and not saved_key():
+        _say("!", "ANTHROPIC_API_KEY belum di-set. Simpan sekali dengan (key tidak tampil di layar):", "yellow")
+        print(f"    {key_hint()}")
     example = r"C:\path\ke\repo" if WINDOWS else "/path/ke/repo"
     if src != dst:
         print(f"\nCoba: claude-code-mini {example}\n"
@@ -570,6 +793,8 @@ def bootstrap() -> None:
         sys.exit(0)
     if "--update" in sys.argv[1:]:
         update_self()
+    if "--set-key" in sys.argv[1:]:  # cuma library bawaan: tetap jalan walau library belum terpasang
+        set_key()
     if _deps_ok():
         return
     reqs = " ".join(quote_arg(r) for r in REQUIREMENTS)
@@ -6022,6 +6247,8 @@ def main() -> None:
                    help="pasang/update library & perintah `claude-code-mini`")
     p.add_argument("--update", action="store_true",
                    help="update ke versi terbaru dari GitHub (script + library)")
+    p.add_argument("--set-key", action="store_true",
+                   help="simpan / ganti API key (rotate); key dicek dulu ke Anthropic dan tidak tampil di layar")
     p.add_argument("--gui", action="store_true",
                    help="buka tampilan GUI di browser (server lokal di 127.0.0.1, tanpa library tambahan)")
     p.add_argument("--port", type=int, default=GUI_PORT,
@@ -6041,19 +6268,17 @@ def main() -> None:
     if not repo.is_dir():
         sys.exit(f"Folder tidak ditemukan: {repo}")
 
+    key_note = resolve_api_key()
     if not os.environ.get("ANTHROPIC_API_KEY"):
         console.print(
             "[red]ANTHROPIC_API_KEY belum di-set.[/] Script ini sengaja hanya jalan pakai API key "
             "supaya tidak memakai kuota subscription."
         )
-        if WINDOWS and win_user_env("ANTHROPIC_API_KEY"):
-            console.print("Key-nya sudah tersimpan, tapi belum terbaca di terminal ini: buka terminal baru.")
-        elif WINDOWS:
-            console.print("Simpan dulu lewat PowerShell (key tidak tampil di layar):")
-            console.print(f"  [bold]{rich_escape(key_hint())}[/]", soft_wrap=True)
-        else:
-            console.print('Jalankan dulu:  [bold]export ANTHROPIC_API_KEY="sk-ant-..."[/]')
+        console.print("Simpan sekali (key tidak tampil di layar):")
+        console.print(f"  [bold]{rich_escape(key_hint())}[/]", soft_wrap=True)
         sys.exit(1)
+    if key_note:
+        Console(stderr=True).print(f"[dim]{rich_escape(key_note)}[/]")
 
     if not args.print and not args.gui:
         console.print(

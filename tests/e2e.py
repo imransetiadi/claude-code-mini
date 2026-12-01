@@ -144,7 +144,7 @@ def test_print_mode():
     check("P3 -p output Unicode ke pipe (UTF-8)", rc == 0 and "✓ héllo 🎯 selesai" in out, f"rc={rc} {out[-300:]}")
     rc, out = run_p("[[say:x]]", extra_env={"ANTHROPIC_API_KEY": None})
     check("P4 tanpa API key -> exit 1 + petunjuk",
-          rc == 1 and "ANTHROPIC_API_KEY belum di-set" in out and (not WIN or "Read-Host" in out or "terminal baru" in out),
+          rc == 1 and "ANTHROPIC_API_KEY belum di-set" in out and "--set-key" in out,
           f"rc={rc} {out[-400:]}")
     if WIN:
         rc, out = run_p("[[ps:Write-Output hai-ps]]", "--yolo", extra_env={"CLAUDE_CODE_USE_POWERSHELL_TOOL": "1"})

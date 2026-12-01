@@ -193,6 +193,7 @@ class Handler(BaseHTTPRequestHandler):
             "tail": [(m.get("role"), json.dumps(m.get("content"), ensure_ascii=False)[-260:])
                      for m in (body.get("messages") or [])[-4:]],
             "decision": decision,
+            "key_tail": (self.headers.get("x-api-key") or "")[-6:],  # tes --set-key: key mana yang dipakai
         })
         model = body.get("model") or "claude-haiku-5-5"
         msg_id = f"msg_fake{RUN}{seq:04d}"

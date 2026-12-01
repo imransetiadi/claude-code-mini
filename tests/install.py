@@ -14,6 +14,7 @@ Butuh pyte + ptyprocess (Linux/macOS) atau pyte + pywinpty (Windows). Di Windows
 ANTHROPIC_API_KEY ke environment variable user (registry), jadi tes ini hanya jalan di CI (GITHUB_ACTIONS) kecuali
 diberi --force; nilai lamanya dipulihkan sesudahnya.
 """
+import json
 import os
 import re
 import shutil
@@ -36,6 +37,7 @@ ROOT = HERE.parent
 HOMEDIR = OUT / "install-home"
 KEY_OK = "sk-ant-fake-installer-0123456789abcdef"
 KEY_BAD = "sk-ant-api03-ditolak-0123456789abcdef"  # fakeapi menolaknya (401)
+KEY_NEW = "sk-ant-fake-rotated-0123456789zyxw98"  # --set-key: key pengganti
 NOT_KEY = "halo-ini-bukan-api-key"
 SHELL = "/bin/zsh" if sys.platform == "darwin" else "/bin/bash"
 RC = HOMEDIR / (".zshrc" if sys.platform == "darwin" else ".bashrc")
@@ -212,6 +214,41 @@ def test_again(download):
               and "Sudah versi terbaru" in out2, (out + out2)[-1200:])
 
 
+def stored_key():
+    if WIN:
+        return (reg_get("ANTHROPIC_API_KEY") or ("", 0))[0]
+    return KEY_FILE.read_text().strip() if KEY_FILE.exists() else ""
+
+
+def test_set_key():
+    """claude-code-mini --set-key: ganti (rotate) key; terminal lama yang masih membawa key lama ikut memakai key baru."""
+    def set_key(new, old_env):
+        r = subprocess.run([str(LAUNCHER), "--set-key"], env=inst_env(ANTHROPIC_API_KEY=old_env),
+                           input=(new + "\n").encode(), capture_output=True, timeout=120)
+        return r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace")
+
+    rc, out = set_key(KEY_BAD, KEY_OK)
+    check("N14a --set-key: key yang ditolak Anthropic tidak menggantikan key lama",
+          rc == 1 and "ditolak Anthropic (401)" in out and stored_key() == KEY_OK, out[-800:])
+    rc, out = set_key(KEY_NEW, KEY_OK)
+    mode_ok = WIN or (KEY_FILE.stat().st_mode & 0o777) == 0o600
+    check("N14b --set-key: key baru dicek, disimpan (file 600 / env user), tidak tampil utuh di layar",
+          rc == 0 and "API key baru disimpan" in out and stored_key() == KEY_NEW and mode_ok
+          and KEY_NEW not in out and KEY_OK not in out, out[-800:])
+    e2e.make_repo()
+    log = OUT / "fakeapi.log"
+    start = len(log.read_text(encoding="utf-8").splitlines())
+    r = subprocess.run([str(LAUNCHER), str(e2e.REPO), "--model", "haiku", "-p", "[[say:pakai key baru]]"],
+                       env=inst_env(ANTHROPIC_API_KEY=KEY_OK), stdin=subprocess.DEVNULL, capture_output=True,
+                       timeout=300)
+    out = (r.stdout + r.stderr).decode("utf-8", "replace")
+    tails = [json.loads(line).get("key_tail") for line in log.read_text(encoding="utf-8").splitlines()[start:]
+             if '"key_tail"' in line]
+    check("N14c terminal lama (env masih key lama) otomatis memakai key baru",
+          r.returncode == 0 and "pakai key baru" in out and tails and set(tails) == {KEY_NEW[-6:]},
+          f"tails={tails} {out[-600:]}")
+
+
 def test_bash_on_windows():
     """install.sh di terminal bash Windows (Git Bash; MobaXterm/Cygwin serupa): harus mengarahkan ke PowerShell."""
     bash = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Git" / "bin" / "bash.exe"
@@ -236,6 +273,7 @@ def main():
     try:
         test_interactive()
         test_again("--download" in sys.argv)
+        test_set_key()
         if WIN:
             test_bash_on_windows()
     finally:

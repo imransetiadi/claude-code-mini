@@ -263,7 +263,7 @@
         $keyState = 'missing'
         $userKey = [Environment]::GetEnvironmentVariable('ANTHROPIC_API_KEY', 'User')
         if ($userKey -and -not $env:CCMINI_NEW_KEY) {
-            Say-Ok 'API key sudah tersimpan (environment variable user ANTHROPIC_API_KEY)'
+            Say-Ok 'API key sudah tersimpan (environment variable user ANTHROPIC_API_KEY); ganti dengan: claude-code-mini --set-key'
             if (-not $env:ANTHROPIC_API_KEY) { $env:ANTHROPIC_API_KEY = $userKey }
             $keyState = 'saved'
         } elseif ($env:ANTHROPIC_API_KEY -and -not $env:CCMINI_NEW_KEY) {
@@ -285,7 +285,8 @@
         Write-Host '    claude-code-mini           (di terminal)'
         Write-Host '    claude-code-mini --gui     (di browser)'
         if ($keyState -eq 'missing') { Write-Host '  Belum ada API key: jalankan installer ini lagi untuk memasukkannya.' }
-        Write-Host "  Update ke versi terbaru: jalankan lagi  $InstallCmd"
+        Write-Host "  Update ke versi terbaru: claude-code-mini --update (atau jalankan lagi  $InstallCmd )"
+        Write-Host '  Ganti API key (rotate): claude-code-mini --set-key'
     } catch {
         if ("$_" -ne 'ccmini-stop') {
             Write-Host "$Cross Installer berhenti: $_" -ForegroundColor Red
