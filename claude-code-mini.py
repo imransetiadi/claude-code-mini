@@ -884,7 +884,7 @@ def doctor() -> None:
         if hint:
             print(f"             → {hint}")
 
-    print("✻ claude-code-mini --doctor")
+    print("⚛ claude-code-mini --doctor")
     f = install_facts()
     remote = ""
     offline = os.environ.get("CCMINI_NO_UPDATE_CHECK") or os.environ.get("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")
@@ -6024,7 +6024,7 @@ GUI_HTML = r'''<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>claude-code-mini</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext x='50' y='78' font-size='90' text-anchor='middle' fill='%2300e5ff'%3E%E2%9C%BB%3C/text%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%20512%20512'%20role='img'%20aria-label='claude-code-mini'%3E%3Crect%20x='4'%20y='4'%20width='504'%20height='504'%20rx='112'%20fill='%23181818'%20stroke='%23313131'%20stroke-width='8'/%3E%3Cg%20transform='translate(51.2%2051.2)%20scale(1.6)'%3E%3Cmask%20id='cut'%20maskUnits='userSpaceOnUse'%20x='0'%20y='0'%20width='256'%20height='256'%3E%3Crect%20width='256'%20height='256'%20fill='%23fff'/%3E%3Cg%20fill='%23000'%3E%3Ccircle%20cx='219.8'%20cy='108'%20r='26'/%3E%3Ccircle%20cx='99.4'%20cy='217.5'%20r='26'/%3E%3Ccircle%20cx='64.8'%20cy='58.5'%20r='26'/%3E%3C/g%3E%3C/mask%3E%3Cg%20fill='none'%20stroke='%23EDEDED'%20stroke-width='18'%20mask='url(%23cut)'%3E%3Cellipse%20cx='128'%20cy='128'%20rx='106'%20ry='40'/%3E%3Cellipse%20cx='128'%20cy='128'%20rx='106'%20ry='40'%20transform='rotate(60%20128%20128)'/%3E%3Cellipse%20cx='128'%20cy='128'%20rx='106'%20ry='40'%20transform='rotate(120%20128%20128)'/%3E%3C/g%3E%3Cg%20fill='%238AB4FF'%3E%3Ccircle%20cx='128'%20cy='128'%20r='26'/%3E%3Ccircle%20cx='219.8'%20cy='108'%20r='17'/%3E%3Ccircle%20cx='99.4'%20cy='217.5'%20r='17'/%3E%3Ccircle%20cx='64.8'%20cy='58.5'%20r='17'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E">
 <script>(function(){try{var t=localStorage.getItem("ccmini.theme")||"dark";if(t==="auto")t=matchMedia("(prefers-color-scheme: light)").matches?"light":"dark";document.documentElement.dataset.theme=t==="light"?"light":"dark";}catch(e){document.documentElement.dataset.theme="dark";}})();</script>
 <style>
 /* Sistem desain: aturan Part B dari github.com/imransetiadi/ai-design-skills (landing-page-design).
@@ -6083,7 +6083,9 @@ header { position: relative; display: flex; align-items: center; gap: 12px; padd
   backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-bottom: 1px solid var(--border); flex-wrap: wrap; z-index: 6; }
 /* Title 4: 14/20 medium */
 .brand { font: 600 14px/20px var(--sans); display: flex; align-items: center; gap: 8px; white-space: nowrap; }
-.brand .star { font-size: 18px; line-height: 20px; color: var(--accent); }
+/* logo atom: orbit mengikuti warna teks, inti & elektron warna aksen */
+.logo { display: block; flex: none; color: var(--text); } .logo .lo { fill: none; stroke: currentColor; } .logo .la { fill: var(--accent); }
+.brand .logo { width: 20px; height: 20px; }
 .repo { color: var(--muted); font: 400 12px/16px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
 .actions { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
 /* Button-sm: 14/20 semibold · tombol utama 8px × 12px */
@@ -6114,7 +6116,7 @@ main { flex: 1; overflow-y: auto; position: relative; scroll-behavior: smooth; }
 .convtitle span { max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* layar kosong: sambutan + saran pembuka */
 .empty { color: var(--muted); text-align: center; margin: 64px auto 0; max-width: 680px; }
-.empty .big { font-size: 48px; line-height: 48px; color: var(--accent); }
+.empty .big { display: flex; justify-content: center; } .empty .big .logo { width: 64px; height: 64px; }
 /* Heading 4: 30/36 semibold, gradien hanya pada teks judul utama */
 .empty h2 { margin: 16px 0 4px; font: 600 30px/36px var(--sans); text-wrap: balance;
   background: linear-gradient(90deg, var(--hero-from), var(--hero-to)); -webkit-background-clip: text; background-clip: text; color: transparent; }
@@ -6444,7 +6446,7 @@ footer .fstat { display: inline-flex; align-items: center; gap: 8px; flex-wrap: 
 <body>
 <header>
   <button id="sidetoggle" class="iconbtn" aria-controls="side" aria-pressed="false"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM40,56H80V200H40ZM216,200H96V56H216V200Z"/></svg></button>
-  <div class="brand"><span class="star">✻</span><span class="name">claude-code-mini</span></div>
+  <div class="brand"><svg class="logo" viewBox="0 0 256 256" aria-hidden="true"><mask id="lgs" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256"><rect width="256" height="256" fill="#fff"/><g fill="#000"><circle cx="219.8" cy="108" r="26"/><circle cx="99.4" cy="217.5" r="26"/><circle cx="64.8" cy="58.5" r="26"/></g></mask><g class="lo" stroke-width="18" mask="url(#lgs)"><ellipse cx="128" cy="128" rx="106" ry="40"/><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(60 128 128)"/><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(120 128 128)"/></g><g class="la"><circle cx="128" cy="128" r="26"/><circle cx="219.8" cy="108" r="17"/><circle cx="99.4" cy="217.5" r="17"/><circle cx="64.8" cy="58.5" r="17"/></g></svg><span class="name">claude-code-mini</span></div>
   <div class="repo" id="repo"></div>
   <div class="actions">
     <button data-cmd="/clear" title="Mulai percakapan baru (konteks lama dibuang)"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><span>Baru</span></button>
@@ -6581,7 +6583,7 @@ const IDEAS = [
 ];
 function emptyState() {
   const d = mk("div", "empty");
-  d.appendChild(mk("div", "big", "✻"));
+  const big = mk("div", "big"); big.innerHTML = LOGO; d.appendChild(big);
   d.appendChild(mk("h2", null, "Apa yang mau dikerjakan?"));
   d.appendChild(mk("p", null, "Claude bekerja langsung di folder proyekmu: membaca, mengedit, dan menjalankan command."));
   const ideas = mk("div", "ideas");
@@ -6683,6 +6685,7 @@ function setSide(open, remember) {
   if (open) loadSessions();
 }
 const ICON_EDIT = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M227.31,73.37,182.63,28.68a16,16,0,0,0-22.63,0L36.69,152A15.86,15.86,0,0,0,32,163.31V208a16,16,0,0,0,16,16H92.69A15.86,15.86,0,0,0,104,219.31L227.31,96a16,16,0,0,0,0-22.63ZM92.69,208H48V163.31l88-88L180.69,120ZM192,108.68,147.31,64l24-24L216,84.68Z"/></svg>';
+const LOGO = '<svg class="logo" viewBox="0 0 256 256" aria-hidden="true"><mask id="lgm" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256"><rect width="256" height="256" fill="#fff"/><g fill="#000"><circle cx="219.8" cy="108" r="20"/><circle cx="99.4" cy="217.5" r="20"/><circle cx="64.8" cy="58.5" r="20"/></g></mask><g class="lo" stroke-width="14" mask="url(#lgm)"><ellipse cx="128" cy="128" rx="106" ry="40"/><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(60 128 128)"/><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(120 128 128)"/></g><g class="la"><circle cx="128" cy="128" r="21"/><circle cx="219.8" cy="108" r="12.5"/><circle cx="99.4" cy="217.5" r="12.5"/><circle cx="64.8" cy="58.5" r="12.5"/></g></svg>';  // logo atom (layar kosong)
 const ICON_X = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg>';
 const ICON_TRASH = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,48H176V40a24,24,0,0,0-24-24H104A24,24,0,0,0,80,40v8H40a8,8,0,0,0,0,16h8V208a16,16,0,0,0,16,16H192a16,16,0,0,0,16-16V64h8a8,8,0,0,0,0-16ZM96,40a8,8,0,0,1,8-8h48a8,8,0,0,1,8,8v8H96Zm96,168H64V64H192ZM112,104v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Zm48,0v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Z"/></svg>';
 let sessItems = [];
@@ -6831,7 +6834,7 @@ function notify(head, body) {
   chime();
   if ("Notification" in window && Notification.permission === "granted") {
     try {
-      const n = new Notification(head, { body: body || "", tag: "claude-code-mini" });
+      const n = new Notification(head, { body: body || "", tag: "claude-code-mini", icon: (document.querySelector('link[rel="icon"]') || {}).href });
       n.onclick = () => { window.focus(); n.close(); };
     } catch (e) { /* tidak didukung */ }
   }
@@ -7752,8 +7755,8 @@ GUI_LOCKED_HTML = r'''<!doctype html>
 <style>body{font:400 16px/24px system-ui,-apple-system,"Segoe UI",sans-serif;background:#000000;color:#EDEDED;display:flex;
 align-items:center;justify-content:center;min-height:100vh;margin:0;padding:16px;box-sizing:border-box}
 div{max-width:560px;padding:24px;border:1px solid rgba(255,255,255,.14);border-radius:16px;background:#181818}
-b{color:#8AB4FF;font-weight:600}code{font:400 14px/20px ui-monospace,Menlo,Consolas,monospace;color:#EDEDED}</style></head>
-<body><div><p><b>✻ claude-code-mini</b></p>
+b{color:#EDEDED;font-weight:600}code{font:400 14px/20px ui-monospace,Menlo,Consolas,monospace;color:#EDEDED}</style></head>
+<body><div><p><svg viewBox="0 0 256 256" width="24" height="24" aria-hidden="true" style="vertical-align:-5px;margin-right:8px"><mask id="lk" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256"><rect width="256" height="256" fill="#fff"/><g fill="#000"><circle cx="219.8" cy="108" r="26"/><circle cx="99.4" cy="217.5" r="26"/><circle cx="64.8" cy="58.5" r="26"/></g></mask><g fill="none" stroke="#EDEDED" stroke-width="18" mask="url(#lk)"><ellipse cx="128" cy="128" rx="106" ry="40"/><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(60 128 128)"/><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(120 128 128)"/></g><g fill="#8AB4FF"><circle cx="128" cy="128" r="26"/><circle cx="219.8" cy="108" r="17"/><circle cx="99.4" cy="217.5" r="17"/><circle cx="64.8" cy="58.5" r="17"/></g></svg><b>claude-code-mini</b></p>
 <p>Halaman ini butuh token. Buka lewat URL lengkap yang dicetak di terminal saat menjalankan
 <code>claude-code-mini --gui</code> (alamat yang berakhiran <code>/?t=…</code>).</p></div></body></html>
 '''
@@ -8905,7 +8908,7 @@ def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continu
             # Browser dibuka dengan kode sekali pakai: baris perintah proses browser bisa dilihat proses lain (ps),
             # token permanennya tidak ikut di sana. URL ber-token hanya dicetak di terminal ini.
             opened = not args.no_browser and open_browser(f"http://127.0.0.1:{port}/?c={launch[0]}")
-            term.print(f"[bold cyan]✻ claude-code-mini GUI[/] · 📂 {rich_escape(str(repo))}")
+            term.print(f"[bold cyan]⚛ claude-code-mini GUI[/] · 📂 {rich_escape(str(repo))}")
             term.print(f"  {url}", soft_wrap=True, highlight=False)
             term.print("[dim]  " + ("Browser sudah dibuka. " if opened else "Buka URL di atas di browser. ")
                        + "Biarkan terminal ini terbuka; Ctrl+C (atau /exit di GUI) untuk berhenti.[/]")
@@ -9094,7 +9097,7 @@ def main() -> None:
     if not args.print and not args.gui:
         console.print(
             Panel.fit(
-                f"[bold]✻ claude-code-mini[/] [dim](Claude Code via API key)[/]\n"
+                f"[bold]⚛ claude-code-mini[/] [dim](Claude Code via API key)[/]\n"
                 f"📂 {repo}\n"
                 f"🤖 {args.model} · mode: {args.mode}"
                 + (f" · effort: {args.effort}" if args.effort else "")

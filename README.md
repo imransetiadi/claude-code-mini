@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/images/logo.svg" width="120" height="120" alt="claude-code-mini logo: an atom with three orbits, a nucleus and three electrons, on a dark rounded tile">
+</p>
+
 # claude-code-mini
 
 [![tests](https://github.com/imransetiadi/claude-code-mini/actions/workflows/tests.yml/badge.svg)](https://github.com/imransetiadi/claude-code-mini/actions/workflows/tests.yml)
@@ -488,7 +492,7 @@ as an app window when Edge or Chrome is installed. The terminal stays open and s
 open. Keep this terminal open; Ctrl+C, or /exit in the GUI, stops it."):
 
 ```text
-✻ claude-code-mini GUI · 📂 /home/dev/proyek/kalkulator
+⚛ claude-code-mini GUI · 📂 /home/dev/proyek/kalkulator
   http://127.0.0.1:8765/?t=…
   Browser sudah dibuka. Biarkan terminal ini terbuka; Ctrl+C (atau /exit di GUI) untuk berhenti.
 ```
@@ -938,7 +942,7 @@ claude-code-mini --doctor
 ```
 
 ```text
-✻ claude-code-mini --doctor
+⚛ claude-code-mini --doctor
 ✓ Versi      5d6dbc3 (~/.local/share/claude-code-mini/claude-code-mini.py) · sama dengan GitHub
 ✓ Sistem     Darwin 25.6.0 · arm64 · Python 3.13.5 (…/venv/bin/python)
 ✓ Library    claude-agent-sdk 0.2.189 · rich 15.0.0 · prompt_toolkit 3.0.53
@@ -1044,6 +1048,10 @@ scripted demo session against the fake API (no API key) and photographs it with 
 - The terminal screenshots in this README come from a real session with Claude Sonnet; only the project folder's
   path was replaced with a generic one. The GUI screenshots show a scripted demo session.
 - Use of Claude is subject to [Anthropic's terms](https://www.anthropic.com/legal/commercial-terms).
+- The logo is an atom drawn for this project: three orbits, one nucleus and three electrons in a 120° rotational
+  symmetry, flat and two-tone like the rest of the GUI. It is the app icon ([`docs/images/logo.svg`](docs/images/logo.svg)),
+  the mark in the GUI's top bar and start page, and `⚛` in the terminal banner (`✻` still marks what Claude itself
+  is doing, such as `✻ Berpikir…`).
 - The GUI follows the visual rules (Part B) of
   [ai-design-skills](https://github.com/imransetiadi/ai-design-skills). It embeds the
   [Geist and Geist Mono](https://github.com/vercel/geist-font) typefaces (SIL Open Font License 1.1, subset to

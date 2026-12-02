@@ -477,7 +477,7 @@ main() {
     # Ctrl+C saat key diketik (read -s mematikan echo): kembalikan echo terminal sebelum keluar
     trap 'if [ "$HAVE_TTY" = 1 ]; then stty echo </dev/tty 2>/dev/null; fi; rm -rf "$TMP"' EXIT
 
-    printf '%s✻ claude-code-mini%s · installer (%s)\n' "$C_B" "$C_0" "$OS"
+    printf '%s⚛ claude-code-mini%s · installer (%s)\n' "$C_B" "$C_0" "$OS"
     ensure_python
     fetch_script
     run_setup
