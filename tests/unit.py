@@ -861,6 +861,14 @@ queued = list(ui.prompt.queue)
 check("Z24 /pr watch: CI gagal -> Claude diminta memperbaiki (sekali per commit, dengan log), lalu selesai saat hijau",
       len(queued) == 1 and "AssertionError: 1 != 2" in queued[0] and "AAAAAAAA" in queued[0] and "git push" in queued[0]
       and "gagal" in out and "hijau" in out and rang == ["CI PR #7 hijau"] and ui.ci_status == "", repr((queued, out[-300:], rang)))
+hub = ng.WebHub(); hub.loop = loop; hub.LOG_MAX_BYTES = 10_000
+async def _fill():
+    for i in range(50):
+        hub.emit("log", {"html": "x" * 1000 + str(i)})
+run(_fill())
+check("Z25 riwayat event GUI dibatasi menurut ukuran: yang lama dibuang, yang baru tetap, jumlah yang dipangkas tercatat",
+      hub.log_bytes <= 10_000 and hub.trimmed > 0 and hub.log[-1]["html"].endswith("49") and len(hub.log) + hub.trimmed == 50,
+      repr((hub.log_bytes, hub.trimmed, len(hub.log))))
 print("\nFAILS (git/T3 additions):", fails[nfails:] or "none")
 
 sys.exit(1 if fails else 0)

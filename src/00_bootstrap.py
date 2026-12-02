@@ -1,0 +1,1000 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Imran Setiadi
+"""
+claude-code-mini - Claude Code versi mini yang jalan pakai API key (Claude Agent SDK).
+https://github.com/imransetiadi/claude-code-mini
+
+Tampilannya dibuat mirip Claude Code: kelihatan Claude lagi baca file apa,
+ngedit apa (lengkap dengan diff bernomor baris), jalanin command apa, todo list,
+hasil tool, lama kerja, token, biaya, dan pemakaian konteks. Command Bash dan tool
+berisiko lain minta izin dulu, dan "jangan tanya lagi" bisa disimpan permanen
+ke .claude/settings.local.json persis seperti Claude Code.
+
+Instalasi (sekali) - Ubuntu 26.04 / Linux / macOS:
+    git clone https://github.com/imransetiadi/claude-code-mini.git
+    python3 claude-code-mini/claude-code-mini.py --setup
+        # -> pasang library ke ~/.local/share/claude-code-mini/venv
+        #    + bikin perintah `claude-code-mini` di ~/.local/bin
+    echo 'export ANTHROPIC_API_KEY="sk-ant-..."' >> ~/.bashrc && source ~/.bashrc   # macOS: ~/.zshrc
+    (Ubuntu: kalau muncul error venv/ensurepip, jalankan dulu: sudo apt install -y python3-venv)
+    Library juga otomatis ditawarkan untuk dipasang kalau belum ada. Tidak perlu sudo / pip global.
+
+Instalasi (sekali) - Windows 11, di PowerShell (Windows Terminal):
+    winget install -e --id Python.Python.3.13      # Python 3.10+ (python.org / winget)
+    winget install -e --id Git.Git                 # disarankan: Claude menjalankan command lewat Git Bash
+    git clone https://github.com/imransetiadi/claude-code-mini.git   # atau download ZIP dari GitHub
+    py claude-code-mini\\claude-code-mini.py --setup
+        # -> library ke %USERPROFILE%\\.local\\share\\claude-code-mini\\venv
+        #    + perintah claude-code-mini.exe di %USERPROFILE%\\.local\\bin
+        #    + menampilkan perintah PowerShell untuk PATH dan API key (key tidak tampil di layar)
+    Tanpa Git for Windows, Claude memakai PowerShell untuk menjalankan command.
+
+Pakai:
+    claude-code-mini /path/ke/repo        # atau: python3 claude-code-mini.py /path/ke/repo
+    claude-code-mini /path/ke/repo --model sonnet --budget 5
+    claude-code-mini /path/ke/repo --mode plan   # rencana dulu, eksekusi setelah disetujui
+    claude-code-mini /path/ke/repo -c            # lanjutkan percakapan terakhir
+    claude-code-mini /path/ke/repo -r            # pilih percakapan lama untuk dilanjutkan
+    claude-code-mini /path/ke/repo -p "jelaskan repo ini"   # sekali jalan, lalu keluar
+    claude-code-mini /path/ke/repo -p "/goal semua test di tests/ lulus"   # kerja terus sampai
+                                                 # kondisi terpenuhi (exit code 3 kalau belum)
+    claude-code-mini /path/ke/repo --yolo        # semua tool tanpa tanya (hati-hati!)
+    claude-code-mini /path/ke/repo --gui         # tampilan GUI di browser (server lokal 127.0.0.1 + token)
+    claude-code-mini /path/ke/repo --gui --no-browser   # di server: buka URL-nya lewat ssh -L 8765:127.0.0.1:8765
+    claude-code-mini --setup                     # update library (claude-agent-sdk dkk.)
+    git pull && python3 claude-code-mini.py --setup   # di folder clone: update script-nya juga
+
+Di dalam sesi (ketik ? atau /help):
+    !ls -la          jalankan command shell langsung, output-nya masuk konteks Claude
+    @src/main.py     lampirkan file/folder ke pesan (Tab untuk melengkapi path)
+    # selalu pakai pytest   simpan catatan ke CLAUDE.md (memori proyek)
+    /tasks           pantau agent & command yang jalan di background (progres, log, output)
+    /stop 2          hentikan tugas background nomor 2 (/stop all = semuanya)
+    /goal kondisi    Claude kerja terus sampai kondisi terpenuhi (/goal = status, /goal clear = batal)
+    Shift+Tab        ganti mode izin: default -> acceptEdits -> plan
+    Esc / Ctrl+C     hentikan Claude saat sedang bekerja
+    Ctrl+C 2x / Ctrl+D di prompt  -> keluar
+
+Kolom chat tetap bisa dipakai saat Claude sedang bekerja (seperti Claude Code): pesan yang
+dikirim saat itu langsung diteruskan dan dibaca Claude begitu langkah (tool) yang sedang jalan
+selesai - tidak perlu menunggu giliran berakhir. /perintah, !command, dan # catatan yang diketik
+saat Claude bekerja antre sampai giliran selesai; /tasks, /help, /status, /cost, /stop, /mode
+langsung dijalankan.
+
+Agent / command background tetap terpantau walau Claude sudah selesai menjawab:
+progresnya (tool terakhir, jumlah tool, token, durasi, baris output terakhir) tampil
+live di bawah prompt, log aktivitasnya muncul di layar, dan begitu selesai Claude
+otomatis menanggapi hasilnya - persis seperti Claude Code.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import atexit
+import base64
+import contextlib
+import contextvars
+import copy
+import difflib
+import html as htmllib
+import inspect
+import io
+import json
+import logging
+import os
+import random
+import re
+import secrets
+import select
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import warnings
+from collections import deque
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+# Prompt utama memakai prompt_toolkit (riwayat, Tab completion, Shift+Tab, paste, status live).
+# readline cuma dipakai untuk pertanyaan singkat (izin, pilih nomor) lewat input() biasa.
+# Python dari Homebrew / python.org di macOS memakai libedit; `gnureadline` (dipasang --setup
+# di macOS kalau paket siap pakainya ada) memberi GNU readline asli, jadi dipakai duluan kalau ada.
+try:
+    import gnureadline as readline  # type: ignore[import-not-found]
+except ImportError:
+    try:
+        import readline
+    except ImportError:  # mis. Windows tanpa pyreadline
+        readline = None  # type: ignore[assignment]
+
+try:
+    import termios
+    import tty
+except ImportError:  # Windows: tidak ada termios; tombol Esc dibaca lewat msvcrt
+    termios = None  # type: ignore[assignment]
+    tty = None  # type: ignore[assignment]
+try:
+    import msvcrt
+except ImportError:  # selain Windows
+    msvcrt = None  # type: ignore[assignment]
+
+WINDOWS = os.name == "nt"
+
+# ---------- bootstrap: pasang dependency sendiri ----------
+# Ubuntu 23.04+ (termasuk 26.04) menolak `pip install` ke Python sistem (PEP 668:
+# "externally-managed-environment"). Jadi script ini memasang library-nya sendiri ke
+# virtualenv khusus di ~/.local/share/claude-code-mini/venv lalu menjalankan ulang dirinya di sana.
+# (Windows juga di %USERPROFILE%\.local\share, bukan %LOCALAPPDATA%: Python dari Microsoft Store
+#  mengalihkan tulisan ke AppData ke folder pribadinya, sehingga venv-nya tidak ditemukan dari luar.)
+DATA_DIR = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "claude-code-mini"
+VENV_DIR = DATA_DIR / "venv"
+UPLOAD_DIR = DATA_DIR / "uploads"  # lampiran dari GUI (drag & drop / paste), dibersihkan setelah 14 hari
+VENV_PY = VENV_DIR / ("Scripts/python.exe" if WINDOWS else "bin/python")
+BIN_DIR = Path.home() / ".local" / "bin"
+# Windows: launcher .exe (dibuat pip), bukan .cmd: Ctrl+C di file .cmd memunculkan "Terminate batch job (Y/N)?".
+LAUNCHER = BIN_DIR / ("claude-code-mini.exe" if WINDOWS else "claude-code-mini")
+PY_CMD = "py" if WINDOWS else "python3"  # cara memanggil Python di petunjuk yang dicetak
+REQUIREMENTS = ["claude-agent-sdk>=0.2.178", "rich>=13", "prompt_toolkit>=3.0.40"]
+# Opsional (macOS): hanya dari wheel siap pakai. Untuk Python yang sangat baru (mis. 3.15 dari Homebrew) wheel-nya
+# belum ada, dan membangunnya butuh compiler C (Xcode Command Line Tools); gagal = dilewati, readline bawaan dipakai.
+OPTIONAL_REQUIREMENTS = ["gnureadline"] if sys.platform == "darwin" else []
+# Dipakai untuk cek apakah venv claude-code-mini sudah lengkap & cukup baru.
+DEPS_CHECK = ("import rich.console, prompt_toolkit; "
+              "from claude_agent_sdk import PermissionUpdate, list_sessions, TaskStartedMessage")
+
+
+def quote_arg(s: str) -> str:
+    """Kutip argumen supaya perintah yang dicetak bisa langsung disalin (PowerShell/cmd di Windows, sh selain itu)."""
+    if WINDOWS:
+        return f'"{s}"' if not s or any(c in s for c in " \t&()[]{}^=;!'+,`~$%@#") else s
+    return shlex.quote(s)
+
+
+_VT_ON = False  # Windows: escape sequence ANSI (warna, kursor) sudah diaktifkan di console
+
+
+def enable_windows_vt() -> None:
+    """Windows: aktifkan pemrosesan escape sequence ANSI di console (warna rich, spinner, output yang dicetak di atas
+    prompt). Python tidak mengaktifkannya sendiri; tanpa ini kode warna tampil sebagai teks ←[32m. Dikembalikan
+    seperti semula saat keluar."""
+    global _VT_ON
+    if not WINDOWS or _VT_ON:
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.GetStdHandle.restype = wintypes.HANDLE
+        k32.GetStdHandle.argtypes = [wintypes.DWORD]
+        k32.GetConsoleMode.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        k32.SetConsoleMode.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        restore = []
+        for std in (-11, -12):  # STD_OUTPUT_HANDLE, STD_ERROR_HANDLE
+            h = k32.GetStdHandle(wintypes.DWORD(std & 0xFFFFFFFF))
+            mode = wintypes.DWORD()
+            if not h or not k32.GetConsoleMode(h, ctypes.byref(mode)):
+                continue  # bukan console (diarahkan ke file / pipe)
+            # ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING
+            if k32.SetConsoleMode(h, mode.value | 0x0001 | 0x0004):
+                _VT_ON = True
+                restore.append((h, mode.value))
+        if restore:
+            atexit.register(lambda: [k32.SetConsoleMode(h, m) for h, m in restore])
+    except Exception:
+        pass
+
+
+def is_terminal(stream: Any) -> bool:
+    """isatty() yang juga benar di Windows: di sana perangkat NUL (`< NUL`, stdin kosong di CI) ikut dianggap
+    terminal oleh isatty(), jadi dicek lagi apakah benar-benar console (GetConsoleMode berhasil)."""
+    try:
+        if not stream.isatty():
+            return False
+    except (AttributeError, ValueError, OSError):
+        return False
+    if not WINDOWS or msvcrt is None:
+        return True
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        handle = msvcrt.get_osfhandle(stream.fileno())
+        mode = wintypes.DWORD()
+        return bool(ctypes.windll.kernel32.GetConsoleMode(wintypes.HANDLE(handle), ctypes.byref(mode)))
+    except Exception:
+        return False
+
+
+def setup_windows_console() -> None:
+    """Windows: warna & kursor ANSI aktif di console, dan output yang diarahkan ke file / pipe memakai UTF-8
+    (bawaannya cp1252, yang gagal menulis → ✓ / emoji). Hanya library bawaan: dipanggil juga oleh --setup."""
+    if not WINDOWS:
+        return
+    enable_windows_vt()
+    for stream in (sys.stdout, sys.stderr):
+        with contextlib.suppress(Exception):
+            if is_terminal(stream):
+                stream.reconfigure(errors="replace")
+            else:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+
+
+def win_user_env(name: str) -> str:
+    """Windows: environment variable milik user yang tersimpan permanen (registry HKCU\\Environment)."""
+    if not WINDOWS:
+        return ""
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as k:
+            return str(winreg.QueryValueEx(k, name)[0] or "")
+    except OSError:
+        return ""
+
+
+def same_dir(a: str, b: Path) -> bool:
+    a = os.path.expandvars(a.strip().strip('"'))
+    return bool(a) and os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(str(b)))
+
+
+def path_hint() -> str:
+    """Perintah (sekali saja) supaya ~/.local/bin ada di PATH."""
+    if WINDOWS:
+        return ('$p = [Environment]::GetEnvironmentVariable("Path", "User"); '
+                '[Environment]::SetEnvironmentVariable("Path", "$p;$HOME\\.local\\bin", "User"); '
+                '$env:Path += ";$HOME\\.local\\bin"')
+    rc = shell_rc()
+    return f"echo 'export PATH=\"$HOME/.local/bin:$PATH\"' >> {rc} && source {rc}"
+
+
+def key_hint() -> str:
+    """Perintah untuk menyimpan (atau mengganti) API key tanpa menampilkannya di layar: --set-key."""
+    on_path = any(same_dir(p, BIN_DIR) for p in os.environ.get("PATH", "").split(os.pathsep))
+    if LAUNCHER.exists():
+        return f"{'claude-code-mini' if on_path else quote_arg(str(LAUNCHER))} --set-key"
+    return f"{PY_CMD} {quote_arg(os.path.abspath(sys.argv[0] or __file__))} --set-key"
+
+
+# ---------- API key tersimpan: --set-key (ganti / rotate key) ----------
+# macOS/Linux: ~/.config/claude-code-mini/api_key (600), dimuat blok installer di ~/.zshrc / ~/.bashrc dan juga dibaca
+# claude-code-mini sendiri kalau ANTHROPIC_API_KEY kosong. Windows: environment variable user ANTHROPIC_API_KEY.
+# rotated_keys berisi SHA-256 key lama yang sudah diganti (bukan key-nya): terminal yang dibuka sebelum key diganti
+# masih membawa key lama di environment-nya, dan claude-code-mini lalu memakai key baru yang tersimpan.
+CONFIG_DIR = Path.home() / ".config" / "claude-code-mini"
+KEY_FILE = CONFIG_DIR / "api_key"
+ROTATED_FILE = CONFIG_DIR / "rotated_keys"
+KEY_RE = re.compile(r"^sk-ant-[A-Za-z0-9_-]{10,}$")
+CONSOLE_KEYS_URL = "https://platform.claude.com/settings/keys"
+
+
+def tilde(path: Path) -> str:
+    """~/… untuk path di dalam folder home (lebih pendek dan tidak menampilkan nama user), path utuh kalau tidak."""
+    try:
+        return "~/" + path.relative_to(Path.home()).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def mask_key(key: str) -> str:
+    """sk-ant-…wxyz: cukup untuk mengenali key di Console tanpa membocorkannya."""
+    key = key.strip()
+    return f"{key[:7]}…{key[-4:]}" if len(key) > 16 else "sk-ant-…"
+
+
+def key_hash(key: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(key.strip().encode()).hexdigest()
+
+
+def saved_key() -> str:
+    """Key yang tersimpan permanen (bukan yang ada di environment proses ini)."""
+    if WINDOWS:
+        return win_user_env("ANTHROPIC_API_KEY").strip()
+    try:
+        return KEY_FILE.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
+def rotated_hashes() -> set[str]:
+    try:
+        return set(ROTATED_FILE.read_text(encoding="utf-8").split())
+    except OSError:
+        return set()
+
+
+def resolve_api_key() -> str | None:
+    """Pilih key yang dipakai: ANTHROPIC_API_KEY dari environment, kecuali kosong atau key lama yang sudah diganti
+    lewat --set-key; dalam dua kasus itu key yang tersimpan dipakai. Mengembalikan catatan untuk user, atau None."""
+    env = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+    saved = saved_key()
+    if not saved or env == saved:
+        return None
+    if not env:
+        os.environ["ANTHROPIC_API_KEY"] = saved
+        return None
+    if key_hash(env) in rotated_hashes():
+        os.environ["ANTHROPIC_API_KEY"] = saved
+        return (f"Memakai API key baru ({mask_key(saved)}); terminal ini masih membawa key lama di environment-nya. "
+                "Buka terminal baru supaya program lain juga memakai key baru.")
+    return None
+
+
+def win_set_user_env(name: str, value: str) -> None:
+    """Windows: simpan environment variable user (seperti [Environment]::SetEnvironmentVariable(..., "User"))."""
+    import ctypes
+    import winreg
+
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE) as k:
+        winreg.SetValueEx(k, name, 0, winreg.REG_SZ, value)
+    with contextlib.suppress(Exception):  # beri tahu Explorer: jendela yang dibuka sesudah ini membaca nilai baru
+        ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x1A, 0, "Environment", 2, 5000, None)
+
+
+def store_key(key: str) -> str:
+    """Simpan key secara permanen; mengembalikan tempatnya (untuk ditampilkan)."""
+    if WINDOWS:
+        win_set_user_env("ANTHROPIC_API_KEY", key)
+        return "environment variable user ANTHROPIC_API_KEY"
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    with contextlib.suppress(OSError):
+        CONFIG_DIR.chmod(0o700)
+    tmp = KEY_FILE.with_name(".api_key.new")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(key + "\n")
+    os.replace(tmp, KEY_FILE)
+    KEY_FILE.chmod(0o600)
+    return tilde(KEY_FILE)
+
+
+def remember_rotated(*old_keys: str) -> None:
+    """Catat SHA-256 key lama (maks. 50 terakhir) supaya terminal lama otomatis memakai key baru."""
+    hashes = [h for h in (ROTATED_FILE.read_text(encoding="utf-8").split() if ROTATED_FILE.exists() else [])]
+    for k in old_keys:
+        if k and key_hash(k) not in hashes:
+            hashes.append(key_hash(k))
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    fd = os.open(ROTATED_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write("\n".join(hashes[-50:]) + "\n")
+
+
+def http_open(req: Any, timeout: float) -> Any:
+    """urllib.request.urlopen yang juga jalan di Python tanpa sertifikat sistem (python.org di macOS sebelum
+    "Install Certificates.command" dijalankan): kalau verifikasi sertifikat gagal, coba lagi dengan certifi."""
+    import ssl
+    import urllib.error
+    import urllib.request
+
+    try:
+        return urllib.request.urlopen(req, timeout=timeout)
+    except urllib.error.URLError as e:
+        if not isinstance(getattr(e, "reason", None), ssl.SSLCertVerificationError):
+            raise
+        try:
+            import certifi  # ikut terpasang di venv (dependency httpx)
+        except ImportError:
+            raise e from None
+        return urllib.request.urlopen(req, timeout=timeout, context=ssl.create_default_context(cafile=certifi.where()))
+
+
+def check_api_key(key: str) -> int:
+    """Kode HTTP GET /v1/models dengan key ini (200 = diterima; gratis), 0 kalau tidak tersambung."""
+    import urllib.error
+    import urllib.request
+
+    base = (os.environ.get("ANTHROPIC_BASE_URL") or "https://api.anthropic.com").rstrip("/")
+    req = urllib.request.Request(f"{base}/v1/models", headers={
+        "x-api-key": key, "anthropic-version": "2023-06-01", "User-Agent": "claude-code-mini"})
+    try:
+        with http_open(req, 20) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+    except Exception:
+        return 0
+
+
+# Hanya baris yang isinya key literal (sk-ant-…). Baris seperti `export ANTHROPIC_API_KEY=$(op read …)` atau yang
+# meng-export variabel lain sekaligus tidak disentuh.
+EXPORT_KEY_RE = re.compile(r"""^\s*export\s+ANTHROPIC_API_KEY=(["']?)sk-ant-[A-Za-z0-9_-]+\1\s*(#.*)?$""")
+LOAD_KEY_LINE = ('if [ -r "$HOME/.config/claude-code-mini/api_key" ]; then '
+                 'read -r ANTHROPIC_API_KEY < "$HOME/.config/claude-code-mini/api_key"; export ANTHROPIC_API_KEY; fi')
+
+
+def startup_key_exports() -> list[tuple[Path, int]]:
+    """Baris `export ANTHROPIC_API_KEY=…` yang ditulis manual di file startup shell (file, nomor baris)."""
+    zdot = Path(os.environ.get("ZDOTDIR") or Path.home())
+    found = []
+    for f in (zdot / ".zshrc", zdot / ".zshenv", zdot / ".zprofile", Path.home() / ".bashrc",
+              Path.home() / ".bash_profile", Path.home() / ".profile"):
+        try:
+            lines = f.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError):
+            continue
+        found += [(f, i) for i, line in enumerate(lines, 1) if EXPORT_KEY_RE.match(line)]
+    return found
+
+
+def replace_startup_exports(found: list[tuple[Path, int]]) -> None:
+    """Ganti baris export manual dengan baris yang memuat key dari ~/.config/claude-code-mini/api_key."""
+    for f in sorted({f for f, _ in found}):
+        nums = {n for g, n in found if g == f}
+        f = f.resolve()  # ~/.zshrc yang berupa symlink ke repo dotfiles: file aslinya yang diubah, symlink-nya tetap
+        text = f.read_text(encoding="utf-8")
+        lines = text.splitlines(keepends=True)
+        for n in nums:  # file bisa berubah sejak diperiksa: hanya baris yang masih berupa export key yang diganti
+            if n <= len(lines) and EXPORT_KEY_RE.match(lines[n - 1].rstrip("\r\n")):
+                end = "\n" if lines[n - 1].endswith("\n") else ""
+                lines[n - 1] = LOAD_KEY_LINE + end
+        tmp = f.with_name(f".{f.name}.claude-code-mini.new")
+        tmp.write_text("".join(lines), encoding="utf-8")
+        with contextlib.suppress(OSError):
+            os.chmod(tmp, f.stat().st_mode & 0o777)
+        os.replace(tmp, f)
+
+
+def set_key() -> None:
+    """--set-key: ganti API key yang tersimpan (rotate). Key tidak pernah tampil di layar; dicek dulu ke Anthropic.
+    Tanpa terminal (mis. `… --set-key < file`), key dibaca dari baris pertama stdin."""
+    import getpass
+
+    setup_windows_console()
+    old = saved_key()
+    env = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+    where = "environment variable user ANTHROPIC_API_KEY" if WINDOWS else "~/.config/claude-code-mini/api_key"
+    if old:
+        print(f"API key sekarang: {mask_key(old)} ({where})")
+    elif env:
+        print(f"API key di terminal ini: {mask_key(env)} (belum tersimpan permanen)")
+    else:
+        print("Belum ada API key tersimpan.")
+    interactive = is_terminal(sys.stdin)
+    if interactive:
+        print(f"Buat key baru di {CONSOLE_KEYS_URL} (awalnya sk-ant-…).")
+    key = ""
+    for _ in range(3 if interactive else 1):
+        try:
+            raw = (getpass.getpass("Tempel API key baru (tidak tampil di layar; Enter kosong = batal): ")
+                   if interactive else sys.stdin.readline())
+        except (EOFError, KeyboardInterrupt):
+            print()
+            raw = ""
+        k = re.sub(r"\s", "", raw)
+        if not k:
+            _say("!", "Dibatalkan: key lama tetap dipakai.", "yellow")
+            sys.exit(1)
+        if not KEY_RE.match(k):
+            _say("!", "Itu bukan API key Anthropic (harus diawali sk-ant-).", "yellow")
+            continue
+        if k == old:
+            _say("✓", "Key ini sudah yang tersimpan; tidak ada yang diubah.", "green")
+            sys.exit(0)
+        print("→ Mengecek key ke Anthropic …", flush=True)
+        code = check_api_key(k)
+        if code == 200:
+            _say("✓", "Key diterima Anthropic", "green")
+        elif code in (401, 403):
+            _say("!", f"Key ditolak Anthropic ({code}): salah ketik, sudah dihapus, atau dari workspace lain.",
+                 "yellow")
+            continue
+        else:
+            _say("!", f"Key belum bisa dicek (tidak tersambung, kode {code}). Key tetap disimpan.", "yellow")
+        key = k
+        break
+    if not key:
+        _say("✗", "Key tidak diganti: key lama tetap dipakai.", "red")
+        sys.exit(1)
+    try:
+        place = store_key(key)
+        # Key di environment hanya dianggap "key lama" kalau memang key yang digantikan: sama dengan yang tersimpan,
+        # atau belum ada key tersimpan (instalasi manual dengan export). Key lain yang sengaja dipasang di terminal
+        # ini (mis. workspace lain lewat direnv) tetap dihormati.
+        replaced = [old] + ([env] if not old or env == old else [])
+        remember_rotated(*(k for k in replaced if k and k != key))
+    except OSError as e:
+        _say("✗", f"Gagal menyimpan API key: {e}", "red")
+        sys.exit(1)
+    _say("✓", f"API key baru disimpan: {mask_key(key)} ({place})", "green")
+    print("  claude-code-mini langsung memakai key baru, juga di terminal yang sudah terbuka.\n"
+          "  claude-code-mini (atau GUI) yang sedang jalan masih memakai key lama sampai ditutup dan dibuka lagi.")
+    if old or env:
+        print(f"  Sudah dicoba dan jalan? Hapus key lama ({mask_key(old or env)}) di {CONSOLE_KEYS_URL}")
+    found = [] if WINDOWS else startup_key_exports()
+    if found:
+        spots = ", ".join(f"{tilde(f)}:{n}" for f, n in found)
+        _say("!", f"Key juga di-export manual di {spots}. Program lain yang membaca ANTHROPIC_API_KEY masih "
+                  "mendapat key dari baris itu.", "yellow")
+        answer = "n"  # Ctrl+C / Ctrl+D di pertanyaan ini = jangan ubah file startup
+        if interactive:
+            try:
+                answer = input("  Ganti baris itu supaya memuat key yang tersimpan? [Y/n] ").strip().lower()
+            except (EOFError, KeyboardInterrupt):
+                print()
+        if interactive and answer in ("", "y", "ya", "yes"):
+            try:
+                replace_startup_exports(found)
+                _say("✓", "Diganti. Terminal baru memuat key yang tersimpan.", "green")
+            except OSError as e:
+                _say("!", f"Gagal mengubah file: {e}", "yellow")
+        else:
+            print(f"  Ganti sendiri baris itu dengan:\n    {LOAD_KEY_LINE}")
+    sys.exit(0)
+
+
+def shell_rc() -> str:
+    """File konfigurasi shell user: ~/.zshrc (macOS default), ~/.bash_profile (bash di macOS), ~/.bashrc."""
+    shell = os.path.basename(os.environ.get("SHELL", ""))
+    if shell == "zsh":
+        return "~/.zshrc"
+    if shell == "bash" and sys.platform == "darwin":
+        return "~/.bash_profile"
+    return "~/.bashrc"
+
+
+def _deps_ok() -> bool:
+    """True kalau rich + prompt_toolkit + claude-agent-sdk (versi yang cukup baru) bisa dipakai di Python ini."""
+    import importlib
+
+    try:
+        con = importlib.import_module("rich.console")
+        importlib.import_module("prompt_toolkit")
+        sdk = importlib.import_module("claude_agent_sdk")
+    except ImportError:  # belum terpasang (mis. cuma ada python3-rich dari apt)
+        return False
+    # Versi terlalu lama juga dianggap belum terpasang -> pakai venv sendiri.
+    needed = ("PermissionUpdate", "list_sessions", "TaskStartedMessage", "TaskProgressMessage")
+    return hasattr(con, "Console") and all(hasattr(sdk, n) for n in needed)
+
+
+def _reexec_in_venv() -> None:
+    os.environ["CCMINI_BOOTSTRAPPED"] = "1"
+    sys.stdout.flush()
+    argv = [str(VENV_PY), os.path.abspath(__file__), *sys.argv[1:]]
+    if WINDOWS:
+        # os.execv di Windows tidak mengganti proses ini (shell mengira programnya sudah selesai), jadi jalankan
+        # sebagai proses anak dan tunggu. Ctrl+C diurus proses anak; di sini diabaikan supaya anaknya tidak ikut
+        # dimatikan (subprocess.call membunuh proses anak kalau KeyboardInterrupt muncul saat menunggu).
+        signal.signal(signal.SIGINT, lambda *_: None)
+        sys.exit(subprocess.call(argv))
+    os.execv(str(VENV_PY), argv)
+
+
+def install_deps() -> bool:
+    """Buat/perbarui virtualenv claude-code-mini dan pasang library yang dibutuhkan."""
+    if os.path.lexists(VENV_DIR):
+        # venv lama yang rusak -> buat ulang: Python < 3.10 (mis. /usr/bin/python3 macOS = 3.9), Python asalnya sudah
+        # dihapus (symlink menggantung), atau pembuatannya dulu terputus sebelum pip terpasang.
+        try:
+            ok = subprocess.run([str(VENV_PY), "-c", "import sys, pip; sys.exit(sys.version_info < (3, 10))"],
+                                capture_output=True, timeout=120).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            ok = False
+        if not ok:
+            import shutil
+
+            print("→ Virtualenv lama tidak bisa dipakai (Python terlalu lama / rusak), dibuat ulang …", flush=True)
+            shutil.rmtree(VENV_DIR, ignore_errors=True)
+    if not VENV_PY.exists():
+        print(f"→ Membuat virtualenv di {VENV_DIR} …", flush=True)
+        try:
+            r = subprocess.run([sys.executable, "-m", "venv", str(VENV_DIR)], capture_output=True, text=True)
+        except KeyboardInterrupt:  # venv setengah jadi (tanpa pip) jangan ditinggal
+            import shutil
+
+            shutil.rmtree(VENV_DIR, ignore_errors=True)
+            raise
+        if r.returncode != 0 or not VENV_PY.exists():
+            import shutil
+
+            shutil.rmtree(VENV_DIR, ignore_errors=True)
+            detail = (r.stdout + r.stderr).strip()
+            if detail:
+                print(detail[-600:])
+            if WINDOWS:
+                print("✗ Gagal membuat virtualenv. Pakai Python dari python.org atau:\n"
+                      "    winget install -e --id Python.Python.3.13\nlalu jalankan script ini lagi dengan Python itu.")
+            else:
+                print("✗ Gagal membuat virtualenv. Di Ubuntu/Debian pasang dulu paket venv:\n"
+                      "    sudo apt install -y python3-venv\nlalu jalankan script ini lagi.")
+            return False
+    print(f"→ Memasang {', '.join(REQUIREMENTS)} …", flush=True)
+    r = subprocess.run([str(VENV_PY), "-m", "pip", "install", "-q", "--disable-pip-version-check", "-U",
+                        *REQUIREMENTS])
+    if r.returncode != 0:
+        print("✗ pip install gagal (lihat pesan di atas). Cek koneksi internet / proxy lalu coba lagi.")
+        if WINDOWS:
+            print("  Kalau pesannya 'Access is denied' / WinError 5 / 32: tutup dulu semua jendela claude-code-mini "
+                  "yang masih jalan (file library-nya sedang dipakai), lalu ulangi.")
+        return False
+    if OPTIONAL_REQUIREMENTS:
+        r = subprocess.run([str(VENV_PY), "-m", "pip", "install", "-q", "--disable-pip-version-check", "-U",
+                            "--only-binary=:all:", *OPTIONAL_REQUIREMENTS], capture_output=True, text=True)
+        if r.returncode != 0:
+            print(f"  ({', '.join(OPTIONAL_REQUIREMENTS)} dilewati: belum ada paket siap pakai untuk Python "
+                  f"{sys.version_info.major}.{sys.version_info.minor} ini. Tidak masalah, claude-code-mini tetap "
+                  "jalan normal.)", flush=True)
+    return True
+
+
+def _say(mark: str, text: str, color: str = "") -> None:
+    """Satu baris output --setup. Sengaja tanpa rich (library belum tentu terpasang di Python ini)."""
+    code = {"green": "32", "yellow": "33", "red": "31"}.get(color)
+    if code and is_terminal(sys.stdout) and (_VT_ON or not WINDOWS):
+        mark = f"\x1b[{code}m{mark}\x1b[0m"
+    print(f"{mark} {text}", flush=True)
+
+
+def build_windows_launcher(script: Path) -> Path:
+    """Windows: buat claude-code-mini.exe lewat pip (launcher .exe standar, seperti pip.exe) dari paket kecil berisi
+    satu entry point yang menjalankan `script`. Hasilnya di venv\\Scripts; setup() menyalinnya ke ~/.local/bin."""
+    import hashlib
+    import tempfile
+    import zipfile
+
+    name, ver = "ccmini_launch", "1.0"
+    info = f"{name}-{ver}.dist-info"
+    files = {
+        f"{name}.py": ("import os, runpy, sys\n"
+                       f"SCRIPT = {str(script)!r}\n\n\n"
+                       "def main():\n"
+                       "    os.environ['CCMINI_LAUNCHER'] = '1'\n"
+                       "    sys.argv[0] = SCRIPT\n"
+                       "    runpy.run_path(SCRIPT, run_name='__main__')\n"),
+        f"{info}/METADATA": f"Metadata-Version: 2.1\nName: ccmini-launch\nVersion: {ver}\n"
+                            "Summary: perintah claude-code-mini (dibuat oleh --setup)\n",
+        f"{info}/WHEEL": "Wheel-Version: 1.0\nGenerator: claude-code-mini\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+        f"{info}/entry_points.txt": "[console_scripts]\nclaude-code-mini = ccmini_launch:main\n",
+    }
+    record = []
+    for path, text in files.items():
+        data = text.encode()
+        digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
+        record.append(f"{path},sha256={digest},{len(data)}")
+    files[f"{info}/RECORD"] = "\n".join(record + [f"{info}/RECORD,,"]) + "\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        whl = Path(tmp) / f"{name}-{ver}-py3-none-any.whl"
+        with zipfile.ZipFile(whl, "w", zipfile.ZIP_DEFLATED) as z:
+            for path, text in files.items():
+                z.writestr(path, text)
+        r = subprocess.run([str(VENV_PY), "-m", "pip", "install", "-q", "--disable-pip-version-check",
+                            "--force-reinstall", "--no-deps", "--no-index", str(whl)], capture_output=True, text=True)
+    exe = VENV_DIR / "Scripts" / "claude-code-mini.exe"
+    if r.returncode != 0 or not exe.is_file():
+        raise OSError((r.stdout + r.stderr).strip()[-500:] or f"{exe} tidak terbentuk")
+    return exe
+
+
+def replace_file(src: Path, dst: Path) -> None:
+    """Salin src ke dst. Windows tidak bisa menimpa .exe yang sedang jalan (mis. saat `claude-code-mini --setup`),
+    tapi bisa mengganti namanya: file lama disingkirkan dulu dan dihapus pada setup berikutnya."""
+    for old in dst.parent.glob(dst.name + ".old*"):
+        with contextlib.suppress(OSError):
+            old.unlink()
+    if dst.exists():
+        try:
+            dst.unlink()
+        except OSError:
+            dst.replace(dst.with_name(f"{dst.name}.old{os.getpid()}"))
+    shutil.copy2(src, dst)
+
+
+def git_bash() -> str | None:
+    """Windows: bash.exe dari Git for Windows (dicari seperti Claude Code mencarinya)."""
+    cands = [os.environ.get("CLAUDE_CODE_GIT_BASH_PATH", "")]
+    for base in (os.environ.get("ProgramFiles", r"C:\Program Files"), os.environ.get("ProgramFiles(x86)", ""),
+                 str(Path(os.environ.get("LOCALAPPDATA", "")) / "Programs")):
+        if base:
+            cands.append(str(Path(base) / "Git" / "bin" / "bash.exe"))
+    git = shutil.which("git")
+    if git:  # ...\Git\cmd\git.exe -> ...\Git\bin\bash.exe
+        cands.append(str(Path(git).resolve().parent.parent / "bin" / "bash.exe"))
+    return next((c for c in cands if c and Path(c).is_file()), None)
+
+
+def windows_engine_notes() -> None:
+    """Windows: cek mesin Claude Code (claude.exe) dan shell yang akan dipakai Claude untuk menjalankan command."""
+    r = subprocess.run([str(VENV_PY), "-c", "import claude_agent_sdk, pathlib; print((pathlib.Path("
+                        "claude_agent_sdk.__file__).parent / '_bundled' / 'claude.exe').is_file())"],
+                       capture_output=True, text=True)
+    native = shutil.which("claude.exe") or (BIN_DIR / "claude.exe").is_file()
+    if r.stdout.strip() == "True":
+        _say("✓", "Mesin Claude Code: claude.exe bawaan claude-agent-sdk", "green")
+    elif native:
+        _say("✓", "Mesin Claude Code: claude.exe yang terpasang di komputer ini", "green")
+    else:
+        _say("!", "Mesin Claude Code (claude.exe) tidak ikut terpasang: paket claude-agent-sdk untuk komputer ini "
+                  "(mis. Windows ARM64) tidak membawanya. Pasang sekali di PowerShell:", "yellow")
+        print("    irm https://claude.ai/install.ps1 | iex\n  atau pakai Python versi x64, lalu ulangi --setup.")
+    bash = git_bash()
+    if bash:
+        _say("✓", f"Git Bash: {bash} (Claude menjalankan command lewat Bash)", "green")
+    else:
+        _say("!", "Git for Windows belum terpasang: Claude akan menjalankan command lewat PowerShell.\n"
+                  "  Disarankan pasang Git (Claude Code paling lancar dengan Bash), lalu buka terminal baru:", "yellow")
+        print("    winget install -e --id Git.Git")
+
+
+def setup() -> None:
+    """--setup: pasang/update library ke venv sendiri, salin script ke DATA_DIR, buat perintah `claude-code-mini`.
+    Sengaja cuma memakai library bawaan Python dan dijalankan sebelum rich/claude-agent-sdk di-import: di Windows,
+    file library yang sedang dipakai proses ini tidak bisa ditimpa pip."""
+    setup_windows_console()
+    if not install_deps():
+        sys.exit(1)
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    src, dst = Path(__file__).resolve(), DATA_DIR / "claude-code-mini.py"
+    # Folder data bisa dicapai lewat symlink/junction ($HOME dipindah, /tmp di macOS): bandingkan file-nya, bukan teksnya.
+    same = dst.exists() and os.path.samefile(src, dst)
+    if not same:
+        tmp = dst.with_name(".claude-code-mini.py.copy")
+        shutil.copy2(src, tmp)
+        os.replace(tmp, dst)  # salinan yang terputus di tengah tidak meninggalkan script terpotong
+    BIN_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        if WINDOWS:
+            replace_file(build_windows_launcher(dst), LAUNCHER)
+        else:  # ditulis ke file sementara lalu diganti: symlink lama di tempat itu tidak ikut tertimpa isinya
+            tmp = LAUNCHER.with_name(".claude-code-mini.new")
+            tmp.write_text(f'#!/bin/sh\nexport CCMINI_LAUNCHER=1\n'
+                           f'[ -x "{VENV_PY}" ] || {{ echo "claude-code-mini: virtualenv-nya rusak atau hilang. '
+                           f'Jalankan lagi installer atau: python3 \\"{dst}\\" --setup" >&2; exit 1; }}\n'
+                           f'exec "{VENV_PY}" "{dst}" "$@"\n')
+            tmp.chmod(0o755)
+            os.replace(tmp, LAUNCHER)
+    except OSError as e:
+        _say("✗", f"Gagal membuat perintah claude-code-mini: {e}", "red")
+        print(f"  Tetap bisa dijalankan dengan: {quote_arg(str(VENV_PY))} {quote_arg(str(dst))} <folder-repo>")
+        sys.exit(1)
+    _say("✓", f"Library terpasang ({VENV_DIR})", "green")
+    _say("✓", f"Perintah claude-code-mini dibuat ({LAUNCHER} → {dst})", "green")
+    if WINDOWS:
+        windows_engine_notes()
+    if os.environ.get("CCMINI_INSTALLER"):  # install.sh / install.ps1 mengurus PATH, API key dan pesan penutupnya
+        return
+    paths = os.environ.get("PATH", "").split(os.pathsep)
+    if not any(same_dir(p, BIN_DIR) for p in paths):
+        if WINDOWS and any(same_dir(p, BIN_DIR) for p in win_user_env("Path").split(";")):
+            _say("!", f"{BIN_DIR} sudah ada di PATH user, tapi belum terbaca di terminal ini: buka terminal baru.",
+                 "yellow")
+        elif WINDOWS:
+            _say("!", f"{BIN_DIR} belum ada di PATH. Jalankan ini di PowerShell (sekali saja):", "yellow")
+            print(f"    {path_hint()}")
+        else:
+            _say("!", "~/.local/bin belum ada di PATH. Jalankan ini (sekali saja):", "yellow")
+            print(f"    {path_hint()}")
+    if not os.environ.get("ANTHROPIC_API_KEY") and not saved_key():
+        _say("!", "ANTHROPIC_API_KEY belum di-set. Simpan sekali dengan (key tidak tampil di layar):", "yellow")
+        print(f"    {key_hint()}")
+    example = r"C:\path\ke\repo" if WINDOWS else "/path/ke/repo"
+    if not same:
+        print(f"\nCoba: claude-code-mini {example}\n"
+              f"Versi baru (setelah git pull / edit {src.name}) dipasang dengan: {PY_CMD} {quote_arg(str(src))} --setup")
+    else:
+        print(f"\nCoba: claude-code-mini {example}  ·  library sudah diperbarui")
+
+
+GITHUB_REPO = "imransetiadi/claude-code-mini"
+UPDATE_FILE = DATA_DIR / "update-check.json"
+
+
+def blob_sha(data: bytes) -> str:
+    """SHA blob git dari isi file (akhir baris CRLF dianggap LF): sama dengan "sha" file itu di GitHub."""
+    import hashlib
+
+    data = data.replace(b"\r\n", b"\n")
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def update_self() -> None:
+    """--update: unduh claude-code-mini.py terbaru dari GitHub ke folder instalasi, lalu jalankan --setup dengan
+    versi itu (library ikut diperbarui). Hanya memakai library bawaan Python, seperti --setup."""
+    import ast
+    import json
+    import urllib.request
+
+    setup_windows_console()
+    repo = os.environ.get("CCMINI_REPO") or GITHUB_REPO
+    ref = os.environ.get("CCMINI_REF") or "main"
+    url = f"https://raw.githubusercontent.com/{repo}/{ref}/claude-code-mini.py"
+    print(f"→ Mengunduh claude-code-mini.py terbaru ({ref}) …", flush=True)
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "claude-code-mini"})
+        with http_open(req, 60) as r:
+            data = r.read()
+        ast.parse(data.decode("utf-8"))
+        if b"def bootstrap" not in data:
+            raise ValueError("bukan claude-code-mini.py")
+    except Exception as e:
+        _say("✗", f"Gagal mengambil versi terbaru dari {url}: {e}", "red")
+        sys.exit(1)
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    dst = DATA_DIR / "claude-code-mini.py"
+    new_sha = blob_sha(data)
+    if dst.exists() and blob_sha(dst.read_bytes()) == new_sha:
+        _say("✓", "Sudah versi terbaru. Library tetap diperiksa dan diperbarui.", "green")
+    else:
+        tmp = DATA_DIR / ".claude-code-mini.py.new"
+        tmp.write_bytes(data)
+        os.replace(tmp, dst)
+        _say("✓", "claude-code-mini diperbarui ke versi terbaru.", "green")
+    with contextlib.suppress(OSError):
+        UPDATE_FILE.write_text(json.dumps({"checked": time.time(), "remote": new_sha}), encoding="utf-8")
+    sys.exit(subprocess.call([sys.executable, str(dst), "--setup"]))
+
+
+def install_facts() -> dict[str, str]:
+    """Versi yang terpasang: script (awal sha blob git), library di venv, dan mesin Claude Code bawaan SDK."""
+    facts = {"script": "", "sdk": "", "rich": "", "prompt_toolkit": "", "engine": ""}
+    with contextlib.suppress(OSError):
+        facts["script"] = blob_sha(Path(__file__).read_bytes())[:7]
+    code = ("import json, importlib.metadata as m, pathlib\n"
+            "out = {}\n"
+            "for key, name in (('sdk', 'claude-agent-sdk'), ('rich', 'rich'), ('prompt_toolkit', 'prompt_toolkit')):\n"
+            "    try:\n        out[key] = m.version(name)\n    except Exception:\n        out[key] = ''\n"
+            "try:\n"
+            "    import claude_agent_sdk\n"
+            "    v = pathlib.Path(claude_agent_sdk.__file__).parent / '_bundled' / 'claude.version'\n"
+            "    out['engine'] = v.read_text().split()[0]\n"
+            "except Exception:\n    out['engine'] = ''\n"
+            "print(json.dumps(out))\n")
+    py = str(VENV_PY) if VENV_PY.exists() else sys.executable
+    with contextlib.suppress(Exception):
+        import json
+
+        r = subprocess.run([py, "-c", code], capture_output=True, text=True, timeout=60)
+        facts.update({k: str(v) for k, v in json.loads(r.stdout.strip().splitlines()[-1]).items()})
+    return facts
+
+
+def show_version() -> None:
+    f = install_facts()
+    print(f"claude-code-mini {f['script'] or '?'} · Python {sys.version.split()[0]}"
+          + (f" · claude-agent-sdk {f['sdk']}" if f["sdk"] else "")
+          + (f" · Claude Code {f['engine']}" if f["engine"] else ""))
+    sys.exit(0)
+
+
+def doctor() -> None:
+    """--doctor: periksa instalasi dari ujung ke ujung (versi, library, perintah, PATH, API key, koneksi) dan beri
+    tahu cara memperbaiki yang bermasalah. Hanya library bawaan Python; tidak ada yang diubah."""
+    import json
+    import platform
+    import urllib.request
+
+    setup_windows_console()
+    bad = warn = 0
+
+    def row(mark: str, label: str, text: str, hint: str = "") -> None:
+        nonlocal bad, warn
+        bad += mark == "✗"
+        warn += mark == "!"
+        _say(mark, f"{label:<10} {text}", {"✓": "green", "!": "yellow", "✗": "red"}[mark])
+        if hint:
+            print(f"             → {hint}")
+
+    print("⚛ claude-code-mini --doctor")
+    f = install_facts()
+    remote = ""
+    offline = os.environ.get("CCMINI_NO_UPDATE_CHECK") or os.environ.get("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")
+    with contextlib.suppress(Exception):
+        if offline:
+            raise RuntimeError("cek versi dimatikan")
+        req = urllib.request.Request(
+            f"https://api.github.com/repos/{os.environ.get('CCMINI_REPO') or GITHUB_REPO}/contents/claude-code-mini.py"
+            f"?ref={os.environ.get('CCMINI_REF') or 'main'}",
+            headers={"User-Agent": "claude-code-mini", "Accept": "application/vnd.github+json"})
+        with http_open(req, 8) as r:
+            remote = str(json.load(r).get("sha") or "")
+    where = tilde(Path(__file__).resolve())
+    if remote and f["script"] and not remote.startswith(f["script"]):
+        row("!", "Versi", f"{f['script']} ({where}) · ada versi lebih baru di GitHub", "claude-code-mini --update")
+    else:
+        row("✓", "Versi", f"{f['script'] or '?'} ({where})" + (" · sama dengan GitHub" if remote else
+                                                               " · belum bisa dibandingkan dengan GitHub"))
+    row("✓", "Sistem", f"{platform.system()} {platform.release()} · {platform.machine()} · Python "
+                       f"{sys.version.split()[0]} ({sys.executable})")
+    if f["sdk"] and f["rich"] and f["prompt_toolkit"]:
+        row("✓", "Library", f"claude-agent-sdk {f['sdk']} · rich {f['rich']} · prompt_toolkit {f['prompt_toolkit']}")
+    else:
+        row("✗", "Library", "belum lengkap di " + tilde(VENV_DIR), f"{PY_CMD} {quote_arg(os.path.abspath(__file__))} --setup")
+    if f["engine"]:
+        row("✓", "Mesin", f"Claude Code {f['engine']} (bawaan claude-agent-sdk)")
+    elif shutil.which("claude"):
+        row("✓", "Mesin", f"Claude Code dari PATH ({shutil.which('claude')})")
+    else:
+        row("✗", "Mesin", "Claude Code tidak ditemukan", "jalankan --setup lagi; di Windows ARM64 pasang lewat: "
+                                                         "irm https://claude.ai/install.ps1 | iex")
+    on_path = any(same_dir(x, BIN_DIR) for x in os.environ.get("PATH", "").split(os.pathsep))
+    if LAUNCHER.exists() and on_path:
+        row("✓", "Perintah", f"{tilde(LAUNCHER)} (ada di PATH)")
+    elif LAUNCHER.exists():
+        row("!", "Perintah", f"{tilde(LAUNCHER)} ada, tapi {tilde(BIN_DIR)} belum ada di PATH", path_hint())
+    else:
+        row("✗", "Perintah", "perintah claude-code-mini belum dibuat", f"{PY_CMD} {quote_arg(os.path.abspath(__file__))} --setup")
+    env_key, stored = os.environ.get("ANTHROPIC_API_KEY", "").strip(), saved_key()
+    key = stored if stored and (not env_key or key_hash(env_key) in rotated_hashes()) else env_key
+    if not key:
+        row("✗", "API key", "belum ada", key_hint())
+    else:
+        src = "tersimpan" if key == stored else "dari environment terminal ini"
+        code = check_api_key(key)
+        if code == 200:
+            row("✓", "API key", f"{mask_key(key)} ({src}) · diterima Anthropic")
+        elif code in (401, 403):
+            row("✗", "API key", f"{mask_key(key)} ({src}) · ditolak Anthropic ({code})",
+                f"buat key baru di {CONSOLE_KEYS_URL}, lalu: {key_hint()}")
+        else:
+            row("!", "API key", f"{mask_key(key)} ({src}) · belum bisa dicek: api.anthropic.com tidak terjangkau "
+                                f"(kode {code})", "cek koneksi internet, proxy, atau firewall")
+    if shutil.which("git"):
+        row("✓", "Git", "terpasang" + (f" · Git Bash: {git_bash()}" if WINDOWS and git_bash() else ""))
+    else:
+        row("!", "Git", "belum terpasang (opsional; /rewind dan info branch butuh git)",
+            "winget install -e --id Git.Git" if WINDOWS else
+            ("xcode-select --install" if sys.platform == "darwin" else "sudo apt install -y git"))
+    print()
+    if bad:
+        _say("✗", f"{bad} masalah perlu diperbaiki" + (f", {warn} peringatan" if warn else "") + ".", "red")
+    elif warn:
+        _say("!", f"Bisa dipakai, dengan {warn} peringatan.", "yellow")
+    else:
+        _say("✓", "Semua beres.", "green")
+    sys.exit(1 if bad else 0)
+
+
+def bootstrap() -> None:
+    setup_windows_console()
+    if sys.version_info < (3, 10):
+        sys.exit(f"✗ Butuh Python 3.10 atau lebih baru (sekarang {sys.version.split()[0]}).")
+    if "--setup" in sys.argv[1:]:  # dikerjakan sebelum library berat di-import (lihat setup())
+        setup()
+        sys.exit(0)
+    if "--update" in sys.argv[1:]:
+        update_self()
+    if "--set-key" in sys.argv[1:]:  # cuma library bawaan: tetap jalan walau library belum terpasang
+        set_key()
+    if "--doctor" in sys.argv[1:]:
+        doctor()
+    if "--version" in sys.argv[1:]:
+        show_version()
+    if _deps_ok():
+        return
+    reqs = " ".join(quote_arg(r) for r in REQUIREMENTS)
+    if os.environ.get("CCMINI_BOOTSTRAPPED"):
+        sys.exit(f"✗ Library masih belum bisa di-import setelah instalasi.\n"
+                 f"  Coba manual: {quote_arg(str(VENV_PY))} -m pip install -U {reqs}")
+    if VENV_PY.exists() and Path(sys.prefix).resolve() != VENV_DIR.resolve():
+        check = subprocess.run([str(VENV_PY), "-c", DEPS_CHECK], capture_output=True)
+        if check.returncode == 0:
+            _reexec_in_venv()  # sudah terpasang sebelumnya -> langsung pakai
+    print("Library yang dibutuhkan (claude-agent-sdk, rich, prompt_toolkit) belum terpasang / perlu diperbarui.",
+          flush=True)
+    if not is_terminal(sys.stdin):
+        sys.exit(f"Jalankan sekali: {PY_CMD} {quote_arg(sys.argv[0])} --setup\n"
+                 f"atau pasang manual: {PY_CMD} -m venv {quote_arg(str(VENV_DIR))} && "
+                 f"{quote_arg(str(VENV_PY))} -m pip install -U {reqs}")
+    try:
+        ans = input(f"Pasang otomatis ke {VENV_DIR}? (tidak butuh {'admin' if WINDOWS else 'sudo'}) [Y/n] ").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        sys.exit(1)
+    if ans not in ("", "y", "ya", "yes"):
+        sys.exit("Dibatalkan.")
+    if not install_deps():
+        sys.exit(1)
+    _reexec_in_venv()
+
+
+if __name__ == "__main__":
+    bootstrap()

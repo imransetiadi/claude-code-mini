@@ -41,6 +41,9 @@ jobs:
             python -m pip install --disable-pip-version-check "pyte>=0.8.2" "ptyprocess>=0.7"
           fi
 
+      - name: claude-code-mini.py is built from src/
+        run: python tools/build.py --check
+
       - name: Setup (claude-code-mini.py --setup)
         run: python claude-code-mini.py --setup
 
