@@ -75,6 +75,8 @@ import asyncio
 import atexit
 import base64
 import contextlib
+import contextvars
+import copy
 import difflib
 import html as htmllib
 import inspect
@@ -6002,6 +6004,8 @@ GUI_SHORTCUTS_TEXT = """\
 [bold]Goal:[/] [cyan]/goal[/] [dim]kondisi[/] kerja terus sampai terpenuhi · [cyan]/goal[/] status · [cyan]/goal clear[/] batal
 [bold]Perubahan (git):[/] tombol ⎇ branch di bar atas atau [cyan]Ctrl+Shift+G[/]: diff giliran terakhir / belum masuk commit / branch ·
   klik nomor baris untuk merujuknya di pesan · tombol Commit (pesan ditulis Claude) dan Buat PR · kartu "N file berubah" tiap giliran
+[bold]Percakapan paralel:[/] [cyan]+ Baru[/] atau klik riwayat saat Claude masih bekerja = percakapan baru di sebelahnya, yang
+  sedang jalan tidak dihentikan · pindah lewat daftar [cyan]Sedang berjalan[/] di sidebar (angka di tombol Riwayat) · ✕ = tutup
 [bold]Aksi proyek:[/] tombol ▶ Aksi di bar bawah (script dari .claude-code-mini.json / t3.json) atau [cyan]/run[/]
 [bold]Tempelan panjang:[/] teks ≥ 32 KB otomatis jadi lampiran .txt · [cyan]Ctrl+Shift+V[/] = tempel langsung
 """
@@ -6210,6 +6214,14 @@ body.side-open .side-inner { animation: slidein var(--t-move) both; }
 .sess .t { font: 400 14px/20px var(--sans); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sess .w { font: 400 12px/16px var(--sans); color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sess-empty { color: var(--faint); font: 400 14px/20px var(--sans); padding: 8px 12px; }
+#running { padding: 0 8px 8px; margin-bottom: 4px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 2px; }
+#running .sess-group { padding-top: 4px; }
+#runlist { display: flex; flex-direction: column; gap: 2px; }
+.rdot { display: inline-block; width: 8px; height: 8px; border-radius: 9999px; margin-right: 8px; vertical-align: 1px; background: var(--faint); }
+.rdot.rd-busy { background: var(--accent); animation: shimmer 1.2s var(--ease) infinite; }
+.rdot.rd-ask { background: var(--warn); }
+#histbtn .count { font: 600 12px/16px var(--sans); min-width: 16px; padding: 0 4px; border-radius: 9999px; background: var(--active); color: var(--text); text-align: center; }
+#histbtn .count.warn { background: var(--warn); color: #000000; }
 #histbtn[aria-pressed="true"], #gitbtn[aria-pressed="true"] { background: var(--active); border-color: var(--border2); color: var(--text); }
 /* panel Perubahan (diff per giliran / belum masuk commit / branch), diadopsi dari T3 Code */
 #gitbtn span { font: 400 12px/16px var(--mono); max-width: 224px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -6436,7 +6448,7 @@ footer .fstat { display: inline-flex; align-items: center; gap: 8px; flex-wrap: 
   <div class="repo" id="repo"></div>
   <div class="actions">
     <button data-cmd="/clear" title="Mulai percakapan baru (konteks lama dibuang)"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><span>Baru</span></button>
-    <button id="histbtn" title="Riwayat obrolan di folder ini (tampilkan/sembunyikan)" aria-controls="side" aria-pressed="false"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M136,80v43.47l36.12,21.67a8,8,0,0,1-8.24,13.72l-40-24A8,8,0,0,1,120,128V80a8,8,0,0,1,16,0Zm-8-48A95.44,95.44,0,0,0,60.08,60.15C52.81,67.51,46.35,74.59,40,82V64a8,8,0,0,0-16,0v40a8,8,0,0,0,8,8H72a8,8,0,0,0,0-16H49c7.15-8.42,14.27-16.35,22.39-24.57a80,80,0,1,1,1.66,114.75,8,8,0,1,0-11,11.64A96,96,0,1,0,128,32Z"/></svg><span>Riwayat</span></button>
+    <button id="histbtn" title="Riwayat obrolan di folder ini (tampilkan/sembunyikan)" aria-controls="side" aria-pressed="false"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M136,80v43.47l36.12,21.67a8,8,0,0,1-8.24,13.72l-40-24A8,8,0,0,1,120,128V80a8,8,0,0,1,16,0Zm-8-48A95.44,95.44,0,0,0,60.08,60.15C52.81,67.51,46.35,74.59,40,82V64a8,8,0,0,0-16,0v40a8,8,0,0,0,8,8H72a8,8,0,0,0,0-16H49c7.15-8.42,14.27-16.35,22.39-24.57a80,80,0,1,1,1.66,114.75,8,8,0,1,0-11,11.64A96,96,0,1,0,128,32Z"/></svg><span>Riwayat</span><span id="runcount" class="count" hidden title="Percakapan yang sedang terbuka"></span></button>
     <button id="gitbtn" hidden title="Perubahan file: diff per giliran, commit, pull request (Ctrl+Shift+G)" aria-controls="changes" aria-pressed="false"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M232,64a32,32,0,1,0-40,31v17a8,8,0,0,1-8,8H96a23.84,23.84,0,0,0-8,1.38V95a32,32,0,1,0-16,0v66a32,32,0,1,0,16,0V144a8,8,0,0,1,8-8h88a24,24,0,0,0,24-24V95A32.06,32.06,0,0,0,232,64ZM64,64A16,16,0,1,1,80,80,16,16,0,0,1,64,64ZM96,192a16,16,0,1,1-16-16A16,16,0,0,1,96,192ZM200,80a16,16,0,1,1,16-16A16,16,0,0,1,200,80Z"/></svg><span id="gittext">Perubahan</span></button>
     <button data-cmd="/rewind" title="Kembalikan file ke kondisi sebelum prompt tertentu"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M232,144a64.07,64.07,0,0,1-64,64H80a8,8,0,0,1,0-16h88a48,48,0,0,0,0-96H51.31l34.35,34.34a8,8,0,0,1-11.32,11.32l-48-48a8,8,0,0,1,0-11.32l48-48A8,8,0,0,1,85.66,45.66L51.31,80H168A64.07,64.07,0,0,1,232,144Z"/></svg><span>Rewind</span></button>
     <button data-cmd="/help" title="Bantuan: perintah dan pintasan"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M140,180a12,12,0,1,1-12-12A12,12,0,0,1,140,180ZM128,72c-22.06,0-40,16.15-40,36v4a8,8,0,0,0,16,0v-4c0-11,10.77-20,24-20s24,9,24,20-10.77,20-24,20a8,8,0,0,0-8,8v8a8,8,0,0,0,16,0v-.72c18.24-3.35,32-17.9,32-35.28C168,88.15,150.06,72,128,72Zm104,56A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg><span>Bantuan</span></button>
@@ -6458,6 +6470,7 @@ footer .fstat { display: inline-flex; align-items: center; gap: 8px; flex-wrap: 
     <button id="sidenew" title="Mulai percakapan baru (konteks lama dibuang)">+ Baru</button>
     <button id="sidehide" class="iconbtn"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM40,152H56a8,8,0,0,0,0-16H40V120H56a8,8,0,0,0,0-16H40V88H56a8,8,0,0,0,0-16H40V56H80V200H40Zm176,48H96V56H216V200Z"/></svg></button></div>
   <input id="sesssearch" type="search" placeholder="Cari percakapan…" aria-label="Cari percakapan">
+  <div id="running" hidden><div class="sess-group">Sedang berjalan</div><div id="runlist"></div></div>
   <nav id="sessions"></nav>
   </div>
 </aside>
@@ -6517,7 +6530,7 @@ footer .fstat { display: inline-flex; align-items: center; gap: 8px; flex-wrap: 
 const TOKEN = __CCM_TOKEN__;
 const $ = (id) => document.getElementById(id);
 const chat = $("chat"), main = $("main"), input = $("input"), sugg = $("sugg");
-const st = { busy: false, asking: false, tasks: [], modes: {}, cycle: [], models: {}, efforts: {}, name: "", mode: "", model: "", effort: "" };
+const st = { busy: false, asking: false, tasks: [], modes: {}, cycle: [], models: {}, efforts: {}, name: "", mode: "", model: "", effort: "", slot: "", slots: [] };
 const tools = new Map(), asks = new Map(), sent = [];
 let lastSeq = 0, lastLog = null, es = null, closed = false, histIdx = -1, replaying = true;
 let suggItems = [], suggIdx = 0, suggTimer = null;
@@ -6528,7 +6541,7 @@ if (location.search) history.replaceState(null, "", location.pathname);  // toke
 
 function post(action, body) {
   return fetch("/api/" + action, { method: "POST", headers: { "Content-Type": "application/json", "X-CCMini-Token": TOKEN },
-    body: JSON.stringify(body || {}) })
+    body: JSON.stringify(Object.assign({ slot: st.slot }, body || {})) })
     .then(r => r.json().catch(() => ({})).then(j => r.ok ? j : Object.assign({ ok: false, failed: true, error: "ditolak (" + r.status + ")" }, j)))
     .catch(() => ({ ok: false, failed: true, error: "tidak tersambung ke claude-code-mini" }));
 }
@@ -6670,6 +6683,7 @@ function setSide(open, remember) {
   if (open) loadSessions();
 }
 const ICON_EDIT = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M227.31,73.37,182.63,28.68a16,16,0,0,0-22.63,0L36.69,152A15.86,15.86,0,0,0,32,163.31V208a16,16,0,0,0,16,16H92.69A15.86,15.86,0,0,0,104,219.31L227.31,96a16,16,0,0,0,0-22.63ZM92.69,208H48V163.31l88-88L180.69,120ZM192,108.68,147.31,64l24-24L216,84.68Z"/></svg>';
+const ICON_X = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg>';
 const ICON_TRASH = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,48H176V40a24,24,0,0,0-24-24H104A24,24,0,0,0,80,40v8H40a8,8,0,0,0,0,16h8V208a16,16,0,0,0,16,16H192a16,16,0,0,0,16-16V64h8a8,8,0,0,0,0-16ZM96,40a8,8,0,0,1,8-8h48a8,8,0,0,1,8,8v8H96Zm96,168H64V64H192ZM112,104v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Zm48,0v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Z"/></svg>';
 let sessItems = [];
 async function loadSessions() {
@@ -6714,7 +6728,8 @@ function sessRow(it) {
   const row = mk("div", "sess" + (cur ? " on" : ""));
   const open = mk("button", "open"); open.type = "button"; open.title = it.title;
   open.appendChild(mk("span", "t", it.title));
-  open.appendChild(mk("span", "w", it.when + (it.branch ? " · ⎇ " + it.branch : "")));
+  const live = !cur && st.slots.some(x => x.session === it.id);
+  open.appendChild(mk("span", "w", it.when + (it.branch ? " · ⎇ " + it.branch : "") + (live ? " · sedang terbuka" : "")));
   if (cur) open.setAttribute("aria-current", "true");
   open.onclick = () => { if (it.id !== sessCurrent) goConversation("/resume " + it.id, row); };
   const acts = mk("div", "acts");
@@ -6762,6 +6777,17 @@ function switching(on) {  // umpan balik langsung saat pindah / mulai percakapan
   if (on) switchTimer = setTimeout(() => chat.classList.remove("switching"), 8000);
 }
 function goConversation(cmd, item) {
+  const resume = cmd.startsWith("/resume ") ? cmd.slice(8).trim() : "";
+  const there = resume && st.slots.find(x => x.session === resume);
+  if (there) { switchSlot(there.id); if (!sideWide()) setSide(false, false); return; }  // sudah terbuka di percakapan lain
+  if (st.busy || st.asking || st.tasks.length) {  // Claude sedang bekerja: buka percakapan paralel, jangan hentikan
+    post("spawn", resume ? { resume } : {}).then(r => {
+      if (r.ok) { switchSlot(r.slot); toast(resume ? "Percakapan dibuka berdampingan; yang tadi tetap berjalan" : "Percakapan baru dibuka; yang tadi tetap berjalan"); }
+      else toast(r.error || "Tidak bisa membuka percakapan baru");
+    });
+    if (!sideWide()) setSide(false, false);
+    return;
+  }
   if (!guard(cmd.split(" ")[0])) return;
   if (item) { document.querySelectorAll("#sessions .sess.on").forEach(b => b.classList.remove("on")); item.classList.add("on"); }
   if (!st.busy) switching(true);  // saat Claude bekerja perintahnya antre, jadi layar belum berganti
@@ -7062,7 +7088,8 @@ const H = {
     title();
   },
   fatal(ev) { banner(ev.text, "err"); },
-  bye() {
+  bye(ev) {
+    if (ev && ev.closed) { const other = st.slots.find(x => x.id !== st.slot); if (other) { switchSlot(other.id); return; } }
     closed = true;
     if (es) es.close();
     banner("claude-code-mini sudah berhenti. Jalankan lagi dari terminal untuk melanjutkan percakapan.", "err");
@@ -7073,6 +7100,8 @@ const H = {
 
 function handle(ev) {
   if (ev.type === "hello") {
+    if (ev.slot) st.slot = ev.slot;
+    switching(false);
     chat.textContent = ""; chat.appendChild(emptyState());
     tools.clear(); asks.clear(); lastLog = null; lastSeq = 0; replaying = true;
     st.modes = ev.modes || {}; st.cycle = ev.cycle || []; st.models = ev.models || {}; st.efforts = ev.efforts || {};
@@ -7091,7 +7120,7 @@ function handle(ev) {
 }
 
 function connect() {
-  es = new EventSource("/events?t=" + encodeURIComponent(TOKEN));
+  es = new EventSource("/events?t=" + encodeURIComponent(TOKEN) + (st.slot ? "&s=" + encodeURIComponent(st.slot) : ""));
   es.onopen = () => { $("conn").textContent = "terhubung"; $("conn").classList.remove("lost"); if (!closed) banner(""); };
   es.onerror = () => {
     if (closed) return;
@@ -7585,6 +7614,77 @@ H.open_changes = (ev) => { if (!replaying) setChanges(true, ev.view || "uncommit
     }
   };
 }
+// ---------- percakapan paralel: beberapa percakapan jalan bersamaan, pindah tanpa menghentikan ----------
+const drafts = {}, slotPrev = {};
+function switchSlot(id) {
+  if (!id || id === st.slot) return;
+  drafts[st.slot] = input.value;  // ketikan yang belum dikirim tetap milik percakapannya
+  st.slot = id; closed = false;
+  if (es) es.close();
+  lastSeq = 0; replaying = true;
+  Object.assign(st, { busy: false, asking: false, tasks: [] });
+  switching(true);
+  input.disabled = false; $("send").disabled = false; banner("");
+  input.value = drafts[id] || ""; autosize();
+  connect(); renderRunning(); loadSessions();
+  chg.git = ""; chg.hasTurn = false; if (chgOpen()) loadChanges();
+  input.focus({ preventScroll: true });
+}
+function slotState(x) {
+  if (x.asking) return ["rd-ask", "menunggu jawabanmu"];
+  if (x.busy) return ["rd-busy", "sedang bekerja" + (x.tasks ? " · " + x.tasks + " tugas background" : "")];
+  return ["rd-idle", (x.tasks ? x.tasks + " tugas background · " : "siap · ") + x.cost];
+}
+function renderRunning() {
+  const many = st.slots.length > 1;
+  $("running").hidden = !many;
+  const badge = $("runcount");
+  badge.hidden = !many; badge.textContent = st.slots.length;
+  badge.classList.toggle("warn", st.slots.some(x => x.asking && x.id !== st.slot));
+  if (!many) return;
+  const list = $("runlist");
+  list.textContent = "";
+  st.slots.forEach(x => {
+    const [kind, what] = slotState(x);
+    const cur = x.id === st.slot;
+    const row = mk("div", "sess" + (cur ? " on" : ""));
+    const open = mk("button", "open"); open.type = "button"; open.title = x.title;
+    const t = mk("span", "t"); t.appendChild(mk("span", "rdot " + kind)); t.appendChild(document.createTextNode(x.title));
+    open.append(t, mk("span", "w", what));
+    if (cur) open.setAttribute("aria-current", "true");
+    open.onclick = () => { switchSlot(x.id); if (!sideWide()) setSide(false, false); };
+    const acts = mk("div", "acts");
+    acts.appendChild(iconBtn(ICON_X, "Tutup percakapan ini (prosesnya dihentikan, percakapannya tetap tersimpan di riwayat)", () => closeSlot(x)));
+    row.append(open, acts);
+    list.appendChild(row);
+  });
+}
+function closeSlot(x) {
+  if ((x.busy || x.tasks) && !confirm("Claude masih bekerja di percakapan ini. Tutup dan hentikan prosesnya?")) return;
+  post("close", { id: x.id }).then(r => {
+    if (!r.ok) { toast(r.error || "Tidak bisa ditutup"); return; }
+    st.slots = r.items || st.slots.filter(y => y.id !== x.id);
+    if (x.id === st.slot && st.slots.length) switchSlot(st.slots[0].id);
+    renderRunning(); loadSessions();
+  });
+}
+async function loadSlots() {
+  const r = await post("slots", {});
+  if (!r || !Array.isArray(r.items)) return;
+  r.items.forEach(x => {  // percakapan lain selesai / butuh izin: kabari (yang sedang dilihat ditangani status biasa)
+    const prev = slotPrev[x.id];
+    if (prev && x.id !== st.slot) {
+      if (!prev.asking && x.asking) { toast("🔐 " + x.title + ": Claude menunggu jawabanmu"); notify("🔐 Claude minta izin", x.title); }
+      else if (prev.busy && !x.busy && !x.asking) { toast("✓ " + x.title + ": selesai"); notify("✓ Claude selesai", x.title); }
+    }
+    slotPrev[x.id] = x;
+  });
+  const sig = JSON.stringify(r.items);
+  if (sig !== st.slotsSig) { st.slotsSig = sig; st.slots = r.items; renderRunning(); if (sideOpen()) renderSessions(); }
+}
+setInterval(loadSlots, 1500);
+$("runcount").onclick = (e) => { e.stopPropagation(); setSide(true, true); };
+
 // ---------- panah ↑/↓ di kartu izin / pertanyaan: pindah pilihan, Enter/Spasi = pilih ----------
 document.addEventListener("keydown", (e) => {
   if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key) || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -7910,6 +8010,22 @@ class WebConsole(Console):
             self._emit("log", {"html": html})
 
 
+# Beberapa percakapan GUI jalan bersamaan di satu event loop. Tiap percakapan (slot) punya Console-nya sendiri
+# (event ke tab percakapan itu); `console` global meneruskan ke Console milik task yang sedang jalan.
+_CONSOLE_VAR: contextvars.ContextVar = contextvars.ContextVar("ccmini_console", default=None)
+
+
+class _SlotConsole:
+    """`console` di mode GUI: print dll. diteruskan ke WebConsole percakapan yang sedang dikerjakan task ini
+    (contextvar; task & asyncio.to_thread mewarisinya), selain itu ke terminal."""
+
+    def __init__(self, fallback: Any):
+        self._fallback = fallback
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(_CONSOLE_VAR.get() or self._fallback, name)
+
+
 class WebHub:
     """Event dari UI ke semua tab browser (Server-Sent Events). Riwayatnya disimpan, jadi tab yang baru dibuka atau
     di-reload langsung menampilkan percakapan yang sedang berjalan. Aman dipanggil dari thread lain."""
@@ -8008,6 +8124,8 @@ class WebPrompt:
             if self.ui.busy():  # tiba saat loop utama sibuk (pemilih /resume, sambung ulang) dan giliran sudah jalan
                 self.queue.append(item)
                 continue
+            if not getattr(self.ui, "slot_title", "") and not item.startswith(("/", "!", "#")):
+                self.ui.slot_title = clip(oneline(item), 80)  # judul percakapan di daftar "Sedang berjalan"
             self.ui.show_user(item)
             return item
 
@@ -8048,6 +8166,8 @@ class WebUI(UI):
         self.draft_idx: Any = None  # blok teks yang sedang mengalir (streaming)
         self.draft_text = ""
         self.draft_sent = 0.0
+        self.slot_id = ""  # percakapan paralel di GUI: id slot ini (lihat GuiApp)
+        self.slot_title = ""
 
     async def check_session(self, sid: str) -> str:
         """"" kalau sid percakapan di folder ini dan SDK-nya mendukung ganti nama/hapus; kalau tidak, pesan salahnya."""
@@ -8094,6 +8214,7 @@ class WebUI(UI):
         if session_id:
             info = next((s for s in session_infos(self.repo, 500) if s.session_id == session_id), None)
             title = clip(session_title(info), 120) if info else ""
+        self.slot_title = title
         self.hub.reset()
         self.hub.emit("reset", {"kind": kind, "session": session_id or "", "title": title})
         if kind == "resume" and session_id:
@@ -8319,7 +8440,7 @@ class WebUI(UI):
                                   "add": sum(f["add"] for f in files), "del": sum(f["del"] for f in files)})
 
     def hello(self) -> dict[str, Any]:
-        return {"repo": str(self.repo), "name": self.repo.name or str(self.repo), "modes": MODE_LABEL,
+        return {"slot": getattr(self, "slot_id", ""), "repo": str(self.repo), "name": self.repo.name or str(self.repo), "modes": MODE_LABEL,
                 "cycle": MODE_CYCLE, **self.models_payload(), "efforts": EFFORT_LABEL, "windows": WINDOWS,
                 "update": update_notice() or ""}
 
@@ -8420,7 +8541,7 @@ class WebUI(UI):
         return {"ok": True}
 
 
-def build_web_app(ui: WebUI, hub: WebHub, token: str, cookie: str, launch: list[str] | None = None) -> Any:
+def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | None = None) -> Any:
     from starlette.applications import Starlette
     from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
     from starlette.routing import Route
@@ -8466,6 +8587,8 @@ def build_web_app(ui: WebUI, hub: WebHub, token: str, cookie: str, launch: list[
     async def events(request: Any) -> Any:
         if not (host_ok(request) and (token_ok(request.query_params.get("t")) or token_ok(request.cookies.get(cookie)))):
             return PlainTextResponse("forbidden", status_code=403)
+        slot = app.get(request.query_params.get("s"))  # percakapan yang ditampilkan tab ini
+        ui, hub = slot.ui, slot.hub
         q: asyncio.Queue = asyncio.Queue()
         hub.clients.add(q)
 
@@ -8511,7 +8634,7 @@ def build_web_app(ui: WebUI, hub: WebHub, token: str, cookie: str, launch: list[
             body = {}
         if not isinstance(body, dict):
             body = {}
-        return JSONResponse(await ui.handle_api(request.path_params["action"], body))
+        return JSONResponse(await app.handle_api(request.path_params["action"], body))
 
     async def upload_file(request: Any) -> Any:
         """Pratinjau gambar lampiran di gelembung pesan. Hanya file gambar di dalam UPLOAD_DIR, dengan Content-Type
@@ -8630,23 +8753,154 @@ async def status_ticker(ui: WebUI, hub: WebHub) -> None:
         await asyncio.sleep(0.25)
 
 
+MAX_SLOTS = 8  # percakapan paralel di GUI (tiap percakapan = satu proses Claude Code)
+
+
+class GuiSlot:
+    """Satu percakapan di GUI: UI, aliran event ke browser, Console, dan task loop percakapannya sendiri."""
+
+    def __init__(self, app: "GuiApp", num: int, args: argparse.Namespace):
+        self.app, self.id = app, f"s{num}"
+        self.hub = WebHub()
+        self.hub.loop = app.loop
+        self.ui = WebUI(app.repo, args, self.hub)
+        self.ui.slot_id = self.id
+        self.console = WebConsole(self.hub.emit)
+        self.task: asyncio.Task | None = None
+
+
+class GuiApp:
+    """Beberapa percakapan sekaligus di satu server GUI (seperti "threads" di T3 Code): percakapan baru atau
+    percakapan lama bisa dibuka selagi percakapan lain masih bekerja, tanpa menghentikannya."""
+
+    def __init__(self, repo: Path, args: argparse.Namespace, loop: asyncio.AbstractEventLoop):
+        self.repo, self.args, self.loop = repo, args, loop
+        self.slots: dict[str, GuiSlot] = {}
+        self.seq = 0
+        self.done = asyncio.Event()
+        self.error: BaseException | None = None
+
+    def get(self, slot_id: Any) -> GuiSlot:
+        return self.slots.get(str(slot_id or "")) or next(iter(self.slots.values()))
+
+    def spawn(self, resume_id: str | None = None, cont: bool = False, like: GuiSlot | None = None) -> GuiSlot:
+        """Percakapan baru (atau lanjutan resume_id) dengan model/mode/effort yang sama seperti `like`."""
+        self.seq += 1
+        args = copy.copy(like.ui.args if like else self.args)
+        args.resume, args.cont = None, False
+        slot = GuiSlot(self, self.seq, args)
+        self.slots[slot.id] = slot
+        slot.task = asyncio.ensure_future(self.run_slot(slot, resume_id, cont))
+        return slot
+
+    async def run_slot(self, slot: GuiSlot, rid: str | None, cont: bool) -> None:
+        _CONSOLE_VAR.set(slot.console)  # semua output percakapan ini (dan task turunannya) ke tab-nya sendiri
+        ui, hub = slot.ui, slot.hub
+        ticker = asyncio.ensure_future(status_ticker(ui, hub))
+        try:
+            if cont and not rid:  # -c: lembar riwayat percakapan terakhir ikut ditampilkan
+                latest = await asyncio.to_thread(session_infos, self.repo, 1)
+                if latest:
+                    ui.new_view("resume", latest[0].session_id)
+            if rid:
+                ui.new_view("resume", rid)
+            while True:
+                action = await session(ui, rid, cont)
+                cont = False
+                done, rid = after_session(ui, action, self.repo)
+                if done:  # /exit (tombol Keluar) dari percakapan mana pun menutup seluruh GUI
+                    self.finish()
+                    return
+        except asyncio.CancelledError:
+            raise
+        except BaseException as e:
+            if not isinstance(e, KeyboardInterrupt):
+                text = explain_error(e, ui.args.buffer_mb) if isinstance(e, Exception) else str(e)
+                hub.emit("fatal", {"text": f"claude-code-mini berhenti karena error: {text}"})
+            self.finish(e)
+        finally:
+            ticker.cancel()
+
+    def finish(self, err: BaseException | None = None) -> None:
+        if err is not None and self.error is None:
+            self.error = err
+        self.done.set()
+
+    async def close_slot(self, slot_id: str) -> str:
+        """Tutup satu percakapan (prosesnya dihentikan, percakapannya tetap tersimpan). "" kalau berhasil."""
+        slot = self.slots.get(slot_id)
+        if slot is None:
+            return "Percakapan itu sudah ditutup."
+        if len(self.slots) == 1:
+            return "Ini satu-satunya percakapan yang terbuka."
+        del self.slots[slot_id]
+        if slot.task is not None:
+            slot.task.cancel()
+            with contextlib.suppress(BaseException):
+                await slot.task
+        slot.hub.emit("bye", {"closed": True})
+        await asyncio.sleep(0.1)
+        slot.hub.close()
+        return ""
+
+    def summary(self) -> list[dict[str, Any]]:
+        out = []
+        for sl in self.slots.values():
+            ui = sl.ui
+            out.append({"id": sl.id, "title": ui.slot_title or "Percakapan baru", "session": ui.session_id or "",
+                        "busy": bool(ui.busy() or ui.auto_running()), "asking": bool(ui.waiters),
+                        "tasks": len(ui.running_bg()), "cost": f"${ui.cost_total:.4f}"})
+        return out
+
+    async def handle_api(self, action: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Aksi tingkat aplikasi (daftar/buka/tutup percakapan); selebihnya diteruskan ke percakapan `body.slot`."""
+        if action == "slots":
+            return {"ok": True, "items": self.summary()}
+        if action == "spawn":
+            from_slot = self.get(body.get("slot"))
+            sid = str(body.get("resume") or "")
+            if sid:
+                open_in = next((sl for sl in self.slots.values() if sl.ui.session_id == sid), None)
+                if open_in is not None:  # sudah terbuka di percakapan lain: pindah ke sana saja
+                    return {"ok": True, "slot": open_in.id}
+                if sid not in {x.session_id for x in await asyncio.to_thread(session_infos, self.repo, 500)}:
+                    return {"ok": False, "error": "Percakapan itu tidak ada di folder ini."}
+            if len(self.slots) >= MAX_SLOTS:
+                return {"ok": False, "error": f"Maksimal {MAX_SLOTS} percakapan paralel. Tutup salah satu dulu."}
+            return {"ok": True, "slot": self.spawn(sid or None, like=from_slot).id}
+        if action == "close":
+            err = await self.close_slot(str(body.get("id") or ""))
+            return {"ok": not err, "error": err, "items": self.summary()}
+        slot = self.get(body.get("slot"))
+        if action == "delete" and any(sl.ui.session_id == str(body.get("id") or "") for sl in self.slots.values()):
+            return {"ok": False, "error": "Percakapan itu sedang terbuka. Tutup dulu dari daftar Sedang berjalan."}
+        token = _CONSOLE_VAR.set(slot.console)  # output perintah dari browser ke tab percakapan itu
+        try:
+            return await slot.ui.handle_api(action, body)
+        finally:
+            _CONSOLE_VAR.reset(token)
+
+
 def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continue_last: bool) -> WebUI:
-    """Mode --gui: server web lokal + sesi Claude di event loop yang sama, sampai /exit atau Ctrl+C di terminal."""
+    """Mode --gui: server web lokal + percakapan Claude (bisa beberapa sekaligus) di event loop yang sama, sampai
+    /exit atau Ctrl+C di terminal."""
     global console
     term = console
-    hub = WebHub()
-    ui = WebUI(repo, args, hub)
     token = secrets.token_urlsafe(24)
+    result: list[WebUI] = []
 
     async def main_coro() -> None:
         global console
-        hub.loop = asyncio.get_running_loop()
+        app = GuiApp(repo, args, asyncio.get_running_loop())
         server = task = None
         try:
+            console = _SlotConsole(term)  # tiap percakapan menulis ke tab-nya sendiri (lihat GuiApp.run_slot)
+            first = app.spawn(resume_id, continue_last)
+            result.append(first.ui)
             # cookie per port: dua GUI di port berbeda tidak saling menimpa
             launch = [secrets.token_urlsafe(18)]
             server, task, port = await start_web_server(
-                lambda p: build_web_app(ui, hub, token, f"ccmini_{p}", launch), args.port)
+                lambda p: build_web_app(app, token, f"ccmini_{p}", launch), args.port)
             url = f"http://127.0.0.1:{port}/?t={token}"
             # Browser dibuka dengan kode sekali pakai: baris perintah proses browser bisa dilihat proses lain (ps),
             # token permanennya tidak ikut di sana. URL ber-token hanya dicetak di terminal ini.
@@ -8660,7 +8914,7 @@ def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continu
                            "lalu buka URL itu di browser.[/]", soft_wrap=True)
             stopping = False
 
-            def request_stop() -> None:  # Ctrl+C pertama: tutup sesi dengan rapi; kedua: paksa
+            def request_stop() -> None:  # Ctrl+C pertama: tutup semua percakapan dengan rapi; kedua: paksa
                 nonlocal stopping
                 if stopping:
                     return
@@ -8669,56 +8923,52 @@ def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continu
                 release()
                 with contextlib.suppress(ValueError):
                     signal.signal(signal.SIGINT, signal.default_int_handler)
-                ui.prompt.abort(EOFError())
+                for sl in list(app.slots.values()):
+                    sl.ui.prompt.abort(EOFError())
 
             release = on_ctrl_c(asyncio.get_running_loop(), request_stop)
-            console = WebConsole(hub.emit)
-            ticker = asyncio.ensure_future(status_ticker(ui, hub))
             await asyncio.to_thread(clean_uploads)
 
             async def update_watch() -> None:  # versi baru terdeteksi saat GUI jalan -> beri tahu browser
                 note = update_notice(await asyncio.to_thread(check_for_update))
                 if note:
-                    hub.emit("update", {"text": note})
+                    for sl in list(app.slots.values()):
+                        sl.hub.emit("update", {"text": note})
 
             asyncio.ensure_future(update_watch())
-            try:
-                rid, cont = resume_id, continue_last
-                if cont and not rid:  # -c: lembar riwayat percakapan terakhir ikut ditampilkan
-                    latest = await asyncio.to_thread(session_infos, repo, 1)
-                    if latest:
-                        ui.new_view("resume", latest[0].session_id)
-                if rid:
-                    ui.new_view("resume", rid)
-                while True:
-                    action = await session(ui, rid, cont)
-                    cont = False
-                    done, rid = after_session(ui, action, repo)
-                    if done:
-                        break
-            except BaseException as e:
-                if not isinstance(e, (KeyboardInterrupt, asyncio.CancelledError)):
-                    text = explain_error(e, args.buffer_mb) if isinstance(e, Exception) else str(e)
-                    hub.emit("fatal", {"text": f"claude-code-mini berhenti karena error: {text}"})
-                raise
-            finally:
-                ticker.cancel()
+            await app.done.wait()
         finally:
+            slots = list(app.slots.values())
+            for sl in slots:  # percakapan lain yang masih jalan ikut ditutup (prosesnya dihentikan dengan rapi)
+                if sl.task is not None and not sl.task.done():
+                    sl.task.cancel()
+            await asyncio.gather(*(sl.task for sl in slots if sl.task is not None), return_exceptions=True)
             console = term
-            hub.emit("bye", {})
+            for sl in slots:
+                sl.hub.emit("bye", {})
             await asyncio.sleep(0.3)
-            hub.close()
+            for sl in slots:
+                sl.hub.close()
             if server is not None:
                 server.should_exit = True
                 with contextlib.suppress(BaseException):
                     await asyncio.wait_for(task, 5)
+            if slots and result and all(sl.ui is not result[0] for sl in slots):
+                result[0] = slots[0].ui  # percakapan pertama sudah ditutup: main() melaporkan yang masih terbuka
+            for sl in slots:  # percakapan lain yang masih terbuka: cara melanjutkannya (yang utama dicetak main())
+                if result and sl.ui is not result[0] and sl.ui.session_id:
+                    term.print(f"[dim]Percakapan lain ({rich_escape(clip(sl.ui.slot_title or sl.id, 50))}):[/]  "
+                               f"{self_command()} {quote_arg(str(repo))} --gui --resume {sl.ui.session_id}",
+                               soft_wrap=True)
+        if app.error is not None:
+            raise app.error
 
     try:
         asyncio.run(main_coro())
     except KeyboardInterrupt:
         console = term
         term.print("\n[dim]GUI dihentikan.[/]")
-    return ui
+    return result[0] if result else WebUI(repo, args, WebHub())
 
 
 def after_session(ui: UI, action: Any, repo: Path) -> tuple[bool, str | None]:

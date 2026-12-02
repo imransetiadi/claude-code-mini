@@ -82,10 +82,11 @@ class Gui:
                                     {"Content-Type": "application/json", "X-CCMini-Token": self.token})
         return json.loads(data) if status == 200 else {"status": status}
 
-    def replay(self, seconds=2.0):
-        """Event yang diterima tab yang baru dibuka / di-reload (koneksi SSE kedua, dibaca sebentar)."""
+    def replay(self, seconds=2.0, slot=""):
+        """Event yang diterima tab yang baru dibuka / di-reload (koneksi SSE kedua, dibaca sebentar). slot: percakapan
+        paralel lain (bawaan: percakapan pertama)."""
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=seconds)
-        conn.request("GET", "/events?t=" + self.token)
+        conn.request("GET", "/events?t=" + self.token + (f"&s={slot}" if slot else ""))
         resp, buf, end = conn.getresponse(), b"", time.time() + seconds
         with contextlib.suppress(OSError, http.client.HTTPException):
             while time.time() < end:
@@ -244,6 +245,33 @@ def test_flow(g):
           r.status == 200 and font[:4] == b"wOF2" and ctype == "font/woff2" and unknown == 404 and missing == 404
           and "font-src 'self'" in csp and 'url("/font/geist.woff2")' in page_html and "Inter," not in page_html,
           repr((r.status, font[:4], ctype, unknown, missing, csp)))
+
+    # percakapan paralel: percakapan baru dibuka dan dijawab selagi percakapan pertama masih bekerja
+    m = g.mark()
+    g.api("send", {"text": "[[sleep:3:3]]"})
+    g.wait(lambda e: e["type"] == "tool" and "leep" in e.get("summary", ""), 90, m)
+    sp = g.api("spawn", {})
+    slot2 = sp.get("slot", "")
+    g.api("send", {"slot": slot2, "text": "[[say:jawaban-paralel]]"})
+    got, first_busy, end = [], None, time.time() + 90
+    while time.time() < end:
+        got = g.replay(1.5, slot2)
+        if any(e["type"] == "assistant" and "jawaban-paralel" in e.get("html", "") for e in got):
+            first_busy = next((x["busy"] for x in g.api("slots").get("items", []) if x["id"] != slot2), None)
+            break
+    items = g.api("slots").get("items", [])
+    hello2 = next((e for e in got if e["type"] == "hello"), {})
+    leaked = any("jawaban-paralel" in e.get("html", "") for e in g.events[m:])
+    same = g.api("spawn", {"resume": next((x["session"] for x in items if x["id"] == slot2), "")})
+    g.turn_done(m)
+    check("G27 percakapan paralel: dibuka & dijawab saat percakapan pertama masih bekerja, output tidak tercampur",
+          sp.get("ok") and slot2 and hello2.get("slot") == slot2 and first_busy is True and len(items) == 2 and not leaked
+          and same.get("slot") == slot2, json.dumps([sp, items, first_busy, leaked, same])[:600])
+    closed = g.api("close", {"id": slot2})
+    last = g.api("close", {"id": next((x["id"] for x in closed.get("items", [])), "")})
+    check("G28 tutup percakapan paralel; percakapan terakhir tidak bisa ditutup",
+          closed.get("ok") and [x["id"] for x in closed.get("items", [])] != [slot2] and len(closed.get("items", [])) == 1
+          and not last.get("ok"), json.dumps([closed, last])[:400])
 
     # plan mode -> persetujuan rencana (isi rencana dari file rencana)
     g.api("mode", {"mode": "plan"})
