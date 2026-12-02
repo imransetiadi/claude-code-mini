@@ -869,6 +869,22 @@ run(_fill())
 check("Z25 riwayat event GUI dibatasi menurut ukuran: yang lama dibuang, yang baru tetap, jumlah yang dipangkas tercatat",
       hub.log_bytes <= 10_000 and hub.trimmed > 0 and hub.log[-1]["html"].endswith("49") and len(hub.log) + hub.trimmed == 50,
       repr((hub.log_bytes, hub.trimmed, len(hub.log))))
+if not ng.WINDOWS:  # Stop saat proses cucu (yang lolos dari kill) masih memegang pipe output
+    import threading as _th
+    ui = mkui()
+    t0 = time.monotonic()
+    th = _th.Thread(target=lambda: capture(lambda: ui.run_shell("sleep 30 & sleep 30")), daemon=True)
+    th.start()
+    for _ in range(50):
+        if ui.shell_proc is not None:
+            break
+        time.sleep(0.1)
+    time.sleep(0.5)
+    ui.shell_stopped = True
+    ui.shell_proc.kill()  # hanya shell-nya; "sleep 30 &" tetap hidup dan memegang stdout
+    th.join(10)
+    check("Z26 Stop !command: berhenti menunggu walau proses cucu masih memegang pipe output",
+          not th.is_alive() and time.monotonic() - t0 < 8 and ui.shell_proc is None, f"{time.monotonic() - t0:.1f}s")
 print("\nFAILS (git/T3 additions):", fails[nfails:] or "none")
 
 sys.exit(1 if fails else 0)

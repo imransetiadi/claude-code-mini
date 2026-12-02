@@ -1721,7 +1721,19 @@ class UI:
             proc = subprocess.Popen(shell_command(cmd), cwd=self.repo, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                     encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, **own_group)
             self.shell_proc, self.shell_stopped = proc, False
-            out, err = proc.communicate(timeout=600)
+            deadline = time.monotonic() + 600
+            while True:
+                try:
+                    out, err = proc.communicate(timeout=0.5)
+                    break
+                except subprocess.TimeoutExpired:
+                    if self.shell_stopped and proc.poll() is not None:
+                        # Stop: shell-nya sudah mati, tapi proses cucu yang lolos dari kill (mis. baru saja dijalankan
+                        # shell saat taskkill) masih memegang pipe output -> jangan menunggu sampai ia selesai.
+                        out, err = "", ""
+                        break
+                    if time.monotonic() > deadline:
+                        raise
             code = proc.returncode
             if self.shell_stopped:
                 err = (err + "\n" if err else "") + "dihentikan user"
