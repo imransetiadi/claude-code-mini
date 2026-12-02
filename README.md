@@ -28,8 +28,10 @@ the tests again. Every part of the screen is explained in [Your first session](#
   [6 save the key](#step-6-save-your-api-key) ·
   [7 check](#step-7-check-that-it-works)
 - [Your first session](#your-first-session), with screenshots
-- [The browser GUI](#the-browser-gui), with screenshots
-- [Everyday use](#everyday-use)
+- [The browser GUI](#the-browser-gui), with screenshots ·
+  [parallel conversations](#parallel-conversations)
+- [Everyday use](#everyday-use) ·
+  [Git: review, commit, pull request](#git-review-commit-pull-request)
 - [What the Indonesian labels mean](#what-the-indonesian-labels-mean)
 - [Changing your API key](#changing-your-api-key) (rotate)
 - [Update and uninstall](#update-and-uninstall)
@@ -42,7 +44,8 @@ the tests again. Every part of the screen is explained in [Your first session](#
 - **Claude Code look and feel**: see which files Claude reads, line-numbered diffs of its edits, the commands it
   runs, its todo list and its sub-agents, plus live token, cost and context usage.
 - **Claude Code permission prompts**: `1` yes · `2` yes, and don't ask again (saved to
-  `.claude/settings.local.json`) · `3` no, and tell Claude what to do instead.
+  `.claude/settings.local.json`) · `3` no, and tell Claude what to do instead. Pick with ↑/↓ and Enter, or type the
+  number.
 - **Permission modes**: `default`, `acceptEdits` and `plan` (cycle with Shift+Tab), a plan approval panel, and
   `--yolo` for sandboxes.
 - **Terminal or browser**: the same assistant runs in the terminal or, with `--gui`, as a local web app in your
@@ -82,7 +85,8 @@ the tests again. Every part of the screen is explained in [Your first session](#
   (`[Gambar #1]`), and an image file dragged into the terminal is attached too; in the GUI, paste or drop works
   wherever the cursor is.
 - **Claude asks when it needs you**: multiple-choice questions from Claude (Claude Code's `AskUserQuestion`)
-  appear as a numbered panel in the terminal and as clickable cards in the GUI, with room for your own answer.
+  appear as a menu in the terminal and as cards in the GUI: choose with ↑/↓ and Enter (Space ticks options in
+  multi-select questions), type a number, or write your own answer.
 - **Effort on the fly**: change how hard Claude thinks mid-session with `/effort high` or the GUI's Effort menu.
 - **Export**: `/export` saves the conversation as a Markdown file.
 - **Know what you spend**: live cost per turn and session, and `/cost` adds today, the last 7 and the last 30 days,
@@ -408,8 +412,9 @@ Enter. Any language works; the prompts here are in Indonesian, like the interfac
    API key is being used.
 4. **Each action is an activity line**: `● Bash(…)` runs a command, `● Read(…)` reads a file, `● Update(…)` edits
    one, and so on.
-5. **`🔐 Claude minta izin`** ("Claude asks for permission") appears before Claude runs a command. Type a number and
-   press Enter (Enter alone means `1`):
+5. **`🔐 Claude minta izin`** ("Claude asks for permission") appears before Claude runs a command. Move the `❯`
+   marker with ↑/↓ and press Enter, or type a number and press Enter (Enter alone means `1`; Esc or Ctrl+C
+   cancels):
    - `1 Ya`: yes, this once.
    - `2 Ya, dan jangan tanya lagi untuk Bash(python3 -m unittest -v)`: yes, and don't ask again for this command.
      The rule is saved in `.claude/settings.local.json` in your project.
@@ -494,15 +499,18 @@ your choice is remembered. The screenshots below show the dark theme, or the lig
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/gui-permission-dark.png">
-  <img src="docs/images/gui-permission.png" width="100%" alt="The GUI asking for permission: the top bar with the folder and the buttons Baru, Riwayat, Rewind, Bantuan, the theme button and Keluar; on the left the history sidebar 'Riwayat obrolan' with a search box and the conversation under 'Hari ini'; a Bash tool card with the command python3 -m unittest -v; a glowing permission card with the buttons 1 Ya, 2 Ya dan jangan tanya lagi, and 3 Tidak; above the message box, the status line with a Stop button; at the bottom, the Mode, Model (with its price) and Effort selectors, the cost and the connection status.">
+  <img src="docs/images/gui-permission.png" width="100%" alt="The GUI asking for permission: the top bar with the folder and the buttons Baru, Riwayat, Rewind, Bantuan, the theme button and Keluar; on the left the history sidebar 'Riwayat obrolan' with a search box and the conversation under 'Hari ini'; a Bash tool card with the command python3 -m unittest -v; a permission card with the buttons 1 Ya, 2 Ya dan jangan tanya lagi, and 3 Tidak; above the message box, the status line with a Stop button; at the bottom, the Mode, Model (with its price) and Effort selectors, the cost and the connection status.">
 </picture>
 
 *The same first request in the GUI, waiting for permission.*
 
-1. **Top bar**: the project folder and the buttons **Baru** ("new", a fresh conversation, like `/clear`),
-   **Riwayat** ("history", shows or hides the history sidebar), **Rewind** (undo file changes), **Bantuan**
-   ("help"), the theme button, and **Keluar** ("quit"). A new conversation starts with four starter prompts you
-   can click (explain the project, find bugs, write tests, summarize recent changes).
+1. **Top bar**: the project folder and the buttons **Baru** ("new", a fresh conversation; while Claude is still
+   working it opens a [parallel conversation](#parallel-conversations) instead of stopping anything),
+   **Riwayat** ("history", shows or hides the history sidebar; a number on it counts the open conversations),
+   the git branch (`main ±3`: files changed; it opens the **Perubahan** panel, see
+   [Git](#git-review-commit-pull-request)), **Rewind** (undo file changes), **Bantuan** ("help"), the theme button,
+   and **Keluar** ("quit"). A new conversation starts with four starter prompts you can click (explain the project,
+   find bugs, write tests, summarize recent changes).
 2. **History sidebar** (`Riwayat obrolan`): the conversations in the project folder, newest first, with the open one
    marked. Click one to continue it, or **+ Baru** to start a new one. Each switch opens a clean page: a new
    conversation starts empty, and a continued one shows its own messages, answers and tool cards from the start,
@@ -513,8 +521,9 @@ your choice is remembered. The screenshots below show the dark theme, or the lig
    page.
 3. **The conversation**: your messages are bubbles on the right, and each tool call is a card (here `Bash` with its
    command).
-4. **Permission questions are cards with buttons.** Click one or press `1`, `2` or `3`. Choosing `3`
-   ("Tidak", "no") opens a field for what Claude should do instead. While a question waits, the tab title shows 🔐.
+4. **Permission questions are cards with buttons.** Click one, press `1`, `2` or `3`, or move with ↑/↓ and press
+   Enter. Choosing `3` ("Tidak", "no") opens a field for what Claude should do instead. While a question waits, the
+   tab title shows 🔐.
 5. **Above the message box**: what Claude is doing, for how long, and a **■ Stop** button (Esc does the same).
 6. **Bottom bar**: the permission mode, model and effort selectors, the session cost (the context usage joins it
    after the first answer), and the connection status (`terhubung`, "connected"). A new effort applies from Claude's
@@ -543,7 +552,7 @@ your choice is remembered. The screenshots below show the dark theme, or the lig
    with its `Read` tool, which handles images, PDFs and text. Your bubble shows the images themselves; click one to
    enlarge it.
 6. **Claude's questions.** When Claude asks a multiple-choice question, it appears as a card: click an option
-   (or press its number), tick several where the card says `boleh pilih lebih dari satu` ("pick more than one"),
+   (press its number, or move with ↑/↓ and press Enter or Space), tick several where the card says `boleh pilih lebih dari satu` ("pick more than one"),
    or type your own answer under `Lainnya` ("other"). Then click **Kirim jawaban** ("send answer"); a single
    question with one choice is sent as soon as you click. **Biarkan Claude memutuskan** ("let Claude decide") hands
    the choice back to Claude.
@@ -569,13 +578,35 @@ Keys in the GUI:
 | Tab | Pick the `/command` or `@path` suggestion shown while typing |
 | ↑ in the empty message box | Bring back the last message you sent |
 | Ctrl+B (⌘B on a Mac) | Show or hide the history sidebar |
+| Ctrl+Shift+G (⌘⇧G on a Mac) | Show or hide the **Perubahan** (changes) panel |
 | Ctrl+V with an image or file copied | Attach it (anywhere on the page) |
+| Ctrl+Shift+V | Paste a long text inline instead of attaching it as a `.txt` file (pastes of 32 KB or more become files) |
 | 1 / 2 / 3 | Answer the permission question on screen, or pick an option in Claude's question card |
+| ↑ / ↓, then Enter or Space | Move between the options of a permission or question card and pick one |
 
 Everything else, such as `!command`, `@file`, `# note`, `/goal`, `/tasks`, `/model` or `/copy 2`, is typed into the
 message box as in the terminal. Conversations from the GUI and the terminal are stored in the same place, so you can
 continue them either way. To stop, click **Keluar**, type `/exit`, or press Ctrl+C in the terminal. Reloading the
 page or opening a second tab does not interrupt anything.
+
+### Parallel conversations
+
+The GUI can run several conversations at once, each with its own Claude process. While Claude is working (or a
+background task is running), **+ Baru** opens a new conversation next to it, and clicking an old conversation in
+the history opens it next to it, instead of asking to stop the running one. When nothing is running, both behave as
+before and simply switch.
+
+The sidebar then shows **Sedang berjalan** ("running") above the history, with each open conversation and its state:
+a blue pulsing dot while Claude works (`sedang bekerja`), amber when it waits for you (`menunggu jawabanmu`), grey
+when it is ready (`siap`), plus background tasks and cost. Click one to switch; ✕ closes it (its Claude process
+stops, the conversation stays in the history). The **Riwayat** button shows how many are open and turns amber when
+another conversation waits for you, and a toast (plus a notification when 🔔 is on) tells you when another
+conversation finishes or asks for permission. Each conversation keeps its own model, mode, effort and unsent text.
+
+Up to 8 conversations can be open. `/exit`, **Keluar** or Ctrl+C in the terminal closes all of them, and the
+terminal prints how to continue each one. Conversations in the same folder work on the same files, so give them
+separate tasks, or start the GUI in a [worktree](#git-review-commit-pull-request) for work that must not collide.
+The terminal version runs one conversation at a time.
 
 > **Security.** The GUI server only accepts connections from the same computer, and every request must carry the
 > random token printed in the terminal (the `?t=…` part of the address), so other web pages cannot drive it. Don't
@@ -639,9 +670,10 @@ Other Claude Code commands, such as `/compact` and `/init`, and your own `.claud
 to Claude Code.
 
 **When Claude asks you something.** Sometimes Claude needs a decision only you can make, such as which database to
-use. It then shows a question with numbered options (`❓ Claude bertanya`, "Claude asks"). Type a number and press
-Enter (Enter alone picks 1), several numbers like `1,3` when the panel allows more than one, or just type your own
-answer. In `-p` mode, with nobody to ask, Claude is told to choose itself and say what it assumed.
+use. It then shows a question with numbered options (`❓ Claude bertanya`, "Claude asks"). Move the `❯` marker with
+↑/↓ and press Enter; when the question allows more than one answer, Space ticks options (`[x]`) and Enter sends
+them. Typing works too: a number, several numbers like `1,3`, or your own answer. Esc or Ctrl+C cancels. Set
+`CCMINI_NO_ARROWS=1` for the plain typed prompt. In `-p` mode, with nobody to ask, Claude is told to choose itself and say what it assumed.
 
 **A bell when Claude needs you.** When a turn has run for at least 30 seconds, the terminal beeps once when Claude
 finishes or asks a question, in case you switched to another window. Set `CCMINI_NO_BELL=1` to turn it off.
@@ -776,10 +808,13 @@ If Claude starts background tasks, `-p` waits for them (and for Claude's follow-
 | `Hari ini` · `Kemarin` · `7 hari terakhir` · `Lebih lama` | Today · Yesterday · Last 7 days · Older (history groups) |
 | `Tema: gelap` · `terang` · `ikuti sistem` | Theme: dark · light · follow the system |
 | `📝 2 file berubah` · `/diff turn untuk detail` | 2 files changed · details with /diff turn |
-| `Perubahan` · `Giliran terakhir` · `Belum masuk commit` | Changes · Last turn · Not committed yet (GUI panel) |
+| `Perubahan` · `Giliran terakhir` · `Belum masuk commit` · `Branch` | Changes · Last turn · Not committed yet · Whole branch (GUI panel) |
 | `Lihat perubahan` · `Buat PR` · `Review oleh Claude` | View changes · Create PR · Review by Claude |
 | `Pesan commit` · `Ubah teksnya…` · `Batal` | Commit message · Edit the text… · Cancel |
 | `▶ Aksi` · `Aksi proyek` | Actions · Project actions (`/run`) |
+| `Sedang berjalan` · `sedang bekerja` · `menunggu jawabanmu` · `siap` | Running · working · waiting for you · ready (parallel conversations) |
+| `↑↓ pindah · Enter pilih` · `spasi centang` | ↑↓ move · Enter picks · Space ticks |
+| `Langsung ke kolom pesan` | Skip to the message box (keyboard link) |
 | `tempelan-1.txt` · `[Lampiran #1]` | Pasted text saved as a file · attachment #1 |
 | `[Gambar #1]` · `ditempel dari clipboard` | [Image #1] · pasted from the clipboard |
 | `Semua beres.` · `masalah perlu diperbaiki` | All good. · problems to fix (`--doctor`) |
@@ -975,7 +1010,8 @@ oldest supported Python (3.10) on Ubuntu ([workflow](.github/workflows/tests.yml
 Claude Code engine against a small local fake of the Messages API ([`tests/fakeapi.py`](tests/fakeapi.py)), so they
 need no API key and cost nothing. They cover `--setup`, `-p` mode and its exit codes, the interactive UI in a
 pseudo-terminal (permission prompts, typing while Claude works, Esc, Shift+Tab, `!command` and `@file`), and the
-GUI over HTTP. On Windows they also check a run without Git Bash.
+GUI over HTTP, including the per-turn changes panel and parallel conversations. Unit tests cover the git commands
+(`/diff`, `/commit`, `/run`, `--worktree`) against throwaway repositories. On Windows they also check a run without Git Bash.
 
 The installers are tested the same way. `install.sh` and `install.ps1` run in a pseudo-terminal, where the test
 types text that isn't a key, a key the fake API rejects, and then a valid one. The test then runs the installed
