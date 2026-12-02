@@ -15,6 +15,8 @@ from rich.console import Console
 ng.console = ng.Console(file=open(os.devnull, "w"), force_terminal=False, width=200, highlight=False)  # dummy; replaced per check
 import tempfile as _tf
 ng.COST_LOG = Path(_tf.mkdtemp()) / "usage.jsonl"  # tes tidak boleh menulis ke catatan biaya asli user (/cost)
+ng.PREFS_FILE = Path(_tf.mkdtemp()) / "prefs.json"  # ... dan tidak boleh mengubah pilihan /limit user
+os.environ.pop("CCMINI_ON_LIMIT", None)
 fails = []
 def check(name, cond, info=""):
     print(("ok   " if cond else "FAIL ") + name + (f"  [{info}]" if info and not cond else ""))
@@ -885,6 +887,64 @@ if not ng.WINDOWS:  # Stop saat proses cucu (yang lolos dari kill) masih memegan
     th.join(10)
     check("Z26 Stop !command: berhenti menunggu walau proses cucu masih memegang pipe output",
           not th.is_alive() and time.monotonic() - t0 < 8 and ui.shell_proc is None, f"{time.monotonic() - t0:.1f}s")
+# --- limit API: deteksi, jam reset, lanjut otomatis / manual
+now = 1_800_000_000.0
+r1 = ng.parse_limit("API Error: Request rejected (429) · This request would exceed the rate limit", "rate_limit", now)
+r2 = ng.parse_limit("API Error: 400 You have reached your specified API usage limits. You will regain access on "
+                    "2027-02-15 at 03:30 UTC.", "unknown", now)
+r3 = ng.parse_limit("Claude AI usage limit reached|1800003600", None, now)
+r4 = ng.parse_limit("API Error: Repeated 529 Overloaded errors", "unknown", now)
+r5 = ng.parse_limit("Credit balance is too low", "billing_error", now)
+r6 = ng.parse_limit("rate limit hit, try again in 3 minutes", None, now)
+import datetime as _dt
+check("Z27 parse_limit: 429 (+60 dtk), batas bulanan (jam UTC), format Claude Code |epoch, 529, 'try again in'; kredit habis bukan limit",
+      r1 == (now + 60, "rate limit API") and r2 is not None
+      and r2[0] == _dt.datetime(2027, 2, 15, 3, 30, tzinfo=_dt.timezone.utc).timestamp() and r3 == (1800003600.0, "batas pemakaian")
+      and r4 == (now + 60, "server Anthropic sedang penuh") and r5 is None and r6 is not None and r6[0] == now + 180,
+      repr((r1, r2, r3, r4, r5, r6)))
+saved_l = ng.save_pref
+check("Z28 pilihan /limit: bawaan 'tanya', tersimpan di prefs, --on-limit menang",
+      ng.limit_mode_default() == "tanya" and (ng.save_pref("on_limit", "otomatis") or True)
+      and ng.limit_mode_default() == "otomatis" and ng.limit_mode_default("manual") == "manual"
+      and ng.limit_mode_default("auto") == "otomatis", repr(ng.load_prefs()))
+ng.PREFS_FILE.unlink()
+saved_margin = ng.LIMIT_MARGIN
+ng.LIMIT_MARGIN = 0
+try:
+    ui = mkui(); ui.limit_mode = "otomatis"; rang = []
+    ui.notify_done = lambda text: rang.append(text)
+    async def _auto():
+        ui.limit_task = asyncio.ensure_future(ng.limit_flow(ui, time.time() + 0.3, "rate limit API"))
+        await asyncio.sleep(0.1)
+        status = ui.limit_label() if ui.limit_at else ""
+        await ui.limit_task
+        return status
+    status = None
+    out = capture(lambda: globals().__setitem__("_st", run(_auto())))
+    check("Z29 kena limit + mode otomatis: toolbar menghitung mundur, lalu 'lanjutkan' dikirim sendiri saat reset",
+          list(ui.prompt.queue) == ["lanjutkan"] and "lanjut otomatis" in _st and ui.limit_at == 0 and ui.limit_streak == 1
+          and rang and "melanjutkan" in out, repr((list(ui.prompt.queue), _st, out[-300:], rang)))
+    ui = mkui(); ui.limit_mode = "manual"; rang = []
+    ui.notify_done = lambda text: rang.append(text)
+    out = capture(lambda: run(ng.limit_flow(ui, time.time() + 0.2, "rate limit API")))
+    ui2 = mkui(); ui2.limit_mode = "otomatis"
+    async def _overtaken():
+        t = asyncio.ensure_future(ng.limit_flow(ui2, time.time() + 0.5, "rate limit API"))
+        await asyncio.sleep(0.1)
+        ui2.turn_seq += 1  # user mengirim pesan sendiri sebelum reset
+        await t
+    capture(lambda: run(_overtaken()))
+    check("Z30 mode manual: tidak mengirim apa-apa, cuma memberi tahu saat reset; pesan user sebelum reset membatalkan lanjut otomatis",
+          not ui.prompt.queue and rang == ["Limit sudah reset"] and "ketik 'lanjutkan'" in out and not ui2.prompt.queue,
+          repr((list(ui.prompt.queue), rang, out[-300:], list(ui2.prompt.queue))))
+    ui = mkui()
+    out = capture(lambda: run(ng.limit_command(ui, "otomatis")))
+    check("Z31 /limit otomatis: mode berubah dan tersimpan untuk sesi berikutnya",
+          ui.limit_mode == "otomatis" and ng.load_prefs().get("on_limit") == "otomatis" and "tersimpan" in out, out)
+finally:
+    ng.LIMIT_MARGIN = saved_margin
+    with contextlib.suppress(OSError):
+        ng.PREFS_FILE.unlink()
 print("\nFAILS (git/T3 additions):", fails[nfails:] or "none")
 
 sys.exit(1 if fails else 0)

@@ -10,6 +10,9 @@ def main() -> None:
     p.add_argument("--mode", default="acceptEdits", choices=MODES, help="mode izin awal (default: acceptEdits)")
     p.add_argument("--effort", choices=EFFORTS, help="seberapa keras Claude berpikir (default: bawaan model)")
     p.add_argument("--budget", type=float, help="batas biaya maksimal dalam USD, mis. 5")
+    p.add_argument("--on-limit", choices=sorted(LIMIT_ALIASES), metavar="{otomatis,manual,tanya}",
+                   help="kalau kena limit API: lanjut otomatis saat reset, manual, atau tanya dulu (bawaan: pilihan "
+                        "terakhir dari /limit, atau tanya)")
     p.add_argument("--yolo", action="store_true", help="semua tool jalan tanpa tanya izin - hati-hati!")
     p.add_argument("-c", "--continue", dest="cont", action="store_true", help="lanjutkan percakapan terakhir")
     p.add_argument("-r", "--resume", nargs="?", const="", metavar="SESSION_ID",

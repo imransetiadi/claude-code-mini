@@ -30,7 +30,7 @@ class Gui:
 
     def __init__(self):
         self.proc = subprocess.Popen(APP + [str(REPO), "--model", "haiku", "--gui", "--no-browser", "--port", "0"],
-                                     env=env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                     env=env(CCMINI_LIMIT_WAIT="4", CCMINI_ON_LIMIT=None), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT)
         self.out: list[str] = []
         self.events: list[dict] = []
@@ -325,6 +325,17 @@ def test_flow(g):
     check("G33 dashboard biaya: 30 hari, total & giliran dari catatan lokal, rincian per model",
           us.get("ok") and len(us.get("days", [])) == 30 and us.get("turns", 0) >= 1 and us.get("month", 0) > 0
           and us.get("models") and us["models"][0]["cost"] > 0, json.dumps(us)[:400])
+
+    m = g.mark()
+    g.api("send", {"text": "[[limit:429:3]]"})
+    ask = g.wait(lambda e: e["type"] == "ask" and "Kena limit API" in e.get("title", ""), 90, m)
+    g.api("answer", {"id": ask["id"], "value": "otomatis"})
+    pill = g.wait(lambda e: e["type"] == "status" and "lanjut otomatis" in (e.get("limit") or ""), 30, m)
+    done = g.wait(lambda e: e["type"] == "assistant" and "LANJUT OK" in e.get("html", ""), 90, m)
+    cleared = g.wait(lambda e: e["type"] == "status" and not e.get("limit") and not e.get("busy"), 60, m)
+    check("G34 kena limit (GUI): kartu pilihan lanjut otomatis/manual, pill hitung mundur, saat reset Claude melanjutkan sendiri",
+          [o["value"] for o in ask.get("options", [])] == ["otomatis", "selalu", "manual"] and pill and done and cleared,
+          json.dumps([ask, pill.get("limit")], ensure_ascii=False)[:500])
 
     # plan mode -> persetujuan rencana (isi rencana dari file rencana)
     g.api("mode", {"mode": "plan"})

@@ -52,6 +52,7 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
             else:
                 to_send = compose(ui, raw)
             await run_turn(client, ui, to_send, raw)
+            await print_limit_retry(client, ui)
             main_result, main_interrupted = ui.last_result, ui.interrupted  # dicek ulang di bawah untuk exit code
             await goal_after_turn(client, ui)
             await wait_background(ui)

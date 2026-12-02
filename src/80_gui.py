@@ -707,6 +707,7 @@ class WebUI(UI):
             "git": self.git_badge(), "is_git": self.git_top not in (None, False),
             "cost_all": (f"${self.app.total_cost():.4f}" if getattr(self, "app", None) is not None and len(self.app.slots) > 1 else ""),
             "worktree": (self.worktree or {}).get("name", ""), "ci": self.ci_status,
+            "limit": self.limit_label() if self.limit_at else "",
         }
 
     async def show_turn_changes(self, files: list[dict[str, Any]]) -> None:

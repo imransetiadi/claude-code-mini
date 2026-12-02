@@ -662,6 +662,7 @@ const H = {
     st.isGit = !!s.is_git;
     $("ci").innerHTML = s.ci ? icon("eye") : ""; if (s.ci) $("ci").appendChild(document.createTextNode("CI " + s.ci));
     $("ci").classList.toggle("fail", !!s.ci && s.ci.includes("gagal"));
+    $("limit").innerHTML = s.limit ? icon("warning-circle") : ""; if (s.limit) $("limit").appendChild(document.createTextNode(s.limit));
     $("cost").textContent = (s.cost || "") + (s.cost_all ? " · semua " + s.cost_all : "");
     $("cost").title = s.cost_all ? "Biaya percakapan ini · total semua percakapan yang terbuka (--budget berlaku untuk totalnya)" : "Biaya percakapan ini";
     $("goal").innerHTML = s.goal ? icon("target") : ""; if (s.goal) $("goal").appendChild(document.createTextNode(s.goal.replace(EMOJI_LEAD, "")));

@@ -1218,6 +1218,7 @@ LOCAL_COMMANDS = {
     "/commit": "commit semua perubahan; tanpa pesan = Claude yang menulis pesannya ( /commit <pesan> )",
     "/pr": "push branch + buat pull request GitHub (judul & deskripsi ditulis Claude, butuh gh) · /pr watch = pantau CI",
     "/run": "aksi proyek dari .claude-code-mini.json / t3.json ( /run = daftar, /run test = jalankan )",
+    "/limit": "kalau kena limit API: lanjut otomatis saat reset atau manual ( /limit otomatis · manual · tanya · batal · sekarang )",
     "/worktree": "daftar worktree · /worktree remove <nama> · /worktree prune (baru: claude-code-mini --worktree nama)",
     "/clear": "mulai percakapan baru (konteks lama dibuang)",
     "/exit": "keluar",
@@ -1261,7 +1262,7 @@ GOAL_CLEAR_WORDS = {"clear", "stop", "off", "reset", "none", "cancel"}
 GOAL_CLEAR_ALIASES = {"batal", "hapus"}
 
 # Perintah lokal yang aman dijalankan saat Claude sedang bekerja (cuma membaca status / tidak menyentuh percakapan).
-IMMEDIATE_COMMANDS = {"/help", "/tasks", "/status", "/cost", "/allow", "/stop", "/mode", "/copy"}
+IMMEDIATE_COMMANDS = {"/help", "/tasks", "/status", "/cost", "/allow", "/stop", "/mode", "/copy", "/limit"}
 DRAIN = object()  # hasil khusus prompt: ditutup sementara untuk memproses antrean (bukan ketikan user)
 BUSY_HINT = "ketik pesan susulan… Enter = kirim (dibaca Claude setelah langkah ini) · Esc = hentikan"
 
@@ -1553,6 +1554,88 @@ def fmt_dur(sec: float) -> str:
     if sec < 3600:
         return f"{sec // 60}m {sec % 60:02d}s"
     return f"{sec // 3600}j {sec % 3600 // 60:02d}m"
+
+
+# ---------------------------------------------------------------- batas pemakaian (limit) API
+# Kalau giliran berhenti karena limit (rate limit 429, batas pemakaian bulanan "regain access on ...", server penuh),
+# percakapan bisa dilanjutkan otomatis saat limitnya reset, atau manual. Pilihan bawaan: /limit atau --on-limit.
+LIMIT_MODES = {"tanya": "tanya setiap kali kena limit", "otomatis": "lanjut otomatis saat limit reset",
+               "manual": "beri tahu saat reset, saya yang melanjutkan"}
+LIMIT_ALIASES = {"ask": "tanya", "auto": "otomatis", "otomatis": "otomatis", "manual": "manual", "tanya": "tanya"}
+LIMIT_CONTINUE = "lanjutkan"  # pesan yang dikirim saat lanjut otomatis
+LIMIT_DEFAULT_WAIT = int(os.environ.get("CCMINI_LIMIT_WAIT") or 60)  # 429 tanpa jam reset: limit API per menit
+LIMIT_MARGIN = 5  # detik ekstra setelah jam reset, supaya tidak langsung kena lagi
+LIMIT_MAX_AUTO = 5  # lanjut otomatis berturut-turut yang masih kena limit -> berhenti, jangan berputar terus
+PREFS_FILE = CONFIG_DIR / "prefs.json"
+
+
+def load_prefs() -> dict[str, Any]:
+    try:
+        data = json.loads(PREFS_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_pref(key: str, value: Any) -> None:
+    data = load_prefs()
+    data[key] = value
+    with contextlib.suppress(OSError):
+        PREFS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        PREFS_FILE.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def limit_mode_default(cli: str | None = None) -> str:
+    """--on-limit > CCMINI_ON_LIMIT > pilihan tersimpan (/limit) > "tanya"."""
+    for v in (cli, os.environ.get("CCMINI_ON_LIMIT"), load_prefs().get("on_limit")):
+        mode = LIMIT_ALIASES.get(str(v or "").strip().lower())
+        if mode:
+            return mode
+    return "tanya"
+
+
+def parse_limit(text: str, error: str | None = None, now: float | None = None) -> tuple[float, str] | None:
+    """(waktu reset sebagai epoch, jenis limit) kalau pesan error berarti kena limit pemakaian; None kalau bukan.
+    Kredit habis (billing) TIDAK termasuk: tidak ada jam reset, harus isi saldo dulu."""
+    import datetime as _dt
+    now = time.time() if now is None else now
+    t = text or ""
+    low = t.lower()
+    m = re.search(r"regain access on (\d{4}-\d{2}-\d{2}) at (\d{1,2}):(\d{2})\s*UTC", t, re.I)
+    if m:
+        y, mo, d = (int(x) for x in m.group(1).split("-"))
+        at = _dt.datetime(y, mo, d, int(m.group(2)), int(m.group(3)), tzinfo=_dt.timezone.utc).timestamp()
+        return max(at, now), "batas pemakaian API"
+    m = re.search(r"usage limit[^|]*\|(\d{9,11})\b", t, re.I)  # format Claude Code: "...limit reached|1735689600"
+    if m:
+        return max(float(m.group(1)), now), "batas pemakaian"
+    m = re.search(r"resets? (?:at )?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", t, re.I)
+    if m and ("limit" in low or error == "rate_limit"):
+        h = int(m.group(1)) % 12 + (12 if m.group(3).lower() == "pm" else 0)
+        base = _dt.datetime.fromtimestamp(now).replace(hour=h, minute=int(m.group(2) or 0), second=0, microsecond=0)
+        at = base.timestamp()
+        return (at if at > now else at + 86400), "batas pemakaian"
+    rate = error == "rate_limit" or bool(re.search(r"\b429\b|rate_limit_error|rate limit", low))
+    busy = bool(re.search(r"\b529\b|overloaded", low))
+    if not (rate or busy):
+        return None
+    wait = LIMIT_DEFAULT_WAIT
+    m = re.search(r"(?:retry|try again)\s+(?:in|after)\s+(\d+)\s*(s|sec|second|seconds|m|min|minute|minutes)?\b", low)
+    if m:
+        wait = int(m.group(1)) * (60 if (m.group(2) or "s").startswith("m") else 1)
+    return now + wait, ("rate limit API" if rate else "server Anthropic sedang penuh")
+
+
+def fmt_clock(ts: float, now: float | None = None) -> str:
+    """Jam lokal untuk waktu reset: "14:05", atau "Sen 3 Des 09:00" kalau bukan hari ini."""
+    import datetime as _dt
+    now = time.time() if now is None else now
+    at, today = _dt.datetime.fromtimestamp(ts), _dt.datetime.fromtimestamp(now)
+    if at.date() == today.date():
+        return at.strftime("%H:%M:%S") if ts - now < 600 else at.strftime("%H:%M")
+    days = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"]
+    months = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
+    return f"{days[at.weekday()]} {at.day} {months[at.month - 1]} {at.strftime('%H:%M')}"
 
 
 def is_ours(origin: Any) -> bool:
@@ -2425,6 +2508,15 @@ class UI:
         # sesi ini jalan di worktree (--worktree): {"name", "branch", "base", "top"}
         self.worktree: dict[str, str] | None = getattr(args, "worktree_info", None)
         self.ci_status = ""  # /pr watch: "#12 jalan" / "#12 gagal" / "#12 hijau"
+        # Kena limit API: lanjut otomatis saat reset atau manual (/limit, --on-limit)
+        self.limit_mode = limit_mode_default(getattr(args, "on_limit", None))
+        self.limit_task: asyncio.Task | None = None  # menunggu limit reset
+        self.limit_at = 0.0  # jam reset yang sedang ditunggu (epoch; 0 = tidak menunggu)
+        self.limit_kind = ""
+        self.limit_auto = False  # saat reset: kirim "lanjutkan" sendiri
+        self.limit_streak = 0  # lanjut otomatis berturut-turut yang kena limit lagi
+        self.limit_warned = 0.0  # peringatan "mendekati limit" terakhir (jam reset-nya)
+        self.turn_seq = 0  # nomor giliran user; berubah = user sudah melanjutkan sendiri
         self.begin_turn(None)
         self.reset()
         self.attach(None)
@@ -2515,6 +2607,9 @@ class UI:
         self.turn_capped = False  # batas Stop hook tercapai di giliran ini
         self.goal_note = ""  # teks spinner sementara, mis. "pemeriksa menilai goal…"
         self.last_result: ResultMessage | None = None
+        self.api_error: tuple[str, str] | None = None  # (jenis, teks) error API terakhir di giliran ini
+        self.limit_event: tuple[float, str] | None = None  # rate_limit_event "rejected": (jam reset, jenis)
+        self.limit_hit: tuple[float, str] | None = None  # giliran ini berhenti karena limit: (jam reset, jenis)
         # (goal.paused sengaja TIDAK di-reset di sini: giliran "/goal" (status) harus tetap melihatnya;
         #  jeda dicabut di classify() begitu prompt user benar-benar diproses Claude)
 
@@ -2634,6 +2729,9 @@ class UI:
             t.append(" · ? untuk bantuan", style="dim")
         if self.ci_status:
             t.append(f"  ·  CI {self.ci_status}", style="red" if "gagal" in self.ci_status else "cyan")
+        if self.limit_at:
+            t.append(f"  ·  ⏸ {self.limit_label()}", style="yellow")
+            t.append(" (/limit)", style="dim")
         badge = self.git_badge()
         if badge:
             t.append(f"  ·  {badge}", style="green" if "±" not in badge else "yellow")
@@ -3322,10 +3420,7 @@ class UI:
             self.on_stream(msg)
             return
         if isinstance(msg, RateLimitEvent):
-            info = msg.rate_limit_info
-            status = getattr(info, "status", "")
-            if status and status != "allowed":
-                console.print(f"[yellow]⚠ Rate limit: {status}[/]")
+            self.on_rate_limit(msg.rate_limit_info)
             return
         if isinstance(msg, ConversationResetMessage):
             self.on_reconnect()  # total biaya proses di-reset oleh CLI; simpan yang lama
@@ -3356,6 +3451,10 @@ class UI:
         if isinstance(msg, AssistantMessage):
             if msg.error:
                 console.print(f"[red]⚠ Error dari API: {msg.error}[/]")
+            if msg.error or getattr(msg, "model", "") == "<synthetic>":  # pesan error buatan mesin ("API Error: ...")
+                text = " ".join(b.text for b in msg.content if isinstance(b, TextBlock))
+                if msg.error or text.startswith("API Error"):
+                    self.api_error = (str(msg.error or ""), text)
             usage = getattr(msg, "usage", None) or {}
             if usage.get("output_tokens"):
                 key = getattr(msg, "message_id", None) or str(id(msg))
@@ -3416,6 +3515,42 @@ class UI:
                     self.checkpoint_label = None
         elif isinstance(msg, ResultMessage):
             self.on_result(msg)
+
+    # ---------- limit API ----------
+    def on_rate_limit(self, info: Any) -> None:
+        """rate_limit_event dari mesin: "rejected" = limit tercapai (dipakai saat giliran berhenti), "allowed_warning" =
+        hampir habis (diberi tahu sekali per jendela limit)."""
+        status, reset = getattr(info, "status", ""), getattr(info, "resets_at", None)
+        kind = {"five_hour": "limit 5 jam", "seven_day": "limit mingguan", "seven_day_opus": "limit mingguan Opus",
+                "seven_day_sonnet": "limit mingguan Sonnet"}.get(getattr(info, "rate_limit_type", None) or "", "batas pemakaian")
+        if status == "rejected":
+            self.limit_event = (float(reset), kind) if reset else (time.time() + LIMIT_DEFAULT_WAIT, kind)
+        elif status == "allowed_warning" and reset and float(reset) != self.limit_warned:
+            self.limit_warned = float(reset)
+            used = getattr(info, "utilization", None)
+            pct = f" ({used * 100:.0f}% terpakai)" if isinstance(used, (int, float)) else ""
+            console.print(f"[yellow]⚠ Mendekati {kind}{pct}[/] [dim]· reset {fmt_clock(float(reset))} · "
+                          f"kalau kena: {LIMIT_MODES[self.limit_mode]} (/limit)[/]")
+
+    def note_limit(self, msg: ResultMessage) -> bool:
+        """Giliran gagal: kalau penyebabnya limit, catat jam reset-nya dan (mode interaktif) mulai menunggu."""
+        if self.interrupted:
+            return False
+        kind, text = self.api_error or ("", "")
+        hit = parse_limit(f"{msg.result or ''}\n{text}", kind) or self.limit_event
+        if hit is None:
+            return False
+        self.limit_hit = hit
+        if not self.args.print and (self.prompt.interactive or getattr(self, "gui", False)):
+            old = self.limit_task
+            if old is not None and not old.done():
+                old.cancel()
+            self.limit_task = asyncio.ensure_future(limit_flow(self, *hit))
+        return True
+
+    def limit_label(self) -> str:
+        left = fmt_dur(self.limit_at - time.time())
+        return f"limit · lanjut otomatis {left}" if self.limit_auto else f"limit reset {left}"
 
     def on_checkpoint(self, uuid: str, label: str) -> None:
         """Prompt user tercatat (uuid-nya diketahui). GUI: tombol "Edit dari sini" di gelembungnya."""
@@ -3587,6 +3722,7 @@ class UI:
             elif msg.is_error or msg.subtype != "success":
                 head = f"[red]✗ Respons otomatis berhenti ({msg.subtype})[/]"
                 self.auto_failed = True
+                self.note_limit(msg)
             else:
                 head = "[green]✓ Respons otomatis selesai[/]"
             console.print(f"{head}[dim]  ·  {stats}[/]")
@@ -3618,12 +3754,14 @@ class UI:
         elif msg.subtype == "error_max_budget_usd":
             console.print(f"[red]✗ Berhenti: batas budget ${self.args.budget} tercapai.[/]")
         elif msg.is_error or msg.subtype != "success":
-            console.print(f"[red]✗ Berhenti ({msg.subtype})[/]")
-            if msg.result:
+            limited = self.note_limit(msg)
+            console.print(f"[red]✗ Berhenti ({'kena limit' if limited else msg.subtype})[/]")
+            if msg.result and not (self.api_error and msg.result.strip() == self.api_error[1].strip()):
                 console.print(f"[red]{rich_escape(clip(msg.result, 500))}[/]")
         elif g and self.turn_capped:
             console.print("[yellow]⏹ Giliran diakhiri paksa — goal dijeda[/]", end="")
         else:
+            self.limit_streak = 0  # giliran berhasil: hitungan "lanjut otomatis tetap kena limit" mulai lagi
             # Perintah slash yang diteruskan ke Claude (mis. /compact) kadang cuma kirim hasil akhir.
             if not self.printed_text and msg.result and msg.result.strip():
                 self.show_text(msg.result)
@@ -4553,6 +4691,8 @@ async def run_turn(client: ClaudeSDKClient, ui: UI, prompt: str, label: str | No
 
     ui.begin_turn(label)
     ui.quiet_turn, ui.turn_prompt, ui.tui_turn = quiet, prompt, tui
+    if not quiet:
+        ui.turn_seq += 1
     if quiet:
         ui.verb = "Mengecek status goal"
     ui.turn_future, ui.echo_seen, ui.fg_active = fut, False, True
@@ -4589,6 +4729,103 @@ async def turn_job(client: ClaudeSDKClient, ui: UI, to_send: str, label: str) ->
         ui.prompt.abort(e)
     finally:
         ui.on_turn_finished()
+
+
+async def ask_limit_mode(ui: UI, when: str) -> str:
+    """Kena limit dan mode "tanya": lanjut otomatis saat reset, selalu otomatis (diingat), atau manual."""
+    opts = [("otomatis", f"Lanjut otomatis saat limit reset ({when})"),
+            ("selalu", "Selalu lanjut otomatis kalau kena limit (jangan tanya lagi)"),
+            ("manual", "Saya lanjutkan sendiri nanti (diberi tahu saat reset)")]
+    if getattr(ui, "gui", False):
+        value, _ = await ui.ask_web("choice", "Kena limit API. Lanjutkan bagaimana?", f"Limit reset {when}.", opts)
+    else:
+        def pick() -> str:
+            console.print("[yellow]Lanjutkan bagaimana?[/]")
+            raw = choose_menu([f"[bold]{i + 1}[/] {label}" for i, (_, label) in enumerate(opts)],
+                              "[yellow]Pilih[/] [dim]\\[1/2/3, Enter=1][/] › ").strip().lower()
+            if raw == CANCEL:
+                return "manual"
+            if raw in ("", "1"):
+                return "otomatis"
+            return {"2": "selalu", "3": "manual"}.get(raw, LIMIT_ALIASES.get(raw, "manual"))
+        value = await ui.prompt.above(pick)
+    if value == "selalu":
+        ui.limit_mode = "otomatis"
+        save_pref("on_limit", "otomatis")
+        await ui.say("[dim]Tersimpan: kalau kena limit, Claude lanjut otomatis saat reset (ubah: /limit tanya / manual).[/]")
+        return "otomatis"
+    return value if value in ("otomatis", "manual") else "manual"
+
+
+async def limit_flow(ui: UI, reset_at: float, kind: str) -> None:
+    """Giliran berhenti karena limit: tunggu sampai limit reset, lalu lanjut otomatis (kirim "lanjutkan") atau beri
+    tahu user. Batal sendiri kalau user sudah mengirim pesan lain sebelum reset."""
+    me = asyncio.current_task()
+    try:
+        for _ in range(100):  # tunggu giliran benar-benar selesai (ringkasan "✗ Berhenti" tercetak dulu)
+            if not ui.busy():
+                break
+            await asyncio.sleep(0.1)
+        seq = ui.turn_seq
+        ui.limit_at, ui.limit_kind, ui.limit_auto = reset_at, kind, False
+        when = fmt_clock(reset_at)
+        await ui.say(f"[yellow]⏸ Kena {kind}[/] [dim]· reset {when} ({fmt_dur(reset_at - time.time())} lagi)[/]")
+        mode = ui.limit_mode
+        if mode == "otomatis" and ui.limit_streak >= LIMIT_MAX_AUTO:
+            await ui.say(f"[yellow]⚠ Sudah {ui.limit_streak}x lanjut otomatis dan tetap kena limit; kali ini dilanjutkan manual.[/]")
+            mode = "manual"
+        if mode == "tanya":
+            mode = await ask_limit_mode(ui, when)
+            if ui.turn_seq != seq:
+                return
+        ui.limit_auto = mode == "otomatis"
+        if ui.limit_auto:
+            await ui.say(f"[cyan]▶ Claude lanjut otomatis saat limit reset ({when})[/] [dim]· /limit manual = jangan · "
+                         "/limit sekarang = coba sekarang · atau kirim pesan apa saja[/]")
+        else:
+            await ui.say(f"[dim]Kamu diberi tahu saat limit reset ({when}); ketik 'lanjutkan' untuk melanjutkan · "
+                         "/limit otomatis = lanjut sendiri saat reset[/]")
+        while time.time() < reset_at + LIMIT_MARGIN:
+            if ui.turn_seq != seq:
+                return  # user sudah melanjutkan / mengirim pesan lain
+            await asyncio.sleep(min(1.0, max(0.05, reset_at + LIMIT_MARGIN - time.time())))
+        if ui.turn_seq != seq:
+            return
+        if ui.limit_auto:
+            ui.limit_streak += 1
+            await ui.say("[cyan]▶ Limit sudah reset — Claude melanjutkan[/]")
+            ui.notify_done("Limit reset — Claude melanjutkan")
+            ui.prompt.queue.append(LIMIT_CONTINUE)
+            ui.prompt.drain()
+        else:
+            await ui.say("[green]✓ Limit sudah reset[/] [dim]· ketik 'lanjutkan' untuk melanjutkan[/]")
+            ui.notify_done("Limit sudah reset")
+    finally:
+        if ui.limit_task is me:
+            ui.limit_task, ui.limit_at, ui.limit_kind, ui.limit_auto = None, 0.0, "", False
+
+
+async def print_limit_retry(client: ClaudeSDKClient, ui: UI) -> None:
+    """-p: giliran berhenti karena limit. Mode otomatis -> tunggu reset lalu kirim "lanjutkan" (maks LIMIT_MAX_AUTO x);
+    selain itu tampilkan jam reset dan cara melanjutkan."""
+    tries = 0
+    while ui.limit_hit is not None:
+        reset_at, kind = ui.limit_hit
+        if ui.limit_mode != "otomatis" or tries >= LIMIT_MAX_AUTO:
+            console.print(f"[yellow]⏸ Kena {kind}[/] [dim]· reset {fmt_clock(reset_at)}[/]")
+            if ui.session_id:
+                console.print("[dim]Lanjutkan setelah reset dengan:[/]")
+                console.print(f"  {self_command()} {quote_arg(str(ui.repo))} --resume {ui.session_id} -p {LIMIT_CONTINUE}",
+                              soft_wrap=True)
+            if ui.limit_mode != "otomatis":
+                console.print("[dim](atau pakai --on-limit otomatis supaya menunggu dan lanjut sendiri)[/]")
+            return
+        tries += 1
+        wait = max(0.0, reset_at - time.time()) + LIMIT_MARGIN
+        console.print(f"[yellow]⏸ Kena {kind}[/] [dim]· menunggu reset {fmt_clock(reset_at)} ({fmt_dur(wait)}), lalu "
+                      f"lanjut otomatis ({tries}/{LIMIT_MAX_AUTO})[/]", soft_wrap=True)
+        await asyncio.sleep(wait)
+        await run_turn(client, ui, LIMIT_CONTINUE, LIMIT_CONTINUE)
 
 
 async def goal_check(client: ClaudeSDKClient, ui: UI, why: str) -> None:
@@ -6130,6 +6367,8 @@ async def handle_command(cmd: str, client: ClaudeSDKClient, ui: UI) -> Any:
         await parallel_command(ui, arg)
     elif name == "/worktree":
         await worktree_command(ui, arg)
+    elif name == "/limit":
+        await limit_command(ui, arg)
     elif name == "/goal":
         # Dikerjakan Claude Code sendiri; kita cuma menandai jawaban apa yang ditunggu lalu meneruskannya
         # lewat run_turn biasa (spinner, Esc, label /rewind ikut jalan). Jawabannya diterjemahkan di on_goal_reply.
@@ -6276,6 +6515,54 @@ def compose(ui: UI, prompt: str) -> str:
     return prompt
 
 
+
+
+async def limit_command(ui: UI, arg: str) -> None:
+    """/limit · /limit otomatis|manual|tanya · /limit batal · /limit sekarang"""
+    word = arg.strip().lower()
+    task = ui.limit_task
+    waiting = bool(ui.limit_at) and task is not None and not task.done()
+    if not word:
+        console.print(f"[bold]Kalau kena limit API:[/] {ui.limit_mode} [dim]({LIMIT_MODES[ui.limit_mode]})[/]")
+        if waiting:
+            console.print(f"[yellow]⏸ Menunggu {rich_escape(ui.limit_kind)} reset {fmt_clock(ui.limit_at)}[/] "
+                          f"[dim]({fmt_dur(ui.limit_at - time.time())} lagi) · "
+                          + ("lanjut otomatis saat reset" if ui.limit_auto else "dilanjutkan manual") + "[/]")
+        for mode, desc in LIMIT_MODES.items():
+            console.print(f"  [cyan]/limit {mode}[/] [dim]— {desc}[/]")
+        console.print("  [cyan]/limit batal[/] [dim]— berhenti menunggu[/]   [cyan]/limit sekarang[/] [dim]— coba lanjutkan "
+                      "sekarang juga[/]")
+        return
+    if word in LIMIT_ALIASES:
+        mode = LIMIT_ALIASES[word]
+        ui.limit_mode = mode
+        save_pref("on_limit", mode)
+        note = ""
+        if waiting and mode != "tanya":
+            ui.limit_auto = mode == "otomatis"
+            note = (f" · Claude lanjut otomatis saat reset ({fmt_clock(ui.limit_at)})" if ui.limit_auto
+                    else " · kamu diberi tahu saat reset")
+        console.print(f"[green]✓ Kalau kena limit: {LIMIT_MODES[mode]}[/][dim]{note} · tersimpan untuk sesi berikutnya[/]")
+        return
+    if word in ("batal", "stop", "off", "cancel"):
+        if not waiting:
+            console.print("[dim]Tidak sedang menunggu limit reset.[/]")
+            return
+        task.cancel()  # type: ignore[union-attr]
+        ui.limit_task, ui.limit_at, ui.limit_auto = None, 0.0, False
+        console.print("[dim]Berhenti menunggu limit reset. Ketik 'lanjutkan' kapan saja untuk mencoba lagi.[/]")
+        return
+    if word in ("sekarang", "now", "lanjut"):
+        if waiting:
+            task.cancel()  # type: ignore[union-attr]
+            ui.limit_task, ui.limit_at, ui.limit_auto = None, 0.0, False
+        if ui.busy():
+            console.print("[dim]Claude sedang bekerja; tidak perlu dilanjutkan.[/]")
+            return
+        ui.prompt.queue.append(LIMIT_CONTINUE)
+        ui.prompt.drain()
+        return
+    console.print("[yellow]Pilihan /limit:[/] otomatis · manual · tanya · batal · sekarang")
 async def session(ui: UI, resume_id: str | None, continue_last: bool = False) -> Any:
     """Satu proses Claude. Return "exit", "clear", "recover" (error), atau ("resume", id)."""
     # asyncio.run (Python 3.11+) membatalkan seluruh sesi saat Ctrl+C; kita mau perilaku klasik:
@@ -6330,6 +6617,7 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
             else:
                 to_send = compose(ui, raw)
             await run_turn(client, ui, to_send, raw)
+            await print_limit_retry(client, ui)
             main_result, main_interrupted = ui.last_result, ui.interrupted  # dicek ulang di bawah untuk exit code
             await goal_after_turn(client, ui)
             await wait_background(ui)
@@ -7001,6 +7289,7 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
 .uacts .cpy { width: 24px; height: 24px; border-color: transparent; background: none; }
 .uacts .cpy::after { right: 0; }
 #ci.fail { color: var(--err); border-color: var(--err); }
+#limit { color: var(--warn); border-color: var(--warn); font-variant-numeric: tabular-nums; }
 .speaker { display: flex; align-items: center; gap: 8px; font: 500 14px/20px var(--sans); color: var(--muted); margin-top: 8px; }
 .speaker .logo { width: 20px; height: 20px; }
 .reply .acts .retry { width: auto; padding: 0 8px; gap: 4px; font: 500 12px/16px var(--sans); }
@@ -7129,7 +7418,7 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
     <label><span>Mode</span><select id="mode" title="Mode izin (Shift+Tab untuk ganti)" aria-label="Mode izin"></select></label>
     <label><span>Model</span><select id="model" title="Model Claude" aria-label="Model"></select></label>
     <label title="Seberapa keras Claude berpikir: makin tinggi makin teliti, tapi lebih lambat dan lebih mahal"><span>Effort</span><select id="effort" aria-label="Effort"></select></label>
-    <span class="fstat"><span id="ci" class="pill" title="Status CI pull request yang dipantau (/pr watch)"></span><span id="goal" class="pill"></span><span id="ctx" class="pill"></span><button id="cost" class="pill" type="button" title="Biaya · klik untuk dashboard biaya (/cost)" aria-haspopup="dialog"></button>
+    <span class="fstat"><span id="ci" class="pill" title="Status CI pull request yang dipantau (/pr watch)"></span><span id="limit" class="pill" role="status" title="Menunggu limit API reset · /limit untuk mengatur lanjut otomatis atau manual"></span><span id="goal" class="pill"></span><span id="ctx" class="pill"></span><button id="cost" class="pill" type="button" title="Biaya · klik untuk dashboard biaya (/cost)" aria-haspopup="dialog"></button>
       <button id="actbtn" type="button" title="Aksi proyek (.claude-code-mini.json / t3.json): setup, dev, test…" aria-haspopup="menu" aria-expanded="false" aria-controls="actmenu" hidden><svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M232.4,114.49,88.32,26.35a16,16,0,0,0-16.2-.3A15.86,15.86,0,0,0,64,39.87V216.13A15.94,15.94,0,0,0,80,232a16.07,16.07,0,0,0,8.36-2.35L232.4,141.51a15.81,15.81,0,0,0,0-27ZM80,215.94V40l143.83,88Z"/></svg><span>Aksi</span></button>
       <button id="notifybtn" class="iconbtn" type="button"></button>
       <span id="conn">menyambung…</span></span>
@@ -7824,6 +8113,7 @@ const H = {
     st.isGit = !!s.is_git;
     $("ci").innerHTML = s.ci ? icon("eye") : ""; if (s.ci) $("ci").appendChild(document.createTextNode("CI " + s.ci));
     $("ci").classList.toggle("fail", !!s.ci && s.ci.includes("gagal"));
+    $("limit").innerHTML = s.limit ? icon("warning-circle") : ""; if (s.limit) $("limit").appendChild(document.createTextNode(s.limit));
     $("cost").textContent = (s.cost || "") + (s.cost_all ? " · semua " + s.cost_all : "");
     $("cost").title = s.cost_all ? "Biaya percakapan ini · total semua percakapan yang terbuka (--budget berlaku untuk totalnya)" : "Biaya percakapan ini";
     $("goal").innerHTML = s.goal ? icon("target") : ""; if (s.goal) $("goal").appendChild(document.createTextNode(s.goal.replace(EMOJI_LEAD, "")));
@@ -9313,6 +9603,7 @@ class WebUI(UI):
             "git": self.git_badge(), "is_git": self.git_top not in (None, False),
             "cost_all": (f"${self.app.total_cost():.4f}" if getattr(self, "app", None) is not None and len(self.app.slots) > 1 else ""),
             "worktree": (self.worktree or {}).get("name", ""), "ci": self.ci_status,
+            "limit": self.limit_label() if self.limit_at else "",
         }
 
     async def show_turn_changes(self, files: list[dict[str, Any]]) -> None:
@@ -10067,6 +10358,9 @@ def main() -> None:
     p.add_argument("--mode", default="acceptEdits", choices=MODES, help="mode izin awal (default: acceptEdits)")
     p.add_argument("--effort", choices=EFFORTS, help="seberapa keras Claude berpikir (default: bawaan model)")
     p.add_argument("--budget", type=float, help="batas biaya maksimal dalam USD, mis. 5")
+    p.add_argument("--on-limit", choices=sorted(LIMIT_ALIASES), metavar="{otomatis,manual,tanya}",
+                   help="kalau kena limit API: lanjut otomatis saat reset, manual, atau tanya dulu (bawaan: pilihan "
+                        "terakhir dari /limit, atau tanya)")
     p.add_argument("--yolo", action="store_true", help="semua tool jalan tanpa tanya izin - hati-hati!")
     p.add_argument("-c", "--continue", dest="cont", action="store_true", help="lanjutkan percakapan terakhir")
     p.add_argument("-r", "--resume", nargs="?", const="", metavar="SESSION_ID",
