@@ -11,7 +11,7 @@ def perm_reason(reason: Any) -> str:
     text = str(reason or "").strip()
     if not text or GENERIC_PERM_REASON.match(text):
         return ""
-    return PERM_REASON_ID.get(text.rstrip(".").lower(), text)
+    return T(text, PERM_REASON_ID.get(text.rstrip(".").lower(), text))  # English: the engine's own text
 
 
 class UIPermissionMixin:
@@ -25,7 +25,7 @@ class UIPermissionMixin:
             "localSettings": ".claude/settings.local.json",
             "projectSettings": ".claude/settings.json",
             "userSettings": "~/.claude/settings.json",
-            "session": "sesi ini",
+            "session": T("this session", "sesi ini"),
         }
         rules: list[str] = []
         where: set[str] = set()
@@ -54,7 +54,8 @@ class UIPermissionMixin:
         if not is_terminal(sys.stdin):  # stdin berupa pipe/file: jangan memakan isinya sebagai jawaban
             if tool == "AskUserQuestion":
                 return self.no_answer()
-            return self.cancelled("Persetujuan rencana" if tool == "ExitPlanMode" else f"Izin {tool}")
+            return self.cancelled(T("Plan approval", "Persetujuan rencana") if tool == "ExitPlanMode"
+                                  else T(f"{tool} permission", f"Izin {tool}"))
 
         def question() -> Any:
             self.bell()
@@ -105,12 +106,15 @@ class UIPermissionMixin:
         """Ctrl+C / Ctrl+D di pertanyaan izin = tolak (saat giliran kita: sekalian hentikan Claude)."""
         if not is_terminal(sys.stdin):  # mis. CI / cron: tidak ada yang bisa menjawab pertanyaan izin
             self.perm_unanswerable = True
-            console.print(f"[yellow]✗ {what} ditolak: tidak ada terminal untuk menjawab.[/] "
-                          "[dim]Siapkan aturan izin di .claude/settings.json, atau pakai --yolo di sandbox.[/]")
-            why = "Tidak ada user yang bisa menyetujui permintaan ini (berjalan tanpa terminal)."
+            console.print(T(f"[yellow]✗ {what} denied: no terminal to answer.[/] "
+                            "[dim]Set up permission rules in .claude/settings.json, or use --yolo in a sandbox.[/]",
+                            f"[yellow]✗ {what} ditolak: tidak ada terminal untuk menjawab.[/] "
+                            "[dim]Siapkan aturan izin di .claude/settings.json, atau pakai --yolo di sandbox.[/]"))
+            why = T("No user can approve this request (running without a terminal).",
+                    "Tidak ada user yang bisa menyetujui permintaan ini (berjalan tanpa terminal).")
         else:
-            console.print(f"[yellow]✗ {what} dibatalkan (Ctrl+C)[/]")
-            why = "User membatalkan permintaan ini (Ctrl+C)."
+            console.print(T(f"[yellow]✗ {what} cancelled (Ctrl+C)[/]", f"[yellow]✗ {what} dibatalkan (Ctrl+C)[/]"))
+            why = T("The user cancelled this request (Ctrl+C).", "User membatalkan permintaan ini (Ctrl+C).")
         if self.fg_active:
             self.interrupted = True
         return PermissionResultDeny(message=why, interrupt=self.fg_active)
@@ -124,10 +128,11 @@ class UIPermissionMixin:
         body: list[Any] = [head] + ([detail] if detail is not None else [])
         reason = perm_reason(getattr(ctx, "decision_reason", None))
         if reason:
-            body.append(Text(f"Alasan: {reason}", style="dim"))
+            body.append(Text(T(f"Reason: {reason}", f"Alasan: {reason}"), style="dim"))
         if getattr(ctx, "blocked_path", None):
-            body.append(Text(f"Di luar folder yang diizinkan: {ctx.blocked_path}", style="dim"))
-        title = getattr(ctx, "title", None) or "Claude minta izin"
+            body.append(Text(T(f"Outside the allowed directories: {ctx.blocked_path}",
+                               f"Di luar folder yang diizinkan: {ctx.blocked_path}"), style="dim"))
+        title = getattr(ctx, "title", None) or T("Claude needs your permission", "Claude minta izin")
         agent = self.tasks.get(getattr(ctx, "agent_id", None) or "")
         if agent:  # permintaan dari sub-agent: sebutkan agent yang mana
             where = " (background)" if agent.background else ""
@@ -139,20 +144,27 @@ class UIPermissionMixin:
     def ask_tool(self, tool: str, inp: dict[str, Any], ctx: ToolPermissionContext) -> Any:
         title, body, suggestions, rules, where = self.permission_view(tool, inp, ctx)
         console.print(Panel(body, title=f"🔐 {rich_escape(title)}", title_align="left", border_style="yellow"))
-        lines = ["[bold]1[/] Ya"]
+        lines = [T("[bold]1[/] Yes", "[bold]1[/] Ya")]
         if rules:
-            lines.append(f"[bold]2[/] Ya, dan jangan tanya lagi untuk [bold]{rich_escape(rules)}[/]"
-                         + (f" [dim](disimpan di {rich_escape(where)})[/]" if where else ""))
+            lines.append(T(f"[bold]2[/] Yes, and don't ask again for [bold]{rich_escape(rules)}[/]",
+                           f"[bold]2[/] Ya, dan jangan tanya lagi untuk [bold]{rich_escape(rules)}[/]")
+                         + (T(f" [dim](saved in {rich_escape(where)})[/]", f" [dim](disimpan di {rich_escape(where)})[/]")
+                            if where else ""))
         else:
-            lines.append(f"[bold]2[/] Ya, dan jangan tanya lagi untuk [bold]{rich_escape(tool)}[/] "
-                         "[dim](sampai script ditutup)[/]")
-        lines.append("[bold]3[/] Tidak, dan beri tahu Claude harus bagaimana")
-        ans = choose_menu(lines, "[yellow]Pilih[/] [dim]\\[1/2/3, Enter=1][/] › ").strip().lower()
+            lines.append(T(f"[bold]2[/] Yes, and don't ask again for [bold]{rich_escape(tool)}[/] "
+                           "[dim](until you exit)[/]",
+                           f"[bold]2[/] Ya, dan jangan tanya lagi untuk [bold]{rich_escape(tool)}[/] "
+                           "[dim](sampai script ditutup)[/]"))
+        lines.append(T("[bold]3[/] No, and tell Claude what to do differently",
+                       "[bold]3[/] Tidak, dan beri tahu Claude harus bagaimana"))
+        ans = choose_menu(lines, T("[yellow]Choose[/] [dim]\\[1/2/3, Enter=1][/] › ",
+                                   "[yellow]Pilih[/] [dim]\\[1/2/3, Enter=1][/] › ")).strip().lower()
         if ans == CANCEL:
-            return self.cancelled(f"Izin {tool}")
+            return self.cancelled(T(f"{tool} permission", f"Izin {tool}"))
         why = ""
         if ans not in ("", "1", "y", "ya", "yes", "2", "a", "always", "selalu"):
-            why = ask("[dim]Kasih tahu Claude harus gimana (opsional, Enter untuk lewati):[/] ")
+            why = ask(T("[dim]Tell Claude what to do differently (optional, Enter to skip):[/] ",
+                        "[dim]Kasih tahu Claude harus gimana (opsional, Enter untuk lewati):[/] "))
             ans, why = "no", ("" if why == CANCEL else why)
         return self.permission_answer(tool, ans, suggestions, rules, why)
 
@@ -162,15 +174,17 @@ class UIPermissionMixin:
             return PermissionResultAllow()
         if ans in ("2", "a", "always", "selalu"):
             if rules:
-                console.print(f"[dim]✓ Aturan ditambahkan: {rich_escape(rules)}[/]")
+                console.print(T(f"[dim]✓ Rule added: {rich_escape(rules)}[/]", f"[dim]✓ Aturan ditambahkan: {rich_escape(rules)}[/]"))
                 for s in suggestions:  # saran bisa ikut mengganti mode (mis. acceptEdits) -> sinkronkan footer
                     if s.type == "setMode" and s.mode:
                         self.args.mode = s.mode
                 return PermissionResultAllow(updated_permissions=suggestions)
             self.session_allow.add(tool)
-            console.print(f"[dim]✓ {rich_escape(tool)} diizinkan tanpa tanya sampai keluar dari script.[/]")
+            console.print(T(f"[dim]✓ {rich_escape(tool)} allowed without asking until you exit.[/]",
+                            f"[dim]✓ {rich_escape(tool)} diizinkan tanpa tanya sampai keluar dari script.[/]"))
             return PermissionResultAllow()
-        return PermissionResultDeny(message=why or f"User menolak penggunaan {tool}. Tanyakan alternatifnya.")
+        return PermissionResultDeny(message=why or T(f"The user denied the use of {tool}. Ask what to do instead.",
+                                                     f"User menolak penggunaan {tool}. Tanyakan alternatifnya."))
 
     # ---------- AskUserQuestion: Claude bertanya, user memilih ----------
     @staticmethod
@@ -201,8 +215,10 @@ class UIPermissionMixin:
         return PermissionResultAllow(updated_input={**inp, "answers": answers})
 
     def no_answer(self) -> Any:
-        console.print("[yellow]? Claude bertanya, tapi tidak ada terminal untuk menjawab: Claude diminta "
-                      "memutuskan sendiri.[/]")
+        console.print(T("[yellow]? Claude asked a question, but there is no terminal to answer: Claude was told to "
+                        "decide on its own.[/]",
+                        "[yellow]? Claude bertanya, tapi tidak ada terminal untuk menjawab: Claude diminta "
+                        "memutuskan sendiri.[/]"))
         return PermissionResultDeny(message=NO_ANSWER_MSG)
 
     def ask_questions(self, inp: dict[str, Any]) -> Any:
@@ -216,49 +232,55 @@ class UIPermissionMixin:
                 if o["description"]:
                     line.append(f"  {o['description']}", style="dim")
                 choices.append(line)
-            choices.append(Text.assemble((f"{n + 1}. ", "bold"), ("Lainnya", "bold"), ("  ketik jawabanmu sendiri", "dim")))
-            title = "❓ Claude bertanya" + (f" ({i}/{len(qs)})" if len(qs) > 1 else "") + \
+            choices.append(Text.assemble((f"{n + 1}. ", "bold"), (T("Other", "Lainnya"), "bold"),
+                                         (T("  type your own answer", "  ketik jawabanmu sendiri"), "dim")))
+            title = T("❓ Claude asks", "❓ Claude bertanya") + (f" ({i}/{len(qs)})" if len(qs) > 1 else "") + \
                     (f" · {rich_escape(q['header'])}" if q["header"] else "")
             console.print(Panel(Text(q["question"], style="bold"), title=title, title_align="left", border_style="cyan"))
-            hint = (f"1-{n + 1}, boleh beberapa mis. 1,3" if q["multi"] else f"1-{n + 1}, Enter=1") + \
-                   ", atau langsung ketik jawabanmu"
+            hint = (T(f"1-{n + 1}, several allowed e.g. 1,3", f"1-{n + 1}, boleh beberapa mis. 1,3") if q["multi"]
+                    else f"1-{n + 1}, Enter=1") + T(", or just type your answer", ", atau langsung ketik jawabanmu")
             while True:
-                ans = choose_menu(choices, f"[cyan]Jawab[/] [dim]\\[{hint}][/] › ", multi=q["multi"])
+                ans = choose_menu(choices, T(f"[cyan]Answer[/] [dim]\\[{hint}][/] › ", f"[cyan]Jawab[/] [dim]\\[{hint}][/] › "),
+                                  multi=q["multi"])
                 if ans == CANCEL:
-                    return self.cancelled("Pertanyaan Claude")
+                    return self.cancelled(T("Claude's question", "Pertanyaan Claude"))
                 picks = [1] if not ans and n else self.parse_choice(ans, n, q["multi"])
                 if picks is None and re.fullmatch(r"[\d,\s]+", ans):
-                    console.print(f"[yellow]Pilih nomor 1-{n + 1}" + ("" if q["multi"] else " (satu saja)") + ".[/]")
+                    console.print(T(f"[yellow]Pick a number 1-{n + 1}", f"[yellow]Pilih nomor 1-{n + 1}")
+                                  + ("" if q["multi"] else T(" (just one)", " (satu saja)")) + ".[/]")
                     continue
                 if picks is None:  # teks bebas = jawaban sendiri
                     answer = ans
                 else:
                     labels = [opts[k - 1]["label"] for k in picks if k <= n]
                     if n + 1 in picks:
-                        own = ask("[dim]Jawabanmu:[/] ", raw=True)
+                        own = ask(T("[dim]Your answer:[/] ", "[dim]Jawabanmu:[/] "), raw=True)
                         if own == CANCEL:
-                            return self.cancelled("Pertanyaan Claude")
+                            return self.cancelled(T("Claude's question", "Pertanyaan Claude"))
                         if own:
                             labels.append(own)
                     answer = ", ".join(labels)
                 if answer:
                     break
-                console.print("[yellow]Jawabannya kosong. Pilih nomor atau ketik jawabanmu.[/]")
+                console.print(T("[yellow]The answer is empty. Pick a number or type your answer.[/]",
+                                "[yellow]Jawabannya kosong. Pilih nomor atau ketik jawabanmu.[/]"))
             answers[q["question"]] = answer
             console.print(f"[dim]  → {rich_escape(answer)}[/]")
         return self.questions_result(inp, answers)
 
     def ask_plan(self, inp: dict[str, Any]) -> Any:
-        console.print(Panel(Markdown(inp.get("plan") or "(rencana kosong)"), title="📋 Rencana dari Claude",
-                            title_align="left", border_style="cyan"))
-        ans = choose_menu(["[bold]1[/] Ya, mulai dan auto-terima edit", "[bold]2[/] Ya, tapi tanya dulu setiap edit",
-                           "[bold]3[/] Tidak, lanjut merencanakan"],
-                          "[yellow]Setujui rencana?[/] [dim]\\[1/2/3, Enter=1][/] › ").strip().lower()
+        console.print(Panel(Markdown(inp.get("plan") or T("(empty plan)", "(rencana kosong)")),
+                            title=T("📋 Claude's plan", "📋 Rencana dari Claude"), title_align="left", border_style="cyan"))
+        ans = choose_menu([T("[bold]1[/] Yes, start and auto-accept edits", "[bold]1[/] Ya, mulai dan auto-terima edit"),
+                           T("[bold]2[/] Yes, but ask before each edit", "[bold]2[/] Ya, tapi tanya dulu setiap edit"),
+                           T("[bold]3[/] No, keep planning", "[bold]3[/] Tidak, lanjut merencanakan")],
+                          T("[yellow]Approve the plan?[/] [dim]\\[1/2/3, Enter=1][/] › ",
+                            "[yellow]Setujui rencana?[/] [dim]\\[1/2/3, Enter=1][/] › ")).strip().lower()
         if ans == CANCEL:
-            return self.cancelled("Persetujuan rencana")
+            return self.cancelled(T("Plan approval", "Persetujuan rencana"))
         if ans in ("", "1", "y", "ya", "yes", "2"):
             return self.plan_answer(ans)
-        why = ask("[dim]Apa yang perlu diubah dari rencananya?[/] ")
+        why = ask(T("[dim]What should change in the plan?[/] ", "[dim]Apa yang perlu diubah dari rencananya?[/] "))
         return self.plan_answer("no", "" if why == CANCEL else why)
 
     def plan_answer(self, ans: str, why: str = "") -> Any:
@@ -274,6 +296,7 @@ class UIPermissionMixin:
             return PermissionResultAllow(
                 updated_permissions=[PermissionUpdate(type="setMode", mode=mode, destination="session")]
             )
-        return PermissionResultDeny(message=why or "User belum setuju dengan rencana ini. Tanyakan apa yang perlu diubah.")
+        return PermissionResultDeny(message=why or T("The user hasn't approved this plan yet. Ask what needs to change.",
+                                                     "User belum setuju dengan rencana ini. Tanyakan apa yang perlu diubah."))
 
 

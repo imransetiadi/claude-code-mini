@@ -19,7 +19,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         self.attachments: dict[int, Path] = {}  # lampiran yang ditempel/diseret: nomor di token "[Gambar #N]" -> file
         self.att_seq = 0
         self.last_ctrl_c = 0.0
-        self.auth_source = "(muncul setelah pesan pertama)"
+        self.auth_source = T("(shown after the first message)", "(muncul setelah pesan pertama)")
         self.cli_version = ""
         self.bg_log = True  # tampilkan log aktivitas agent background di layar (/tasks log)
         self.goal_explained = False  # penjelasan panjang /goal cuma untuk goal pertama di run ini
@@ -152,22 +152,23 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         bits = [fmt_dur(time.monotonic() - self.turn_start)]
         tokens = sum(list(self.out_tokens.values()))
         if tokens:
-            bits.append(f"↓ {fmt_tokens(tokens)} token")
+            bits.append(T(f"↓ {fmt_tokens(tokens)} tokens", f"↓ {fmt_tokens(tokens)} token"))
         if self.goal:
-            bits.append(self.goal_note or f"🎯 goal · {self.goal.checks} cek")
-        bits.append("esc untuk berhenti")
+            bits.append(self.goal_note or T(f"🎯 goal · {self.goal.checks} checks", f"🎯 goal · {self.goal.checks} cek"))
+        bits.append(T("esc to interrupt", "esc untuk berhenti"))
         t = Text()
         if self.waiting_bg:
             n = len(self.running_bg())
-            t.append(f"Menunggu {n} tugas background selesai…" if n else "Menunggu Claude menanggapi…", style="cyan")
+            t.append(T(f"Waiting for {n} background task(s) to finish…", f"Menunggu {n} tugas background selesai…") if n
+                     else T("Waiting for Claude to respond…", "Menunggu Claude menanggapi…"), style="cyan")
         else:
             t.append(f"{self.verb}…", style="cyan")
             agent = self.active_fg_agent()
             if agent:  # sub-agent foreground sedang bekerja -> tampilkan progresnya
                 t.append(f" Agent: {clip(agent.desc, 40)}", style="bold")
-                prog = [f"{agent.tool_uses} tool"] if agent.tool_uses else []
+                prog = [T(f"{agent.tool_uses} tool uses", f"{agent.tool_uses} tool")] if agent.tool_uses else []
                 if agent.tokens:
-                    prog.append(f"{fmt_tokens(agent.tokens)} token")
+                    prog.append(T(f"{fmt_tokens(agent.tokens)} tokens", f"{fmt_tokens(agent.tokens)} token"))
                 if agent.activity:
                     prog.append(clip(agent.activity, 50))
                 if prog:
@@ -233,7 +234,8 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         running = self.running_bg()
         rows = [self.task_line(t, width) for t in running[:MAX_TASK_LINES]]
         if len(running) > MAX_TASK_LINES:
-            rows.append(Text(f"    … +{len(running) - MAX_TASK_LINES} tugas background lagi · /tasks", style="dim"))
+            rows.append(Text(T(f"    … +{len(running) - MAX_TASK_LINES} more background tasks · /tasks",
+                                f"    … +{len(running) - MAX_TASK_LINES} tugas background lagi · /tasks"), style="dim"))
         return rows
 
     def footer(self) -> Text:
@@ -247,26 +249,27 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             t.append("  ·  " + ("-- INSERT --" if vim else "-- NORMAL --"), style="green" if vim else "bold yellow")
         extra = [self.args.model.replace("claude-", "") + (f" · effort {self.args.effort}" if self.args.effort else "")]
         if self.ctx_pct is not None:
-            extra.append(f"konteks {self.ctx_pct:.0f}%")
+            extra.append(T(f"context {self.ctx_pct:.0f}%", f"konteks {self.ctx_pct:.0f}%"))
         extra.append(f"${self.cost_total:.4f}")
         t.append("  ·  " + " · ".join(extra), style="dim")
         g = self.goal
         if g:
-            t.append(f"  ·  🎯 goal · {fmt_dur(time.monotonic() - g.set_at)} · {g.checks} cek" + (" ⏸" if g.paused else ""),
-                     style="yellow" if g.paused else "cyan")
+            dur = fmt_dur(time.monotonic() - g.set_at)
+            t.append(T(f"  ·  🎯 goal · {dur} · {g.checks} checks", f"  ·  🎯 goal · {dur} · {g.checks} cek")
+                     + (" ⏸" if g.paused else ""), style="yellow" if g.paused else "cyan")
             t.append(" (/goal)", style="dim")
         runs = [r for r in PARALLEL_RUNS if r.proc.poll() is None]
         if runs:
-            t.append(f"  ·  ⧉ {len(runs)} paralel", style="cyan")
+            t.append(T(f"  ·  ⧉ {len(runs)} parallel", f"  ·  ⧉ {len(runs)} paralel"), style="cyan")
             t.append(" (/paralel)", style="dim")
         n = len(self.running_bg())
         if n:
             t.append(f"  ·  ⧗ {n} background", style="yellow")
             t.append(" (/tasks)", style="dim")
         elif not g:
-            t.append(" · ? untuk bantuan", style="dim")
+            t.append(T(" · ? for help", " · ? untuk bantuan"), style="dim")
         if self.ci_status:
-            t.append(f"  ·  CI {self.ci_status}", style="red" if "gagal" in self.ci_status else "cyan")
+            t.append(f"  ·  CI {self.ci_status}", style="red" if ("gagal" in self.ci_status or "failed" in self.ci_status) else "cyan")
         if self.limit_at:
             t.append(f"  ·  ⏸ {self.limit_label()}", style="yellow")
             t.append(" (/limit)", style="dim")
@@ -308,22 +311,25 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         """Ringkasan file yang diubah giliran ini (seperti "Turn changes" T3 Code)."""
         add = sum(f["add"] for f in files)
         dele = sum(f["del"] for f in files)
-        names = ", ".join(Path(f["path"]).name for f in files[:4]) + (f", +{len(files) - 4} lagi" if len(files) > 4 else "")
-        await self.say(f"[cyan]📝 {len(files)} file berubah[/] [green]+{add}[/] [red]−{dele}[/] "
-                       f"[dim]· {rich_escape(names)} · /diff turn untuk detail · /commit untuk commit[/]")
+        names = ", ".join(Path(f["path"]).name for f in files[:4]) + (T(f", +{len(files) - 4} more", f", +{len(files) - 4} lagi") if len(files) > 4 else "")
+        await self.say(T(f"[cyan]📝 {len(files)} file(s) changed[/] [green]+{add}[/] [red]−{dele}[/] "
+                         f"[dim]· {rich_escape(names)} · /diff turn for details · /commit to commit[/]",
+                         f"[cyan]📝 {len(files)} file berubah[/] [green]+{add}[/] [red]−{dele}[/] "
+                         f"[dim]· {rich_escape(names)} · /diff turn untuk detail · /commit untuk commit[/]"))
 
     def queue_rows(self) -> list[Text]:
         """Pesan susulan yang belum dibaca Claude + ketikan yang antre sampai giliran selesai (toolbar)."""
         rows: list[Text] = []
         pending = [label for _, label in list(self.sent_pending)]
         queued = list(self.prompt.queue)
-        for what, items in (("dibaca Claude setelah langkah ini", pending), ("setelah giliran selesai", queued)):
+        for what, items in ((T("read by Claude after this step", "dibaca Claude setelah langkah ini"), pending),
+                            (T("after the turn ends", "setelah giliran selesai"), queued)):
             for text in items[:2]:
                 rows.append(Text.assemble(("  ⏳ ", "yellow"), (f"{what}: ", "dim"), (clip(oneline(text), 70), "")))
             if len(items) > 2:
-                rows.append(Text(f"     … +{len(items) - 2} lagi", style="dim"))
+                rows.append(Text(T(f"     … +{len(items) - 2} more", f"     … +{len(items) - 2} lagi"), style="dim"))
         if queued:
-            rows[-1].append("  (↑ di kolom kosong = ambil kembali)", style="dim")
+            rows[-1].append(T("  (↑ on an empty prompt = take back)", "  (↑ di kolom kosong = ambil kembali)"), style="dim")
         return rows
 
     def toolbar(self) -> Any:
@@ -340,8 +346,11 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
                 self.spinner.update(text=self.status_text())
                 lines.append(self.spinner.render(time.monotonic()))  # type: ignore[arg-type]
             elif self.auto_running():
-                lines.append(Text(f"  ✻ Claude menanggapi tugas background… ({fmt_dur(time.monotonic() - self.auto_start)}"
-                                  " · esc untuk berhenti)", style="cyan"))
+                dur = fmt_dur(time.monotonic() - self.auto_start)
+                lines.append(Text(T(f"  ✻ Claude is responding to a background task… ({dur}"
+                                    " · esc to interrupt)",
+                                    f"  ✻ Claude menanggapi tugas background… ({dur}"
+                                    " · esc untuk berhenti)"), style="cyan"))
             lines += self.queue_rows()
             lines += self.task_rows(width)
             for line in lines:
@@ -368,7 +377,8 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             return
         self.auto_interrupted = True
         asyncio.ensure_future(self._call(self.client.interrupt()))
-        asyncio.ensure_future(self.say("[yellow]⏹ Menghentikan respons otomatis Claude…[/]"))
+        asyncio.ensure_future(self.say(T("[yellow]⏹ Stopping Claude's automatic response…[/]",
+                                         "[yellow]⏹ Menghentikan respons otomatis Claude…[/]")))
 
     async def say(self, *objs: Any, **kw: Any) -> None:
         """console.print yang aman dipakai kapan saja (kalau prompt aktif, dicetak di atas prompt)."""
@@ -425,7 +435,8 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             if name == "/stop":
                 targets = stop_targets(self, arg)
                 for t in targets:
-                    console.print(f"[yellow]⏹ Menghentikan #{t.num} {clip(oneline(t.desc), 60)}…[/]")
+                    console.print(T(f"[yellow]⏹ Stopping #{t.num} {clip(oneline(t.desc), 60)}…[/]",
+                                    f"[yellow]⏹ Menghentikan #{t.num} {clip(oneline(t.desc), 60)}…[/]"))
                 if targets and client is not None:
                     asyncio.ensure_future(stop_bg(client, self, targets))
             elif name == "/mode" and arg in MODES:
@@ -436,21 +447,22 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
                         await client.set_permission_mode(arg)  # type: ignore[union-attr]
                     except Exception as e:  # pesan sama dengan jalur biasa (loop prompt): "✗ /mode gagal: …"
                         self.args.mode = prev
-                        self.note(f"[red]✗ /mode gagal: {rich_escape(clip(oneline(str(e) or type(e).__name__), 300))}[/]")
+                        err = rich_escape(clip(oneline(str(e) or type(e).__name__), 300))
+                        self.note(T(f"[red]✗ /mode failed: {err}[/]", f"[red]✗ /mode gagal: {err}[/]"))
                         return
-                    self.note(f"[green]✓ Mode izin diganti ke {arg}[/]")  # baru setelah mesin menerimanya
+                    self.note(T(f"[green]✓ Permission mode changed to {arg}[/]", f"[green]✓ Mode izin diganti ke {arg}[/]"))  # baru setelah mesin menerimanya
 
                 if client is not None:
                     asyncio.ensure_future(apply_mode())
                 else:
-                    console.print(f"[green]✓ Mode izin diganti ke {arg}[/]")
+                    console.print(T(f"[green]✓ Permission mode changed to {arg}[/]", f"[green]✓ Mode izin diganti ke {arg}[/]"))
             elif client is not None:
                 await handle_command(text, client, self)
 
         try:
             await self.prompt.above(job)
         except Exception as e:
-            self.note(f"[red]✗ {name} gagal: {e}[/]")
+            self.note(T(f"[red]✗ {name} failed: {e}[/]", f"[red]✗ {name} gagal: {e}[/]"))
 
     async def steer(self, text: str) -> None:
         """Pesan susulan: dikirim sekarang juga. Claude Code menyisipkannya setelah tool call yang sedang jalan
@@ -462,12 +474,12 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             to_send = await self.prompt.above(lambda: compose(self, text))
             entry[0] = to_send
             if self.client is None:
-                raise ClaudeSDKError("mesin Claude tidak aktif")
+                raise ClaudeSDKError(T("the Claude engine is not running", "mesin Claude tidak aktif"))
             await self.client.query(to_send)
         except Exception as e:
             with contextlib.suppress(ValueError):
                 self.sent_pending.remove(entry)
-            self.note(f"[red]✗ Gagal mengirim pesan susulan: {e}[/]")
+            self.note(T(f"[red]✗ Couldn't send the follow-up message: {e}[/]", f"[red]✗ Gagal mengirim pesan susulan: {e}[/]"))
 
     def take_sent(self, content: str) -> str | None:
         """Gema pesan user dari mesin Claude: cocokkan dengan pesan susulan yang menunggu -> labelnya."""
@@ -490,13 +502,13 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             if self.quiet_turn:  # cek status goal: cukup berhenti menunggu; jangan hentikan giliran Claude yang mungkin jalan
                 self.goal_late = True
                 self.spin_stop()
-                self.note(f"{lead}[dim]cek status goal dilewati[/]")
+                self.note(T(f"{lead}[dim]goal status check skipped[/]", f"{lead}[dim]cek status goal dilewati[/]"))
                 if fut is not None and not fut.done():
                     fut.set_result(None)
                 return True
             self.interrupted = True
             self.spin_stop()
-            self.note(f"{lead}[yellow]⏹ Menghentikan Claude…[/]")
+            self.note(T(f"{lead}[yellow]⏹ Stopping Claude…[/]", f"{lead}[yellow]⏹ Menghentikan Claude…[/]"))
             if self.client:
                 asyncio.ensure_future(self._call(self.client.interrupt()))
             return True
@@ -507,7 +519,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
 
     async def confirm_exit_above(self) -> None:
         """Ctrl+D saat Claude bekerja: tanya dulu di atas prompt; kalau ya, prompt ditutup (loop utama keluar)."""
-        if await self.prompt.above(lambda: confirm_drop_tasks(self, "keluar")):
+        if await self.prompt.above(lambda: confirm_drop_tasks(self, T("exiting", "keluar"))):
             self.exit_confirmed = True
             self.prompt.abort(EOFError())
 
@@ -529,7 +541,8 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         if seq != self.cont_seq or fut is not self.turn_future or fut.done() or self.cli_busy:
             return
         for _, label in list(self.sent_pending):  # mesin tidak memulai giliran untuk pesan ini: jangan menunggu selamanya
-            self.note(f"[yellow]⚠ Pesan susulan tidak diproses Claude:[/] {rich_escape(clip(oneline(label), 80))}")
+            self.note(T("[yellow]⚠ Follow-up message not processed by Claude:[/] ",
+                        "[yellow]⚠ Pesan susulan tidak diproses Claude:[/] ") + rich_escape(clip(oneline(label), 80)))
         self.sent_pending.clear()
         fut.set_result(self.last_result)
 
@@ -555,7 +568,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             elif msg.subtype == "background_tasks_changed":
                 self.on_bg_changed(msg.data.get("tasks") or [])
             elif msg.subtype == "compact_boundary":
-                console.print("[dim]✻ Konteks percakapan dipadatkan (compact)[/]")
+                console.print(T("[dim]✻ Conversation compacted[/]", "[dim]✻ Konteks percakapan dipadatkan (compact)[/]"))
             elif msg.subtype == "notification":
                 self.on_notification(msg.data)
             return
@@ -569,7 +582,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
 
         if isinstance(msg, AssistantMessage):
             if msg.error:
-                console.print(f"[red]⚠ Error dari API: {msg.error}[/]")
+                console.print(T(f"[red]⚠ API error: {msg.error}[/]", f"[red]⚠ Error dari API: {msg.error}[/]"))
             if msg.error or getattr(msg, "model", "") == "<synthetic>":  # pesan error buatan mesin ("API Error: ...")
                 text = " ".join(b.text for b in msg.content if isinstance(b, TextBlock))
                 if msg.error or text.startswith("API Error"):
@@ -579,7 +592,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
                 key = getattr(msg, "message_id", None) or str(id(msg))
                 self.out_tokens[key] = usage["output_tokens"]
             if self.goal and not nested and getattr(msg, "stop_reason", None) == "end_turn":
-                self.goal_note = "🎯 pemeriksa menilai goal…"  # Claude selesai bicara -> Stop hook (pemeriksa) jalan
+                self.goal_note = T("🎯 checker is evaluating the goal…", "🎯 pemeriksa menilai goal…")  # Claude selesai bicara -> Stop hook (pemeriksa) jalan
             for b in msg.content:
                 if isinstance(b, TextBlock) and b.text.strip():
                     self.spin_stop()
@@ -640,17 +653,21 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         """rate_limit_event dari mesin: "rejected" = limit tercapai (dipakai saat giliran berhenti), "allowed_warning" =
         hampir habis (diberi tahu sekali per jendela limit)."""
         status, reset = getattr(info, "status", ""), getattr(info, "resets_at", None)
-        kind = {"five_hour": "limit 5 jam", "seven_day": "limit mingguan", "seven_day_opus": "limit mingguan Opus",
-                "seven_day_sonnet": "limit mingguan Sonnet"}.get(getattr(info, "rate_limit_type", None) or "", "batas pemakaian")
+        kind = {"five_hour": T("5-hour limit", "limit 5 jam"), "seven_day": T("weekly limit", "limit mingguan"),
+                "seven_day_opus": T("weekly Opus limit", "limit mingguan Opus"),
+                "seven_day_sonnet": T("weekly Sonnet limit", "limit mingguan Sonnet")}.get(
+            getattr(info, "rate_limit_type", None) or "", T("usage limit", "batas pemakaian"))
         if status == "rejected":
             LOG.warning("kena %s, reset %s", kind, reset)
             self.limit_event = (float(reset), kind) if reset else (time.time() + LIMIT_DEFAULT_WAIT, kind)
         elif status == "allowed_warning" and reset and float(reset) != self.limit_warned:
             self.limit_warned = float(reset)
             used = getattr(info, "utilization", None)
-            pct = f" ({used * 100:.0f}% terpakai)" if isinstance(used, (int, float)) else ""
-            console.print(f"[yellow]⚠ Mendekati {kind}{pct}[/] [dim]· reset {fmt_clock(float(reset))} · "
-                          f"kalau kena: {LIMIT_MODES[self.limit_mode]} (/limit)[/]")
+            pct = T(f" ({used * 100:.0f}% used)", f" ({used * 100:.0f}% terpakai)") if isinstance(used, (int, float)) else ""
+            console.print(T(f"[yellow]⚠ Approaching the {kind}{pct}[/] [dim]· resets {fmt_clock(float(reset))} · "
+                            f"if hit: {LIMIT_MODES[self.limit_mode]} (/limit)[/]",
+                            f"[yellow]⚠ Mendekati {kind}{pct}[/] [dim]· reset {fmt_clock(float(reset))} · "
+                            f"kalau kena: {LIMIT_MODES[self.limit_mode]} (/limit)[/]"))
 
     def note_limit(self, msg: ResultMessage) -> bool:
         """Giliran gagal: kalau penyebabnya limit, catat jam reset-nya dan (mode interaktif) mulai menunggu."""
@@ -670,7 +687,9 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
 
     def limit_label(self) -> str:
         left = fmt_dur(self.limit_at - time.time())
-        return f"limit · lanjut otomatis {left}" if self.limit_auto else f"limit reset {left}"
+        if self.limit_auto:
+            return T(f"limit · auto-continue in {left}", f"limit · lanjut otomatis {left}")
+        return T(f"limit resets in {left}", f"limit reset {left}")
 
     def on_checkpoint(self, uuid: str, label: str) -> None:
         """Prompt user tercatat (uuid-nya diketahui). GUI: tombol "Edit dari sini" di gelembungnya."""
@@ -684,11 +703,13 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         self.auto_header = False
         console.print()
         if self.bg_finished:
-            console.print("[cyan]✻ Tugas background selesai — Claude menanggapi hasilnya[/] [dim](esc untuk menghentikan)[/]")
+            console.print(T("[cyan]✻ Background task finished — Claude is responding to the result[/] [dim](esc to interrupt)[/]",
+                            "[cyan]✻ Tugas background selesai — Claude menanggapi hasilnya[/] [dim](esc untuk menghentikan)[/]"))
         elif self.goal:
-            console.print("[cyan]✻ Claude melanjutkan goal secara otomatis[/] [dim](esc untuk menghentikan)[/]")
+            console.print(T("[cyan]✻ Claude is continuing the goal automatically[/] [dim](esc to interrupt)[/]",
+                            "[cyan]✻ Claude melanjutkan goal secara otomatis[/] [dim](esc untuk menghentikan)[/]"))
         else:
-            console.print("[cyan]✻ Claude melanjutkan secara otomatis[/]")
+            console.print(T("[cyan]✻ Claude is continuing automatically[/]", "[cyan]✻ Claude melanjutkan secara otomatis[/]"))
         self.bg_finished = False
 
     def begin_auto_turn(self) -> None:
@@ -763,7 +784,8 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         except WrongAuthSource:
             raise
         except Exception as e:  # bug tampilan jangan sampai memutus sesi
-            console.print(Text(f"⚠ Gagal menampilkan {type(msg).__name__}: {e}", style="dim"))
+            console.print(Text(T(f"⚠ Couldn't display {type(msg).__name__}: {e}", f"⚠ Gagal menampilkan {type(msg).__name__}: {e}"),
+                               style="dim"))
 
     def on_pump_error(self, err: BaseException) -> None:
         LOG.error("pembaca pesan berhenti: %s: %s", type(err).__name__, err)
@@ -787,15 +809,20 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         if self.header_shown:
             return
         self.header_shown = True
-        console.print(
+        console.print(T(
+            f"[dim]✓ Connected · model [bold]{data.get('model', '?')}[/bold] · "
+            f"mode {data.get('permissionMode', '?')} · auth: {source} · "
+            f"{len(data.get('tools', []))} tools available[/]",
             f"[dim]✓ Terhubung · model [bold]{data.get('model', '?')}[/bold] · "
             f"mode {data.get('permissionMode', '?')} · auth: {source} · "
             f"{len(data.get('tools', []))} tool tersedia[/]"
-        )
+        ))
         tools = data.get("tools") or []
         if "PowerShell" in tools and "Bash" not in tools:  # Windows tanpa Git Bash
-            console.print("[dim]  Command dijalankan lewat PowerShell (Git Bash tidak ditemukan · "
-                          "pasang Git for Windows untuk memakai Bash: winget install -e --id Git.Git)[/]")
+            console.print(T("[dim]  Commands run through PowerShell (Git Bash not found · "
+                            "install Git for Windows to use Bash: winget install -e --id Git.Git)[/]",
+                            "[dim]  Command dijalankan lewat PowerShell (Git Bash tidak ditemukan · "
+                            "pasang Git for Windows untuk memakai Bash: winget install -e --id Git.Git)[/]"))
 
     def on_result(self, msg: ResultMessage) -> None:
         self.spin_stop()
@@ -823,12 +850,16 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         g = self.goal
 
         if msg.stop_reason == "refusal":
-            console.print("[yellow]⚠ Claude menolak melanjutkan permintaan ini.[/]")
+            console.print(T("[yellow]⚠ Claude declined to continue with this request.[/]",
+                            "[yellow]⚠ Claude menolak melanjutkan permintaan ini.[/]"))
         usage = msg.usage or {}
-        tokens = f" · ↓ {fmt_tokens(usage['output_tokens'])} token" if usage.get("output_tokens") else ""
-        checks = f" · 🎯 {self.turn_checks} cek" if self.turn_checks else ""
-        stats = (f"{msg.num_turns} langkah · {msg.duration_ms / 1000:.1f} detik{tokens}{checks} · "
-                 f"biaya: ${turn_cost:.4f} · total sesi: ${self.cost_total:.4f}")
+        tokens = (T(f" · ↓ {fmt_tokens(usage['output_tokens'])} tokens", f" · ↓ {fmt_tokens(usage['output_tokens'])} token")
+                  if usage.get("output_tokens") else "")
+        checks = T(f" · 🎯 {self.turn_checks} checks", f" · 🎯 {self.turn_checks} cek") if self.turn_checks else ""
+        stats = T(f"{msg.num_turns} steps · {msg.duration_ms / 1000:.1f}s{tokens}{checks} · "
+                  f"cost: ${turn_cost:.4f} · session total: ${self.cost_total:.4f}",
+                  f"{msg.num_turns} langkah · {msg.duration_ms / 1000:.1f} detik{tokens}{checks} · "
+                  f"biaya: ${turn_cost:.4f} · total sesi: ${self.cost_total:.4f}")
         # Jawaban perintah lokal Claude Code (/goal, /compact, ...): 0 langkah, tanpa panggilan API.
         local = msg.num_turns == 0 and msg.subtype == "success" and not msg.is_error and not self.interrupted
         if local:
@@ -841,21 +872,24 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
                 self.auto_interrupted = False
                 return
             if self.auto_interrupted:
-                head = "[yellow]⏹ Respons otomatis dihentikan[/]"
+                head = T("[yellow]⏹ Auto-response interrupted[/]", "[yellow]⏹ Respons otomatis dihentikan[/]")
             elif msg.is_error or msg.subtype != "success":
-                head = f"[red]✗ Respons otomatis berhenti ({msg.subtype})[/]"
+                head = T(f"[red]✗ Auto-response stopped ({msg.subtype})[/]", f"[red]✗ Respons otomatis berhenti ({msg.subtype})[/]")
                 self.auto_failed = True
                 self.note_limit(msg)
             else:
-                head = "[green]✓ Respons otomatis selesai[/]"
+                head = T("[green]✓ Auto-response done[/]", "[green]✓ Respons otomatis selesai[/]")
             console.print(f"{head}[dim]  ·  {stats}[/]")
             if g:  # tidak bisa tanya Claude Code dari sini (jalur pembaca pesan) -> simpulkan dari alurnya
                 if self.auto_interrupted or msg.is_error or msg.subtype != "success":
-                    g.paused, g.pause_cause = True, ("dihentikan user" if self.auto_interrupted else "error")
+                    g.paused, g.pause_cause = True, (T("interrupted by user", "dihentikan user") if self.auto_interrupted
+                                                     else "error")
                     if not self.auto_interrupted:
                         self.goal_auto_err = msg.subtype  # Claude Code mungkin menghapus goal-nya -> dicek sebelum prompt berikutnya
-                    console.print(f"[yellow]⏸ Goal dijeda · {g.pause_cause} · kirim pesan untuk melanjutkan, "
-                                  "/goal clear untuk membatalkan[/]")
+                    console.print(T(f"[yellow]⏸ Goal paused · {g.pause_cause} · send a message to continue, "
+                                    "/goal clear to cancel[/]",
+                                    f"[yellow]⏸ Goal dijeda · {g.pause_cause} · kirim pesan untuk melanjutkan, "
+                                    "/goal clear untuk membatalkan[/]"))
                 elif self.turn_capped or self.running_bg():
                     pass  # batas cek sudah dijelaskan / penilaian ditunda selama ada tugas background
                 else:
@@ -866,36 +900,44 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             if not self.printed_text and msg.result and msg.result.strip():
                 self.show_text(msg.result)
             if turn_cost > 0 or msg.duration_ms >= 1000:  # mis. /compact: ada biaya/waktu -> tetap tampilkan
-                console.print(f"[green]✓ Selesai[/][dim]  ·  {stats}[/]")
+                console.print(T("[green]✓ Done[/]", "[green]✓ Selesai[/]") + f"[dim]  ·  {stats}[/]")
             return  # jawaban seketika (/goal status, dll): tanpa "✓ Selesai · 0 langkah"
         if self.interrupted and self.perm_unanswerable:
-            console.print("[yellow]⏹ Giliran dihentikan: ada izin yang tidak bisa ditanyakan (tanpa terminal)[/]", end="")
+            console.print(T("[yellow]⏹ Turn stopped: a permission couldn't be asked (no terminal)[/]",
+                            "[yellow]⏹ Giliran dihentikan: ada izin yang tidak bisa ditanyakan (tanpa terminal)[/]"), end="")
         elif self.interrupted and self.sent_pending:  # pesan susulan menunggu: Claude Code lanjut ke pesan itu
-            console.print("[yellow]⏹ Dihentikan oleh user[/] [dim]· lanjut ke pesan susulan[/]", end="")
+            console.print(T("[yellow]⏹ Interrupted by user[/] [dim]· moving on to the follow-up message[/]",
+                            "[yellow]⏹ Dihentikan oleh user[/] [dim]· lanjut ke pesan susulan[/]"), end="")
         elif self.interrupted:
-            console.print("[yellow]⏹ Dihentikan oleh user[/] [dim]· ketik instruksi baru, atau 'lanjutkan'[/]", end="")
+            console.print(T("[yellow]⏹ Interrupted by user[/] [dim]· type new instructions, or 'continue'[/]",
+                            "[yellow]⏹ Dihentikan oleh user[/] [dim]· ketik instruksi baru, atau 'lanjutkan'[/]"), end="")
         elif msg.subtype == "error_max_budget_usd":
-            console.print(f"[red]✗ Berhenti: batas budget ${self.args.budget} tercapai.[/]")
+            console.print(T(f"[red]✗ Stopped: budget limit ${self.args.budget} reached.[/]",
+                            f"[red]✗ Berhenti: batas budget ${self.args.budget} tercapai.[/]"))
         elif msg.is_error or msg.subtype != "success":
             limited = self.note_limit(msg)
-            console.print(f"[red]✗ Berhenti ({'kena limit' if limited else msg.subtype})[/]")
+            console.print(T(f"[red]✗ Stopped ({'hit a usage limit' if limited else msg.subtype})[/]",
+                            f"[red]✗ Berhenti ({'kena limit' if limited else msg.subtype})[/]"))
             if msg.result and not (self.api_error and msg.result.strip() == self.api_error[1].strip()):
                 console.print(f"[red]{rich_escape(clip(msg.result, 500))}[/]")
         elif g and self.turn_capped:
-            console.print("[yellow]⏹ Giliran diakhiri paksa — goal dijeda[/]", end="")
+            console.print(T("[yellow]⏹ Turn force-ended — goal paused[/]", "[yellow]⏹ Giliran diakhiri paksa — goal dijeda[/]"), end="")
         else:
             self.limit_streak = 0  # giliran berhasil: hitungan "lanjut otomatis tetap kena limit" mulai lagi
             # Perintah slash yang diteruskan ke Claude (mis. /compact) kadang cuma kirim hasil akhir.
             if not self.printed_text and msg.result and msg.result.strip():
                 self.show_text(msg.result)
-            console.print("[green]✓ Selesai[/]", end="")
+            console.print(T("[green]✓ Done[/]", "[green]✓ Selesai[/]"), end="")
         console.print(f"[dim]  ·  {stats}[/]")
         self.bell()
         n = len(self.running_bg())
         if n:
-            console.print(f"[yellow]⧗ {n} tugas background masih berjalan[/] [dim]— progresnya tampil live di bawah "
-                          "prompt, detail: /tasks. Claude otomatis menanggapi begitu selesai"
-                          + (" · penilaian goal ditunda sampai tugas selesai, lalu Claude lanjut otomatis" if g else "")
+            console.print(T(f"[yellow]⧗ {n} background task(s) still running[/] [dim]— live progress below the "
+                            "prompt, details: /tasks. Claude responds automatically when they finish",
+                            f"[yellow]⧗ {n} tugas background masih berjalan[/] [dim]— progresnya tampil live di bawah "
+                            "prompt, detail: /tasks. Claude otomatis menanggapi begitu selesai")
+                          + (T(" · goal evaluation is deferred until they finish, then Claude continues automatically",
+                               " · penilaian goal ditunda sampai tugas selesai, lalu Claude lanjut otomatis") if g else "")
                           + ".[/]")
 
 

@@ -23,7 +23,8 @@ def memory_files(repo: Path, user: bool) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     upath = USER_CLAUDE_DIR / "CLAUDE.md"
     if upath.is_file():
-        out.append({"path": upath, "label": "memori user (semua proyek)", "loaded": user, "exists": True})
+        out.append({"path": upath, "label": T("user memory (all projects)", "memori user (semua proyek)"), "loaded": user,
+                    "exists": True})
     try:
         repo = repo.resolve()
     except OSError:
@@ -33,9 +34,10 @@ def memory_files(repo: Path, user: bool) -> list[dict[str, Any]]:
         for name in ("CLAUDE.md", "CLAUDE.local.md"):
             p = d / name
             if p.is_file() and p != upath:
-                out.append({"path": p, "label": "folder induk", "loaded": True, "exists": True})
-    for rel, label in (("CLAUDE.md", "memori proyek (ikut di git)"), (".claude/CLAUDE.md", "memori proyek (ikut di git)"),
-                       ("CLAUDE.local.md", "memori lokal (hanya di komputer ini)")):
+                out.append({"path": p, "label": T("parent folder", "folder induk"), "loaded": True, "exists": True})
+    project = T("project memory (checked into git)", "memori proyek (ikut di git)")
+    for rel, label in (("CLAUDE.md", project), (".claude/CLAUDE.md", project),
+                       ("CLAUDE.local.md", T("local memory (this computer only)", "memori lokal (hanya di komputer ini)"))):
         p = repo / rel
         if p.is_file():
             out.append({"path": p, "label": label, "loaded": True, "exists": True})
@@ -114,7 +116,7 @@ class StatusLine:
             err = (r.stderr or "").strip()
             self.error = f"exit {r.returncode}: {clip(oneline(err), 200)}" if r.returncode and err else ""
         except subprocess.TimeoutExpired:
-            self.error = f"lebih dari {STATUSLINE_TIMEOUT:.0f} detik"
+            self.error = T(f"took more than {STATUSLINE_TIMEOUT:.0f} seconds", f"lebih dari {STATUSLINE_TIMEOUT:.0f} detik")
         except Exception as e:  # command tidak ada, dll.
             self.text, self.error = "", str(e) or type(e).__name__
         finally:

@@ -43,7 +43,7 @@ class WebHub:
         ev["seq"] = self.seq
         if ev["type"] == "status":
             self.status = ev
-        elif ev["type"] not in ("draft", "update", "models"):  # sementara: tidak diputar ulang di tab baru
+        elif ev["type"] not in ("draft", "update", "models", "lang"):  # sementara: tidak diputar ulang di tab baru (hello membawa bahasanya)
             self.log.append(ev)
             self.log_bytes += self.ev_size(ev)
             while self.log and (len(self.log) > self.LOG_MAX_EVENTS or self.log_bytes > self.LOG_MAX_BYTES):
@@ -158,9 +158,11 @@ class WebUI(UI):
     async def check_session(self, sid: str) -> str:
         """"" kalau sid percakapan di folder ini dan SDK-nya mendukung ganti nama/hapus; kalau tidak, pesan salahnya."""
         if rename_session is None or delete_session is None:
-            return "SDK terlalu lama untuk fitur ini. Jalankan: claude-code-mini --update"
+            return T("The SDK is too old for this feature. Run: claude-code-mini --update",
+                     "SDK terlalu lama untuk fitur ini. Jalankan: claude-code-mini --update")
         infos = await asyncio.to_thread(session_infos, self.repo, 500)
-        return "" if any(s.session_id == sid for s in infos) else "Percakapan itu tidak ada di folder ini."
+        return "" if any(s.session_id == sid for s in infos) else T("That conversation isn't in this folder.",
+                                                                 "Percakapan itu tidak ada di folder ini.")
 
     def on_stream(self, msg: Any) -> None:
         """Teks jawaban yang sedang ditulis -> event "draft" (paling sering ~12x per detik). Jawaban finalnya tetap
@@ -230,8 +232,10 @@ class WebUI(UI):
                     if m.type == "assistant":
                         self.show_text(text)
                     elif text.lstrip().startswith(COMPACT_PREFIX):
-                        console.print("[dim]─── percakapan ini pernah dipadatkan (compact): pesan sebelum titik ini "
-                                      "diringkas ───[/]")
+                        console.print(T("[dim]─── this conversation was compacted: messages before this point were "
+                                        "summarized ───[/]",
+                                        "[dim]─── percakapan ini pernah dipadatkan (compact): pesan sebelum titik ini "
+                                        "diringkas ───[/]"))
                     elif not internal_user_text(text):  # obrolan internal (/goal, hook) tidak ditampilkan
                         shown = visible_user_text(text)  # tanpa isi file @mention / konteks yang disisipkan
                         if shown:
@@ -292,11 +296,11 @@ class WebUI(UI):
         try:
             value, why = await fut
         except BaseException:  # mesin Claude mati / sesi disambung ulang saat kartu terbuka: tutup kartunya
-            self.hub.emit("answered", {"id": qid, "value": None, "label": "Dibatalkan"})
+            self.hub.emit("answered", {"id": qid, "value": None, "label": T("Cancelled", "Dibatalkan")})
             raise
         finally:
             self.waiters.pop(qid, None)
-        label = next((o["label"] for o in opts if o["value"] == value), "Dibatalkan")
+        label = next((o["label"] for o in opts if o["value"] == value), T("Cancelled", "Dibatalkan"))
         self.hub.emit("answered", {"id": qid, "value": value, "label": label + (f" · {why}" if why else "")})
         return value, why
 
@@ -332,12 +336,12 @@ class WebUI(UI):
         qid = f"q{self.ask_seq}"
         fut = asyncio.get_running_loop().create_future()
         self.waiters[qid] = fut
-        self.hub.emit("ask", {"id": qid, "kind": "questions", "title": "❓ Claude bertanya", "body": "",
+        self.hub.emit("ask", {"id": qid, "kind": "questions", "title": T("❓ Claude asks", "❓ Claude bertanya"), "body": "",
                               "options": [], "questions": qs, "reason": None})
         try:
             value, _ = await fut
         except BaseException:
-            self.hub.emit("answered", {"id": qid, "value": None, "label": "Dibatalkan"})
+            self.hub.emit("answered", {"id": qid, "value": None, "label": T("Cancelled", "Dibatalkan")})
             raise
         finally:
             self.waiters.pop(qid, None)
@@ -349,10 +353,10 @@ class WebUI(UI):
                 if isinstance(raw, dict):
                     answers = {str(k): oneline(str(v))[:2000] for k, v in raw.items() if k in texts and str(v).strip()}
         if value is None:
-            self.hub.emit("answered", {"id": qid, "value": None, "label": "Dibatalkan"})
-            return self.cancelled("Pertanyaan Claude")
+            self.hub.emit("answered", {"id": qid, "value": None, "label": T("Cancelled", "Dibatalkan")})
+            return self.cancelled(T("Claude's question", "Pertanyaan Claude"))
         if not answers:
-            self.hub.emit("answered", {"id": qid, "value": "skip", "label": "Claude memutuskan sendiri"})
+            self.hub.emit("answered", {"id": qid, "value": "skip", "label": T("Claude decides", "Claude memutuskan sendiri")})
             return PermissionResultDeny(message=SKIP_ANSWER_MSG)
         self.hub.emit("answered", {"id": qid, "value": "", "answers": answers, "label": " · ".join(answers.values())})
         return self.questions_result(inp, answers)
@@ -364,24 +368,31 @@ class WebUI(UI):
             return PermissionResultAllow()
         if tool == "ExitPlanMode":
             ans, why = await self.ask_web(
-                "plan", "📋 Rencana dari Claude", md_html(await self.plan_text(inp) or "(rencana kosong)"),
-                [("1", "Ya, mulai dan auto-terima edit"), ("2", "Ya, tapi tanya dulu setiap edit"),
-                 ("no", "Tidak, lanjut merencanakan")], reason="Apa yang perlu diubah dari rencananya?")
-            return self.cancelled("Persetujuan rencana") if ans is None else self.plan_answer(ans, why)
+                "plan", T("📋 Claude's plan", "📋 Rencana dari Claude"),
+                md_html(await self.plan_text(inp) or T("(empty plan)", "(rencana kosong)")),
+                [("1", T("Yes, start and auto-accept edits", "Ya, mulai dan auto-terima edit")),
+                 ("2", T("Yes, but ask before each edit", "Ya, tapi tanya dulu setiap edit")),
+                 ("no", T("No, keep planning", "Tidak, lanjut merencanakan"))],
+                reason=T("What should change in the plan?", "Apa yang perlu diubah dari rencananya?"))
+            return self.cancelled(T("Plan approval", "Persetujuan rencana")) if ans is None else self.plan_answer(ans, why)
         title, body, suggestions, rules, where = self.permission_view(tool, inp, ctx)
-        note = (f"disimpan di {where}" if where else "") if rules else "sampai claude-code-mini ditutup"
+        note = (T(f"saved in {where}", f"disimpan di {where}") if where else "") if rules else \
+            T("until claude-code-mini closes", "sampai claude-code-mini ditutup")
         ans, why = await self.ask_web(
             "permission", f"🔐 {title}", rich_html(body),
-            [("yes", "Ya"), ("always", f"Ya, dan jangan tanya lagi untuk {rules or tool}", note),
-             ("no", "Tidak, dan beri tahu Claude harus bagaimana")],
-            reason="Kasih tahu Claude harus gimana (opsional)")
-        return self.cancelled(f"Izin {tool}") if ans is None else self.permission_answer(tool, ans, suggestions, rules, why)
+            [("yes", T("Yes", "Ya")),
+             ("always", T(f"Yes, and don't ask again for {rules or tool}", f"Ya, dan jangan tanya lagi untuk {rules or tool}"),
+              note),
+             ("no", T("No, and tell Claude what to do instead", "Tidak, dan beri tahu Claude harus bagaimana"))],
+            reason=T("Tell Claude what to do instead (optional)", "Kasih tahu Claude harus gimana (opsional)"))
+        return self.cancelled(T(f"{tool} permission", f"Izin {tool}")) if ans is None else self.permission_answer(tool, ans, suggestions, rules, why)
 
     def cancelled(self, what: str) -> PermissionResultDeny:
-        console.print(f"[yellow]✗ {what} dibatalkan[/]")
+        console.print(T(f"[yellow]✗ {what} cancelled[/]", f"[yellow]✗ {what} dibatalkan[/]"))
         if self.fg_active:
             self.interrupted = True
-        return PermissionResultDeny(message="User membatalkan permintaan ini.", interrupt=self.fg_active)
+        return PermissionResultDeny(message=T("The user cancelled this request.", "User membatalkan permintaan ini."),
+                                    interrupt=self.fg_active)
 
     def busy(self) -> bool:
         return super().busy() or self.shell_proc is not None  # !command yang sedang jalan juga "sibuk"
@@ -397,14 +408,15 @@ class WebUI(UI):
 
     async def choose(self, title: str, labels: list[str]) -> int | None:
         value, _ = await self.ask_web("choice", title, "", [(str(i), lab) for i, lab in enumerate(labels)]
-                                      + [("cancel", "Batal")])
+                                      + [("cancel", T("Cancel", "Batal"))])
         return int(value) if value and value.isdigit() else None
 
     async def pick_session(self, exclude: str | None = None) -> str | None:
         sessions = session_list(self.repo, exclude)
         if not sessions:
             return None
-        i = await self.choose("Lanjutkan percakapan lama di folder ini:", [label for _, label in sessions])
+        i = await self.choose(T("Resume an earlier conversation in this folder:", "Lanjutkan percakapan lama di folder ini:"),
+                              [label for _, label in sessions])
         return sessions[i][0] if i is not None else None
 
     # --- status untuk browser ---
@@ -413,18 +425,22 @@ class WebUI(UI):
         if self.fg_active:
             working = self.status_text().plain
         elif auto:
-            working = f"✻ Claude menanggapi tugas background… ({fmt_dur(time.monotonic() - self.auto_start)} · esc untuk berhenti)"
+            dur = fmt_dur(time.monotonic() - self.auto_start)
+            working = T(f"✻ Claude is responding to a background task… ({dur} · esc to interrupt)",
+                        f"✻ Claude menanggapi tugas background… ({dur} · esc untuk berhenti)")
         elif self.shell_proc is not None:
-            working = "! command sedang berjalan… (esc untuk berhenti)"
+            working = T("! command running… (esc to interrupt)", "! command sedang berjalan… (esc untuk berhenti)")
         else:
             working = ""
-        working = re.sub(r"\s*·\s*esc untuk berhenti(?=\))|\s*\(esc untuk berhenti\)", "", working)  # GUI: tombol "Stop Esc"
+        esc = r"esc (?:untuk berhenti|to (?:interrupt|stop|cancel))"  # GUI: tombol "Stop Esc" (both languages)
+        working = re.sub(rf"\s*·\s*{esc}(?=\))|\s*\({esc}\)", "", working)
         g = self.goal
         return {
             "busy": self.busy() or auto, "working": working, "asking": bool(self.waiters),
             "mode": self.args.mode, "mode_label": MODE_LABEL.get(self.args.mode, self.args.mode), "model": self.args.model, "effort": self.args.effort or "",
             "cost": f"${self.cost_total:.4f}", "ctx": None if self.ctx_pct is None else round(self.ctx_pct),
-            "goal": (f"🎯 {clip(oneline(g.condition), 60)} · {g.checks} cek" + (" · ⏸ dijeda" if g.paused else "")) if g else "",
+            "goal": (f"🎯 {clip(oneline(g.condition), 60)} · {g.checks} {T('checks', 'cek')}"
+                     + (T(" · ⏸ paused", " · ⏸ dijeda") if g.paused else "")) if g else "",
             "pending": [label for _, label in list(self.sent_pending)], "queued": list(self.prompt.queue),
             "tasks": [self.task_line(t, 160).plain.strip() for t in self.running_bg()],
             "session": self.session_id or "",
@@ -493,9 +509,9 @@ class WebUI(UI):
                         await self.client.set_model(model)
                     self.args.model = model
                     self.args.model_alias = alias
-                    console.print(f"[green]✓ Model diganti ke {model}[/]")
+                    console.print(T(f"[green]✓ Model switched to {model}[/]", f"[green]✓ Model diganti ke {model}[/]"))
                 except Exception as e:
-                    console.print(f"[red]✗ Gagal mengganti model: {e}[/]")
+                    console.print(T(f"[red]✗ Could not switch the model: {e}[/]", f"[red]✗ Gagal mengganti model: {e}[/]"))
         elif action == "lang":  # GUI language menu: every open conversation switches together
             code = lang_code(body.get("lang"))
             if code is None:
@@ -505,10 +521,10 @@ class WebUI(UI):
         elif action == "effort":
             level = str(body.get("effort") or "")
             if level not in EFFORTS and level != "":
-                return {"ok": False, "error": "effort tidak dikenal"}
+                return {"ok": False, "error": T("unknown effort", "effort tidak dikenal")}
             if level != (self.args.effort or ""):
                 if not self.client:
-                    return {"ok": False, "error": "Claude belum tersambung"}
+                    return {"ok": False, "error": T("Claude isn't connected yet", "Claude belum tersambung")}
                 return {"ok": await set_effort(self.client, self, level)}
         elif action == "complete":
             return {"items": self.completions(str(body.get("text") or ""))}
@@ -516,22 +532,23 @@ class WebUI(UI):
             sid, title = str(body.get("id") or ""), oneline(str(body.get("title") or ""))[:100]
             err = await self.check_session(sid)
             if err or not title:
-                return {"ok": False, "error": err or "Nama tidak boleh kosong."}
+                return {"ok": False, "error": err or T("The name can't be empty.", "Nama tidak boleh kosong.")}
             try:
                 await asyncio.to_thread(rename_session, sid, title, str(self.repo))
             except Exception as e:
-                return {"ok": False, "error": f"Gagal mengganti nama: {e}"}
+                return {"ok": False, "error": T(f"Could not rename: {e}", f"Gagal mengganti nama: {e}")}
         elif action == "delete":  # sidebar: hapus percakapan (browser sudah minta konfirmasi)
             sid = str(body.get("id") or "")
             err = await self.check_session(sid)
             if not err and sid == self.session_id:
-                err = "Percakapan yang sedang dibuka tidak bisa dihapus. Pindah atau mulai percakapan baru dulu."
+                err = T("The open conversation can't be deleted. Switch to or start another conversation first.",
+                        "Percakapan yang sedang dibuka tidak bisa dihapus. Pindah atau mulai percakapan baru dulu.")
             if err:
                 return {"ok": False, "error": err}
             try:
                 await asyncio.to_thread(delete_session, sid, str(self.repo))
             except Exception as e:
-                return {"ok": False, "error": f"Gagal menghapus: {e}"}
+                return {"ok": False, "error": T(f"Could not delete: {e}", f"Gagal menghapus: {e}")}
         elif action == "changes":  # panel Perubahan: daftar file + diff (giliran terakhir / belum masuk commit / branch)
             view = str(body.get("view") or "uncommitted")
             data = await asyncio.to_thread(collect_changes, self, view if view in DIFF_VIEWS else "uncommitted")

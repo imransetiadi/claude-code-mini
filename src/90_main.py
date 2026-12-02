@@ -46,19 +46,23 @@ def print_json_result(out: Any, ui: Any, code: int, error: str | None, started: 
 def json_error_reason(ui: Any, code: int) -> str:
     """Alasan singkat untuk "error" di output JSON (detailnya tetap di stderr)."""
     if ui is None:
-        return "claude-code-mini berhenti sebelum Claude mulai bekerja (mis. API key belum di-set); lihat stderr"
+        return T("claude-code-mini stopped before Claude started working (e.g. API key not set); see stderr",
+                 "claude-code-mini berhenti sebelum Claude mulai bekerja (mis. API key belum di-set); lihat stderr")
     if code == 3:
-        return "goal belum selesai, ditolak, atau dibatalkan"
+        return T("goal not finished, rejected, or cancelled", "goal belum selesai, ditolak, atau dibatalkan")
     if code == 130:
-        return "dihentikan dengan Ctrl+C"
+        return T("stopped with Ctrl+C", "dihentikan dengan Ctrl+C")
     if getattr(ui, "perm_unanswerable", False):
-        return "ada izin yang tidak bisa ditanyakan tanpa terminal; siapkan aturan izin atau pakai --yolo di sandbox"
+        return T("a permission prompt couldn't be asked without a terminal; set up permission rules or use --yolo "
+                 "in a sandbox",
+                 "ada izin yang tidak bisa ditanyakan tanpa terminal; siapkan aturan izin atau pakai --yolo di sandbox")
     if getattr(ui, "bg_timed_out", False):
-        return "tugas background belum selesai saat batas waktu (CCMINI_BG_TIMEOUT) habis"
+        return T("background tasks didn't finish before the time limit (CCMINI_BG_TIMEOUT)",
+                 "tugas background belum selesai saat batas waktu (CCMINI_BG_TIMEOUT) habis")
     res = getattr(ui, "last_result", None)
     if res is not None and getattr(res, "subtype", "success") != "success":
-        return f"giliran berhenti: {res.subtype}"
-    return "giliran gagal; lihat stderr"
+        return T(f"turn stopped: {res.subtype}", f"giliran berhenti: {res.subtype}")
+    return T("turn failed; see stderr", "giliran gagal; lihat stderr")
 
 
 def main() -> None:
@@ -67,58 +71,92 @@ def main() -> None:
         setup()
         return
     p = argparse.ArgumentParser(prog="claude-code-mini",
-                                description="claude-code-mini: Claude Code versi mini via API key (Claude Agent SDK)")
-    p.add_argument("repo", nargs="?", default=".", help="folder repo yang dikerjakan (default: folder sekarang)")
+                                description=T("claude-code-mini: a mini Claude Code that runs on an API key "
+                                              "(Claude Agent SDK)",
+                                              "claude-code-mini: Claude Code versi mini via API key (Claude Agent SDK)"))
+    p.add_argument("repo", nargs="?", default=".", help=T("repo folder to work in (default: current folder)",
+                                                          "folder repo yang dikerjakan (default: folder sekarang)"))
     p.add_argument("--model", default=DEFAULT_MODEL,
-                   help=f"model Claude atau alias {'/'.join(MODEL_ALIASES)} (default: {DEFAULT_MODEL})")
-    p.add_argument("--mode", default="acceptEdits", choices=MODES, help="mode izin awal (default: acceptEdits)")
-    p.add_argument("--effort", choices=EFFORTS, help="seberapa keras Claude berpikir (default: bawaan model)")
-    p.add_argument("--budget", type=float, help="batas biaya maksimal dalam USD, mis. 5")
-    p.add_argument("--on-limit", choices=sorted(LIMIT_ALIASES), metavar="{otomatis,manual,tanya}",
-                   help="kalau kena limit API: lanjut otomatis saat reset, manual, atau tanya dulu (bawaan: pilihan "
-                        "terakhir dari /limit, atau tanya)")
+                   help=T(f"Claude model or alias {'/'.join(MODEL_ALIASES)} (default: {DEFAULT_MODEL})",
+                          f"model Claude atau alias {'/'.join(MODEL_ALIASES)} (default: {DEFAULT_MODEL})"))
+    p.add_argument("--mode", default="acceptEdits", choices=MODES,
+                   help=T("initial permission mode (default: acceptEdits)", "mode izin awal (default: acceptEdits)"))
+    p.add_argument("--effort", choices=EFFORTS, help=T("how hard Claude thinks (default: model default)",
+                                                       "seberapa keras Claude berpikir (default: bawaan model)"))
+    p.add_argument("--budget", type=float, help=T("maximum cost in USD, e.g. 5", "batas biaya maksimal dalam USD, mis. 5"))
+    p.add_argument("--on-limit", choices=sorted(LIMIT_ALIASES),
+                   metavar=T("{auto,manual,ask}", "{otomatis,manual,tanya}"),
+                   help=T("on API limit: continue automatically on reset, manual, or ask first (default: your last "
+                          "choice from /limit, or ask)",
+                          "kalau kena limit API: lanjut otomatis saat reset, manual, atau tanya dulu (bawaan: pilihan "
+                          "terakhir dari /limit, atau tanya)"))
     p.add_argument("--lang", choices=sorted(LANG_ALIASES), metavar="{en,id}",
                    help="interface language for this run: en (English, default) or id (Indonesian); "
                         "/language remembers a choice")
-    p.add_argument("--yolo", action="store_true", help="semua tool jalan tanpa tanya izin - hati-hati!")
-    p.add_argument("-c", "--continue", dest="cont", action="store_true", help="lanjutkan percakapan terakhir")
+    p.add_argument("--yolo", action="store_true", help=T("run every tool without asking for permission - be careful!",
+                                                         "semua tool jalan tanpa tanya izin - hati-hati!"))
+    p.add_argument("-c", "--continue", dest="cont", action="store_true",
+                   help=T("continue the last conversation", "lanjutkan percakapan terakhir"))
     p.add_argument("-r", "--resume", nargs="?", const="", metavar="SESSION_ID",
-                   help="lanjutkan percakapan lama (tanpa ID = pilih dari daftar)")
+                   help=T("resume an earlier conversation (no ID = pick from a list)",
+                          "lanjutkan percakapan lama (tanpa ID = pilih dari daftar)"))
     p.add_argument("-p", "--print", metavar="PROMPT",
-                   help="jalankan satu prompt lalu keluar (exit code: 0 sukses, 1 error, 3 goal belum selesai)")
+                   help=T("run one prompt and exit (exit code: 0 success, 1 error, 3 goal not finished)",
+                          "jalankan satu prompt lalu keluar (exit code: 0 sukses, 1 error, 3 goal belum selesai)"))
     p.add_argument("--output-format", choices=["text", "json"], default="text",
-                   help="mode -p: text (bawaan) atau json (satu objek JSON di stdout: jawaban, biaya, session id, exit "
-                        "code; tampilan lain ke stderr)")
+                   help=T("-p mode: text (default) or json (one JSON object on stdout: answer, cost, session id, exit "
+                          "code; everything else to stderr)",
+                          "mode -p: text (bawaan) atau json (satu objek JSON di stdout: jawaban, biaya, session id, exit "
+                          "code; tampilan lain ke stderr)"))
     p.add_argument("--buffer-mb", type=int, default=DEFAULT_BUFFER_MB,
-                   help=f"batas ukuran output tool dalam MB (default: {DEFAULT_BUFFER_MB})")
+                   help=T(f"max tool output size in MB (default: {DEFAULT_BUFFER_MB})",
+                          f"batas ukuran output tool dalam MB (default: {DEFAULT_BUFFER_MB})"))
     p.add_argument("--setup", action="store_true",
-                   help="pasang/update library & perintah `claude-code-mini`")
+                   help=T("install/update the libraries & the `claude-code-mini` command",
+                          "pasang/update library & perintah `claude-code-mini`"))
     p.add_argument("--update", action="store_true",
-                   help="update ke versi terbaru dari GitHub (script + library)")
+                   help=T("update to the latest version from GitHub (script + libraries)",
+                          "update ke versi terbaru dari GitHub (script + library)"))
     p.add_argument("--set-key", action="store_true",
-                   help="simpan / ganti API key (rotate); key dicek dulu ke Anthropic dan tidak tampil di layar")
+                   help=T("save / replace the API key (rotate); the key is checked with Anthropic first and never "
+                          "shown on screen",
+                          "simpan / ganti API key (rotate); key dicek dulu ke Anthropic dan tidak tampil di layar"))
     p.add_argument("--doctor", action="store_true",
-                   help="periksa instalasi: versi, library, perintah, PATH, API key, koneksi")
+                   help=T("check the install: versions, libraries, command, PATH, API key, connection",
+                          "periksa instalasi: versi, library, perintah, PATH, API key, koneksi"))
     p.add_argument("--bundle", action="store_true",
-                   help="dengan --doctor: simpan hasilnya + log ke file zip untuk laporan bug (API key disensor)")
+                   help=T("with --doctor: save the results + logs to a zip file for a bug report (API key redacted)",
+                          "dengan --doctor: simpan hasilnya + log ke file zip untuk laporan bug (API key disensor)"))
     p.add_argument("--user-settings", action="store_true",
-                   help="muat juga setelan user dari ~/.claude (skill, agent, perintah, hook, MCP, CLAUDE.md user); "
-                        "bawaan: hanya setelan proyek. Sama dengan CCMINI_USER_SETTINGS=1")
-    p.add_argument("--version", action="store_true", help="tampilkan versi claude-code-mini, SDK, dan Claude Code")
+                   help=T("also load user settings from ~/.claude (skills, agents, commands, hooks, MCP, user "
+                          "CLAUDE.md); default: project settings only. Same as CCMINI_USER_SETTINGS=1",
+                          "muat juga setelan user dari ~/.claude (skill, agent, perintah, hook, MCP, CLAUDE.md user); "
+                          "bawaan: hanya setelan proyek. Sama dengan CCMINI_USER_SETTINGS=1"))
+    p.add_argument("--version", action="store_true",
+                   help=T("show the versions of claude-code-mini, the SDK, and Claude Code",
+                          "tampilkan versi claude-code-mini, SDK, dan Claude Code"))
     p.add_argument("--gui", action="store_true",
-                   help="buka tampilan GUI di browser (server lokal di 127.0.0.1, tanpa library tambahan)")
+                   help=T("open the GUI in the browser (local server on 127.0.0.1, no extra libraries)",
+                          "buka tampilan GUI di browser (server lokal di 127.0.0.1, tanpa library tambahan)"))
     p.add_argument("--port", type=int, default=GUI_PORT,
-                   help=f"port GUI (default: {GUI_PORT}; kalau terpakai, dipilih port lain)")
+                   help=T(f"GUI port (default: {GUI_PORT}; if taken, another port is picked)",
+                          f"port GUI (default: {GUI_PORT}; kalau terpakai, dipilih port lain)"))
     p.add_argument("--no-browser", action="store_true",
-                   help="GUI: jangan buka browser otomatis (mis. di server; buka URL-nya lewat SSH tunnel)")
-    p.add_argument("--host", metavar="ALAMAT",
-                   help="GUI: buka akses dari HP / komputer lain: tailscale (disarankan, terenkripsi), IP tertentu, atau "
-                        "0.0.0.0 (semua jaringan). Bawaan: hanya komputer ini (127.0.0.1)")
-    p.add_argument("--allow-host", action="append", metavar="NAMA",
-                   help="GUI dengan --host: nama host tambahan yang diterima, mis. nama MagicDNS Tailscale")
-    p.add_argument("-w", "--worktree", nargs="?", const="", metavar="NAMA",
-                   help="kerjakan di git worktree terpisah (branch ccm/NAMA, folder kerja utama tidak tersentuh); "
-                        "nama yang sudah ada = lanjutkan worktree itu")
+                   help=T("GUI: don't open the browser automatically (e.g. on a server; open the URL over an SSH tunnel)",
+                          "GUI: jangan buka browser otomatis (mis. di server; buka URL-nya lewat SSH tunnel)"))
+    p.add_argument("--host", metavar=T("ADDRESS", "ALAMAT"),
+                   help=T("GUI: allow access from a phone / other computer: tailscale (recommended, encrypted), a "
+                          "specific IP, or 0.0.0.0 (all networks). Default: this computer only (127.0.0.1)",
+                          "GUI: buka akses dari HP / komputer lain: tailscale (disarankan, terenkripsi), IP tertentu, atau "
+                          "0.0.0.0 (semua jaringan). Bawaan: hanya komputer ini (127.0.0.1)"))
+    p.add_argument("--allow-host", action="append", metavar=T("NAME", "NAMA"),
+                   help=T("GUI with --host: an extra host name to accept, e.g. a Tailscale MagicDNS name",
+                          "GUI dengan --host: nama host tambahan yang diterima, mis. nama MagicDNS Tailscale"))
+    p.add_argument("-w", "--worktree", nargs="?", const="", metavar=T("NAME", "NAMA"),
+                   help=T("work in a separate git worktree (branch ccm/NAME, the main working folder is untouched); "
+                          "an existing name = continue that worktree",
+                          "kerjakan di git worktree terpisah (branch ccm/NAMA, folder kerja utama tidak tersentuh); "
+                          "nama yang sudah ada = lanjutkan worktree itu"))
     args = p.parse_args()
     setup_logging()
     with contextlib.suppress(Exception):
@@ -128,7 +166,7 @@ def main() -> None:
     if args.update:  # biasanya sudah ditangani bootstrap()
         update_self()
     if args.output_format == "json" and args.print is None:
-        p.error("--output-format json hanya untuk -p")
+        p.error(T("--output-format json only works with -p", "--output-format json hanya untuk -p"))
     args.stdin_text = ""
     if args.print is not None:
         piped = read_piped_stdin()
@@ -136,7 +174,8 @@ def main() -> None:
             args.print, piped = piped.strip(), ""
         args.stdin_text = piped if piped.strip() else ""
     if args.print is not None and not args.print.strip():
-        p.error("-p butuh isi prompt, mis. -p \"jalankan test\" (atau -p - untuk membaca prompt dari pipe)")
+        p.error(T("-p needs a prompt, e.g. -p \"run the tests\" (or -p - to read the prompt from a pipe)",
+                  "-p butuh isi prompt, mis. -p \"jalankan test\" (atau -p - untuk membaca prompt dari pipe)"))
     json_out = None
     if args.output_format == "json":  # stdout hanya untuk JSON; tampilan biasa (rich, peringatan) ke stderr
         json_out, sys.stdout = sys.stdout, sys.stderr
@@ -167,9 +206,9 @@ def main() -> None:
 
 def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]) -> None:
     if args.gui and args.print:
-        p.error("--gui tidak bisa digabung dengan -p")
+        p.error(T("--gui can't be combined with -p", "--gui tidak bisa digabung dengan -p"))
     if (args.host or args.allow_host) and not args.gui:
-        p.error("--host dan --allow-host hanya untuk --gui")
+        p.error(T("--host and --allow-host only work with --gui", "--host dan --allow-host hanya untuk --gui"))
     if args.yolo:
         args.mode = "bypassPermissions"
     args.model_alias = args.model.lower() if args.model.lower() in MODEL_ALIASES else None
@@ -177,26 +216,31 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
 
     repo = Path(args.repo).expanduser().resolve()
     if not repo.is_dir():
-        sys.exit(f"Folder tidak ditemukan: {repo}")
+        sys.exit(T(f"Folder not found: {repo}", f"Folder tidak ditemukan: {repo}"))
     args.worktree_info = None
     if args.worktree is not None:
         if not shutil.which("git"):
-            sys.exit("--worktree butuh git.")
+            sys.exit(T("--worktree needs git.", "--worktree butuh git."))
         repo, info = setup_worktree(repo, args.worktree)
         args.worktree_info = info
-        console.print(f"[green]🌿 Worktree {'baru ' if info['created'] else ''}{rich_escape(info['name'])}[/] · branch "
-                      f"[cyan]{rich_escape(info['branch'])}[/] [dim](dari {rich_escape(info['base'])})[/]\n"
-                      f"[dim]   📂 {rich_escape(str(repo))}[/]")
+        console.print(T(f"[green]🌿 {'New w' if info['created'] else 'W'}orktree {rich_escape(info['name'])}[/] · branch "
+                        f"[cyan]{rich_escape(info['branch'])}[/] [dim](from {rich_escape(info['base'])})[/]\n"
+                        f"[dim]   📂 {rich_escape(str(repo))}[/]",
+                        f"[green]🌿 Worktree {'baru ' if info['created'] else ''}{rich_escape(info['name'])}[/] · branch "
+                        f"[cyan]{rich_escape(info['branch'])}[/] [dim](dari {rich_escape(info['base'])})[/]\n"
+                        f"[dim]   📂 {rich_escape(str(repo))}[/]"))
         if info["created"]:
             run_worktree_setup(repo)
 
     key_note = resolve_api_key()
     if not os.environ.get("ANTHROPIC_API_KEY"):
-        console.print(
+        console.print(T(
+            "[red]ANTHROPIC_API_KEY is not set.[/] This script deliberately runs on an API key only "
+            "so it never uses your subscription quota.",
             "[red]ANTHROPIC_API_KEY belum di-set.[/] Script ini sengaja hanya jalan pakai API key "
             "supaya tidak memakai kuota subscription."
-        )
-        console.print("Simpan sekali (key tidak tampil di layar):")
+        ))
+        console.print(T("Save it once (the key isn't shown on screen):", "Simpan sekali (key tidak tampil di layar):"))
         console.print(f"  [bold]{rich_escape(key_hint())}[/]", soft_wrap=True)
         sys.exit(1)
     if key_note:
@@ -210,18 +254,23 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
                 f"🤖 {args.model} · mode: {args.mode}"
                 + (f" · effort: {args.effort}" if args.effort else "")
                 + (f" · budget: ${args.budget}" if args.budget else "")
-                + "\n[dim]? bantuan · ! shell · @ file · # memori · Esc menghentikan Claude[/]",
+                + T("\n[dim]? help · ! shell · @ file · # memory · Esc stops Claude[/]",
+                    "\n[dim]? bantuan · ! shell · @ file · # memori · Esc menghentikan Claude[/]"),
                 border_style="cyan",
             )
         )
     if args.mode == "bypassPermissions":
-        console.print("[bold red]⚠ Mode YOLO: Claude bisa menjalankan command apa pun tanpa bertanya.[/]")
+        console.print(T("[bold red]⚠ YOLO mode: Claude can run any command without asking.[/]",
+                        "[bold red]⚠ Mode YOLO: Claude bisa menjalankan command apa pun tanpa bertanya.[/]"))
         if hasattr(os, "geteuid") and os.geteuid() == 0 and not os.environ.get("IS_SANDBOX"):
-            console.print(
+            console.print(T(
+                "[yellow]Note: Claude Code refuses YOLO mode when run as root/sudo.[/]\n"
+                "[dim]Run as a regular user, or if this really is a throwaway container/VM: "
+                "IS_SANDBOX=1 claude-code-mini … --yolo[/]",
                 "[yellow]Catatan: Claude Code menolak mode YOLO kalau dijalankan sebagai root/sudo.[/]\n"
                 "[dim]Jalankan sebagai user biasa, atau kalau ini memang container/VM sekali pakai: "
                 "IS_SANDBOX=1 claude-code-mini … --yolo[/]"
-            )
+            ))
 
     if not args.print:
         note = update_notice()
@@ -237,8 +286,10 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
         if rid and args.repo == "." and Path(rid).expanduser().is_dir():  # `-r ~/proyek`: itu folder, bukan ID
             repo, rid = Path(rid).expanduser().resolve(), ""
         if rid and list_sessions is not None and rid not in {s.session_id for s in session_infos(repo, 500)}:
-            sys.exit(f"✗ Percakapan {rid} tidak ada di folder ini ({repo}).\n"
-                     f"  Pilih dari daftarnya dengan: {self_command()} {quote_arg(str(repo))} --resume")
+            sys.exit(T(f"✗ Conversation {rid} isn't in this folder ({repo}).\n"
+                       f"  Pick from the list with: {self_command()} {quote_arg(str(repo))} --resume",
+                       f"✗ Percakapan {rid} tidak ada di folder ini ({repo}).\n"
+                       f"  Pilih dari daftarnya dengan: {self_command()} {quote_arg(str(repo))} --resume"))
         resume_id = rid or pick_session(repo)
         if not resume_id:
             sys.exit(0)
@@ -259,25 +310,32 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
                 if done:
                     break
     except WrongAuthSource as e:
-        console.print(
+        console.print(T(
+            f"\n[bold red]✗ Stopped: Claude is using auth '{e}', not ANTHROPIC_API_KEY.[/]\n"
+            "To avoid eating into your subscription quota / being billed wrongly, check your environment variables.",
             f"\n[bold red]✗ Dihentikan: Claude memakai auth '{e}', bukan ANTHROPIC_API_KEY.[/]\n"
             "Biar tidak memotong kuota subscription / salah tagihan, cek lagi environment variable-nya."
-        )
+        ))
         sys.exit(1)
     except CLINotFoundError:
-        console.print("[red]Binary Claude Code tidak ditemukan.[/] Coba pasang ulang: "
-                      f"{self_command()} --setup")
+        console.print(T("[red]Claude Code binary not found.[/] Try reinstalling: ",
+                        "[red]Binary Claude Code tidak ditemukan.[/] Coba pasang ulang: ")
+                      + f"{self_command()} --setup")
         sys.exit(1)
     except StartFailed as e:
-        console.print(
+        console.print(T(
+            f"[red]✗ The Claude Code engine failed to start:[/] {clip(str(e), 300)}\n"
+            "[dim]Check: internet/proxy connection to api.anthropic.com, a valid ANTHROPIC_API_KEY, "
+            f"then update with: {self_command()} --setup\n"
+            "Error details from the Claude engine (if any) are shown above this message.[/]",
             f"[red]✗ Mesin Claude Code gagal start:[/] {clip(str(e), 300)}\n"
             "[dim]Cek: koneksi internet/proxy ke api.anthropic.com, ANTHROPIC_API_KEY valid, "
             f"lalu update dengan: {self_command()} --setup\n"
             "Detail error dari mesin Claude (kalau ada) tampil di atas pesan ini.[/]"
-        )
+        ))
         sys.exit(1)
     except ClaudeSDKError as e:
-        console.print(f"[red]Error SDK: {e}[/]")
+        console.print(T(f"[red]SDK error: {e}[/]", f"[red]Error SDK: {e}[/]"))
         sys.exit(1)
     except KeyboardInterrupt:
         if args.print:  # dihentikan sebelum giliran selesai (mis. saat menyambung): bukan sukses
@@ -292,16 +350,21 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
             Path(report).write_text(ui.session_id, encoding="utf-8")
     gui = " --gui" if args.gui else ""
     if ui.session_id and not args.print:
-        console.print(f"[dim]Total biaya: ${ui.cost_total:.4f} · Lanjutkan nanti dengan:[/]"
-                      + ("  [dim](goal aktif ikut dipulihkan)[/]" if ui.goal else ""))
+        console.print(T(f"[dim]Total cost: ${ui.cost_total:.4f} · Continue later with:[/]",
+                        f"[dim]Total biaya: ${ui.cost_total:.4f} · Lanjutkan nanti dengan:[/]")
+                      + (T("  [dim](the active goal is restored too)[/]", "  [dim](goal aktif ikut dipulihkan)[/]")
+                         if ui.goal else ""))
         console.print(f"  {self_command()} {quote_arg(str(repo))}{gui} --resume {ui.session_id}", soft_wrap=True)
     elif not args.print:
-        console.print("[dim]Sampai jumpa 👋[/]")
+        console.print(T("[dim]Bye 👋[/]", "[dim]Sampai jumpa 👋[/]"))
     wt = args.worktree_info
     if wt and not args.print:
-        console.print(f"[dim]🌿 Pekerjaan ada di branch {rich_escape(wt['branch'])} (worktree {rich_escape(wt['name'])}) · "
-                      f"lanjutkan: {self_command()} {quote_arg(wt['top'])} --worktree {wt['name']} · gabungkan: /pr "
-                      f"atau git merge {rich_escape(wt['branch'])}[/]", soft_wrap=True)
+        console.print(T(f"[dim]🌿 The work is on branch {rich_escape(wt['branch'])} (worktree {rich_escape(wt['name'])}) · "
+                        f"continue: {self_command()} {quote_arg(wt['top'])} --worktree {wt['name']} · merge: /pr "
+                        f"or git merge {rich_escape(wt['branch'])}[/]",
+                        f"[dim]🌿 Pekerjaan ada di branch {rich_escape(wt['branch'])} (worktree {rich_escape(wt['name'])}) · "
+                        f"lanjutkan: {self_command()} {quote_arg(wt['top'])} --worktree {wt['name']} · gabungkan: /pr "
+                        f"atau git merge {rich_escape(wt['branch'])}[/]"), soft_wrap=True)
     if ui.exit_code:
         sys.exit(ui.exit_code)
 

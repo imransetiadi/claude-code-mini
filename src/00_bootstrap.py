@@ -396,8 +396,10 @@ def resolve_api_key() -> str | None:
         return None
     if key_hash(env) in rotated_hashes():
         os.environ["ANTHROPIC_API_KEY"] = saved
-        return (f"Memakai API key baru ({mask_key(saved)}); terminal ini masih membawa key lama di environment-nya. "
-                "Buka terminal baru supaya program lain juga memakai key baru.")
+        return T(f"Using the new API key ({mask_key(saved)}); this terminal still has the old key in its environment. "
+                 "Open a new terminal so other programs use the new key too.",
+                 f"Memakai API key baru ({mask_key(saved)}); terminal ini masih membawa key lama di environment-nya. "
+                 "Buka terminal baru supaya program lain juga memakai key baru.")
     return None
 
 
@@ -416,7 +418,7 @@ def store_key(key: str) -> str:
     """Simpan key secara permanen; mengembalikan tempatnya (untuk ditampilkan)."""
     if WINDOWS:
         win_set_user_env("ANTHROPIC_API_KEY", key)
-        return "environment variable user ANTHROPIC_API_KEY"
+        return T("user environment variable ANTHROPIC_API_KEY", "environment variable user ANTHROPIC_API_KEY")
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     with contextlib.suppress(OSError):
         CONFIG_DIR.chmod(0o700)
@@ -524,48 +526,56 @@ def set_key() -> None:
     setup_windows_console()
     old = saved_key()
     env = os.environ.get("ANTHROPIC_API_KEY", "").strip()
-    where = "environment variable user ANTHROPIC_API_KEY" if WINDOWS else "~/.config/claude-code-mini/api_key"
+    where = (T("user environment variable ANTHROPIC_API_KEY", "environment variable user ANTHROPIC_API_KEY")
+             if WINDOWS else "~/.config/claude-code-mini/api_key")
     if old:
-        print(f"API key sekarang: {mask_key(old)} ({where})")
+        print(T(f"Current API key: {mask_key(old)} ({where})", f"API key sekarang: {mask_key(old)} ({where})"))
     elif env:
-        print(f"API key di terminal ini: {mask_key(env)} (belum tersimpan permanen)")
+        print(T(f"API key in this terminal: {mask_key(env)} (not saved permanently)",
+                f"API key di terminal ini: {mask_key(env)} (belum tersimpan permanen)"))
     else:
-        print("Belum ada API key tersimpan.")
+        print(T("No API key saved yet.", "Belum ada API key tersimpan."))
     interactive = is_terminal(sys.stdin)
     if interactive:
-        print(f"Buat key baru di {CONSOLE_KEYS_URL} (awalnya sk-ant-…).")
+        print(T(f"Create a new key at {CONSOLE_KEYS_URL} (it starts with sk-ant-…).",
+                f"Buat key baru di {CONSOLE_KEYS_URL} (awalnya sk-ant-…)."))
     key = ""
     for _ in range(3 if interactive else 1):
         try:
-            raw = (getpass.getpass("Tempel API key baru (tidak tampil di layar; Enter kosong = batal): ")
+            raw = (getpass.getpass(T("Paste the new API key (hidden; empty Enter = cancel): ",
+                                     "Tempel API key baru (tidak tampil di layar; Enter kosong = batal): "))
                    if interactive else sys.stdin.readline())
         except (EOFError, KeyboardInterrupt):
             print()
             raw = ""
         k = re.sub(r"\s", "", raw)
         if not k:
-            _say("!", "Dibatalkan: key lama tetap dipakai.", "yellow")
+            _say("!", T("Cancelled: keeping the old key.", "Dibatalkan: key lama tetap dipakai."), "yellow")
             sys.exit(1)
         if not KEY_RE.match(k):
-            _say("!", "Itu bukan API key Anthropic (harus diawali sk-ant-).", "yellow")
+            _say("!", T("That's not an Anthropic API key (it must start with sk-ant-).",
+                        "Itu bukan API key Anthropic (harus diawali sk-ant-)."), "yellow")
             continue
         if k == old:
-            _say("✓", "Key ini sudah yang tersimpan; tidak ada yang diubah.", "green")
+            _say("✓", T("This key is already saved; nothing changed.",
+                        "Key ini sudah yang tersimpan; tidak ada yang diubah."), "green")
             sys.exit(0)
-        print("→ Mengecek key ke Anthropic …", flush=True)
+        print(T("→ Checking the key with Anthropic …", "→ Mengecek key ke Anthropic …"), flush=True)
         code = check_api_key(k)
         if code == 200:
-            _say("✓", "Key diterima Anthropic", "green")
+            _say("✓", T("Key accepted by Anthropic", "Key diterima Anthropic"), "green")
         elif code in (401, 403):
-            _say("!", f"Key ditolak Anthropic ({code}): salah ketik, sudah dihapus, atau dari workspace lain.",
+            _say("!", T(f"Key rejected by Anthropic ({code}): mistyped, deleted, or from another workspace.",
+                        f"Key ditolak Anthropic ({code}): salah ketik, sudah dihapus, atau dari workspace lain."),
                  "yellow")
             continue
         else:
-            _say("!", f"Key belum bisa dicek (tidak tersambung, kode {code}). Key tetap disimpan.", "yellow")
+            _say("!", T(f"Couldn't verify the key (no connection, code {code}). Saving it anyway.",
+                        f"Key belum bisa dicek (tidak tersambung, kode {code}). Key tetap disimpan."), "yellow")
         key = k
         break
     if not key:
-        _say("✗", "Key tidak diganti: key lama tetap dipakai.", "red")
+        _say("✗", T("Key not changed: keeping the old key.", "Key tidak diganti: key lama tetap dipakai."), "red")
         sys.exit(1)
     try:
         place = store_key(key)
@@ -575,32 +585,41 @@ def set_key() -> None:
         replaced = [old] + ([env] if not old or env == old else [])
         remember_rotated(*(k for k in replaced if k and k != key))
     except OSError as e:
-        _say("✗", f"Gagal menyimpan API key: {e}", "red")
+        _say("✗", T(f"Couldn't save the API key: {e}", f"Gagal menyimpan API key: {e}"), "red")
         sys.exit(1)
-    _say("✓", f"API key baru disimpan: {mask_key(key)} ({place})", "green")
-    print("  claude-code-mini langsung memakai key baru, juga di terminal yang sudah terbuka.\n"
-          "  claude-code-mini (atau GUI) yang sedang jalan masih memakai key lama sampai ditutup dan dibuka lagi.")
+    _say("✓", T(f"New API key saved: {mask_key(key)} ({place})",
+                f"API key baru disimpan: {mask_key(key)} ({place})"), "green")
+    print(T("  claude-code-mini uses the new key right away, also in terminals that are already open.\n"
+            "  A claude-code-mini (or GUI) that is already running keeps the old key until you close and reopen it.",
+            "  claude-code-mini langsung memakai key baru, juga di terminal yang sudah terbuka.\n"
+            "  claude-code-mini (atau GUI) yang sedang jalan masih memakai key lama sampai ditutup dan dibuka lagi."))
     if old or env:
-        print(f"  Sudah dicoba dan jalan? Hapus key lama ({mask_key(old or env)}) di {CONSOLE_KEYS_URL}")
+        print(T(f"  Tried it and it works? Delete the old key ({mask_key(old or env)}) at {CONSOLE_KEYS_URL}",
+                f"  Sudah dicoba dan jalan? Hapus key lama ({mask_key(old or env)}) di {CONSOLE_KEYS_URL}"))
     found = [] if WINDOWS else startup_key_exports()
     if found:
         spots = ", ".join(f"{tilde(f)}:{n}" for f, n in found)
-        _say("!", f"Key juga di-export manual di {spots}. Program lain yang membaca ANTHROPIC_API_KEY masih "
-                  "mendapat key dari baris itu.", "yellow")
+        _say("!", T(f"The key is also exported manually in {spots}. Other programs that read ANTHROPIC_API_KEY "
+                    "still get the key from that line.",
+                    f"Key juga di-export manual di {spots}. Program lain yang membaca ANTHROPIC_API_KEY masih "
+                    "mendapat key dari baris itu."), "yellow")
         answer = "n"  # Ctrl+C / Ctrl+D di pertanyaan ini = jangan ubah file startup
         if interactive:
             try:
-                answer = input("  Ganti baris itu supaya memuat key yang tersimpan? [Y/n] ").strip().lower()
+                answer = input(T("  Replace that line so it loads the saved key? [Y/n] ",
+                                 "  Ganti baris itu supaya memuat key yang tersimpan? [Y/n] ")).strip().lower()
             except (EOFError, KeyboardInterrupt):
                 print()
         if interactive and answer in ("", "y", "ya", "yes"):
             try:
                 replace_startup_exports(found)
-                _say("✓", "Diganti. Terminal baru memuat key yang tersimpan.", "green")
+                _say("✓", T("Replaced. New terminals load the saved key.",
+                            "Diganti. Terminal baru memuat key yang tersimpan."), "green")
             except OSError as e:
-                _say("!", f"Gagal mengubah file: {e}", "yellow")
+                _say("!", T(f"Couldn't update the file: {e}", f"Gagal mengubah file: {e}"), "yellow")
         else:
-            print(f"  Ganti sendiri baris itu dengan:\n    {LOAD_KEY_LINE}")
+            print(T(f"  Replace that line yourself with:\n    {LOAD_KEY_LINE}",
+                    f"  Ganti sendiri baris itu dengan:\n    {LOAD_KEY_LINE}"))
     sys.exit(0)
 
 
@@ -655,10 +674,11 @@ def install_deps() -> bool:
         if not ok:
             import shutil
 
-            print("→ Virtualenv lama tidak bisa dipakai (Python terlalu lama / rusak), dibuat ulang …", flush=True)
+            print(T("→ The old virtualenv is unusable (Python too old / broken), recreating it …",
+                    "→ Virtualenv lama tidak bisa dipakai (Python terlalu lama / rusak), dibuat ulang …"), flush=True)
             shutil.rmtree(VENV_DIR, ignore_errors=True)
     if not VENV_PY.exists():
-        print(f"→ Membuat virtualenv di {VENV_DIR} …", flush=True)
+        print(T(f"→ Creating a virtualenv at {VENV_DIR} …", f"→ Membuat virtualenv di {VENV_DIR} …"), flush=True)
         try:
             r = subprocess.run([sys.executable, "-m", "venv", str(VENV_DIR)], capture_output=True, text=True)
         except KeyboardInterrupt:  # venv setengah jadi (tanpa pip) jangan ditinggal
@@ -674,28 +694,38 @@ def install_deps() -> bool:
             if detail:
                 print(detail[-600:])
             if WINDOWS:
-                print("✗ Gagal membuat virtualenv. Pakai Python dari python.org atau:\n"
-                      "    winget install -e --id Python.Python.3.13\nlalu jalankan script ini lagi dengan Python itu.")
+                print(T("✗ Couldn't create the virtualenv. Use Python from python.org or:\n"
+                        "    winget install -e --id Python.Python.3.13\nthen run this script again with that Python.",
+                        "✗ Gagal membuat virtualenv. Pakai Python dari python.org atau:\n"
+                        "    winget install -e --id Python.Python.3.13\nlalu jalankan script ini lagi dengan Python itu."))
             else:
-                print("✗ Gagal membuat virtualenv. Di Ubuntu/Debian pasang dulu paket venv:\n"
-                      "    sudo apt install -y python3-venv\nlalu jalankan script ini lagi.")
+                print(T("✗ Couldn't create the virtualenv. On Ubuntu/Debian, install the venv package first:\n"
+                        "    sudo apt install -y python3-venv\nthen run this script again.",
+                        "✗ Gagal membuat virtualenv. Di Ubuntu/Debian pasang dulu paket venv:\n"
+                        "    sudo apt install -y python3-venv\nlalu jalankan script ini lagi."))
             return False
-    print(f"→ Memasang {', '.join(REQUIREMENTS)} …", flush=True)
+    print(T(f"→ Installing {', '.join(REQUIREMENTS)} …", f"→ Memasang {', '.join(REQUIREMENTS)} …"), flush=True)
     r = subprocess.run([str(VENV_PY), "-m", "pip", "install", "-q", "--disable-pip-version-check", "-U",
                         *REQUIREMENTS])
     if r.returncode != 0:
-        print("✗ pip install gagal (lihat pesan di atas). Cek koneksi internet / proxy lalu coba lagi.")
+        print(T("✗ pip install failed (see the messages above). Check your internet connection / proxy and try again.",
+                "✗ pip install gagal (lihat pesan di atas). Cek koneksi internet / proxy lalu coba lagi."))
         if WINDOWS:
-            print("  Kalau pesannya 'Access is denied' / WinError 5 / 32: tutup dulu semua jendela claude-code-mini "
-                  "yang masih jalan (file library-nya sedang dipakai), lalu ulangi.")
+            print(T("  If it says 'Access is denied' / WinError 5 / 32: close every claude-code-mini window that is "
+                    "still running (its library files are in use), then try again.",
+                    "  Kalau pesannya 'Access is denied' / WinError 5 / 32: tutup dulu semua jendela claude-code-mini "
+                    "yang masih jalan (file library-nya sedang dipakai), lalu ulangi."))
         return False
     if OPTIONAL_REQUIREMENTS:
         r = subprocess.run([str(VENV_PY), "-m", "pip", "install", "-q", "--disable-pip-version-check", "-U",
                             "--only-binary=:all:", *OPTIONAL_REQUIREMENTS], capture_output=True, text=True)
         if r.returncode != 0:
-            print(f"  ({', '.join(OPTIONAL_REQUIREMENTS)} dilewati: belum ada paket siap pakai untuk Python "
-                  f"{sys.version_info.major}.{sys.version_info.minor} ini. Tidak masalah, claude-code-mini tetap "
-                  "jalan normal.)", flush=True)
+            print(T(f"  ({', '.join(OPTIONAL_REQUIREMENTS)} skipped: no prebuilt package for Python "
+                    f"{sys.version_info.major}.{sys.version_info.minor} yet. No problem, claude-code-mini "
+                    "works normally without it.)",
+                    f"  ({', '.join(OPTIONAL_REQUIREMENTS)} dilewati: belum ada paket siap pakai untuk Python "
+                    f"{sys.version_info.major}.{sys.version_info.minor} ini. Tidak masalah, claude-code-mini tetap "
+                    "jalan normal.)"), flush=True)
     return True
 
 
@@ -724,7 +754,8 @@ def build_windows_launcher(script: Path) -> Path:
                        "    sys.argv[0] = SCRIPT\n"
                        "    runpy.run_path(SCRIPT, run_name='__main__')\n"),
         f"{info}/METADATA": f"Metadata-Version: 2.1\nName: ccmini-launch\nVersion: {ver}\n"
-                            "Summary: perintah claude-code-mini (dibuat oleh --setup)\n",
+                            "Summary: " + T("claude-code-mini command (created by --setup)",
+                                            "perintah claude-code-mini (dibuat oleh --setup)") + "\n",
         f"{info}/WHEEL": "Wheel-Version: 1.0\nGenerator: claude-code-mini\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
         f"{info}/entry_points.txt": "[console_scripts]\nclaude-code-mini = ccmini_launch:main\n",
     }
@@ -743,7 +774,7 @@ def build_windows_launcher(script: Path) -> Path:
                             "--force-reinstall", "--no-deps", "--no-index", str(whl)], capture_output=True, text=True)
     exe = VENV_DIR / "Scripts" / "claude-code-mini.exe"
     if r.returncode != 0 or not exe.is_file():
-        raise OSError((r.stdout + r.stderr).strip()[-500:] or f"{exe} tidak terbentuk")
+        raise OSError((r.stdout + r.stderr).strip()[-500:] or T(f"{exe} was not created", f"{exe} tidak terbentuk"))
     return exe
 
 
@@ -781,19 +812,28 @@ def windows_engine_notes() -> None:
                        capture_output=True, text=True)
     native = shutil.which("claude.exe") or (BIN_DIR / "claude.exe").is_file()
     if r.stdout.strip() == "True":
-        _say("✓", "Mesin Claude Code: claude.exe bawaan claude-agent-sdk", "green")
+        _say("✓", T("Claude Code engine: claude.exe bundled with claude-agent-sdk",
+                    "Mesin Claude Code: claude.exe bawaan claude-agent-sdk"), "green")
     elif native:
-        _say("✓", "Mesin Claude Code: claude.exe yang terpasang di komputer ini", "green")
+        _say("✓", T("Claude Code engine: claude.exe installed on this computer",
+                    "Mesin Claude Code: claude.exe yang terpasang di komputer ini"), "green")
     else:
-        _say("!", "Mesin Claude Code (claude.exe) tidak ikut terpasang: paket claude-agent-sdk untuk komputer ini "
-                  "(mis. Windows ARM64) tidak membawanya. Pasang sekali di PowerShell:", "yellow")
-        print("    irm https://claude.ai/install.ps1 | iex\n  atau pakai Python versi x64, lalu ulangi --setup.")
+        _say("!", T("The Claude Code engine (claude.exe) wasn't installed: the claude-agent-sdk package for this "
+                    "computer (e.g. Windows ARM64) doesn't include it. Install it once in PowerShell:",
+                    "Mesin Claude Code (claude.exe) tidak ikut terpasang: paket claude-agent-sdk untuk komputer ini "
+                    "(mis. Windows ARM64) tidak membawanya. Pasang sekali di PowerShell:"), "yellow")
+        print(T("    irm https://claude.ai/install.ps1 | iex\n  or use the x64 version of Python, then run --setup again.",
+                "    irm https://claude.ai/install.ps1 | iex\n  atau pakai Python versi x64, lalu ulangi --setup."))
     bash = git_bash()
     if bash:
-        _say("✓", f"Git Bash: {bash} (Claude menjalankan command lewat Bash)", "green")
+        _say("✓", T(f"Git Bash: {bash} (Claude runs commands through Bash)",
+                    f"Git Bash: {bash} (Claude menjalankan command lewat Bash)"), "green")
     else:
-        _say("!", "Git for Windows belum terpasang: Claude akan menjalankan command lewat PowerShell.\n"
-                  "  Disarankan pasang Git (Claude Code paling lancar dengan Bash), lalu buka terminal baru:", "yellow")
+        _say("!", T("Git for Windows isn't installed: Claude will run commands through PowerShell.\n"
+                    "  Installing Git is recommended (Claude Code works best with Bash), then open a new terminal:",
+                    "Git for Windows belum terpasang: Claude akan menjalankan command lewat PowerShell.\n"
+                    "  Disarankan pasang Git (Claude Code paling lancar dengan Bash), lalu buka terminal baru:"),
+             "yellow")
         print("    winget install -e --id Git.Git")
 
 
@@ -818,18 +858,24 @@ def setup() -> None:
             replace_file(build_windows_launcher(dst), LAUNCHER)
         else:  # ditulis ke file sementara lalu diganti: symlink lama di tempat itu tidak ikut tertimpa isinya
             tmp = LAUNCHER.with_name(".claude-code-mini.new")
+            broken = T(f'claude-code-mini: its virtualenv is broken or missing. '
+                       f'Run the installer again or: python3 \\"{dst}\\" --setup',
+                       f'claude-code-mini: virtualenv-nya rusak atau hilang. '
+                       f'Jalankan lagi installer atau: python3 \\"{dst}\\" --setup')
             tmp.write_text(f'#!/bin/sh\nexport CCMINI_LAUNCHER=1\n'
-                           f'[ -x "{VENV_PY}" ] || {{ echo "claude-code-mini: virtualenv-nya rusak atau hilang. '
-                           f'Jalankan lagi installer atau: python3 \\"{dst}\\" --setup" >&2; exit 1; }}\n'
+                           f'[ -x "{VENV_PY}" ] || {{ echo "{broken}" >&2; exit 1; }}\n'
                            f'exec "{VENV_PY}" "{dst}" "$@"\n')
             tmp.chmod(0o755)
             os.replace(tmp, LAUNCHER)
     except OSError as e:
-        _say("✗", f"Gagal membuat perintah claude-code-mini: {e}", "red")
-        print(f"  Tetap bisa dijalankan dengan: {quote_arg(str(VENV_PY))} {quote_arg(str(dst))} <folder-repo>")
+        _say("✗", T(f"Couldn't create the claude-code-mini command: {e}",
+                    f"Gagal membuat perintah claude-code-mini: {e}"), "red")
+        print(T(f"  You can still run it with: {quote_arg(str(VENV_PY))} {quote_arg(str(dst))} <repo-folder>",
+                f"  Tetap bisa dijalankan dengan: {quote_arg(str(VENV_PY))} {quote_arg(str(dst))} <folder-repo>"))
         sys.exit(1)
-    _say("✓", f"Library terpasang ({VENV_DIR})", "green")
-    _say("✓", f"Perintah claude-code-mini dibuat ({LAUNCHER} → {dst})", "green")
+    _say("✓", T(f"Libraries installed ({VENV_DIR})", f"Library terpasang ({VENV_DIR})"), "green")
+    _say("✓", T(f"Created the claude-code-mini command ({LAUNCHER} → {dst})",
+                f"Perintah claude-code-mini dibuat ({LAUNCHER} → {dst})"), "green")
     if WINDOWS:
         windows_engine_notes()
     if os.environ.get("CCMINI_INSTALLER"):  # install.sh / install.ps1 mengurus PATH, API key dan pesan penutupnya
@@ -837,23 +883,32 @@ def setup() -> None:
     paths = os.environ.get("PATH", "").split(os.pathsep)
     if not any(same_dir(p, BIN_DIR) for p in paths):
         if WINDOWS and any(same_dir(p, BIN_DIR) for p in win_user_env("Path").split(";")):
-            _say("!", f"{BIN_DIR} sudah ada di PATH user, tapi belum terbaca di terminal ini: buka terminal baru.",
+            _say("!", T(f"{BIN_DIR} is in your user PATH, but this terminal hasn't picked it up yet: "
+                        "open a new terminal.",
+                        f"{BIN_DIR} sudah ada di PATH user, tapi belum terbaca di terminal ini: buka terminal baru."),
                  "yellow")
         elif WINDOWS:
-            _say("!", f"{BIN_DIR} belum ada di PATH. Jalankan ini di PowerShell (sekali saja):", "yellow")
+            _say("!", T(f"{BIN_DIR} isn't on your PATH yet. Run this in PowerShell (just once):",
+                        f"{BIN_DIR} belum ada di PATH. Jalankan ini di PowerShell (sekali saja):"), "yellow")
             print(f"    {path_hint()}")
         else:
-            _say("!", "~/.local/bin belum ada di PATH. Jalankan ini (sekali saja):", "yellow")
+            _say("!", T("~/.local/bin isn't on your PATH yet. Run this (just once):",
+                        "~/.local/bin belum ada di PATH. Jalankan ini (sekali saja):"), "yellow")
             print(f"    {path_hint()}")
     if not os.environ.get("ANTHROPIC_API_KEY") and not saved_key():
-        _say("!", "ANTHROPIC_API_KEY belum di-set. Simpan sekali dengan (key tidak tampil di layar):", "yellow")
+        _say("!", T("ANTHROPIC_API_KEY isn't set. Save it once with (the key stays hidden):",
+                    "ANTHROPIC_API_KEY belum di-set. Simpan sekali dengan (key tidak tampil di layar):"), "yellow")
         print(f"    {key_hint()}")
-    example = r"C:\path\ke\repo" if WINDOWS else "/path/ke/repo"
+    example = T(r"C:\path\to\repo", r"C:\path\ke\repo") if WINDOWS else T("/path/to/repo", "/path/ke/repo")
     if not same:
-        print(f"\nCoba: claude-code-mini {example}\n"
-              f"Versi baru (setelah git pull / edit {src.name}) dipasang dengan: {PY_CMD} {quote_arg(str(src))} --setup")
+        print(T(f"\nTry: claude-code-mini {example}\n"
+                f"Install a new version (after git pull / editing {src.name}) with: "
+                f"{PY_CMD} {quote_arg(str(src))} --setup",
+                f"\nCoba: claude-code-mini {example}\n"
+                f"Versi baru (setelah git pull / edit {src.name}) dipasang dengan: {PY_CMD} {quote_arg(str(src))} --setup"))
     else:
-        print(f"\nCoba: claude-code-mini {example}  ·  library sudah diperbarui")
+        print(T(f"\nTry: claude-code-mini {example}  ·  libraries updated",
+                f"\nCoba: claude-code-mini {example}  ·  library sudah diperbarui"))
 
 
 GITHUB_REPO = "imransetiadi/claude-code-mini"
@@ -873,7 +928,7 @@ _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 def redact(text: str) -> str:
     """API key Anthropic -> disensor, folder home -> ~ (supaya log dan bundle --doctor aman dibagikan)."""
-    text = _SECRET_RE.sub("sk-ant-…(disensor)", text)
+    text = _SECRET_RE.sub(T("sk-ant-…(redacted)", "sk-ant-…(disensor)"), text)
     home = str(Path.home())
     return text.replace(home, "~") if len(home) > 1 else text
 
@@ -943,27 +998,31 @@ def update_self() -> None:
     repo = os.environ.get("CCMINI_REPO") or GITHUB_REPO
     ref = os.environ.get("CCMINI_REF") or "main"
     url = f"https://raw.githubusercontent.com/{repo}/{ref}/claude-code-mini.py"
-    print(f"→ Mengunduh claude-code-mini.py terbaru ({ref}) …", flush=True)
+    print(T(f"→ Downloading the latest claude-code-mini.py ({ref}) …",
+            f"→ Mengunduh claude-code-mini.py terbaru ({ref}) …"), flush=True)
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "claude-code-mini"})
         with http_open(req, 60) as r:
             data = r.read()
         ast.parse(data.decode("utf-8"))
         if b"def bootstrap" not in data:
-            raise ValueError("bukan claude-code-mini.py")
+            raise ValueError(T("not claude-code-mini.py", "bukan claude-code-mini.py"))
     except Exception as e:
-        _say("✗", f"Gagal mengambil versi terbaru dari {url}: {e}", "red")
+        _say("✗", T(f"Couldn't fetch the latest version from {url}: {e}",
+                    f"Gagal mengambil versi terbaru dari {url}: {e}"), "red")
         sys.exit(1)
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     dst = DATA_DIR / "claude-code-mini.py"
     new_sha = blob_sha(data)
     if dst.exists() and blob_sha(dst.read_bytes()) == new_sha:
-        _say("✓", "Sudah versi terbaru. Library tetap diperiksa dan diperbarui.", "green")
+        _say("✓", T("Already up to date. Libraries are still checked and updated.",
+                    "Sudah versi terbaru. Library tetap diperiksa dan diperbarui."), "green")
     else:
         tmp = DATA_DIR / ".claude-code-mini.py.new"
         tmp.write_bytes(data)
         os.replace(tmp, dst)
-        _say("✓", "claude-code-mini diperbarui ke versi terbaru.", "green")
+        _say("✓", T("claude-code-mini updated to the latest version.",
+                    "claude-code-mini diperbarui ke versi terbaru."), "green")
     with contextlib.suppress(OSError):
         UPDATE_FILE.write_text(json.dumps({"checked": time.time(), "remote": new_sha}), encoding="utf-8")
     sys.exit(subprocess.call([sys.executable, str(dst), "--setup"]))
@@ -1045,7 +1104,7 @@ def doctor() -> None:
     offline = os.environ.get("CCMINI_NO_UPDATE_CHECK") or os.environ.get("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")
     with contextlib.suppress(Exception):
         if offline:
-            raise RuntimeError("cek versi dimatikan")
+            raise RuntimeError(T("version check disabled", "cek versi dimatikan"))
         req = urllib.request.Request(
             f"https://api.github.com/repos/{os.environ.get('CCMINI_REPO') or GITHUB_REPO}/contents/claude-code-mini.py"
             f"?ref={os.environ.get('CCMINI_REF') or 'main'}",
@@ -1054,79 +1113,107 @@ def doctor() -> None:
             remote = str(json.load(r).get("sha") or "")
     where = tilde(Path(__file__).resolve())
     if remote and f["script"] and not remote.startswith(f["script"]):
-        row("!", "Versi", f"{f['script']} ({where}) · ada versi lebih baru di GitHub", "claude-code-mini --update")
+        row("!", T("Version", "Versi"), T(f"{f['script']} ({where}) · a newer version is on GitHub",
+                                          f"{f['script']} ({where}) · ada versi lebih baru di GitHub"),
+            "claude-code-mini --update")
     else:
-        row("✓", "Versi", f"{f['script'] or '?'} ({where})" + (" · sama dengan GitHub" if remote else
-                                                               " · belum bisa dibandingkan dengan GitHub"))
-    row("✓", "Sistem", f"{platform.system()} {platform.release()} · {platform.machine()} · Python "
-                       f"{sys.version.split()[0]} ({sys.executable})")
+        row("✓", T("Version", "Versi"), f"{f['script'] or '?'} ({where})"
+            + (T(" · same as GitHub", " · sama dengan GitHub") if remote else
+               T(" · couldn't compare with GitHub", " · belum bisa dibandingkan dengan GitHub")))
+    row("✓", T("System", "Sistem"), f"{platform.system()} {platform.release()} · {platform.machine()} · Python "
+                                    f"{sys.version.split()[0]} ({sys.executable})")
     if f["sdk"] and f["rich"] and f["prompt_toolkit"]:
-        row("✓", "Library", f"claude-agent-sdk {f['sdk']} · rich {f['rich']} · prompt_toolkit {f['prompt_toolkit']}")
+        row("✓", T("Libraries", "Library"),
+            f"claude-agent-sdk {f['sdk']} · rich {f['rich']} · prompt_toolkit {f['prompt_toolkit']}")
     else:
-        row("✗", "Library", "belum lengkap di " + tilde(VENV_DIR), f"{PY_CMD} {quote_arg(os.path.abspath(__file__))} --setup")
+        row("✗", T("Libraries", "Library"), T("incomplete in ", "belum lengkap di ") + tilde(VENV_DIR),
+            f"{PY_CMD} {quote_arg(os.path.abspath(__file__))} --setup")
     if f["engine"]:
-        row("✓", "Mesin", f"Claude Code {f['engine']} (bawaan claude-agent-sdk)")
+        row("✓", T("Engine", "Mesin"), T(f"Claude Code {f['engine']} (bundled with claude-agent-sdk)",
+                                         f"Claude Code {f['engine']} (bawaan claude-agent-sdk)"))
     elif shutil.which("claude"):
-        row("✓", "Mesin", f"Claude Code dari PATH ({shutil.which('claude')})")
+        row("✓", T("Engine", "Mesin"), T(f"Claude Code from PATH ({shutil.which('claude')})",
+                                         f"Claude Code dari PATH ({shutil.which('claude')})"))
     else:
-        row("✗", "Mesin", "Claude Code tidak ditemukan", "jalankan --setup lagi; di Windows ARM64 pasang lewat: "
-                                                         "irm https://claude.ai/install.ps1 | iex")
+        row("✗", T("Engine", "Mesin"), T("Claude Code not found", "Claude Code tidak ditemukan"),
+            T("run --setup again; on Windows ARM64 install it with: irm https://claude.ai/install.ps1 | iex",
+              "jalankan --setup lagi; di Windows ARM64 pasang lewat: irm https://claude.ai/install.ps1 | iex"))
     on_path = any(same_dir(x, BIN_DIR) for x in os.environ.get("PATH", "").split(os.pathsep))
     if LAUNCHER.exists() and on_path:
-        row("✓", "Perintah", f"{tilde(LAUNCHER)} (ada di PATH)")
+        row("✓", T("Command", "Perintah"), T(f"{tilde(LAUNCHER)} (on PATH)", f"{tilde(LAUNCHER)} (ada di PATH)"))
     elif LAUNCHER.exists():
-        row("!", "Perintah", f"{tilde(LAUNCHER)} ada, tapi {tilde(BIN_DIR)} belum ada di PATH", path_hint())
+        row("!", T("Command", "Perintah"), T(f"{tilde(LAUNCHER)} exists, but {tilde(BIN_DIR)} isn't on PATH",
+                                             f"{tilde(LAUNCHER)} ada, tapi {tilde(BIN_DIR)} belum ada di PATH"),
+            path_hint())
     else:
-        row("✗", "Perintah", "perintah claude-code-mini belum dibuat", f"{PY_CMD} {quote_arg(os.path.abspath(__file__))} --setup")
+        row("✗", T("Command", "Perintah"), T("the claude-code-mini command hasn't been created",
+                                             "perintah claude-code-mini belum dibuat"),
+            f"{PY_CMD} {quote_arg(os.path.abspath(__file__))} --setup")
     env_key, stored = os.environ.get("ANTHROPIC_API_KEY", "").strip(), saved_key()
     key = stored if stored and (not env_key or key_hash(env_key) in rotated_hashes()) else env_key
     if not key:
-        row("✗", "API key", "belum ada", key_hint())
+        row("✗", "API key", T("not set", "belum ada"), key_hint())
     else:
-        src = "tersimpan" if key == stored else "dari environment terminal ini"
+        src = T("saved", "tersimpan") if key == stored else T("from this terminal's environment",
+                                                              "dari environment terminal ini")
         code = check_api_key(key)
         if code == 200:
-            row("✓", "API key", f"{mask_key(key)} ({src}) · diterima Anthropic")
+            row("✓", "API key", T(f"{mask_key(key)} ({src}) · accepted by Anthropic",
+                                  f"{mask_key(key)} ({src}) · diterima Anthropic"))
         elif code in (401, 403):
-            row("✗", "API key", f"{mask_key(key)} ({src}) · ditolak Anthropic ({code})",
-                f"buat key baru di {CONSOLE_KEYS_URL}, lalu: {key_hint()}")
+            row("✗", "API key", T(f"{mask_key(key)} ({src}) · rejected by Anthropic ({code})",
+                                  f"{mask_key(key)} ({src}) · ditolak Anthropic ({code})"),
+                T(f"create a new key at {CONSOLE_KEYS_URL}, then: {key_hint()}",
+                  f"buat key baru di {CONSOLE_KEYS_URL}, lalu: {key_hint()}"))
         else:
-            row("!", "API key", f"{mask_key(key)} ({src}) · belum bisa dicek: api.anthropic.com tidak terjangkau "
-                                f"(kode {code})", "cek koneksi internet, proxy, atau firewall")
+            row("!", "API key", T(f"{mask_key(key)} ({src}) · couldn't check: api.anthropic.com is unreachable "
+                                  f"(code {code})",
+                                  f"{mask_key(key)} ({src}) · belum bisa dicek: api.anthropic.com tidak terjangkau "
+                                  f"(kode {code})"),
+                T("check your internet connection, proxy, or firewall", "cek koneksi internet, proxy, atau firewall"))
     if shutil.which("git"):
-        row("✓", "Git", "terpasang" + (f" · Git Bash: {git_bash()}" if WINDOWS and git_bash() else ""))
+        row("✓", "Git", T("installed", "terpasang") + (f" · Git Bash: {git_bash()}" if WINDOWS and git_bash() else ""))
     else:
-        row("!", "Git", "belum terpasang (opsional; /rewind dan info branch butuh git)",
+        row("!", "Git", T("not installed (optional; /rewind and branch info need git)",
+                          "belum terpasang (opsional; /rewind dan info branch butuh git)"),
             "winget install -e --id Git.Git" if WINDOWS else
             ("xcode-select --install" if sys.platform == "darwin" else "sudo apt install -y git"))
     logs = sorted(LOG_DIR.glob("claude-code-mini.log*")) if LOG_DIR.is_dir() else []
     if os.environ.get("CCMINI_NO_LOG"):
-        row("✓", "Log", "dimatikan (CCMINI_NO_LOG)")
+        row("✓", "Log", T("disabled (CCMINI_NO_LOG)", "dimatikan (CCMINI_NO_LOG)"))
     else:
         size = sum(p.stat().st_size for p in logs if p.is_file())
-        row("✓", "Log", f"{tilde(LOG_FILE)}" + (f" · {size // 1024} KB" if logs else " · belum ada")
-            + ("" if bundle else " · lampirkan ke laporan bug: claude-code-mini --doctor --bundle"))
+        row("✓", "Log", f"{tilde(LOG_FILE)}" + (f" · {size // 1024} KB" if logs else T(" · none yet", " · belum ada"))
+            + ("" if bundle else T(" · attach to bug reports: claude-code-mini --doctor --bundle",
+                                   " · lampirkan ke laporan bug: claude-code-mini --doctor --bundle")))
     print()
     if bad:
-        _say("✗", f"{bad} masalah perlu diperbaiki" + (f", {warn} peringatan" if warn else "") + ".", "red")
+        _say("✗", T(f"{bad} problem{'s' if bad != 1 else ''} to fix"
+                    + (f", {warn} warning{'s' if warn != 1 else ''}" if warn else "") + ".",
+                    f"{bad} masalah perlu diperbaiki" + (f", {warn} peringatan" if warn else "") + "."), "red")
     elif warn:
-        _say("!", f"Bisa dipakai, dengan {warn} peringatan.", "yellow")
+        _say("!", T(f"Usable, with {warn} warning{'s' if warn != 1 else ''}.",
+                    f"Bisa dipakai, dengan {warn} peringatan."), "yellow")
     else:
-        _say("✓", "Semua beres.", "green")
+        _say("✓", T("All good.", "Semua beres."), "green")
     if bundle:
         out = write_doctor_bundle(captured.getvalue())
         if out:
-            _say("✓", f"Bundle untuk laporan bug: {out}")
-            print("  Isinya hasil di atas, log, dan prefs.json; API key dan folder home sudah disensor.")
+            _say("✓", T(f"Bundle for bug reports: {out}", f"Bundle untuk laporan bug: {out}"))
+            print(T("  It contains the output above, the logs, and prefs.json; API keys and your home folder are "
+                    "redacted.",
+                    "  Isinya hasil di atas, log, dan prefs.json; API key dan folder home sudah disensor."))
         else:
-            _say("✗", f"Bundle tidak bisa ditulis di {Path.cwd()}", "red")
+            _say("✗", T(f"Couldn't write the bundle in {Path.cwd()}", f"Bundle tidak bisa ditulis di {Path.cwd()}"),
+                 "red")
     sys.exit(1 if bad else 0)
 
 
 def bootstrap() -> None:
     setup_windows_console()
     if sys.version_info < (3, 10):
-        sys.exit(f"✗ Butuh Python 3.10 atau lebih baru (sekarang {sys.version.split()[0]}).")
+        sys.exit(T(f"✗ Requires Python 3.10 or newer (this is {sys.version.split()[0]}).",
+                   f"✗ Butuh Python 3.10 atau lebih baru (sekarang {sys.version.split()[0]})."))
     if "--setup" in sys.argv[1:]:  # dikerjakan sebelum library berat di-import (lihat setup())
         setup()
         sys.exit(0)
@@ -1142,24 +1229,32 @@ def bootstrap() -> None:
         return
     reqs = " ".join(quote_arg(r) for r in REQUIREMENTS)
     if os.environ.get("CCMINI_BOOTSTRAPPED"):
-        sys.exit(f"✗ Library masih belum bisa di-import setelah instalasi.\n"
-                 f"  Coba manual: {quote_arg(str(VENV_PY))} -m pip install -U {reqs}")
+        sys.exit(T(f"✗ The libraries still can't be imported after installation.\n"
+                   f"  Try manually: {quote_arg(str(VENV_PY))} -m pip install -U {reqs}",
+                   f"✗ Library masih belum bisa di-import setelah instalasi.\n"
+                   f"  Coba manual: {quote_arg(str(VENV_PY))} -m pip install -U {reqs}"))
     if VENV_PY.exists() and Path(sys.prefix).resolve() != VENV_DIR.resolve():
         check = subprocess.run([str(VENV_PY), "-c", DEPS_CHECK], capture_output=True)
         if check.returncode == 0:
             _reexec_in_venv()  # sudah terpasang sebelumnya -> langsung pakai
-    print("Library yang dibutuhkan (claude-agent-sdk, rich, prompt_toolkit) belum terpasang / perlu diperbarui.",
+    print(T("The required libraries (claude-agent-sdk, rich, prompt_toolkit) are missing or need an update.",
+            "Library yang dibutuhkan (claude-agent-sdk, rich, prompt_toolkit) belum terpasang / perlu diperbarui."),
           flush=True)
     if not is_terminal(sys.stdin):
-        sys.exit(f"Jalankan sekali: {PY_CMD} {quote_arg(sys.argv[0])} --setup\n"
-                 f"atau pasang manual: {PY_CMD} -m venv {quote_arg(str(VENV_DIR))} && "
-                 f"{quote_arg(str(VENV_PY))} -m pip install -U {reqs}")
+        sys.exit(T(f"Run once: {PY_CMD} {quote_arg(sys.argv[0])} --setup\n"
+                   f"or install manually: {PY_CMD} -m venv {quote_arg(str(VENV_DIR))} && "
+                   f"{quote_arg(str(VENV_PY))} -m pip install -U {reqs}",
+                   f"Jalankan sekali: {PY_CMD} {quote_arg(sys.argv[0])} --setup\n"
+                   f"atau pasang manual: {PY_CMD} -m venv {quote_arg(str(VENV_DIR))} && "
+                   f"{quote_arg(str(VENV_PY))} -m pip install -U {reqs}"))
     try:
-        ans = input(f"Pasang otomatis ke {VENV_DIR}? (tidak butuh {'admin' if WINDOWS else 'sudo'}) [Y/n] ").strip().lower()
+        ans = input(T(f"Install automatically to {VENV_DIR}? (no {'admin' if WINDOWS else 'sudo'} needed) [Y/n] ",
+                      f"Pasang otomatis ke {VENV_DIR}? (tidak butuh {'admin' if WINDOWS else 'sudo'}) [Y/n] ")
+                    ).strip().lower()
     except (EOFError, KeyboardInterrupt):
         sys.exit(1)
     if ans not in ("", "y", "ya", "yes"):
-        sys.exit("Dibatalkan.")
+        sys.exit(T("Cancelled.", "Dibatalkan."))
     if not install_deps():
         sys.exit(1)
     _reexec_in_venv()

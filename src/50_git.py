@@ -6,7 +6,14 @@ EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # hash pohon kosong git
 DIFF_MAX_BYTES = 400_000  # teks diff yang diambil sekali jalan (terminal & GUI)
 DIFF_SHOW_LINES = 400  # baris diff yang dicetak di terminal per /diff
 SNAPSHOT_SLOW = 3.0  # detik: snapshot sebelum giliran selambat ini -> pelacakan per giliran dimatikan untuk sesi itu
-DIFF_VIEWS = {"turn": "giliran terakhir", "uncommitted": "belum masuk commit", "branch": "seluruh branch"}
+@localized
+def _diff_views_texts() -> None:
+    global DIFF_VIEWS
+    DIFF_VIEWS = {"turn": T("last turn", "giliran terakhir"), "uncommitted": T("uncommitted", "belum masuk commit"),
+                  "branch": T("whole branch", "seluruh branch")}
+
+
+
 DIFF_VIEW_WORDS = {"turn": "turn", "giliran": "turn", "last": "turn", "terakhir": "turn",
                    "uncommitted": "uncommitted", "kerja": "uncommitted", "wip": "uncommitted",
                    "branch": "branch", "cabang": "branch", "pr": "branch"}
@@ -157,23 +164,27 @@ def changes_refs(ui: UI, view: str) -> tuple[str, str, str] | str:
     """(dari, ke, keterangan) untuk satu tampilan perubahan, atau pesan kenapa tidak bisa."""
     repo = ui.repo
     if ui.git_root() is None:
-        return "Folder ini bukan repo git (jalankan `git init` dulu)."
+        return T("This folder isn't a git repo (run `git init` first).",
+                 "Folder ini bukan repo git (jalankan `git init` dulu).")
     if view == "turn":
         if not ui.last_turn:
-            return ("Belum ada giliran yang mengubah file di sesi ini."
-                    + (" (pelacakan dimatikan: CCMINI_NO_TURN_DIFF)" if not turn_diff_enabled() else ""))
+            return (T("No turn has changed files in this session yet.", "Belum ada giliran yang mengubah file di sesi ini.")
+                    + (T(" (tracking is off: CCMINI_NO_TURN_DIFF)", " (pelacakan dimatikan: CCMINI_NO_TURN_DIFF)")
+                       if not turn_diff_enabled() else ""))
         a, b, label = ui.last_turn
-        return a, b, f'giliran terakhir · "{clip(oneline(label), 50)}"'
+        return a, b, T(f'last turn · "{clip(oneline(label), 50)}"', f'giliran terakhir · "{clip(oneline(label), 50)}"')
     now = git_snapshot(repo)
     if not now:
-        return "Isi folder tidak bisa dibaca git (cek `git status`)."
+        return T("git can't read the folder contents (check `git status`).",
+                 "Isi folder tidak bisa dibaca git (cek `git status`).")
     head = git_head(repo)
     if view == "branch":
         base = git_default_base(repo)
         mb = git_out(repo, "merge-base", "HEAD", base, timeout=10) if base and head else None
         if mb and mb.strip():
-            return mb.strip(), now, f"seluruh branch vs {base}"
-    return head or EMPTY_TREE, now, "belum masuk commit" + (" (belum ada commit)" if not head else "")
+            return mb.strip(), now, T(f"whole branch vs {base}", f"seluruh branch vs {base}")
+    return head or EMPTY_TREE, now, (T("uncommitted", "belum masuk commit")
+                                     + (T(" (no commits yet)", " (belum ada commit)") if not head else ""))
 
 
 def collect_changes(ui: UI, view: str, paths: list[str] | tuple[str, ...] = (), with_diff: bool = True) -> dict[str, Any]:
@@ -230,29 +241,34 @@ STATUS_MARK = {"A": ("A", "green"), "D": ("D", "red"), "M": ("M", "yellow"), "T"
 
 def print_changes(data: dict[str, Any], stat_only: bool = False) -> None:
     if not data.get("ok"):
-        console.print(f"[yellow]{rich_escape(data.get('error') or 'Tidak bisa membaca perubahan.')}[/]")
+        console.print(f"[yellow]{rich_escape(data.get('error') or T('Could not read the changes.', 'Tidak bisa membaca perubahan.'))}[/]")
         return
     files = data["files"]
     branch = f" · ⎇ {data['branch']}" if data.get("branch") else ""
     if not files:
-        console.print(f"[dim]Tidak ada perubahan ({rich_escape(data['label'])}){rich_escape(branch)}.[/]")
+        console.print(T(f"[dim]No changes ({rich_escape(data['label'])}){rich_escape(branch)}.[/]",
+                        f"[dim]Tidak ada perubahan ({rich_escape(data['label'])}){rich_escape(branch)}.[/]"))
         return
-    console.print(f"[bold]📝 Perubahan {rich_escape(data['label'])}[/][dim]{rich_escape(branch)}[/] · "
-                  f"{len(files)} file [green]+{data['add']}[/] [red]−{data['del']}[/]")
+    console.print(T(f"[bold]📝 Changes: {rich_escape(data['label'])}[/][dim]{rich_escape(branch)}[/] · "
+                    f"{len(files)} file(s) [green]+{data['add']}[/] [red]−{data['del']}[/]",
+                    f"[bold]📝 Perubahan {rich_escape(data['label'])}[/][dim]{rich_escape(branch)}[/] · "
+                    f"{len(files)} file [green]+{data['add']}[/] [red]−{data['del']}[/]"))
     for f in files:
         mark, color = STATUS_MARK.get(f["status"], (f["status"], "white"))
-        nums = "biner" if f.get("binary") else f"[green]+{f['add']}[/] [red]−{f['del']}[/]"
+        nums = T("binary", "biner") if f.get("binary") else f"[green]+{f['add']}[/] [red]−{f['del']}[/]"
         console.print(f"  [{color}]{mark}[/] {rich_escape(f['path'])}  {nums}")
     if stat_only or not data.get("diff"):
         if not stat_only:
-            console.print("[dim]  (perubahan biner saja)[/]")
+            console.print(T("[dim]  (binary changes only)[/]", "[dim]  (perubahan biner saja)[/]"))
         return
     lines = diff_lines(data["diff"])
     for line in lines[:DIFF_SHOW_LINES]:
         console.print(line, soft_wrap=True, highlight=False)
     if len(lines) > DIFF_SHOW_LINES or data.get("truncated"):
-        console.print(f"[dim]… diff dipotong ({len(lines)} baris+) · persempit dengan /diff <file>, "
-                      "atau lihat di GUI (panel Perubahan)[/]")
+        console.print(T(f"[dim]… diff truncated ({len(lines)}+ lines) · narrow it with /diff <file>, "
+                        "or view it in the GUI (Changes panel)[/]",
+                        f"[dim]… diff dipotong ({len(lines)} baris+) · persempit dengan /diff <file>, "
+                        "atau lihat di GUI (panel Perubahan)[/]"))
 
 
 def parse_diff_arg(arg: str) -> tuple[str, list[str], bool]:
@@ -301,7 +317,8 @@ async def quick_text(ui: UI, prompt: str, system: str) -> str | None:
     except WrongAuthSource:
         raise
     except Exception as e:
-        console.print(f"[yellow]⚠ Claude tidak bisa menulis teksnya: {rich_escape(clip(oneline(str(e)), 200))}[/]")
+        console.print(T(f"[yellow]⚠ Claude couldn't write the text: {rich_escape(clip(oneline(str(e)), 200))}[/]",
+                        f"[yellow]⚠ Claude tidak bisa menulis teksnya: {rich_escape(clip(oneline(str(e)), 200))}[/]"))
         return None
     if cost:
         ui.cost_base += cost
@@ -314,15 +331,18 @@ async def confirm_text(ui: UI, title: str, text: str, yes: str, edit_hint: str) 
     """Tampilkan teks (pesan commit / PR) dan minta persetujuan. Return teks final, atau None kalau batal."""
     if getattr(ui, "gui", False):
         value, why = await ui.ask_web("choice", title, htmllib.escape(text),
-                                      [("yes", yes), ("no", "Ubah teksnya…"), ("cancel", "Batal")], reason=edit_hint)
+                                      [("yes", yes), ("no", T("Edit the text…", "Ubah teksnya…")),
+                                       ("cancel", T("Cancel", "Batal"))], reason=edit_hint)
         if value == "yes":
             return text
         if value == "no" and why.strip():
             return why.strip()
         return None
     console.print(Panel(Text(text), title=title, title_align="left", border_style="cyan"))
-    ans = choose_menu([f"[bold]1[/] {yes}", "[bold]2[/] Ubah teksnya", "[bold]3[/] Batal"],
-                      f"[bold]{yes}?[/] [dim]\\[1/2/3, Enter=1 · e = ubah · n = batal][/] › ").strip().lower()
+    ans = choose_menu([f"[bold]1[/] {yes}", T("[bold]2[/] Edit the text", "[bold]2[/] Ubah teksnya"),
+                       T("[bold]3[/] Cancel", "[bold]3[/] Batal")],
+                      T(f"[bold]{yes}?[/] [dim]\\[1/2/3, Enter=1 · e = edit · n = cancel][/] › ",
+                        f"[bold]{yes}?[/] [dim]\\[1/2/3, Enter=1 · e = ubah · n = batal][/] › ")).strip().lower()
     if ans in ("", "1", "y", "ya", "yes"):
         return text
     if ans in ("2", "e", "edit", "ubah"):
@@ -335,38 +355,44 @@ async def commit_command(ui: UI, arg: str) -> bool:
     """/commit [pesan]: commit semua perubahan (git add -A). Tanpa pesan: Claude (Haiku) menuliskannya dari diff."""
     repo = ui.repo
     if ui.git_root() is None:
-        console.print("[yellow]Folder ini bukan repo git.[/]")
+        console.print(T("[yellow]This folder isn't a git repo.[/]", "[yellow]Folder ini bukan repo git.[/]"))
         return False
     porcelain = await asyncio.to_thread(git_out, repo, "status", "--porcelain")
     if not (porcelain or "").strip():
-        console.print("[dim]Tidak ada perubahan yang bisa masuk commit.[/]")
+        console.print(T("[dim]Nothing to commit.[/]", "[dim]Tidak ada perubahan yang bisa masuk commit.[/]"))
         return False
     data = await asyncio.to_thread(collect_changes, ui, "uncommitted", (), True)
     print_changes(data, stat_only=True)
     msg = arg.strip()
     if not msg:
-        await ui.say("[dim]✻ Claude (Haiku) menulis pesan commit…[/]")
-        log = await asyncio.to_thread(git_out, repo, "log", "-12", "--format=%s") or "(belum ada commit)"
+        await ui.say(T("[dim]✻ Claude (Haiku) is writing the commit message…[/]",
+                       "[dim]✻ Claude (Haiku) menulis pesan commit…[/]"))
+        log = await asyncio.to_thread(git_out, repo, "log", "-12", "--format=%s") or T("(no commits yet)",
+                                                                                         "(belum ada commit)")
         msg = await quick_text(ui, f"Recent commit subjects:\n{log}\n\nChanged files:\n"
                                + "\n".join(f"{f['status']} {f['path']} +{f['add']} -{f['del']}" for f in data.get("files", []))
                                + f"\n\nDiff:\n{clip(data.get('diff') or '', 60_000)}", COMMIT_SYSTEM) or ""
         if not msg:
-            console.print("[dim]Tulis pesannya sendiri: /commit <pesan>[/]")
+            console.print(T("[dim]Write the message yourself: /commit <message>[/]",
+                            "[dim]Tulis pesannya sendiri: /commit <pesan>[/]"))
             return False
-        msg = await confirm_text(ui, "Pesan commit", msg, "Commit", "Pesan commit baru") or ""
+        msg = await confirm_text(ui, T("Commit message", "Pesan commit"), msg, "Commit",
+                                 T("New commit message", "Pesan commit baru")) or ""
         if not msg:
-            console.print("[dim]Commit dibatalkan.[/]")
+            console.print(T("[dim]Commit canceled.[/]", "[dim]Commit dibatalkan.[/]"))
             return False
     top = ui.git_root() or repo
     add = await asyncio.to_thread(git_run, top, "add", "-A")
     res = add if add.returncode else await asyncio.to_thread(git_run, top, "commit", "-F", "-", stdin=msg + "\n", timeout=120)
     ui.git_badge(force=True)
     if res.returncode:
-        console.print(f"[red]✗ Commit gagal:[/] {rich_escape(clip((res.stderr or res.stdout).strip(), 800))}")
+        console.print(T(f"[red]✗ Commit failed:[/] {rich_escape(clip((res.stderr or res.stdout).strip(), 800))}",
+                        f"[red]✗ Commit gagal:[/] {rich_escape(clip((res.stderr or res.stdout).strip(), 800))}"))
         return False
     sha = (await asyncio.to_thread(git_out, repo, "rev-parse", "--short", "HEAD") or "").strip()
     console.print(f"[green]✓ Commit {sha}[/] {rich_escape(clip(msg.splitlines()[0], 90))}")
-    ui.pending_context.append(f"(Catatan: user meng-commit semua perubahan sebagai {sha}: {clip(msg.splitlines()[0], 120)})")
+    ui.pending_context.append(T(f"(Note: the user committed all changes as {sha}: {clip(msg.splitlines()[0], 120)})",
+                                f"(Catatan: user meng-commit semua perubahan sebagai {sha}: {clip(msg.splitlines()[0], 120)})"))
     return True
 
 
@@ -380,21 +406,24 @@ async def pr_command(ui: UI, arg: str) -> None:
     Semua langkah keluar (push, membuat PR) ditanyakan dulu."""
     repo = ui.repo
     if ui.git_root() is None:
-        console.print("[yellow]Folder ini bukan repo git.[/]")
+        console.print(T("[yellow]This folder isn't a git repo.[/]", "[yellow]Folder ini bukan repo git.[/]"))
         return
     if not shutil.which("gh"):
-        console.print("[yellow]Butuh GitHub CLI (gh) yang sudah login:[/] https://cli.github.com lalu `gh auth login`")
+        console.print(T("[yellow]Requires the GitHub CLI (gh), logged in:[/] https://cli.github.com then `gh auth login`",
+                        "[yellow]Butuh GitHub CLI (gh) yang sudah login:[/] https://cli.github.com lalu `gh auth login`"))
         return
     if not (await asyncio.to_thread(git_out, repo, "remote") or "").strip():
-        console.print("[yellow]Repo ini belum punya remote. Buat dulu, mis.:[/] gh repo create --source . --private --push")
+        console.print(T("[yellow]This repo has no remote yet. Create one first, e.g.:[/] gh repo create --source . --private --push",
+                        "[yellow]Repo ini belum punya remote. Buat dulu, mis.:[/] gh repo create --source . --private --push"))
         return
     if (await asyncio.to_thread(git_out, repo, "status", "--porcelain") or "").strip():
-        console.print("[cyan]Ada perubahan yang belum masuk commit; commit dulu.[/]")
+        console.print(T("[cyan]There are uncommitted changes; committing first.[/]",
+                        "[cyan]Ada perubahan yang belum masuk commit; commit dulu.[/]"))
         if not await commit_command(ui, ""):
             return
     base = await asyncio.to_thread(git_default_base, repo)
     if not base:
-        console.print("[yellow]Branch dasar (main/master) tidak ditemukan.[/]")
+        console.print(T("[yellow]Base branch (main/master) not found.[/]", "[yellow]Branch dasar (main/master) tidak ditemukan.[/]"))
         return
     base_name = base.split("/", 1)[1] if base.startswith("origin/") else base
     info = await asyncio.to_thread(git_status_info, repo)
@@ -402,33 +431,40 @@ async def pr_command(ui: UI, arg: str) -> None:
     if branch and branch != base_name and not branch.startswith("HEAD "):
         open_pr = await asyncio.to_thread(gh_open_pr, repo, branch)
         if open_pr:  # PR untuk branch ini sudah ada: cukup push commit barunya ke sana
-            if not await ask_yes_no(ui, f"Branch {branch} sudah punya pull request terbuka ({open_pr}). Push commit baru ke sana?",
-                                    "Ya, push"):
-                console.print("[dim]Tidak jadi push.[/]")
+            if not await ask_yes_no(ui, T(f"Branch {branch} already has an open pull request ({open_pr}). Push the new commits to it?",
+                                          f"Branch {branch} sudah punya pull request terbuka ({open_pr}). Push commit baru ke sana?"),
+                                    T("Yes, push", "Ya, push")):
+                console.print(T("[dim]Push canceled.[/]", "[dim]Tidak jadi push.[/]"))
                 return
             r = await asyncio.to_thread(git_run, repo, "push", "-u", "origin", branch, timeout=300)
             ui.git_badge(force=True)
             if r.returncode:
-                console.print(f"[red]✗ Push gagal:[/] {rich_escape(clip((r.stderr or r.stdout).strip(), 800))}")
+                console.print(T(f"[red]✗ Push failed:[/] {rich_escape(clip((r.stderr or r.stdout).strip(), 800))}",
+                                f"[red]✗ Push gagal:[/] {rich_escape(clip((r.stderr or r.stdout).strip(), 800))}"))
                 return
-            console.print(f"[green]✓ Commit baru di-push ke pull request yang sudah ada:[/] {rich_escape(open_pr)}")
-            ui.pending_context.append(f"(Catatan: user mem-push commit baru ke pull request {open_pr}.)")
+            console.print(T(f"[green]✓ New commits pushed to the existing pull request:[/] {rich_escape(open_pr)}",
+                            f"[green]✓ Commit baru di-push ke pull request yang sudah ada:[/] {rich_escape(open_pr)}"))
+            ui.pending_context.append(T(f"(Note: the user pushed new commits to pull request {open_pr}.)",
+                                        f"(Catatan: user mem-push commit baru ke pull request {open_pr}.)"))
             return
     log = await asyncio.to_thread(git_out, repo, "log", "--format=%s%n%b", f"{base}..HEAD") or ""
     if not log.strip():
-        console.print(f"[dim]Tidak ada commit baru dibanding {base}; tidak ada yang bisa dijadikan PR.[/]")
+        console.print(T(f"[dim]No new commits compared to {base}; nothing to open a PR for.[/]",
+                        f"[dim]Tidak ada commit baru dibanding {base}; tidak ada yang bisa dijadikan PR.[/]"))
         return
     stat = await asyncio.to_thread(git_out, repo, "diff", "--stat", f"{base}...HEAD") or ""
     diff = await asyncio.to_thread(git_out, repo, "diff", "--no-color", f"{base}...HEAD") or ""
-    await ui.say("[dim]✻ Claude (Haiku) menulis judul & deskripsi PR…[/]")
+    await ui.say(T("[dim]✻ Claude (Haiku) is writing the PR title & description…[/]",
+                   "[dim]✻ Claude (Haiku) menulis judul & deskripsi PR…[/]"))
     text = (await quick_text(ui, f"{('Extra instructions from the user: ' + arg) if arg else ''}\nCommits:\n{clip(log, 8000)}"
                              f"\n\nDiff stat:\n{clip(stat, 4000)}\n\nDiff:\n{clip(diff, 50_000)}", PR_SYSTEM)) or ""
     if not text:
         text = log.strip().splitlines()[0] + "\n\n" + log.strip()
-    text = await confirm_text(ui, f"Pull request ke {base_name}", text, "Push & buat PR",
-                              "Judul (baris pertama) dan deskripsi PR") or ""
+    text = await confirm_text(ui, T(f"Pull request to {base_name}", f"Pull request ke {base_name}"), text,
+                              T("Push & create PR", "Push & buat PR"),
+                              T("PR title (first line) and description", "Judul (baris pertama) dan deskripsi PR")) or ""
     if not text:
-        console.print("[dim]PR dibatalkan.[/]")
+        console.print(T("[dim]PR canceled.[/]", "[dim]PR dibatalkan.[/]"))
         return
     title, _, body = text.partition("\n")
     title, body = title.strip().lstrip("# ").strip(), body.strip()
@@ -436,21 +472,25 @@ async def pr_command(ui: UI, arg: str) -> None:
         new = f"ccm/{slugify(title)}"
         r = await asyncio.to_thread(git_run, repo, "switch", "-c", new)
         if r.returncode:
-            console.print(f"[red]✗ Gagal membuat branch {new}:[/] {rich_escape(clip(r.stderr.strip(), 400))}")
+            console.print(T(f"[red]✗ Couldn't create branch {new}:[/] {rich_escape(clip(r.stderr.strip(), 400))}",
+                            f"[red]✗ Gagal membuat branch {new}:[/] {rich_escape(clip(r.stderr.strip(), 400))}"))
             return
-        console.print(f"[green]✓ Branch baru {new}[/]")
+        console.print(T(f"[green]✓ New branch {new}[/]", f"[green]✓ Branch baru {new}[/]"))
         branch = new
         # Commit-nya sudah pindah ke branch baru: kembalikan main lokal ke origin/main supaya tidak "maju sendiri"
         # (pull berikutnya bersih). Hanya kalau origin/main memang leluhurnya: tidak ada commit yang hilang.
         if base.startswith("origin/") and git_out(repo, "merge-base", "--is-ancestor", base, new, timeout=10) is not None:
             r = await asyncio.to_thread(git_run, repo, "branch", "-f", base_name, base)
             if not r.returncode:
-                console.print(f"[dim]  {rich_escape(base_name)} lokal dikembalikan ke {rich_escape(base)} "
-                              f"(commit-nya sekarang ada di {rich_escape(new)})[/]")
-    await ui.say(f"[dim]⇡ Push {rich_escape(branch)} ke origin…[/]")
+                console.print(T(f"[dim]  Local {rich_escape(base_name)} reset to {rich_escape(base)} "
+                                f"(its commits are now on {rich_escape(new)})[/]",
+                                f"[dim]  {rich_escape(base_name)} lokal dikembalikan ke {rich_escape(base)} "
+                                f"(commit-nya sekarang ada di {rich_escape(new)})[/]"))
+    await ui.say(T(f"[dim]⇡ Pushing {rich_escape(branch)} to origin…[/]", f"[dim]⇡ Push {rich_escape(branch)} ke origin…[/]"))
     r = await asyncio.to_thread(git_run, repo, "push", "-u", "origin", branch, timeout=300)
     if r.returncode:
-        console.print(f"[red]✗ Push gagal:[/] {rich_escape(clip((r.stderr or r.stdout).strip(), 800))}")
+        console.print(T(f"[red]✗ Push failed:[/] {rich_escape(clip((r.stderr or r.stdout).strip(), 800))}",
+                        f"[red]✗ Push gagal:[/] {rich_escape(clip((r.stderr or r.stdout).strip(), 800))}"))
         return
     r = await asyncio.to_thread(subprocess.run, ["gh", "pr", "create", "--base", base_name, "--head", branch,
                                                  "--title", title, "--body", body or title],
@@ -459,11 +499,13 @@ async def pr_command(ui: UI, arg: str) -> None:
     ui.git_badge(force=True)
     if r.returncode:
         err = (r.stderr or r.stdout).strip()
-        console.print(f"[red]✗ PR gagal dibuat:[/] {rich_escape(clip(err, 800))}")
+        console.print(T(f"[red]✗ Couldn't create the PR:[/] {rich_escape(clip(err, 800))}",
+                        f"[red]✗ PR gagal dibuat:[/] {rich_escape(clip(err, 800))}"))
         return
     url = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
-    console.print(f"[green]✓ Pull request dibuat:[/] {rich_escape(url)}")
-    ui.pending_context.append(f"(Catatan: user membuat pull request {url} dari branch {branch} ke {base_name}.)")
+    console.print(T(f"[green]✓ Pull request created:[/] {rich_escape(url)}", f"[green]✓ Pull request dibuat:[/] {rich_escape(url)}"))
+    ui.pending_context.append(T(f"(Note: the user created pull request {url} from branch {branch} into {base_name}.)",
+                                f"(Catatan: user membuat pull request {url} dari branch {branch} ke {base_name}.)"))
 
 
 def gh_open_pr(repo: Path, branch: str) -> str:
@@ -521,31 +563,35 @@ async def pr_watch_command(ui: UI, arg: str) -> None:
     if arg in ("stop", "berhenti", "off"):
         if task is not None and not task.done():
             task.cancel()
-            console.print("[dim]Pemantauan CI dihentikan.[/]")
+            console.print(T("[dim]Stopped watching CI.[/]", "[dim]Pemantauan CI dihentikan.[/]"))
         else:
-            console.print("[dim]Tidak ada CI yang sedang dipantau.[/]")
+            console.print(T("[dim]No CI is being watched.[/]", "[dim]Tidak ada CI yang sedang dipantau.[/]"))
         return
     if not shutil.which("gh"):
-        console.print("[yellow]Butuh GitHub CLI (gh) yang sudah login.[/]")
+        console.print(T("[yellow]Requires the GitHub CLI (gh), logged in.[/]", "[yellow]Butuh GitHub CLI (gh) yang sudah login.[/]"))
         return
     target = arg
     if not target:
         branch = (await asyncio.to_thread(git_status_info, ui.repo)).get("branch", "")
         target = await asyncio.to_thread(gh_open_pr, ui.repo, branch) if branch else ""
         if not target:
-            console.print("[yellow]Branch ini belum punya pull request terbuka.[/] Buat dulu dengan /pr, atau sebutkan nomornya: "
-                          "/pr watch 12")
+            console.print(T("[yellow]This branch has no open pull request yet.[/] Create one with /pr, or give its number: "
+                            "/pr watch 12",
+                            "[yellow]Branch ini belum punya pull request terbuka.[/] Buat dulu dengan /pr, atau sebutkan nomornya: "
+                            "/pr watch 12"))
             return
     if task is not None and not task.done():
         task.cancel()
     ui.pr_watch_task = asyncio.ensure_future(pr_watch_loop(ui, target))  # type: ignore[attr-defined]
-    console.print(f"[cyan]👀 Memantau CI {rich_escape(target)}[/] [dim](cek tiap {PR_WATCH_POLL} detik; kalau gagal, Claude diminta "
-                  f"memperbaikinya, maksimal {PR_WATCH_MAX_FIXES}x · /pr watch stop untuk berhenti)[/]")
+    console.print(T(f"[cyan]👀 Watching CI for {rich_escape(target)}[/] [dim](checks every {PR_WATCH_POLL}s; if it fails, Claude is "
+                    f"asked to fix it, up to {PR_WATCH_MAX_FIXES}x · /pr watch stop to stop)[/]",
+                    f"[cyan]👀 Memantau CI {rich_escape(target)}[/] [dim](cek tiap {PR_WATCH_POLL} detik; kalau gagal, Claude diminta "
+                    f"memperbaikinya, maksimal {PR_WATCH_MAX_FIXES}x · /pr watch stop untuk berhenti)[/]"))
 
 
 async def pr_watch_loop(ui: UI, target: str) -> None:
     repo, fixes, handled, start = ui.repo, 0, set(), time.monotonic()
-    ui.ci_status = "menunggu"  # type: ignore[attr-defined]
+    ui.ci_status = T("waiting", "menunggu")  # type: ignore[attr-defined]
     try:
         while time.monotonic() - start < PR_WATCH_MAX_MIN * 60:
             pr = await asyncio.to_thread(gh_json, repo, "pr", "view", target, "--json", "number,url,state,headRefOid")
@@ -554,47 +600,58 @@ async def pr_watch_loop(ui: UI, target: str) -> None:
                 continue
             num, sha = pr.get("number"), str(pr.get("headRefOid") or "")
             if pr.get("state") != "OPEN":
-                await ui.say(f"[dim]👀 PR #{num} sudah {str(pr.get('state', '')).lower()}; pemantauan CI selesai.[/]")
+                await ui.say(T(f"[dim]👀 PR #{num} is {str(pr.get('state', '')).lower()}; stopped watching CI.[/]",
+                               f"[dim]👀 PR #{num} sudah {str(pr.get('state', '')).lower()}; pemantauan CI selesai.[/]"))
                 return
             checks = await asyncio.to_thread(gh_json, repo, "pr", "checks", target, "--json", "name,bucket,link") or []
             buckets = {c.get("bucket") for c in checks}
             if not checks or "pending" in buckets:
-                ui.ci_status = f"#{num} jalan"  # type: ignore[attr-defined]
+                ui.ci_status = T(f"#{num} running", f"#{num} jalan")  # type: ignore[attr-defined]
                 await asyncio.sleep(PR_WATCH_POLL)
                 continue
             failed = [c for c in checks if c.get("bucket") in ("fail", "cancel")]
             if not failed:
-                ui.ci_status = f"#{num} hijau"  # type: ignore[attr-defined]
-                await ui.say(f"[green]✓ CI PR #{num} hijau semua[/] [dim]({len(checks)} check) · {rich_escape(str(pr.get('url', '')))}[/]")
-                ui.notify_done(f"CI PR #{num} hijau")
+                ui.ci_status = T(f"#{num} green", f"#{num} hijau")  # type: ignore[attr-defined]
+                await ui.say(T(f"[green]✓ CI for PR #{num} is all green[/] [dim]({len(checks)} checks) · {rich_escape(str(pr.get('url', '')))}[/]",
+                               f"[green]✓ CI PR #{num} hijau semua[/] [dim]({len(checks)} check) · {rich_escape(str(pr.get('url', '')))}[/]"))
+                ui.notify_done(T(f"CI for PR #{num} is green", f"CI PR #{num} hijau"))
                 return
-            ui.ci_status = f"#{num} gagal"  # type: ignore[attr-defined]
+            ui.ci_status = T(f"#{num} failed", f"#{num} gagal")  # type: ignore[attr-defined]
             if sha in handled:  # Claude sedang memperbaiki commit ini; tunggu commit baru
                 await asyncio.sleep(PR_WATCH_POLL)
                 continue
             if fixes >= PR_WATCH_MAX_FIXES:
-                await ui.say(f"[yellow]⚠ CI PR #{num} masih gagal setelah {fixes} perbaikan otomatis; pemantauan berhenti. "
-                             "Lihat detailnya: gh pr checks[/]")
-                ui.notify_done(f"CI PR #{num} masih gagal")
+                await ui.say(T(f"[yellow]⚠ CI for PR #{num} still fails after {fixes} automatic fixes; stopped watching. "
+                               "See the details: gh pr checks[/]",
+                               f"[yellow]⚠ CI PR #{num} masih gagal setelah {fixes} perbaikan otomatis; pemantauan berhenti. "
+                               "Lihat detailnya: gh pr checks[/]"))
+                ui.notify_done(T(f"CI for PR #{num} still failing", f"CI PR #{num} masih gagal"))
                 return
             handled.add(sha)
             fixes += 1
             names = ", ".join(str(c.get("name")) for c in failed)
             logs = await asyncio.to_thread(failed_logs, repo, failed)
-            await ui.say(f"[red]✗ CI PR #{num} gagal:[/] {rich_escape(names)} [dim]· Claude diminta memperbaikinya "
-                         f"({fixes}/{PR_WATCH_MAX_FIXES})[/]")
-            ui.prompt.queue.append(
+            await ui.say(T(f"[red]✗ CI for PR #{num} failed:[/] {rich_escape(names)} [dim]· asking Claude to fix it "
+                           f"({fixes}/{PR_WATCH_MAX_FIXES})[/]",
+                           f"[red]✗ CI PR #{num} gagal:[/] {rich_escape(names)} [dim]· Claude diminta memperbaikinya "
+                           f"({fixes}/{PR_WATCH_MAX_FIXES})[/]"))
+            ui.prompt.queue.append(T(
+                f"CI on pull request #{num} ({pr.get('url')}) failed on commit {sha[:8]}: {names}.\n"
+                "Find the cause from the log below, fix it, run the relevant tests locally, then commit and push to "
+                "the same branch (git push). Don't open a new PR.\n\n```\n" + (logs or "(couldn't fetch the log)") + "\n```",
                 f"CI di pull request #{num} ({pr.get('url')}) gagal di commit {sha[:8]}: {names}.\n"
                 "Cari penyebabnya dari log di bawah, perbaiki, jalankan tes yang relevan di lokal, lalu commit dan push ke "
-                "branch yang sama (git push). Jangan membuat PR baru.\n\n```\n" + (logs or "(log tidak bisa diambil)") + "\n```")
+                "branch yang sama (git push). Jangan membuat PR baru.\n\n```\n" + (logs or "(log tidak bisa diambil)") + "\n```"))
             ui.prompt.drain()
             await asyncio.sleep(PR_WATCH_POLL)
-        await ui.say("[yellow]⚠ Pemantauan CI berhenti: tidak ada hasil akhir dalam "
-                     f"{PR_WATCH_MAX_MIN} menit.[/]")
+        await ui.say(T(f"[yellow]⚠ Stopped watching CI: no final result within {PR_WATCH_MAX_MIN} minutes.[/]",
+                       "[yellow]⚠ Pemantauan CI berhenti: tidak ada hasil akhir dalam "
+                       f"{PR_WATCH_MAX_MIN} menit.[/]"))
     except asyncio.CancelledError:
         raise
     except Exception as e:
-        await ui.say(f"[yellow]⚠ Pemantauan CI berhenti karena error: {rich_escape(clip(str(e), 200))}[/]")
+        await ui.say(T(f"[yellow]⚠ Stopped watching CI due to an error: {rich_escape(clip(str(e), 200))}[/]",
+                       f"[yellow]⚠ Pemantauan CI berhenti karena error: {rich_escape(clip(str(e), 200))}[/]"))
     finally:
         ui.ci_status = ""  # type: ignore[attr-defined]
 
@@ -634,52 +691,61 @@ async def parallel_command(ui: UI, arg: str) -> None:
     words = arg.split()
     if not words:  # daftar
         if not PARALLEL_RUNS:
-            console.print("[dim]Belum ada tugas paralel. Mulai dengan:[/] /paralel <tugas> [dim](atau /paralel --worktree <tugas> "
-                          "supaya file-nya tidak bentrok)[/]")
+            console.print(T("[dim]No parallel tasks yet. Start one with:[/] /paralel <task> [dim](or /paralel --worktree <task> "
+                            "so the files don't clash)[/]",
+                            "[dim]Belum ada tugas paralel. Mulai dengan:[/] /paralel <tugas> [dim](atau /paralel --worktree <tugas> "
+                            "supaya file-nya tidak bentrok)[/]"))
             return
-        console.print("[bold]Tugas paralel:[/]")
+        console.print(T("[bold]Parallel tasks:[/]", "[bold]Tugas paralel:[/]"))
         for r in PARALLEL_RUNS:
             code = r.proc.poll()
-            state = ("[cyan]jalan[/] " + fmt_dur(time.monotonic() - r.started)) if code is None else \
-                ("[green]selesai[/]" if code == 0 else f"[red]berhenti (exit {code})[/]")
+            state = (T("[cyan]running[/] ", "[cyan]jalan[/] ") + fmt_dur(time.monotonic() - r.started)) if code is None else \
+                (T("[green]done[/]", "[green]selesai[/]") if code == 0
+                 else T(f"[red]stopped (exit {code})[/]", f"[red]berhenti (exit {code})[/]"))
             wt = f" [dim]· worktree {rich_escape(r.worktree)}[/]" if r.worktree else ""
             console.print(f"  [bold]#{r.num}[/] {state}  {rich_escape(clip(oneline(r.task), 70))}{wt}")
-        console.print("[dim]Hasil: /paralel <nomor> · hentikan: /paralel stop <nomor>[/]")
+        console.print(T("[dim]Results: /paralel <number> · stop: /paralel stop <number>[/]",
+                        "[dim]Hasil: /paralel <nomor> · hentikan: /paralel stop <nomor>[/]"))
         return
     if words[0] in ("stop", "hentikan") and len(words) > 1 and words[1].lstrip("#").isdigit():
         r = next((x for x in PARALLEL_RUNS if x.num == int(words[1].lstrip("#"))), None)
         if r is None or r.proc.poll() is not None:
-            console.print("[dim]Tugas itu tidak sedang berjalan.[/]")
+            console.print(T("[dim]That task isn't running.[/]", "[dim]Tugas itu tidak sedang berjalan.[/]"))
             return
         kill_tree(r.proc)
-        console.print(f"[yellow]⏹ Tugas paralel #{r.num} dihentikan.[/]")
+        console.print(T(f"[yellow]⏹ Parallel task #{r.num} stopped.[/]", f"[yellow]⏹ Tugas paralel #{r.num} dihentikan.[/]"))
         return
     if len(words) == 1 and words[0].lstrip("#").isdigit():  # hasil
         r = next((x for x in PARALLEL_RUNS if x.num == int(words[0].lstrip("#"))), None)
         if r is None:
-            console.print("[yellow]Tidak ada tugas paralel dengan nomor itu.[/] Lihat daftarnya: /paralel")
+            console.print(T("[yellow]No parallel task with that number.[/] See the list: /paralel",
+                            "[yellow]Tidak ada tugas paralel dengan nomor itu.[/] Lihat daftarnya: /paralel"))
             return
         code = r.proc.poll()
-        console.print(f"[bold]Tugas paralel #{r.num}[/] · {rich_escape(clip(oneline(r.task), 80))} · "
-                      + ("masih jalan" if code is None else f"exit {code}"))
+        console.print(T(f"[bold]Parallel task #{r.num}[/] · {rich_escape(clip(oneline(r.task), 80))} · ",
+                        f"[bold]Tugas paralel #{r.num}[/] · {rich_escape(clip(oneline(r.task), 80))} · ")
+                      + (T("still running", "masih jalan") if code is None else f"exit {code}"))
         lines = r.log.read_text(encoding="utf-8", errors="replace").splitlines() if r.log.exists() else []
         for ln in lines[-40:]:
             console.print(Text.from_ansi(ln), soft_wrap=True)
         sid = r.session()
         if sid:
-            console.print(f"[dim]Lanjutkan percakapan itu secara interaktif:[/] {self_command()} {quote_arg(str(r.repo))} --resume {sid}",
+            console.print(T(f"[dim]Continue that conversation interactively:[/] {self_command()} {quote_arg(str(r.repo))} --resume {sid}",
+                            f"[dim]Lanjutkan percakapan itu secara interaktif:[/] {self_command()} {quote_arg(str(r.repo))} --resume {sid}"),
                           soft_wrap=True)
-        console.print(f"[dim]Log lengkap: {rich_escape(str(r.log))}[/]", soft_wrap=True)
+        console.print(T(f"[dim]Full log: {rich_escape(str(r.log))}[/]", f"[dim]Log lengkap: {rich_escape(str(r.log))}[/]"),
+                      soft_wrap=True)
         return
     worktree = words[0] in ("--worktree", "-w")
     task = arg.split(None, 1)[1].strip() if worktree and len(words) > 1 else ("" if worktree else arg.strip())
     if not task:
-        console.print("[yellow]Tulis tugasnya, mis.[/] /paralel tulis test untuk fungsi bagi")
+        console.print(T("[yellow]Describe the task, e.g.[/] /paralel write tests for the divide function",
+                        "[yellow]Tulis tugasnya, mis.[/] /paralel tulis test untuk fungsi bagi"))
         return
     repo, wt_name = ui.repo, ""
     if worktree:
         if ui.git_root() is None:
-            console.print("[yellow]--worktree butuh repo git.[/]")
+            console.print(T("[yellow]--worktree requires a git repo.[/]", "[yellow]--worktree butuh repo git.[/]"))
             return
         try:
             repo, info = await asyncio.to_thread(setup_worktree, ui.repo, "paralel-" + time.strftime("%H%M%S"))
@@ -703,11 +769,11 @@ async def parallel_command(ui: UI, arg: str) -> None:
     if ui.args.budget:
         left = ui.args.budget - ui.cost_total
         if left <= 0:
-            console.print("[red]Budget sesi ini sudah habis.[/]")
+            console.print(T("[red]This session's budget is used up.[/]", "[red]Budget sesi ini sudah habis.[/]"))
             return
         cmd += ["--budget", f"{left:.4f}"]
     env = {**os.environ, "CCMINI_SESSION_FILE": str(sid_file), "CCMINI_NO_UPDATE_CHECK": "1", "COLUMNS": "120",
-           "CCMINI_NO_BELL": "1"}
+           "CCMINI_NO_BELL": "1", "CCMINI_LANG": LANG}  # same language as this session (also after --lang / /language)
     with open(log, "w", encoding="utf-8") as out:
         proc = subprocess.Popen(cmd, cwd=repo, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env,
                                 **({"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)} if WINDOWS
@@ -717,27 +783,34 @@ async def parallel_command(ui: UI, arg: str) -> None:
         atexit.register(stop_parallel_runs)  # keluar dari claude-code-mini: tugas paralel ikut dihentikan
     PARALLEL_RUNS.append(run)
     asyncio.ensure_future(watch_parallel(ui, run))
-    console.print(f"[cyan]⧉ Tugas paralel #{num} dimulai[/] [dim](mode {mode}"
-                  + (f", worktree {rich_escape(wt_name)}" if wt_name else ", folder yang sama")
-                  + "; izin yang belum diatur otomatis ditolak karena tidak ada yang bisa menjawab · hasil: "
-                  + f"/paralel {num})[/]")
+    console.print(T(f"[cyan]⧉ Parallel task #{num} started[/] [dim](mode {mode}"
+                    + (f", worktree {rich_escape(wt_name)}" if wt_name else ", same folder")
+                    + "; permissions not already set are denied automatically since no one can answer · results: "
+                    + f"/paralel {num})[/]",
+                    f"[cyan]⧉ Tugas paralel #{num} dimulai[/] [dim](mode {mode}"
+                    + (f", worktree {rich_escape(wt_name)}" if wt_name else ", folder yang sama")
+                    + "; izin yang belum diatur otomatis ditolak karena tidak ada yang bisa menjawab · hasil: "
+                    + f"/paralel {num})[/]"))
 
 
 async def watch_parallel(ui: UI, run: ParallelRun) -> None:
     while run.proc.poll() is None:
         await asyncio.sleep(1)
     code = run.proc.returncode
-    head = f"[green]✓ Tugas paralel #{run.num} selesai[/]" if code == 0 else \
-        f"[yellow]⚠ Tugas paralel #{run.num} berhenti (exit {code})[/]"
-    await ui.say(f"{head} [dim]· {rich_escape(clip(oneline(run.task), 60))} · hasilnya: /paralel {run.num}[/]")
-    ui.notify_done(f"Tugas paralel #{run.num} " + ("selesai" if code == 0 else "berhenti"))
+    head = T(f"[green]✓ Parallel task #{run.num} done[/]", f"[green]✓ Tugas paralel #{run.num} selesai[/]") if code == 0 else \
+        T(f"[yellow]⚠ Parallel task #{run.num} stopped (exit {code})[/]",
+          f"[yellow]⚠ Tugas paralel #{run.num} berhenti (exit {code})[/]")
+    await ui.say(T(f"{head} [dim]· {rich_escape(clip(oneline(run.task), 60))} · results: /paralel {run.num}[/]",
+                   f"{head} [dim]· {rich_escape(clip(oneline(run.task), 60))} · hasilnya: /paralel {run.num}[/]"))
+    ui.notify_done(T(f"Parallel task #{run.num} " + ("done" if code == 0 else "stopped"),
+                     f"Tugas paralel #{run.num} " + ("selesai" if code == 0 else "berhenti")))
 
 
 # --- edit dari sini: percakapan (dan file) kembali ke sebelum sebuah pesan, lalu pesan itu bisa diubah ---
 async def edit_command(client: Any, ui: UI, arg: str) -> Any:
     sid = ui.session_id
     if not sid or get_session_messages is None:
-        console.print("[dim]Belum ada percakapan yang bisa diedit.[/]")
+        console.print(T("[dim]No conversation to edit yet.[/]", "[dim]Belum ada percakapan yang bisa diedit.[/]"))
         return None
     msgs = await asyncio.to_thread(lambda: list(get_session_messages(sid, directory=str(ui.repo))))
     users = [(m.uuid, visible_user_text(text)) for m in msgs if m.type == "user" and not m.parent_tool_use_id
@@ -746,15 +819,16 @@ async def edit_command(client: Any, ui: UI, arg: str) -> Any:
     if not target:
         recent = users[-10:]
         if not recent:
-            console.print("[dim]Belum ada pesan yang bisa diedit.[/]")
+            console.print(T("[dim]No messages to edit yet.[/]", "[dim]Belum ada pesan yang bisa diedit.[/]"))
             return None
         labels = [clip(oneline(t), 90) for _, t in reversed(recent)]
         if getattr(ui, "gui", False):
-            pick = await ui.choose("Edit pesan yang mana?", labels)
+            pick = await ui.choose(T("Edit which message?", "Edit pesan yang mana?"), labels)
         else:
-            console.print("[bold]Edit pesan yang mana?[/]")
+            console.print(T("[bold]Edit which message?[/]", "[bold]Edit pesan yang mana?[/]"))
             ans = choose_menu([f"[bold]{i}[/] {rich_escape(lab)}" for i, lab in enumerate(labels, 1)],
-                              "[yellow]Pilih[/] [dim]\\[nomor, Enter=1 · Esc batal][/] › ").strip()
+                              T("[yellow]Choose[/] [dim]\\[number, Enter=1 · Esc cancel][/] › ",
+                                "[yellow]Pilih[/] [dim]\\[nomor, Enter=1 · Esc batal][/] › ")).strip()
             pick = int(ans) - 1 if ans.isdigit() and 1 <= int(ans) <= len(labels) else (0 if ans == "" else None)
         if pick is None:
             return None
@@ -762,28 +836,37 @@ async def edit_command(client: Any, ui: UI, arg: str) -> Any:
     idx = next((i for i, m in enumerate(msgs) if m.uuid == target), None)
     text = next((t for u, t in users if u == target), None)
     if idx is None or text is None:
-        console.print("[yellow]Pesan itu tidak ada di percakapan ini.[/]")
+        console.print(T("[yellow]That message isn't in this conversation.[/]", "[yellow]Pesan itu tidak ada di percakapan ini.[/]"))
         return None
     can_files = any(u == target for u, _ in ui.checkpoints)
-    options = ([("files", "Kembalikan file juga", "file kembali ke kondisi sebelum pesan itu")] if can_files else []) + \
-        [("keep", "Percakapan saja", "file tetap seperti sekarang"), ("cancel", "Batal")]
+    options = ([("files", T("Restore files too", "Kembalikan file juga"),
+                 T("files go back to how they were before that message", "file kembali ke kondisi sebelum pesan itu"))]
+               if can_files else []) + \
+        [("keep", T("Conversation only", "Percakapan saja"), T("files stay as they are now", "file tetap seperti sekarang")),
+         ("cancel", T("Cancel", "Batal"))]
     if getattr(ui, "gui", False):
-        value, _ = await ui.ask_web("choice", "Edit dari sini: percakapan kembali ke sebelum pesan ini",
+        value, _ = await ui.ask_web("choice", T("Edit from here: the conversation goes back to before this message",
+                                                "Edit dari sini: percakapan kembali ke sebelum pesan ini"),
                                     htmllib.escape(clip(text, 400)), options)
     else:
-        console.print(Panel(Text(clip(text, 400)), title="Edit dari sini", title_align="left", border_style="cyan"))
+        console.print(Panel(Text(clip(text, 400)), title=T("Edit from here", "Edit dari sini"), title_align="left",
+                            border_style="cyan"))
         ans = choose_menu([f"[bold]{i}[/] {o[1]}" + (f" [dim]({o[2]})[/]" if len(o) > 2 else "") for i, o in enumerate(options, 1)],
-                          "[yellow]Pilih[/] [dim]\\[Enter=1 · Esc batal][/] › ").strip()
+                          T("[yellow]Choose[/] [dim]\\[Enter=1 · Esc cancel][/] › ",
+                            "[yellow]Pilih[/] [dim]\\[Enter=1 · Esc batal][/] › ")).strip()
         value = options[int(ans) - 1][0] if ans.isdigit() and 1 <= int(ans) <= len(options) else (options[0][0] if ans == "" else None)
     if value not in ("files", "keep"):
         return None
     if value == "files":
         try:
             await client.rewind_files(target)
-            console.print("[green]✓ File dikembalikan ke kondisi sebelum pesan itu.[/]")
+            console.print(T("[green]✓ Files restored to how they were before that message.[/]",
+                            "[green]✓ File dikembalikan ke kondisi sebelum pesan itu.[/]"))
         except Exception as e:
-            console.print(f"[yellow]⚠ File tidak bisa dikembalikan ({rich_escape(clip(str(e), 160))}); percakapannya saja yang "
-                          "dikembalikan.[/]")
+            console.print(T(f"[yellow]⚠ Couldn't restore the files ({rich_escape(clip(str(e), 160))}); only the conversation "
+                            "was rewound.[/]",
+                            f"[yellow]⚠ File tidak bisa dikembalikan ({rich_escape(clip(str(e), 160))}); percakapannya saja yang "
+                            "dikembalikan.[/]"))
     ui.next_prefill = text  # type: ignore[attr-defined]
     if idx == 0:  # pesan pertama: sama dengan percakapan baru
         return "clear"
@@ -813,7 +896,8 @@ def setup_worktree(repo: Path, name: str) -> tuple[Path, dict[str, str]]:
     """Buat (atau pakai lagi) worktree <DATA_DIR>/worktrees/<repo>-<hash>/<nama> di branch ccm/<nama>."""
     top = git_toplevel(repo)
     if top is None:
-        raise SystemExit(f"--worktree butuh repo git: {repo} bukan repo git.")
+        raise SystemExit(T(f"--worktree requires a git repo: {repo} isn't a git repo.",
+                           f"--worktree butuh repo git: {repo} bukan repo git."))
     name = slugify(name) if name else time.strftime("%Y%m%d-%H%M%S")
     path, branch = worktree_path(top, name), f"ccm/{name}"
     base = (git_out(top, "branch", "--show-current") or "").strip() or "HEAD"
@@ -821,13 +905,15 @@ def setup_worktree(repo: Path, name: str) -> tuple[Path, dict[str, str]]:
         cur = (git_out(path, "branch", "--show-current") or "").strip() or branch
         return path, {"name": name, "branch": cur, "base": base, "created": "", "top": str(top)}
     if not git_head(top):
-        raise SystemExit("--worktree butuh minimal satu commit di repo ini.")
+        raise SystemExit(T("--worktree requires at least one commit in this repo.",
+                           "--worktree butuh minimal satu commit di repo ini."))
     path.parent.mkdir(parents=True, exist_ok=True)
     exists = git_out(top, "rev-parse", "--verify", "-q", f"refs/heads/{branch}") is not None
     args = ["worktree", "add", str(path), branch] if exists else ["worktree", "add", "-b", branch, str(path), "HEAD"]
     r = git_run(top, *args, timeout=300)
     if r.returncode:
-        raise SystemExit(f"✗ Worktree gagal dibuat: {(r.stderr or r.stdout).strip()}")
+        raise SystemExit(T(f"✗ Couldn't create the worktree: {(r.stderr or r.stdout).strip()}",
+                           f"✗ Worktree gagal dibuat: {(r.stderr or r.stdout).strip()}"))
     sub = path / repo.resolve().relative_to(top) if repo.resolve() != top else path  # mulai di subfolder yang sama
     return (sub if sub.is_dir() else path), {"name": name, "branch": branch, "base": base, "created": "1", "top": str(top)}
 
@@ -856,20 +942,24 @@ def worktree_list(repo: Path) -> list[dict[str, str]]:
     return items
 
 
-async def ask_yes_no(ui: UI, question: str, yes: str = "Ya", no: str = "Batal") -> bool:
+async def ask_yes_no(ui: UI, question: str, yes: str | None = None, no: str | None = None) -> bool:
     """Pertanyaan ya/tidak di terminal (menu panah) atau di GUI (kartu pilihan)."""
+    yes = T("Yes", "Ya") if yes is None else yes
+    no = T("Cancel", "Batal") if no is None else no
     if getattr(ui, "gui", False):
         value, _ = await ui.ask_web("choice", question, "", [("yes", yes), ("cancel", no)])
         return value == "yes"
     console.print(f"[yellow]{question}[/]")
-    return choose_menu([f"[bold]1[/] {yes}", f"[bold]2[/] {no}"], "[yellow]Pilih[/] [dim]\\[1/2, Enter=1][/] › ").strip() in ("", "1", "y", "ya")
+    return choose_menu([f"[bold]1[/] {yes}", f"[bold]2[/] {no}"],
+                       T("[yellow]Choose[/] [dim]\\[1/2, Enter=1][/] › ",
+                         "[yellow]Pilih[/] [dim]\\[1/2, Enter=1][/] › ")).strip() in ("", "1", "y", "ya")
 
 
 async def worktree_command(ui: UI, arg: str) -> None:
     """/worktree [list] · /worktree remove <nama> [--force] · /worktree prune"""
     top = ui.git_root()
     if top is None:
-        console.print("[yellow]Folder ini bukan repo git.[/]")
+        console.print(T("[yellow]This folder isn't a git repo.[/]", "[yellow]Folder ini bukan repo git.[/]"))
         return
     sub, _, rest = arg.strip().partition(" ")
     sub = sub.lower()
@@ -878,58 +968,74 @@ async def worktree_command(ui: UI, arg: str) -> None:
         force = "--force" in words or "-f" in words
         names = [w for w in words if not w.startswith("-")]
         if not names:
-            console.print("[yellow]Sebutkan namanya, mis.[/] /worktree remove fitur-login [dim](lihat daftarnya: /worktree)[/]")
+            console.print(T("[yellow]Give its name, e.g.[/] /worktree remove login-feature [dim](see the list: /worktree)[/]",
+                            "[yellow]Sebutkan namanya, mis.[/] /worktree remove fitur-login [dim](lihat daftarnya: /worktree)[/]"))
             return
         name = names[0]
         items = await asyncio.to_thread(worktree_list, top)
         wt = next((it for it in items if it.get("ours") and it["name"] == name), None)
         if wt is None:
-            console.print(f"[yellow]Worktree {rich_escape(name)} tidak ada (hanya worktree buatan claude-code-mini yang bisa "
-                          "dihapus dari sini).[/] [dim]Lihat daftarnya: /worktree[/]")
+            console.print(T(f"[yellow]Worktree {rich_escape(name)} doesn't exist (only worktrees created by claude-code-mini can be "
+                            "removed from here).[/] [dim]See the list: /worktree[/]",
+                            f"[yellow]Worktree {rich_escape(name)} tidak ada (hanya worktree buatan claude-code-mini yang bisa "
+                            "dihapus dari sini).[/] [dim]Lihat daftarnya: /worktree[/]"))
             return
         wpath = Path(wt["path"])
         with contextlib.suppress(OSError, ValueError):
             if ui.repo.resolve().is_relative_to(wpath.resolve()):
-                console.print("[yellow]Sesi ini sedang jalan di worktree itu. Tutup sesinya dulu, lalu hapus dari repo utama.[/]")
+                console.print(T("[yellow]This session is running in that worktree. Close the session first, then remove it from "
+                                "the main repo.[/]",
+                                "[yellow]Sesi ini sedang jalan di worktree itu. Tutup sesinya dulu, lalu hapus dari repo utama.[/]"))
                 return
         dirty = [x for x in (await asyncio.to_thread(git_out, wpath, "status", "--porcelain") or "").splitlines() if x.strip()]
         if dirty and not force:
-            if not await ask_yes_no(ui, f"Worktree {name} punya {len(dirty)} file yang belum masuk commit. Hapus juga perubahan itu?",
-                                    "Ya, hapus beserta perubahannya"):
-                console.print("[dim]Tidak jadi dihapus.[/]")
+            if not await ask_yes_no(ui, T(f"Worktree {name} has {len(dirty)} uncommitted file(s). Discard those changes too?",
+                                          f"Worktree {name} punya {len(dirty)} file yang belum masuk commit. Hapus juga perubahan itu?"),
+                                    T("Yes, remove it with its changes", "Ya, hapus beserta perubahannya")):
+                console.print(T("[dim]Not removed.[/]", "[dim]Tidak jadi dihapus.[/]"))
                 return
             force = True
         r = await asyncio.to_thread(git_run, top, "worktree", "remove", *(["--force"] if force else []), str(wpath))
         if r.returncode:
-            console.print(f"[red]✗ Gagal menghapus worktree:[/] {rich_escape(clip((r.stderr or r.stdout).strip(), 400))}")
+            console.print(T(f"[red]✗ Couldn't remove the worktree:[/] {rich_escape(clip((r.stderr or r.stdout).strip(), 400))}",
+                            f"[red]✗ Gagal menghapus worktree:[/] {rich_escape(clip((r.stderr or r.stdout).strip(), 400))}"))
             return
         await asyncio.to_thread(git_run, top, "worktree", "prune")
         br = wt.get("branch", "")
-        console.print(f"[green]✓ Worktree {rich_escape(name)} dihapus.[/]" + (
-            f" [dim]Branch {rich_escape(br)} tetap ada (berisi commit-nya); hapus kalau sudah tidak perlu: "
-            f"git branch -D {rich_escape(br)}[/]" if br and br != "(detached)" else ""))
+        console.print(T(f"[green]✓ Worktree {rich_escape(name)} removed.[/]", f"[green]✓ Worktree {rich_escape(name)} dihapus.[/]") + (
+            T(f" [dim]Branch {rich_escape(br)} is kept (it has the commits); delete it when you no longer need it: "
+              f"git branch -D {rich_escape(br)}[/]",
+              f" [dim]Branch {rich_escape(br)} tetap ada (berisi commit-nya); hapus kalau sudah tidak perlu: "
+              f"git branch -D {rich_escape(br)}[/]") if br and br != "(detached)" else ""))
         return
     if sub == "prune":
         await asyncio.to_thread(git_run, top, "worktree", "prune")
-        console.print("[green]✓ Catatan worktree yang foldernya sudah hilang dibersihkan.[/]")
+        console.print(T("[green]✓ Cleaned up records of worktrees whose folders are gone.[/]",
+                        "[green]✓ Catatan worktree yang foldernya sudah hilang dibersihkan.[/]"))
         return
     wt = ui.worktree
     if wt:
-        console.print(f"🌿 Sesi ini jalan di worktree [bold]{rich_escape(wt['name'])}[/] · branch "
-                      f"[cyan]{rich_escape(wt['branch'])}[/] (dari {rich_escape(wt['base'])})")
-        console.print(f"[dim]  Gabungkan: /pr (push + pull request), atau dari repo utama: git merge {rich_escape(wt['branch'])}[/]")
+        console.print(T(f"🌿 This session runs in worktree [bold]{rich_escape(wt['name'])}[/] · branch "
+                        f"[cyan]{rich_escape(wt['branch'])}[/] (from {rich_escape(wt['base'])})",
+                        f"🌿 Sesi ini jalan di worktree [bold]{rich_escape(wt['name'])}[/] · branch "
+                        f"[cyan]{rich_escape(wt['branch'])}[/] (dari {rich_escape(wt['base'])})"))
+        console.print(T(f"[dim]  Merge: /pr (push + pull request), or from the main repo: git merge {rich_escape(wt['branch'])}[/]",
+                        f"[dim]  Gabungkan: /pr (push + pull request), atau dari repo utama: git merge {rich_escape(wt['branch'])}[/]"))
     items = await asyncio.to_thread(worktree_list, top)
-    console.print("[bold]Worktree repo ini:[/]")
+    console.print(T("[bold]Worktrees of this repo:[/]", "[bold]Worktree repo ini:[/]"))
     for it in items:
         here = ""
         with contextlib.suppress(OSError, ValueError):
-            here = " [green](sesi ini)[/]" if ui.repo.resolve().is_relative_to(Path(it["path"]).resolve()) else ""
-        label = "utama" if it.get("main") else (it["name"] if it.get("ours") else "lainnya")
+            here = T(" [green](this session)[/]", " [green](sesi ini)[/]") if ui.repo.resolve().is_relative_to(Path(it["path"]).resolve()) else ""
+        label = T("main", "utama") if it.get("main") else (it["name"] if it.get("ours") else T("other", "lainnya"))
         dirty = len([x for x in (await asyncio.to_thread(git_out, Path(it["path"]), "status", "--porcelain") or "").splitlines() if x.strip()])
         console.print(f"  [cyan]{rich_escape(label):<18}[/] {rich_escape(it.get('branch', '')):<28} "
-                      f"{('±' + str(dirty)) if dirty else 'bersih':<8} [dim]{rich_escape(it['path'])}[/]{here}", soft_wrap=True)
-    console.print("[dim]Baru: " + f"{self_command()} {quote_arg(str(top))} --worktree nama" + " · di GUI: + Baru saat Claude bekerja → "
-                  "Worktree terpisah · hapus: /worktree remove <nama> · bersihkan catatan: /worktree prune[/]", soft_wrap=True)
+                      f"{('±' + str(dirty)) if dirty else T('clean', 'bersih'):<8} [dim]{rich_escape(it['path'])}[/]{here}", soft_wrap=True)
+    console.print(T("[dim]New: ", "[dim]Baru: ") + f"{self_command()} {quote_arg(str(top))} --worktree " + T("name", "nama")
+                  + T(" · in the GUI: + New while Claude is working → Separate worktree · remove: /worktree remove <name> · "
+                      "clean up records: /worktree prune[/]",
+                      " · di GUI: + Baru saat Claude bekerja → "
+                      "Worktree terpisah · hapus: /worktree remove <nama> · bersihkan catatan: /worktree prune[/]"), soft_wrap=True)
 
 
 # --- aksi proyek: script setup/dev/test dari .claude-code-mini.json (atau t3.json milik T3 Code) ---
@@ -948,7 +1054,8 @@ def load_actions(repo: Path) -> tuple[list[dict[str, Any]], str]:
             try:
                 data = json.loads(f.read_text(encoding="utf-8"))
             except (OSError, ValueError) as e:
-                console.print(f"[yellow]⚠ {rich_escape(fname)} tidak bisa dibaca: {rich_escape(clip(str(e), 120))}[/]")
+                console.print(T(f"[yellow]⚠ Couldn't read {rich_escape(fname)}: {rich_escape(clip(str(e), 120))}[/]",
+                                f"[yellow]⚠ {rich_escape(fname)} tidak bisa dibaca: {rich_escape(clip(str(e), 120))}[/]"))
                 continue
             items = data.get("scripts") if isinstance(data, dict) else None
             acts = [s for s in (items or []) if isinstance(s, dict) and str(s.get("name") or "").strip()
@@ -969,21 +1076,24 @@ def find_action(acts: list[dict[str, Any]], arg: str) -> dict[str, Any] | None:
 async def run_action_command(ui: UI, arg: str) -> None:
     acts, src = await asyncio.to_thread(load_actions, ui.repo)
     if not acts:
-        console.print("[dim]Belum ada aksi proyek. Buat file .claude-code-mini.json di root repo, mis.:[/]")
+        console.print(T("[dim]No project actions yet. Create a .claude-code-mini.json file in the repo root, e.g.:[/]",
+                        "[dim]Belum ada aksi proyek. Buat file .claude-code-mini.json di root repo, mis.:[/]"))
         console.print('[dim]  {"scripts": [{"name": "Test", "command": "pytest -q"},\n'
                       '               {"name": "Setup", "command": "pip install -r requirements.txt", '
                       '"runOnWorktreeCreate": true}]}[/]\n'
-                      "[dim]  (t3.json milik T3 Code juga dibaca)[/]")
+                      + T("[dim]  (T3 Code's t3.json is read too)[/]", "[dim]  (t3.json milik T3 Code juga dibaca)[/]"))
         return
     if not arg:
-        console.print(f"[bold]Aksi proyek[/] [dim]({rich_escape(src)})[/]:")
+        console.print(T(f"[bold]Project actions[/] [dim]({rich_escape(src)})[/]:", f"[bold]Aksi proyek[/] [dim]({rich_escape(src)})[/]:"))
         for i, a in enumerate(acts, 1):
             console.print(f"  [bold]{i:>2}[/] [cyan]{rich_escape(str(a['name']))}[/]  [dim]{rich_escape(clip(str(a['command']), 90))}[/]")
-        console.print("[dim]Jalankan dengan /run <nama atau nomor>; output-nya ikut dikirim ke Claude di pesan berikutnya.[/]")
+        console.print(T("[dim]Run one with /run <name or number>; its output is sent to Claude with your next message.[/]",
+                        "[dim]Jalankan dengan /run <nama atau nomor>; output-nya ikut dikirim ke Claude di pesan berikutnya.[/]"))
         return
     act = find_action(acts, arg)
     if act is None:
-        console.print(f"[yellow]Aksi {rich_escape(arg)} tidak ada.[/] Ketik /run untuk daftarnya.")
+        console.print(T(f"[yellow]Action {rich_escape(arg)} doesn't exist.[/] Type /run for the list.",
+                        f"[yellow]Aksi {rich_escape(arg)} tidak ada.[/] Ketik /run untuk daftarnya."))
         return
     console.print(f"[dim]▶ {rich_escape(str(act['name']))}[/]")
     if getattr(ui, "gui", False):
@@ -1004,8 +1114,10 @@ def run_worktree_setup(path: Path) -> None:
         try:
             r = subprocess.run(shell_command(str(a["command"])), cwd=path, timeout=1800)
             if r.returncode:
-                console.print(f"[yellow]⚠ {rich_escape(str(a['name']))} selesai dengan exit code {r.returncode}[/]")
+                console.print(T(f"[yellow]⚠ {rich_escape(str(a['name']))} exited with code {r.returncode}[/]",
+                                f"[yellow]⚠ {rich_escape(str(a['name']))} selesai dengan exit code {r.returncode}[/]"))
         except (OSError, subprocess.SubprocessError) as e:
-            console.print(f"[yellow]⚠ {rich_escape(str(a['name']))} gagal: {rich_escape(str(e))}[/]")
+            console.print(T(f"[yellow]⚠ {rich_escape(str(a['name']))} failed: {rich_escape(str(e))}[/]",
+                            f"[yellow]⚠ {rich_escape(str(a['name']))} gagal: {rich_escape(str(e))}[/]"))
 
 
