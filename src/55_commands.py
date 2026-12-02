@@ -198,6 +198,8 @@ async def handle_command(cmd: str, client: ClaudeSDKClient, ui: UI) -> Any:
         await parallel_command(ui, arg)
     elif name == "/worktree":
         await worktree_command(ui, arg)
+    elif name == "/limit":
+        await limit_command(ui, arg)
     elif name == "/goal":
         # Dikerjakan Claude Code sendiri; kita cuma menandai jawaban apa yang ditunggu lalu meneruskannya
         # lewat run_turn biasa (spinner, Esc, label /rewind ikut jalan). Jawabannya diterjemahkan di on_goal_reply.
@@ -344,3 +346,51 @@ def compose(ui: UI, prompt: str) -> str:
     return prompt
 
 
+
+
+async def limit_command(ui: UI, arg: str) -> None:
+    """/limit · /limit otomatis|manual|tanya · /limit batal · /limit sekarang"""
+    word = arg.strip().lower()
+    task = ui.limit_task
+    waiting = bool(ui.limit_at) and task is not None and not task.done()
+    if not word:
+        console.print(f"[bold]Kalau kena limit API:[/] {ui.limit_mode} [dim]({LIMIT_MODES[ui.limit_mode]})[/]")
+        if waiting:
+            console.print(f"[yellow]⏸ Menunggu {rich_escape(ui.limit_kind)} reset {fmt_clock(ui.limit_at)}[/] "
+                          f"[dim]({fmt_dur(ui.limit_at - time.time())} lagi) · "
+                          + ("lanjut otomatis saat reset" if ui.limit_auto else "dilanjutkan manual") + "[/]")
+        for mode, desc in LIMIT_MODES.items():
+            console.print(f"  [cyan]/limit {mode}[/] [dim]— {desc}[/]")
+        console.print("  [cyan]/limit batal[/] [dim]— berhenti menunggu[/]   [cyan]/limit sekarang[/] [dim]— coba lanjutkan "
+                      "sekarang juga[/]")
+        return
+    if word in LIMIT_ALIASES:
+        mode = LIMIT_ALIASES[word]
+        ui.limit_mode = mode
+        save_pref("on_limit", mode)
+        note = ""
+        if waiting and mode != "tanya":
+            ui.limit_auto = mode == "otomatis"
+            note = (f" · Claude lanjut otomatis saat reset ({fmt_clock(ui.limit_at)})" if ui.limit_auto
+                    else " · kamu diberi tahu saat reset")
+        console.print(f"[green]✓ Kalau kena limit: {LIMIT_MODES[mode]}[/][dim]{note} · tersimpan untuk sesi berikutnya[/]")
+        return
+    if word in ("batal", "stop", "off", "cancel"):
+        if not waiting:
+            console.print("[dim]Tidak sedang menunggu limit reset.[/]")
+            return
+        task.cancel()  # type: ignore[union-attr]
+        ui.limit_task, ui.limit_at, ui.limit_auto = None, 0.0, False
+        console.print("[dim]Berhenti menunggu limit reset. Ketik 'lanjutkan' kapan saja untuk mencoba lagi.[/]")
+        return
+    if word in ("sekarang", "now", "lanjut"):
+        if waiting:
+            task.cancel()  # type: ignore[union-attr]
+            ui.limit_task, ui.limit_at, ui.limit_auto = None, 0.0, False
+        if ui.busy():
+            console.print("[dim]Claude sedang bekerja; tidak perlu dilanjutkan.[/]")
+            return
+        ui.prompt.queue.append(LIMIT_CONTINUE)
+        ui.prompt.drain()
+        return
+    console.print("[yellow]Pilihan /limit:[/] otomatis · manual · tanya · batal · sekarang")

@@ -13,6 +13,9 @@ Mesin Claude Code yang asli diarahkan ke sini lewat ANTHROPIC_BASE_URL. Skenario
                      lalu jawab "DIBACA"; tanpa lampiran: "TANPA LAMPIRAN"
   [[ask:Q|A|B||*Q2|C|D]]  AskUserQuestion: pertanyaan dipisah "||", pilihannya "|", awalan * = boleh pilih banyak;
                      lalu jawab "JAWABAN: " + isi tool_result-nya (jadi tes melihat jawaban yang sampai ke Claude)
+  [[limit:KODE:DETIK]]  ditolak karena batas pemakaian (KODE 429 = rate limit, 400 = batas pemakaian bulanan
+                     "regain access on ...") sampai DETIK detik sejak permintaan pertama dengan penanda ini;
+                     sesudahnya (mis. setelah "lanjutkan") dijawab "LANJUT OK"
   (tanpa penanda)    jawab "OK"
 
 Mode skrip (untuk demo/screenshot, lihat tests/screenshots.py): FAKEAPI_SCRIPT=<file.json> berisi daftar
@@ -30,9 +33,10 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-MARK = re.compile(r"\[\[(say|sh|ps|sleep|read|readatt|edit|plan|ask):(.*?)\]\]", re.S)
+MARK = re.compile(r"\[\[(say|sh|ps|sleep|read|readatt|edit|plan|ask|limit):(.*?)\]\]", re.S)
 LOG_LOCK = threading.Lock()
 SEQ = [0]
+LIMITED: dict = {}  # penanda [[limit:...]] -> waktu reset (ditolak sampai waktu itu lewat)
 RUN = os.urandom(3).hex()  # ID unik per proses: restart server tiruan tidak membuat ID tool bentrok di percakapan lama
 
 
@@ -148,6 +152,12 @@ def decide(body):
     kind, arg = mark
     done = sum(len(tool_uses_of(m)) for m in msgs[where + 1:] if m.get("role") == "assistant")
     shell = "Bash" if "Bash" in tools else ("PowerShell" if "PowerShell" in tools else None)
+    if kind == "limit":
+        code, _, secs = arg.partition(":")
+        reset = LIMITED.setdefault(arg, time.time() + float(secs or 60))
+        if time.time() >= reset:
+            return ("text", "LANJUT OK")
+        return ("limit", int(code or 429), reset)
     if kind == "say":
         return ("text", arg.replace("\\n", "\n"))  # \n = baris baru (mis. untuk blok kode)
     if kind in ("sh", "ps"):
@@ -275,6 +285,8 @@ class Handler(BaseHTTPRequestHandler):
             "key_tail": (self.headers.get("x-api-key") or "")[-6:],  # tes --set-key: key mana yang dipakai
             "effort": (body.get("output_config") or {}).get("effort"),  # tes pilihan effort
         })
+        if decision[0] == "limit":
+            return self._limit(decision[1], decision[2])
         model = body.get("model") or "claude-haiku-5-5"
         msg_id = f"msg_fake{RUN}{seq:04d}"
         if decision[0] == "text":
@@ -314,6 +326,30 @@ class Handler(BaseHTTPRequestHandler):
         sse(self, "message_delta", {"type": "message_delta", "delta": {"stop_reason": stop, "stop_sequence": None},
                                     "usage": {"output_tokens": 1200}})
         sse(self, "message_stop", {"type": "message_stop"})
+
+
+    def _limit(self, code, reset):
+        secs = max(1, int(reset - time.time()))
+        if code == 429:
+            msg = "This request would exceed the rate limit for your organization of 50,000 input tokens per minute."
+            body = {"type": "error", "error": {"type": "rate_limit_error", "message": msg}}
+            stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(reset))
+            headers = {"retry-after": str(int(secs)), "anthropic-ratelimit-input-tokens-reset": stamp,
+                       "x-should-retry": "false"}
+        else:
+            when = time.strftime("%Y-%m-%d at %H:%M UTC", time.gmtime(reset + 59))
+            body = {"type": "error", "error": {"type": "invalid_request_error", "message":
+                    f"You have reached your specified API usage limits. You will regain access on {when}."}}
+            headers = {}
+        data = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("content-type", "application/json")
+        self.send_header("request-id", "req_fake")
+        for k, v in headers.items():
+            self.send_header(k, v)
+        self.send_header("content-length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
 
 def main():

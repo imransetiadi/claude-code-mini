@@ -582,6 +582,41 @@ def test_parallel():
             t.kill()
 
 
+def test_limit():
+    """Kena limit API (429 dari API tiruan): mode tanya -> menu, Enter = lanjut otomatis; saat reset "lanjutkan" dikirim
+    sendiri dan Claude melanjutkan. -p --on-limit otomatis menunggu lalu lanjut sendiri (exit 0)."""
+    lim = {"CCMINI_LIMIT_WAIT": "4", "CCMINI_ON_LIMIT": None}
+    t = Term(APP + [str(REPO), "--model", "haiku"], env=env(**lim), log=str(OUT / "tui-limit.raw"))
+    try:
+        t.wait(r"shift\+tab", timeout=90)
+        time.sleep(1.0)
+        t.type("[[limit:429:3]]")
+        t.key("Enter")
+        t.wait(r"Lanjutkan bagaimana\?", timeout=90)
+        t.wait(r"pilih · Enter kirim", timeout=30)
+        time.sleep(0.5)
+        menu = t.screen_text()
+        t.key("Enter")
+        t.wait(r"Claude lanjut otomatis saat limit reset", timeout=30)
+        time.sleep(1.0)
+        bar = t.screen_text()
+        t.wait(r"LANJUT OK", timeout=90)
+        t.wait(r"✓ Selesai", timeout=60)
+        hist = t.history()
+        check("LM1 kena limit (TUI): menu lanjut otomatis/manual, hitung mundur di toolbar, saat reset Claude melanjutkan sendiri",
+              "Kena rate limit API" in hist and "Selalu lanjut otomatis" in menu and "limit · lanjut otomatis" in bar
+              and "Limit sudah reset" in hist and "› lanjutkan" in hist, hist[-1200:])
+        t.key("C-d")
+        t.wait_exit(20)
+    finally:
+        if t.alive():
+            t.kill()
+    rc, out = run_p("[[limit:429:2]]", "--on-limit", "otomatis", extra_env=lim)
+    (OUT / "limit-print.txt").write_text(out, encoding="utf-8")
+    check("LM2 -p --on-limit otomatis: menunggu limit reset lalu lanjut sendiri, exit 0",
+          rc == 0 and "lanjut otomatis (1/" in out and "LANJUT OK" in out, f"rc={rc} {out[-800:]}")
+
+
 def test_nogit():
     """Windows tanpa Git Bash (folder Git disingkirkan oleh workflow): Claude Code harus memakai tool PowerShell."""
     rc, out = run_p("[[sh:Write-Output tanpa-git-bash]]", "--yolo")
@@ -604,6 +639,7 @@ def main():
             test_paste_and_tools()
             test_parallel()
             test_arrow_keys()
+            test_limit()
     finally:
         fake.terminate()
     (OUT / "results.txt").write_text("\n".join(results) + f"\nFAILS: {fails or 'none'}\n", encoding="utf-8")

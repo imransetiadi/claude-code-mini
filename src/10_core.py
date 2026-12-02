@@ -218,6 +218,7 @@ LOCAL_COMMANDS = {
     "/commit": "commit semua perubahan; tanpa pesan = Claude yang menulis pesannya ( /commit <pesan> )",
     "/pr": "push branch + buat pull request GitHub (judul & deskripsi ditulis Claude, butuh gh) · /pr watch = pantau CI",
     "/run": "aksi proyek dari .claude-code-mini.json / t3.json ( /run = daftar, /run test = jalankan )",
+    "/limit": "kalau kena limit API: lanjut otomatis saat reset atau manual ( /limit otomatis · manual · tanya · batal · sekarang )",
     "/worktree": "daftar worktree · /worktree remove <nama> · /worktree prune (baru: claude-code-mini --worktree nama)",
     "/clear": "mulai percakapan baru (konteks lama dibuang)",
     "/exit": "keluar",
@@ -261,7 +262,7 @@ GOAL_CLEAR_WORDS = {"clear", "stop", "off", "reset", "none", "cancel"}
 GOAL_CLEAR_ALIASES = {"batal", "hapus"}
 
 # Perintah lokal yang aman dijalankan saat Claude sedang bekerja (cuma membaca status / tidak menyentuh percakapan).
-IMMEDIATE_COMMANDS = {"/help", "/tasks", "/status", "/cost", "/allow", "/stop", "/mode", "/copy"}
+IMMEDIATE_COMMANDS = {"/help", "/tasks", "/status", "/cost", "/allow", "/stop", "/mode", "/copy", "/limit"}
 DRAIN = object()  # hasil khusus prompt: ditutup sementara untuk memproses antrean (bukan ketikan user)
 BUSY_HINT = "ketik pesan susulan… Enter = kirim (dibaca Claude setelah langkah ini) · Esc = hentikan"
 
@@ -553,6 +554,88 @@ def fmt_dur(sec: float) -> str:
     if sec < 3600:
         return f"{sec // 60}m {sec % 60:02d}s"
     return f"{sec // 3600}j {sec % 3600 // 60:02d}m"
+
+
+# ---------------------------------------------------------------- batas pemakaian (limit) API
+# Kalau giliran berhenti karena limit (rate limit 429, batas pemakaian bulanan "regain access on ...", server penuh),
+# percakapan bisa dilanjutkan otomatis saat limitnya reset, atau manual. Pilihan bawaan: /limit atau --on-limit.
+LIMIT_MODES = {"tanya": "tanya setiap kali kena limit", "otomatis": "lanjut otomatis saat limit reset",
+               "manual": "beri tahu saat reset, saya yang melanjutkan"}
+LIMIT_ALIASES = {"ask": "tanya", "auto": "otomatis", "otomatis": "otomatis", "manual": "manual", "tanya": "tanya"}
+LIMIT_CONTINUE = "lanjutkan"  # pesan yang dikirim saat lanjut otomatis
+LIMIT_DEFAULT_WAIT = int(os.environ.get("CCMINI_LIMIT_WAIT") or 60)  # 429 tanpa jam reset: limit API per menit
+LIMIT_MARGIN = 5  # detik ekstra setelah jam reset, supaya tidak langsung kena lagi
+LIMIT_MAX_AUTO = 5  # lanjut otomatis berturut-turut yang masih kena limit -> berhenti, jangan berputar terus
+PREFS_FILE = CONFIG_DIR / "prefs.json"
+
+
+def load_prefs() -> dict[str, Any]:
+    try:
+        data = json.loads(PREFS_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_pref(key: str, value: Any) -> None:
+    data = load_prefs()
+    data[key] = value
+    with contextlib.suppress(OSError):
+        PREFS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        PREFS_FILE.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def limit_mode_default(cli: str | None = None) -> str:
+    """--on-limit > CCMINI_ON_LIMIT > pilihan tersimpan (/limit) > "tanya"."""
+    for v in (cli, os.environ.get("CCMINI_ON_LIMIT"), load_prefs().get("on_limit")):
+        mode = LIMIT_ALIASES.get(str(v or "").strip().lower())
+        if mode:
+            return mode
+    return "tanya"
+
+
+def parse_limit(text: str, error: str | None = None, now: float | None = None) -> tuple[float, str] | None:
+    """(waktu reset sebagai epoch, jenis limit) kalau pesan error berarti kena limit pemakaian; None kalau bukan.
+    Kredit habis (billing) TIDAK termasuk: tidak ada jam reset, harus isi saldo dulu."""
+    import datetime as _dt
+    now = time.time() if now is None else now
+    t = text or ""
+    low = t.lower()
+    m = re.search(r"regain access on (\d{4}-\d{2}-\d{2}) at (\d{1,2}):(\d{2})\s*UTC", t, re.I)
+    if m:
+        y, mo, d = (int(x) for x in m.group(1).split("-"))
+        at = _dt.datetime(y, mo, d, int(m.group(2)), int(m.group(3)), tzinfo=_dt.timezone.utc).timestamp()
+        return max(at, now), "batas pemakaian API"
+    m = re.search(r"usage limit[^|]*\|(\d{9,11})\b", t, re.I)  # format Claude Code: "...limit reached|1735689600"
+    if m:
+        return max(float(m.group(1)), now), "batas pemakaian"
+    m = re.search(r"resets? (?:at )?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", t, re.I)
+    if m and ("limit" in low or error == "rate_limit"):
+        h = int(m.group(1)) % 12 + (12 if m.group(3).lower() == "pm" else 0)
+        base = _dt.datetime.fromtimestamp(now).replace(hour=h, minute=int(m.group(2) or 0), second=0, microsecond=0)
+        at = base.timestamp()
+        return (at if at > now else at + 86400), "batas pemakaian"
+    rate = error == "rate_limit" or bool(re.search(r"\b429\b|rate_limit_error|rate limit", low))
+    busy = bool(re.search(r"\b529\b|overloaded", low))
+    if not (rate or busy):
+        return None
+    wait = LIMIT_DEFAULT_WAIT
+    m = re.search(r"(?:retry|try again)\s+(?:in|after)\s+(\d+)\s*(s|sec|second|seconds|m|min|minute|minutes)?\b", low)
+    if m:
+        wait = int(m.group(1)) * (60 if (m.group(2) or "s").startswith("m") else 1)
+    return now + wait, ("rate limit API" if rate else "server Anthropic sedang penuh")
+
+
+def fmt_clock(ts: float, now: float | None = None) -> str:
+    """Jam lokal untuk waktu reset: "14:05", atau "Sen 3 Des 09:00" kalau bukan hari ini."""
+    import datetime as _dt
+    now = time.time() if now is None else now
+    at, today = _dt.datetime.fromtimestamp(ts), _dt.datetime.fromtimestamp(now)
+    if at.date() == today.date():
+        return at.strftime("%H:%M:%S") if ts - now < 600 else at.strftime("%H:%M")
+    days = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"]
+    months = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
+    return f"{days[at.weekday()]} {at.day} {months[at.month - 1]} {at.strftime('%H:%M')}"
 
 
 def is_ours(origin: Any) -> bool:

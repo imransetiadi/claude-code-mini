@@ -75,6 +75,11 @@ multiplies, fixes it, and runs the tests again. The last line sums up which file
   conversation stays in the history as it was.
 - **Watch a pull request's CI**: `/pr watch` checks the PR every 30 seconds; when a check fails, Claude gets the
   failure log and is asked to fix it and push (up to 3 times), and you get a notification when it is green.
+- **Hit a rate limit? Continue when it resets**: when a turn stops on an API limit (429 rate limit, your monthly
+  usage limit, or an overloaded server), you choose: continue automatically when the limit resets, always do that,
+  or continue yourself (you get a bell/notification at reset time). A countdown shows in the bottom bar. Set the
+  default with `/limit otomatis|manual|tanya` (remembered) or `--on-limit`; `-p --on-limit otomatis` waits and
+  resumes on its own, handy for long unattended jobs.
 - **Cost dashboard** in the GUI: click the cost in the bottom bar (or type `/cost`) for today / 7 / 30 days, a daily
   chart, and the split per model and per project folder.
 - **Use the GUI from your phone**: `--gui --host tailscale` (or a LAN address) makes it reachable from other
@@ -672,6 +677,7 @@ Anthropic console.
 | `claude-code-mini ~/projects/my-app` | Start in another folder |
 | `claude-code-mini --model sonnet` | Pick a model: `opus` (the default), `sonnet`, `haiku`, `fable`, or a full model ID |
 | `claude-code-mini --budget 5` | Stop once the session has cost $5 |
+| `claude-code-mini --on-limit otomatis` | On an API limit, wait for the reset and continue automatically (`manual`, `tanya` = ask, the default) |
 | `claude-code-mini --mode plan` | Plan first; Claude changes nothing until you approve the plan |
 | `claude-code-mini -c` | Continue the last conversation in this folder |
 | `claude-code-mini -r` | Pick an older conversation to continue |
@@ -709,6 +715,7 @@ Anthropic console.
 | `/commit`, `/commit <message>` | Commit all changes; without a message Claude (Haiku) writes one from the diff for you to approve or edit |
 | `/pr` | Commit what is left, push, and open a GitHub pull request with a title and description Claude writes (needs `gh`) |
 | `/run`, `/run test` | List or run the project actions from `.claude-code-mini.json` / `t3.json`; the output goes to Claude |
+| `/limit`, `/limit otomatis`, `/limit manual`, `/limit tanya`, `/limit batal`, `/limit sekarang` | What happens on an API limit: continue automatically at reset, continue yourself, or ask each time (remembered); stop waiting; or try again now |
 | `/worktree`, `/worktree remove <name>`, `/worktree prune` | List the repo's worktrees, remove one (its branch is kept), or clean up records of deleted folders |
 | `/resume`, `/clear` | Switch to an older conversation (`/resume ID` goes straight to one), or start a fresh one |
 | `/model`, `/mode`, `/status`, `/cost`, `/context` | Model (with a list of models and prices), permission mode, session info, cost (this session, today, 7 and 30 days), context usage |
@@ -851,6 +858,7 @@ If Claude starts background tasks, `-p` waits for them (and for Claude's follow-
 | `dibaca Claude setelah langkah ini` | Claude reads it after this step |
 | `setelah giliran selesai` | After the turn ends |
 | `Dihentikan oleh user` | Stopped by you |
+| `Kena limit` · `reset 14:05` · `lanjut otomatis` | Hit an API limit · resets at 14:05 · continues automatically |
 | `Selesai · 5 langkah · 6.7 detik · ↓ 493 token · biaya · total sesi` | Done · 5 steps · 6.7 seconds · 493 output tokens · cost of this turn · session total |
 | `auto-terima edit` | Accept edits automatically |
 | `konteks 2%` | 2% of the context window used |

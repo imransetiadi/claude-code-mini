@@ -845,6 +845,43 @@ Kalau satu giliran sudah berjalan minimal 30 detik, terminal berbunyi sekali saa
 (izin, rencana, atau pertanyaan pilihan), siapa tahu kamu sedang di jendela lain. Matikan dengan
 `CCMINI_NO_BELL=1`. Di GUI, gunakan tombol 🔔 (bagian 4.1).
 
+### 8.5 Kena limit API: lanjut otomatis atau manual
+
+Kalau giliran berhenti karena limit API, misalnya rate limit (429), batas pemakaian bulanan di Console ("You will
+regain access on …"), atau server Anthropic sedang penuh (529), claude-code-mini menghitung kapan limit reset
+lalu bertanya:
+
+```text
+✗ Berhenti (kena limit)
+⏸ Kena rate limit API · reset 14:05:30 (58s lagi)
+Lanjutkan bagaimana?
+❯ 1 Lanjut otomatis saat limit reset (14:05:30)
+  2 Selalu lanjut otomatis kalau kena limit (jangan tanya lagi)
+  3 Saya lanjutkan sendiri nanti (diberi tahu saat reset)
+```
+
+- **Otomatis**: toolbar menghitung mundur (`⏸ limit · lanjut otomatis 52s`). Saat reset, claude-code-mini
+  mengirim `lanjutkan` sendiri dan Claude meneruskan pekerjaannya. Kalau kamu mengirim pesan lain sebelum reset,
+  lanjut otomatis batal. Kalau sudah 5 kali berturut-turut lanjut otomatis tetap kena limit, yang berikutnya
+  dilanjutkan manual supaya tidak berputar terus.
+- **Manual**: kamu diberi tahu saat limit reset (bel terminal, atau notifikasi di GUI); ketik `lanjutkan`.
+
+Di GUI pertanyaannya muncul sebagai kartu pilihan, dan hitung mundurnya tampil di bar bawah.
+
+| Perintah | Fungsi |
+|---|---|
+| `/limit` | lihat pilihan sekarang dan status menunggu |
+| `/limit otomatis` / `manual` / `tanya` | pilihan bawaan saat kena limit (disimpan di `~/.config/claude-code-mini/prefs.json`) |
+| `/limit batal` | berhenti menunggu |
+| `/limit sekarang` | coba lanjutkan sekarang juga |
+
+`/limit` bisa diketik kapan saja, juga saat menunggu (misalnya ganti dari manual ke otomatis). Pilihan bawaan juga
+bisa diberikan lewat `--on-limit otomatis|manual|tanya` atau environment variable `CCMINI_ON_LIMIT`. Di mode `-p`,
+`--on-limit otomatis` menunggu reset lalu melanjutkan sendiri (maksimal 5 kali); tanpa itu, jam reset dan perintah
+`--resume` untuk melanjutkan ditampilkan.
+
+Catatan: kredit yang habis ("credit balance is too low") bukan limit dengan jam reset. Isi saldo dulu di Console.
+
 ## 9. Mengelola percakapan
 
 Setiap percakapan tersimpan otomatis per folder oleh Claude Code, di `~/.claude/projects/`.
@@ -1440,6 +1477,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `--mode MODE` | mode izin awal (bawaan: `acceptEdits`) |
 | `--effort LEVEL` | `low`, `medium`, `high`, `xhigh`, `max` |
 | `--budget USD` | batas biaya, misalnya `5` (di GUI: total semua percakapan, bagian 21) |
+| `--on-limit otomatis\|manual\|tanya` | kalau kena limit API: lanjut otomatis saat reset, manual, atau tanya (bagian 8.5) |
 | `--yolo` | semua tool tanpa tanya (`bypassPermissions`) |
 | `-c`, `--continue` | lanjutkan percakapan terakhir |
 | `-r`, `--resume [ID]` | lanjutkan percakapan lama (tanpa ID: pilih dari daftar) |
@@ -1484,6 +1522,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `/pr` | push + pull request GitHub (butuh `gh`) |
 | `/run [nama\|nomor]` | daftar / jalankan aksi proyek |
 | `/worktree [remove <nama>\|prune]` | daftar / hapus / bersihkan worktree |
+| `/limit [otomatis\|manual\|tanya\|batal\|sekarang]` | apa yang terjadi saat kena limit API (bagian 8.5) |
 | `/paralel <tugas>` / `/paralel` / `/paralel 2` | tugas lain di latar / daftar / hasil (bagian 21) |
 | `/clear` | mulai percakapan baru |
 | `/exit` (atau `/quit`) | keluar |
@@ -1531,6 +1570,7 @@ Kalau `XDG_DATA_HOME` di-set, folder data pindah ke `$XDG_DATA_HOME/claude-code-
 | `ANTHROPIC_API_KEY` | API key (wajib) |
 | `CCMINI_NO_CAFFEINATE=1` | macOS/Windows: jangan cegah komputer tidur |
 | `CCMINI_NO_BELL=1` | jangan bunyikan bel terminal saat Claude selesai / bertanya (bagian 8.4) |
+| `CCMINI_ON_LIMIT=otomatis` | pilihan bawaan saat kena limit API: `otomatis`, `manual`, atau `tanya` (bagian 8.5) |
 | `CCMINI_BG_TIMEOUT` | mode `-p`: batas menunggu tugas background, dalam detik (bawaan 1800; `0` = tanpa batas) |
 | `CCMINI_NO_UPDATE_CHECK=1` | jangan cek versi baru di GitHub (bagian 17) |
 | `CLAUDE_CODE_GIT_BASH_PATH` | Windows: lokasi `bash.exe` kalau Git for Windows terpasang di tempat yang tidak biasa |

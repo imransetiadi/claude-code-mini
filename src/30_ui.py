@@ -35,6 +35,15 @@ class UI:
         # sesi ini jalan di worktree (--worktree): {"name", "branch", "base", "top"}
         self.worktree: dict[str, str] | None = getattr(args, "worktree_info", None)
         self.ci_status = ""  # /pr watch: "#12 jalan" / "#12 gagal" / "#12 hijau"
+        # Kena limit API: lanjut otomatis saat reset atau manual (/limit, --on-limit)
+        self.limit_mode = limit_mode_default(getattr(args, "on_limit", None))
+        self.limit_task: asyncio.Task | None = None  # menunggu limit reset
+        self.limit_at = 0.0  # jam reset yang sedang ditunggu (epoch; 0 = tidak menunggu)
+        self.limit_kind = ""
+        self.limit_auto = False  # saat reset: kirim "lanjutkan" sendiri
+        self.limit_streak = 0  # lanjut otomatis berturut-turut yang kena limit lagi
+        self.limit_warned = 0.0  # peringatan "mendekati limit" terakhir (jam reset-nya)
+        self.turn_seq = 0  # nomor giliran user; berubah = user sudah melanjutkan sendiri
         self.begin_turn(None)
         self.reset()
         self.attach(None)
@@ -125,6 +134,9 @@ class UI:
         self.turn_capped = False  # batas Stop hook tercapai di giliran ini
         self.goal_note = ""  # teks spinner sementara, mis. "pemeriksa menilai goal…"
         self.last_result: ResultMessage | None = None
+        self.api_error: tuple[str, str] | None = None  # (jenis, teks) error API terakhir di giliran ini
+        self.limit_event: tuple[float, str] | None = None  # rate_limit_event "rejected": (jam reset, jenis)
+        self.limit_hit: tuple[float, str] | None = None  # giliran ini berhenti karena limit: (jam reset, jenis)
         # (goal.paused sengaja TIDAK di-reset di sini: giliran "/goal" (status) harus tetap melihatnya;
         #  jeda dicabut di classify() begitu prompt user benar-benar diproses Claude)
 
@@ -244,6 +256,9 @@ class UI:
             t.append(" · ? untuk bantuan", style="dim")
         if self.ci_status:
             t.append(f"  ·  CI {self.ci_status}", style="red" if "gagal" in self.ci_status else "cyan")
+        if self.limit_at:
+            t.append(f"  ·  ⏸ {self.limit_label()}", style="yellow")
+            t.append(" (/limit)", style="dim")
         badge = self.git_badge()
         if badge:
             t.append(f"  ·  {badge}", style="green" if "±" not in badge else "yellow")
@@ -932,10 +947,7 @@ class UI:
             self.on_stream(msg)
             return
         if isinstance(msg, RateLimitEvent):
-            info = msg.rate_limit_info
-            status = getattr(info, "status", "")
-            if status and status != "allowed":
-                console.print(f"[yellow]⚠ Rate limit: {status}[/]")
+            self.on_rate_limit(msg.rate_limit_info)
             return
         if isinstance(msg, ConversationResetMessage):
             self.on_reconnect()  # total biaya proses di-reset oleh CLI; simpan yang lama
@@ -966,6 +978,10 @@ class UI:
         if isinstance(msg, AssistantMessage):
             if msg.error:
                 console.print(f"[red]⚠ Error dari API: {msg.error}[/]")
+            if msg.error or getattr(msg, "model", "") == "<synthetic>":  # pesan error buatan mesin ("API Error: ...")
+                text = " ".join(b.text for b in msg.content if isinstance(b, TextBlock))
+                if msg.error or text.startswith("API Error"):
+                    self.api_error = (str(msg.error or ""), text)
             usage = getattr(msg, "usage", None) or {}
             if usage.get("output_tokens"):
                 key = getattr(msg, "message_id", None) or str(id(msg))
@@ -1026,6 +1042,42 @@ class UI:
                     self.checkpoint_label = None
         elif isinstance(msg, ResultMessage):
             self.on_result(msg)
+
+    # ---------- limit API ----------
+    def on_rate_limit(self, info: Any) -> None:
+        """rate_limit_event dari mesin: "rejected" = limit tercapai (dipakai saat giliran berhenti), "allowed_warning" =
+        hampir habis (diberi tahu sekali per jendela limit)."""
+        status, reset = getattr(info, "status", ""), getattr(info, "resets_at", None)
+        kind = {"five_hour": "limit 5 jam", "seven_day": "limit mingguan", "seven_day_opus": "limit mingguan Opus",
+                "seven_day_sonnet": "limit mingguan Sonnet"}.get(getattr(info, "rate_limit_type", None) or "", "batas pemakaian")
+        if status == "rejected":
+            self.limit_event = (float(reset), kind) if reset else (time.time() + LIMIT_DEFAULT_WAIT, kind)
+        elif status == "allowed_warning" and reset and float(reset) != self.limit_warned:
+            self.limit_warned = float(reset)
+            used = getattr(info, "utilization", None)
+            pct = f" ({used * 100:.0f}% terpakai)" if isinstance(used, (int, float)) else ""
+            console.print(f"[yellow]⚠ Mendekati {kind}{pct}[/] [dim]· reset {fmt_clock(float(reset))} · "
+                          f"kalau kena: {LIMIT_MODES[self.limit_mode]} (/limit)[/]")
+
+    def note_limit(self, msg: ResultMessage) -> bool:
+        """Giliran gagal: kalau penyebabnya limit, catat jam reset-nya dan (mode interaktif) mulai menunggu."""
+        if self.interrupted:
+            return False
+        kind, text = self.api_error or ("", "")
+        hit = parse_limit(f"{msg.result or ''}\n{text}", kind) or self.limit_event
+        if hit is None:
+            return False
+        self.limit_hit = hit
+        if not self.args.print and (self.prompt.interactive or getattr(self, "gui", False)):
+            old = self.limit_task
+            if old is not None and not old.done():
+                old.cancel()
+            self.limit_task = asyncio.ensure_future(limit_flow(self, *hit))
+        return True
+
+    def limit_label(self) -> str:
+        left = fmt_dur(self.limit_at - time.time())
+        return f"limit · lanjut otomatis {left}" if self.limit_auto else f"limit reset {left}"
 
     def on_checkpoint(self, uuid: str, label: str) -> None:
         """Prompt user tercatat (uuid-nya diketahui). GUI: tombol "Edit dari sini" di gelembungnya."""
@@ -1197,6 +1249,7 @@ class UI:
             elif msg.is_error or msg.subtype != "success":
                 head = f"[red]✗ Respons otomatis berhenti ({msg.subtype})[/]"
                 self.auto_failed = True
+                self.note_limit(msg)
             else:
                 head = "[green]✓ Respons otomatis selesai[/]"
             console.print(f"{head}[dim]  ·  {stats}[/]")
@@ -1228,12 +1281,14 @@ class UI:
         elif msg.subtype == "error_max_budget_usd":
             console.print(f"[red]✗ Berhenti: batas budget ${self.args.budget} tercapai.[/]")
         elif msg.is_error or msg.subtype != "success":
-            console.print(f"[red]✗ Berhenti ({msg.subtype})[/]")
-            if msg.result:
+            limited = self.note_limit(msg)
+            console.print(f"[red]✗ Berhenti ({'kena limit' if limited else msg.subtype})[/]")
+            if msg.result and not (self.api_error and msg.result.strip() == self.api_error[1].strip()):
                 console.print(f"[red]{rich_escape(clip(msg.result, 500))}[/]")
         elif g and self.turn_capped:
             console.print("[yellow]⏹ Giliran diakhiri paksa — goal dijeda[/]", end="")
         else:
+            self.limit_streak = 0  # giliran berhasil: hitungan "lanjut otomatis tetap kena limit" mulai lagi
             # Perintah slash yang diteruskan ke Claude (mis. /compact) kadang cuma kirim hasil akhir.
             if not self.printed_text and msg.result and msg.result.strip():
                 self.show_text(msg.result)

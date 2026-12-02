@@ -886,6 +886,43 @@ When a turn has run for at least 30 seconds, the terminal beeps once when Claude
 (permission, a plan, or a multiple-choice question), in case you are in another window. Turn it off with
 `CCMINI_NO_BELL=1`. In the GUI, use the 🔔 button (section 4.1).
 
+### 8.5 Hitting an API limit: continue automatically or yourself
+
+When a turn stops on an API limit, such as a rate limit (429), the monthly usage limit set in the Console ("You will
+regain access on …"), or an overloaded server (529), claude-code-mini works out when the limit resets and asks:
+
+```text
+✗ Berhenti (kena limit)
+⏸ Kena rate limit API · reset 14:05:30 (58s lagi)
+Lanjutkan bagaimana?
+❯ 1 Lanjut otomatis saat limit reset (14:05:30)
+  2 Selalu lanjut otomatis kalau kena limit (jangan tanya lagi)
+  3 Saya lanjutkan sendiri nanti (diberi tahu saat reset)
+```
+
+(1 = continue automatically at reset, 2 = always do that without asking, 3 = I'll continue myself.)
+
+- **Automatic**: the toolbar counts down (`⏸ limit · lanjut otomatis 52s`). At reset, claude-code-mini sends
+  `lanjutkan` ("continue") itself and Claude carries on. Sending any other message before then cancels it. After 5
+  automatic continues in a row that still hit the limit, the next one is left to you so it does not loop forever.
+- **Manual**: you are told when the limit resets (terminal bell, or a notification in the GUI); type `lanjutkan`.
+
+In the GUI the question is a choice card and the countdown shows in the bottom bar.
+
+| Command | What it does |
+|---|---|
+| `/limit` | show the current choice and whether it is waiting |
+| `/limit otomatis` / `manual` / `tanya` | the default on a limit: automatic, manual, or ask (saved in `~/.config/claude-code-mini/prefs.json`) |
+| `/limit batal` | stop waiting |
+| `/limit sekarang` | try to continue right now |
+
+`/limit` works at any time, also while waiting (for example to switch from manual to automatic). The default can
+also come from `--on-limit otomatis|manual|tanya` or the `CCMINI_ON_LIMIT` environment variable. In `-p` mode,
+`--on-limit otomatis` waits for the reset and continues by itself (at most 5 times); without it, the reset time and
+the `--resume` command to continue are printed.
+
+Note: an empty credit balance ("credit balance is too low") is not a limit with a reset time. Top up in the Console.
+
 ## 9. Managing conversations
 
 Claude Code saves every conversation automatically, per folder, in `~/.claude/projects/`.
@@ -1488,6 +1525,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `--mode MODE` | the starting permission mode (default: `acceptEdits`) |
 | `--effort LEVEL` | `low`, `medium`, `high`, `xhigh`, `max` |
 | `--budget USD` | cost limit, e.g. `5` (in the GUI: the total of all conversations, section 21) |
+| `--on-limit otomatis\|manual\|tanya` | on an API limit: continue automatically at reset, manually, or ask (section 8.5) |
 | `--yolo` | every tool without asking (`bypassPermissions`) |
 | `-c`, `--continue` | continue the last conversation |
 | `-r`, `--resume [ID]` | continue an older conversation (without an ID: pick from a list) |
@@ -1532,6 +1570,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `/pr` | push + GitHub pull request (needs `gh`) |
 | `/run [name\|number]` | list / run project actions |
 | `/worktree [remove <name>\|prune]` | list / remove / clean up worktrees |
+| `/limit [otomatis\|manual\|tanya\|batal\|sekarang]` | what happens on an API limit (section 8.5) |
 | `/paralel <task>` / `/paralel` / `/paralel 2` | another task in the background / list / result (section 21) |
 | `/clear` | start a new conversation |
 | `/exit` (or `/quit`) | quit |
@@ -1579,6 +1618,7 @@ If `XDG_DATA_HOME` is set, the data folder moves to `$XDG_DATA_HOME/claude-code-
 | `ANTHROPIC_API_KEY` | the API key (required) |
 | `CCMINI_NO_CAFFEINATE=1` | macOS/Windows: don't keep the computer awake |
 | `CCMINI_NO_BELL=1` | don't ring the terminal bell when Claude finishes or asks (section 8.4) |
+| `CCMINI_ON_LIMIT=otomatis` | the default on an API limit: `otomatis`, `manual`, or `tanya` (section 8.5) |
 | `CCMINI_BG_TIMEOUT` | `-p` mode: how long to wait for background tasks, in seconds (default 1800; `0` = no limit) |
 | `CCMINI_NO_UPDATE_CHECK=1` | don't check GitHub for a new version (section 17) |
 | `CLAUDE_CODE_GIT_BASH_PATH` | Windows: where `bash.exe` is, if Git for Windows is installed in an unusual place |

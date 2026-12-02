@@ -59,6 +59,8 @@ async def run_turn(client: ClaudeSDKClient, ui: UI, prompt: str, label: str | No
 
     ui.begin_turn(label)
     ui.quiet_turn, ui.turn_prompt, ui.tui_turn = quiet, prompt, tui
+    if not quiet:
+        ui.turn_seq += 1
     if quiet:
         ui.verb = "Mengecek status goal"
     ui.turn_future, ui.echo_seen, ui.fg_active = fut, False, True
@@ -95,6 +97,103 @@ async def turn_job(client: ClaudeSDKClient, ui: UI, to_send: str, label: str) ->
         ui.prompt.abort(e)
     finally:
         ui.on_turn_finished()
+
+
+async def ask_limit_mode(ui: UI, when: str) -> str:
+    """Kena limit dan mode "tanya": lanjut otomatis saat reset, selalu otomatis (diingat), atau manual."""
+    opts = [("otomatis", f"Lanjut otomatis saat limit reset ({when})"),
+            ("selalu", "Selalu lanjut otomatis kalau kena limit (jangan tanya lagi)"),
+            ("manual", "Saya lanjutkan sendiri nanti (diberi tahu saat reset)")]
+    if getattr(ui, "gui", False):
+        value, _ = await ui.ask_web("choice", "Kena limit API. Lanjutkan bagaimana?", f"Limit reset {when}.", opts)
+    else:
+        def pick() -> str:
+            console.print("[yellow]Lanjutkan bagaimana?[/]")
+            raw = choose_menu([f"[bold]{i + 1}[/] {label}" for i, (_, label) in enumerate(opts)],
+                              "[yellow]Pilih[/] [dim]\\[1/2/3, Enter=1][/] › ").strip().lower()
+            if raw == CANCEL:
+                return "manual"
+            if raw in ("", "1"):
+                return "otomatis"
+            return {"2": "selalu", "3": "manual"}.get(raw, LIMIT_ALIASES.get(raw, "manual"))
+        value = await ui.prompt.above(pick)
+    if value == "selalu":
+        ui.limit_mode = "otomatis"
+        save_pref("on_limit", "otomatis")
+        await ui.say("[dim]Tersimpan: kalau kena limit, Claude lanjut otomatis saat reset (ubah: /limit tanya / manual).[/]")
+        return "otomatis"
+    return value if value in ("otomatis", "manual") else "manual"
+
+
+async def limit_flow(ui: UI, reset_at: float, kind: str) -> None:
+    """Giliran berhenti karena limit: tunggu sampai limit reset, lalu lanjut otomatis (kirim "lanjutkan") atau beri
+    tahu user. Batal sendiri kalau user sudah mengirim pesan lain sebelum reset."""
+    me = asyncio.current_task()
+    try:
+        for _ in range(100):  # tunggu giliran benar-benar selesai (ringkasan "✗ Berhenti" tercetak dulu)
+            if not ui.busy():
+                break
+            await asyncio.sleep(0.1)
+        seq = ui.turn_seq
+        ui.limit_at, ui.limit_kind, ui.limit_auto = reset_at, kind, False
+        when = fmt_clock(reset_at)
+        await ui.say(f"[yellow]⏸ Kena {kind}[/] [dim]· reset {when} ({fmt_dur(reset_at - time.time())} lagi)[/]")
+        mode = ui.limit_mode
+        if mode == "otomatis" and ui.limit_streak >= LIMIT_MAX_AUTO:
+            await ui.say(f"[yellow]⚠ Sudah {ui.limit_streak}x lanjut otomatis dan tetap kena limit; kali ini dilanjutkan manual.[/]")
+            mode = "manual"
+        if mode == "tanya":
+            mode = await ask_limit_mode(ui, when)
+            if ui.turn_seq != seq:
+                return
+        ui.limit_auto = mode == "otomatis"
+        if ui.limit_auto:
+            await ui.say(f"[cyan]▶ Claude lanjut otomatis saat limit reset ({when})[/] [dim]· /limit manual = jangan · "
+                         "/limit sekarang = coba sekarang · atau kirim pesan apa saja[/]")
+        else:
+            await ui.say(f"[dim]Kamu diberi tahu saat limit reset ({when}); ketik 'lanjutkan' untuk melanjutkan · "
+                         "/limit otomatis = lanjut sendiri saat reset[/]")
+        while time.time() < reset_at + LIMIT_MARGIN:
+            if ui.turn_seq != seq:
+                return  # user sudah melanjutkan / mengirim pesan lain
+            await asyncio.sleep(min(1.0, max(0.05, reset_at + LIMIT_MARGIN - time.time())))
+        if ui.turn_seq != seq:
+            return
+        if ui.limit_auto:
+            ui.limit_streak += 1
+            await ui.say("[cyan]▶ Limit sudah reset — Claude melanjutkan[/]")
+            ui.notify_done("Limit reset — Claude melanjutkan")
+            ui.prompt.queue.append(LIMIT_CONTINUE)
+            ui.prompt.drain()
+        else:
+            await ui.say("[green]✓ Limit sudah reset[/] [dim]· ketik 'lanjutkan' untuk melanjutkan[/]")
+            ui.notify_done("Limit sudah reset")
+    finally:
+        if ui.limit_task is me:
+            ui.limit_task, ui.limit_at, ui.limit_kind, ui.limit_auto = None, 0.0, "", False
+
+
+async def print_limit_retry(client: ClaudeSDKClient, ui: UI) -> None:
+    """-p: giliran berhenti karena limit. Mode otomatis -> tunggu reset lalu kirim "lanjutkan" (maks LIMIT_MAX_AUTO x);
+    selain itu tampilkan jam reset dan cara melanjutkan."""
+    tries = 0
+    while ui.limit_hit is not None:
+        reset_at, kind = ui.limit_hit
+        if ui.limit_mode != "otomatis" or tries >= LIMIT_MAX_AUTO:
+            console.print(f"[yellow]⏸ Kena {kind}[/] [dim]· reset {fmt_clock(reset_at)}[/]")
+            if ui.session_id:
+                console.print("[dim]Lanjutkan setelah reset dengan:[/]")
+                console.print(f"  {self_command()} {quote_arg(str(ui.repo))} --resume {ui.session_id} -p {LIMIT_CONTINUE}",
+                              soft_wrap=True)
+            if ui.limit_mode != "otomatis":
+                console.print("[dim](atau pakai --on-limit otomatis supaya menunggu dan lanjut sendiri)[/]")
+            return
+        tries += 1
+        wait = max(0.0, reset_at - time.time()) + LIMIT_MARGIN
+        console.print(f"[yellow]⏸ Kena {kind}[/] [dim]· menunggu reset {fmt_clock(reset_at)} ({fmt_dur(wait)}), lalu "
+                      f"lanjut otomatis ({tries}/{LIMIT_MAX_AUTO})[/]")
+        await asyncio.sleep(wait)
+        await run_turn(client, ui, LIMIT_CONTINUE, LIMIT_CONTINUE)
 
 
 async def goal_check(client: ClaudeSDKClient, ui: UI, why: str) -> None:
