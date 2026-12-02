@@ -1812,6 +1812,181 @@ def ask(question: str, raw: bool = False) -> str:
             readline.set_auto_history(True)
 
 
+# ---------- pilihan dengan panah ↑/↓ (izin, rencana, pertanyaan Claude) ----------
+class _Keys:
+    """Baca satu tombol dari terminal (mode raw/cbreak). Return nama tombol ("up", "down", "enter", "esc", "space",
+    "backspace", "cancel", "home", "end") atau karakter yang diketik."""
+
+    def __init__(self) -> None:
+        self.fd = sys.stdin.fileno()
+        self.old: Any = None
+        self.dec: Any = None
+
+    def __enter__(self) -> "_Keys":
+        if not WINDOWS:
+            import codecs
+            import termios
+            self.old = termios.tcgetattr(self.fd)
+            new = termios.tcgetattr(self.fd)
+            new[3] &= ~(termios.ICANON | termios.ECHO)  # ISIG tetap: Ctrl+C = KeyboardInterrupt seperti biasa
+            new[6][termios.VMIN], new[6][termios.VTIME] = 1, 0
+            termios.tcsetattr(self.fd, termios.TCSANOW, new)
+            self.dec = codecs.getincrementaldecoder("utf-8")("replace")
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        if self.old is not None:
+            import termios
+            termios.tcsetattr(self.fd, termios.TCSANOW, self.old)
+
+    def _ready(self, timeout: float) -> bool:
+        return bool(select.select([self.fd], [], [], timeout)[0])
+
+    def read(self) -> str:
+        if WINDOWS:
+            import msvcrt
+            ch = msvcrt.getwch()
+            if ch in ("\x00", "\xe0"):
+                return {"H": "up", "P": "down", "K": "left", "M": "right", "G": "home", "O": "end"}.get(msvcrt.getwch(), "")
+            return self._name(ch)
+        while True:
+            ch = self.dec.decode(os.read(self.fd, 1))
+            if ch:
+                break
+        if ch == "\x1b":
+            if not self._ready(0.05):
+                return "esc"
+            seq = ""
+            while self._ready(0.01) and len(seq) < 8:
+                seq += os.read(self.fd, 1).decode("ascii", "replace")
+                if seq[-1:].isalpha() or seq[-1:] == "~":
+                    break
+            return {"[A": "up", "OA": "up", "[B": "down", "OB": "down", "[C": "right", "OC": "right", "[D": "left",
+                    "OD": "left", "[H": "home", "OH": "home", "[1~": "home", "[F": "end", "OF": "end",
+                    "[4~": "end"}.get(seq, "")
+        return self._name(ch)
+
+    @staticmethod
+    def _name(ch: str) -> str:
+        return {"\r": "enter", "\n": "enter", " ": "space", "\x7f": "backspace", "\x08": "backspace",
+                "\x03": "cancel", "\x04": "cancel", "\x1b": "esc"}.get(ch, ch)
+
+
+def arrow_menu_ok() -> bool:
+    if os.environ.get("CCMINI_NO_ARROWS") or not (is_terminal(sys.stdin) and is_terminal(sys.stdout)):
+        return False
+    try:
+        if WINDOWS:
+            import msvcrt  # noqa: F401
+        else:
+            import termios  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def choose_menu(lines: list[Any], prompt: str, multi: bool = False, default: int = 0) -> str:
+    """Daftar pilihan bernomor yang bisa dipilih dengan ↑/↓ lalu Enter (Spasi = centang di pilihan ganda).
+    Mengetik tetap bisa seperti dulu: angka ("2", "1,3") atau teks bebas, lalu Enter. Return string yang sama
+    dengan yang dulu dikembalikan ask(raw=True): nomor pilihan, "1,3", teks ketikan, atau CANCEL.
+    Tanpa terminal yang mendukung (atau CCMINI_NO_ARROWS=1): baris pilihan dicetak lalu ask() biasa."""
+    if not arrow_menu_ok():
+        for line in lines:
+            console.print(Text("  ") + (line if isinstance(line, Text) else Text.from_markup(str(line))))
+        return ask(prompt, raw=True)
+    n = len(lines)
+    cur, checked, typed, drawn = max(0, min(default, n - 1)), set(), "", 0
+    hint = ("↑↓ pindah · spasi centang · Enter kirim" if multi else "↑↓ pilih · Enter kirim") + " · atau ketik"
+
+    def render() -> None:
+        nonlocal drawn
+        width = max(shutil.get_terminal_size().columns - 1, 20)
+        rows: list[Text] = []
+        for i, line in enumerate(lines):
+            t = line.copy() if isinstance(line, Text) else Text.from_markup(str(line))
+            on = i == cur and not typed
+            mark = ("[x] " if i in checked else "[ ] ") if multi else ""
+            row = Text.assemble(("❯ " if on else "  ", "bold cyan"), (mark, "cyan" if i in checked else "dim"))
+            row.append_text(t)
+            if on:
+                row.stylize("bold cyan", 2 + len(mark))
+            row.truncate(width, overflow="ellipsis")
+            rows.append(row)
+        head = Text.from_markup(prompt)
+        head.append(typed, style="bold")
+        if not typed:
+            head.append(f"  ({hint})", style="dim")
+        head.truncate(width, overflow="ellipsis")
+        rows.append(head)
+        out = ("\x1b[%dF" % drawn if drawn else "") + "".join(
+            "\x1b[2K" + to_ansi(r, width + 1).rstrip("\n") + ("\n" if k < len(rows) - 1 else "")
+            for k, r in enumerate(rows))
+        drawn = len(rows) - 1
+        write_raw(out)
+
+    def finish(shown: str) -> None:
+        write_raw("\x1b[%dF" % drawn if drawn else "\r")
+        write_raw("\x1b[J")  # hapus menu, cetak ringkasannya saja
+        for i, line in enumerate(lines):
+            t = line.copy() if isinstance(line, Text) else Text.from_markup(str(line))
+            chosen = (i in checked) if multi else (str(i + 1) == shown)
+            console.print(Text.assemble(("❯ " if chosen else "  ", "bold cyan")) + t, style="bold cyan" if chosen else "")
+        console.print(Text.from_markup(prompt) + Text(shown, style="bold"))
+
+    try:
+        with _Keys() as keys:
+            render()
+            while True:
+                k = keys.read()
+                if k == "cancel":
+                    finish("")
+                    return CANCEL
+                if k == "esc":
+                    if typed:
+                        typed = ""
+                    else:
+                        finish("")
+                        return CANCEL
+                elif k in ("up", "left") and not typed:
+                    cur = (cur - 1) % n
+                elif k in ("down", "right") and not typed:
+                    cur = (cur + 1) % n
+                elif k == "home" and not typed:
+                    cur = 0
+                elif k == "end" and not typed:
+                    cur = n - 1
+                elif k in ("up", "down", "left", "right", "home", "end"):
+                    typed = ""  # mulai memilih dengan panah: ketikan dibuang
+                elif k == "space" and multi and not typed:
+                    checked ^= {cur}
+                elif k == "enter":
+                    if typed:
+                        ans = typed
+                    elif multi and checked:
+                        ans = ",".join(str(i + 1) for i in sorted(checked))
+                    else:
+                        ans = str(cur + 1)
+                        checked = checked or {cur}
+                    finish(ans if typed or not multi else ", ".join(str(i + 1) for i in sorted(checked)))
+                    return ans
+                elif k == "backspace":
+                    typed = typed[:-1]
+                elif k == "space":
+                    typed += " "
+                elif len(k) == 1 and k.isprintable():
+                    typed += k
+                    if typed.isdigit() and 1 <= int(typed) <= n:  # angka: sorot pilihan itu juga
+                        cur = int(typed) - 1
+                render()
+    except KeyboardInterrupt:
+        with contextlib.suppress(Exception):
+            finish("")
+        return CANCEL
+    except (OSError, ValueError, ImportError):  # terminal aneh: kembali ke cara lama
+        console.print()
+        return ask(prompt, raw=True)
+
+
 # ---------- tombol Esc saat Claude bekerja ----------
 class KeyWatcher:
     """Selama Claude bekerja tanpa prompt aktif (mode -p, cek goal saat start), tombol Esc ditangkap di sini.
@@ -3756,15 +3931,15 @@ class UI:
     def ask_tool(self, tool: str, inp: dict[str, Any], ctx: ToolPermissionContext) -> Any:
         title, body, suggestions, rules, where = self.permission_view(tool, inp, ctx)
         console.print(Panel(body, title=f"🔐 {rich_escape(title)}", title_align="left", border_style="yellow"))
-        console.print("  [bold]1[/] Ya")
+        lines = ["[bold]1[/] Ya"]
         if rules:
-            console.print(f"  [bold]2[/] Ya, dan jangan tanya lagi untuk [bold]{rich_escape(rules)}[/]"
-                          + (f" [dim](disimpan di {rich_escape(where)})[/]" if where else ""))
+            lines.append(f"[bold]2[/] Ya, dan jangan tanya lagi untuk [bold]{rich_escape(rules)}[/]"
+                         + (f" [dim](disimpan di {rich_escape(where)})[/]" if where else ""))
         else:
-            console.print(f"  [bold]2[/] Ya, dan jangan tanya lagi untuk [bold]{rich_escape(tool)}[/] "
-                          "[dim](sampai script ditutup)[/]")
-        console.print("  [bold]3[/] Tidak, dan beri tahu Claude harus bagaimana")
-        ans = ask("[yellow]Pilih[/] [dim]\\[1/2/3, Enter=1][/] › ")
+            lines.append(f"[bold]2[/] Ya, dan jangan tanya lagi untuk [bold]{rich_escape(tool)}[/] "
+                         "[dim](sampai script ditutup)[/]")
+        lines.append("[bold]3[/] Tidak, dan beri tahu Claude harus bagaimana")
+        ans = choose_menu(lines, "[yellow]Pilih[/] [dim]\\[1/2/3, Enter=1][/] › ").strip().lower()
         if ans == CANCEL:
             return self.cancelled(f"Izin {tool}")
         why = ""
@@ -3827,21 +4002,20 @@ class UI:
         answers: dict[str, str] = {}
         for i, q in enumerate(qs, 1):
             opts, n = q["options"], len(q["options"])
-            body: list[Any] = [Text(q["question"], style="bold")]
+            choices: list[Any] = []
             for k, o in enumerate(opts, 1):
-                line = Text.assemble((f"  {k}. ", "bold"), (o["label"], "bold"))
+                line = Text.assemble((f"{k}. ", "bold"), (o["label"], "bold"))
                 if o["description"]:
                     line.append(f"  {o['description']}", style="dim")
-                body.append(line)
-            body.append(Text.assemble((f"  {n + 1}. ", "bold"), ("Lainnya", "bold"),
-                                      ("  ketik jawabanmu sendiri", "dim")))
+                choices.append(line)
+            choices.append(Text.assemble((f"{n + 1}. ", "bold"), ("Lainnya", "bold"), ("  ketik jawabanmu sendiri", "dim")))
             title = "❓ Claude bertanya" + (f" ({i}/{len(qs)})" if len(qs) > 1 else "") + \
                     (f" · {rich_escape(q['header'])}" if q["header"] else "")
-            console.print(Panel(Group(*body), title=title, title_align="left", border_style="cyan"))
+            console.print(Panel(Text(q["question"], style="bold"), title=title, title_align="left", border_style="cyan"))
             hint = (f"1-{n + 1}, boleh beberapa mis. 1,3" if q["multi"] else f"1-{n + 1}, Enter=1") + \
                    ", atau langsung ketik jawabanmu"
             while True:
-                ans = ask(f"[cyan]Jawab[/] [dim]\\[{hint}][/] › ", raw=True)
+                ans = choose_menu(choices, f"[cyan]Jawab[/] [dim]\\[{hint}][/] › ", multi=q["multi"])
                 if ans == CANCEL:
                     return self.cancelled("Pertanyaan Claude")
                 picks = [1] if not ans and n else self.parse_choice(ans, n, q["multi"])
@@ -3869,10 +4043,9 @@ class UI:
     def ask_plan(self, inp: dict[str, Any]) -> Any:
         console.print(Panel(Markdown(inp.get("plan") or "(rencana kosong)"), title="📋 Rencana dari Claude",
                             title_align="left", border_style="cyan"))
-        console.print("  [bold]1[/] Ya, mulai dan auto-terima edit")
-        console.print("  [bold]2[/] Ya, tapi tanya dulu setiap edit")
-        console.print("  [bold]3[/] Tidak, lanjut merencanakan")
-        ans = ask("[yellow]Setujui rencana?[/] [dim]\\[1/2/3, Enter=1][/] › ")
+        ans = choose_menu(["[bold]1[/] Ya, mulai dan auto-terima edit", "[bold]2[/] Ya, tapi tanya dulu setiap edit",
+                           "[bold]3[/] Tidak, lanjut merencanakan"],
+                          "[yellow]Setujui rencana?[/] [dim]\\[1/2/3, Enter=1][/] › ").strip().lower()
         if ans == CANCEL:
             return self.cancelled("Persetujuan rencana")
         if ans in ("", "1", "y", "ya", "yes", "2"):
@@ -6099,6 +6272,8 @@ pre.log { padding: 0 2px; color: var(--muted); }
 .ask .opts kbd { font: 11.5px var(--mono); color: var(--accent); border: 1px solid var(--border2); border-radius: 6px; padding: 0 6px; background: var(--bg); }
 .ask .opts small { color: var(--muted); }
 .ask .opts button.chosen { border-color: var(--accent); background: var(--accent-soft); opacity: 1; box-shadow: 0 0 14px var(--accent-soft); }
+.ask .opts button:focus-visible { outline: none; border-color: var(--accent); background: var(--hover); box-shadow: var(--glow); }
+.ask .keyhint { font-size: 11.5px; color: var(--faint); margin-top: 7px; }
 .ask.done { border-color: var(--border); box-shadow: none; }
 .ask.done .opts button:not(.chosen) { display: none; }
 .ask .reason { display: flex; gap: 6px; margin-top: 9px; }
@@ -6792,6 +6967,7 @@ const H = {
       opts.appendChild(btn);
     });
     card.appendChild(opts);
+    card.appendChild(mk("div", "keyhint", "↑↓ pindah · Enter pilih · atau tekan 1–" + ev.options.length));
     asks.set(ev.id, { card, ev });
     add(card);
     if (!input.value) opts.firstChild.focus({ preventScroll: true });
@@ -6934,6 +7110,7 @@ function questionsCard(ev) {
   const skip = mk("button", null, "Biarkan Claude memutuskan");
   skip.type = "button";
   const hint = mk("span", "hint", "");
+  card.appendChild(mk("div", "keyhint", "↑↓ pindah · Enter/Spasi pilih · angka 1–9 · Tab ke tombol Kirim"));
   actions.append(send, skip, hint);
   card.appendChild(actions);
   const answerOf = (b) => {
@@ -7365,6 +7542,28 @@ H.open_changes = (ev) => { if (!replaying) setChanges(true, ev.view || "uncommit
     }
   };
 }
+// ---------- panah ↑/↓ di kartu izin / pertanyaan: pindah pilihan, Enter/Spasi = pilih ----------
+document.addEventListener("keydown", (e) => {
+  if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key) || e.ctrlKey || e.metaKey || e.altKey) return;
+  const t = e.target, typing = t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT";
+  let card = t.closest ? t.closest(".ask:not(.done)") : null;
+  if (!card) {  // fokus di luar kartu (mis. setelah klik di halaman): panah langsung ke kartu yang menunggu
+    if (typing || !asks.size) return;
+    card = [...asks.values()].pop().card;
+    const first = card.querySelector(".opts button:not(:disabled)");
+    if (first) { e.preventDefault(); first.focus(); first.scrollIntoView({ block: "nearest" }); }
+    return;
+  }
+  if (typing && !["ArrowUp", "ArrowDown"].includes(e.key)) return;  // ←/→ di kolom teks = geser kursor teks
+  const items = [...card.querySelectorAll(".opts button:not(:disabled), input.other, .reason input")];
+  const i = items.indexOf(t);
+  if (i < 0) return;
+  const j = e.key === "Home" ? 0 : e.key === "End" ? items.length - 1
+    : Math.max(0, Math.min(items.length - 1, i + (e.key === "ArrowUp" || e.key === "ArrowLeft" ? -1 : 1)));
+  e.preventDefault();
+  items[j].focus(); items[j].scrollIntoView({ block: "nearest" });
+});
+
 // ---------- menu Aksi proyek (/run) ----------
 document.body.appendChild($("actmenu"));  // di luar dock: backdrop-filter dock menjadi acuan position:fixed
 let actItems = [];
