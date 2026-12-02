@@ -1083,7 +1083,8 @@ Every push to `main` and every pull request runs the tests in GitHub Actions on 
 oldest supported Python (3.10) on Ubuntu ([workflow](.github/workflows/tests.yml)). The end-to-end tests run the real
 Claude Code engine against a small local fake of the Messages API ([`tests/fakeapi.py`](tests/fakeapi.py)), so they
 need no API key and cost nothing. They cover `--setup`, `-p` mode and its exit codes, the interactive UI in a
-pseudo-terminal (permission prompts, typing while Claude works, Esc, Shift+Tab, `!command` and `@file`), and the
+pseudo-terminal (permission prompts, arrow-key menus with real ↑/↓ key presses, typing while Claude works, Esc,
+Shift+Tab, `!command`, `@file` and `/paralel`), and the
 GUI over HTTP, including the per-turn changes panel and parallel conversations. Unit tests cover the git commands
 (`/diff`, `/commit`, `/run`, `--worktree`) against throwaway repositories. On Windows they also check a run without Git Bash.
 
