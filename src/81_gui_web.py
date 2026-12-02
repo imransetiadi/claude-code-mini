@@ -414,6 +414,7 @@ class WebUI(UI):
             working = "! command sedang berjalan… (esc untuk berhenti)"
         else:
             working = ""
+        working = re.sub(r"\s*·\s*esc untuk berhenti(?=\))|\s*\(esc untuk berhenti\)", "", working)  # GUI: tombol "Stop Esc"
         g = self.goal
         return {
             "busy": self.busy() or auto, "working": working, "asking": bool(self.waiters),

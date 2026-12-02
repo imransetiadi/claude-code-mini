@@ -527,18 +527,19 @@ your choice is remembered. The screenshots below show the dark theme, or the lig
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/gui-permission-dark.png">
-  <img src="docs/images/gui-permission.png" width="100%" alt="The GUI asking for permission: the top bar with the folder and the buttons Baru, Riwayat, Rewind, Bantuan, the theme button and Keluar; on the left the history sidebar 'Riwayat obrolan' with a search box and the conversation under 'Hari ini'; a Bash tool card with the command python3 -m unittest -v; a permission card with the buttons 1 Ya, 2 Ya dan jangan tanya lagi, and 3 Tidak; above the message box, the status line with a Stop button; at the bottom, the Mode, Model (with its price) and Effort selectors, the cost and the connection status.">
+  <img src="docs/images/gui-permission.png" width="100%" alt="The GUI asking for permission: the top bar with the sidebar button, the folder, the git branch, the theme button and the ⋯ menu; on the left the history sidebar 'Riwayat obrolan' with a search box and the conversation under 'Hari ini'; a Bash tool card with the command python3 -m unittest -v; a permission card with the buttons 1 Ya, 2 Ya dan jangan tanya lagi, and 3 Tidak; above the message box, the status line with a Stop button; at the bottom, one button summarizing the model and permission mode (it opens the Mode, Model and Effort selectors), the cost and the connection status.">
 </picture>
 
 *The same first request in the GUI, waiting for permission.*
 
-1. **Top bar**: the project folder and the buttons **Baru** ("new", a fresh conversation; while Claude is still
-   working it opens a [parallel conversation](#parallel-conversations) instead of stopping anything),
-   **Riwayat** ("history", shows or hides the history sidebar; a number on it counts the open conversations),
-   the git branch (`main ±3`: files changed; it opens the **Perubahan** panel, see
-   [Git](#git-review-commit-pull-request)), **Rewind** (undo file changes), **Bantuan** ("help"), the theme button,
-   and **Keluar** ("quit"). A new conversation starts with four starter prompts you can click (explain the project,
-   find bugs, write tests, summarize recent changes).
+1. **Top bar**: the sidebar button (shows or hides the history; a number on it counts the open conversations), the
+   project folder, the git branch (`main · 3 berubah`: 3 files changed; it opens the **Perubahan** panel, see
+   [Git](#git-review-commit-pull-request)), the theme button, and the **⋯** menu with **Percakapan baru** ("new
+   conversation"; while Claude is still working it opens a [parallel conversation](#parallel-conversations) instead of
+   stopping anything), **Rewind** (undo file changes), **Bantuan** ("help") and **Keluar** ("quit", asks first). A new
+   conversation starts with four starter prompts you can click (explain the project, find bugs, write tests,
+   summarize recent changes). Finished tool steps collapse into one line (`3 langkah · Update ×2 · Bash`); click it to
+   see the details. Failed or running steps stay open.
 2. **History sidebar** (`Riwayat obrolan`): the conversations in the project folder, newest first, with the open one
    marked. Click one to continue it, or **+ Baru** to start a new one. Each switch opens a clean page: a new
    conversation starts empty, and a continued one shows its own messages, answers and tool cards from the start,
@@ -617,7 +618,7 @@ Keys in the GUI:
 
 Everything else, such as `!command`, `@file`, `# note`, `/goal`, `/tasks`, `/model` or `/copy 2`, is typed into the
 message box as in the terminal. Conversations from the GUI and the terminal are stored in the same place, so you can
-continue them either way. To stop, click **Keluar**, type `/exit`, or press Ctrl+C in the terminal. Reloading the
+continue them either way. To stop, choose **⋯ → Keluar**, type `/exit`, or press Ctrl+C in the terminal. Reloading the
 page or opening a second tab does not interrupt anything.
 
 ### Parallel conversations
@@ -632,13 +633,13 @@ before and simply switch.
 The sidebar then shows **Sedang berjalan** ("running") above the history, with each open conversation and its state:
 a blue pulsing dot while Claude works (`sedang bekerja`), amber when it waits for you (`menunggu jawabanmu`), grey
 when it is ready (`siap`), plus background tasks and cost. Click one to switch; ✕ closes it (its Claude process
-stops, the conversation stays in the history). The **Riwayat** button shows how many are open and turns amber when
+stops, the conversation stays in the history). The sidebar button shows how many are open and turns amber when
 another conversation waits for you, and a toast (plus a notification when 🔔 is on) tells you when another
 conversation finishes or asks for permission. Each conversation keeps its own model, mode, effort and unsent text.
 
 Up to 8 conversations can be open. `--budget` caps the **total** of all of them (closed ones included): the bottom
 bar shows `this conversation · semua $…` ("all"), and once the total is used up, running turns stop and new messages
-are refused. `/exit`, **Keluar** or Ctrl+C in the terminal closes all of them, and the terminal prints how to continue
+are refused. `/exit`, **⋯ → Keluar** or Ctrl+C in the terminal closes all of them, and the terminal prints how to continue
 each one.
 In the terminal, `/paralel <task>` runs another task at the same time as a background `claude-code-mini -p` run
 (add `--worktree` for its own folder and branch). The toolbar shows `⧉ 1 paralel` while it runs and tells you when it
@@ -890,7 +891,7 @@ If Claude starts background tasks, `-p` waits for them (and for Claude's follow-
 | `konteks 2%` | 2% of the context window used |
 | `? untuk bantuan` | ? for help |
 | `Total biaya · Lanjutkan nanti dengan:` | Total cost · Continue later with: |
-| `Baru` · `Riwayat` · `Bantuan` · `Keluar` · `Kirim` | New · History · Help · Quit · Send (GUI buttons) |
+| `Percakapan baru` · `Bantuan` · `Keluar` · `Kirim` | New conversation · Help · Quit · Send (GUI buttons) |
 | `Apa yang mau dikerjakan?` | What do you want to work on? (GUI start page) |
 | `Hari ini` · `Kemarin` · `7 hari terakhir` · `Lebih lama` | Today · Yesterday · Last 7 days · Older (history groups) |
 | `Tema: gelap` · `terang` · `ikuti sistem` | Theme: dark · light · follow the system |

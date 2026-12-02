@@ -3229,6 +3229,22 @@ class UIGoalMixin:
             await self.say(f"[yellow]⚠ Konteks sudah {self.ctx_pct:.0f}% terpakai. Ketik /compact untuk meringkas.[/]")
 
 
+# Alasan izin dari Claude Code yang hanya mengulang "perlu persetujuan" (tidak menambah informasi): disembunyikan.
+GENERIC_PERM_REASON = re.compile(r"^(this )?(command|tool|operation|action)?\s*(requires?|needs?) (user )?(approval|permission|confirmation)\.?$", re.I)
+PERM_REASON_ID = {
+    "this command contains multiple operations": "command ini berisi beberapa operasi",
+    "path is outside allowed working directories": "path di luar folder yang diizinkan",
+}
+
+
+def perm_reason(reason: Any) -> str:
+    """Alasan izin yang layak ditampilkan (bahasa Indonesia bila dikenal), atau "" kalau generik/kosong."""
+    text = str(reason or "").strip()
+    if not text or GENERIC_PERM_REASON.match(text):
+        return ""
+    return PERM_REASON_ID.get(text.rstrip(".").lower(), text)
+
+
 class UIPermissionMixin:
     """Bagian UI: izin tool (can_use_tool), AskUserQuestion, dan persetujuan rencana (mode plan)."""
 
@@ -3337,8 +3353,9 @@ class UIPermissionMixin:
         if summary:
             head.append(f"({summary})")
         body: list[Any] = [head] + ([detail] if detail is not None else [])
-        if getattr(ctx, "decision_reason", None):
-            body.append(Text(f"Alasan: {ctx.decision_reason}", style="dim"))
+        reason = perm_reason(getattr(ctx, "decision_reason", None))
+        if reason:
+            body.append(Text(f"Alasan: {reason}", style="dim"))
         if getattr(ctx, "blocked_path", None):
             body.append(Text(f"Di luar folder yang diizinkan: {ctx.blocked_path}", style="dim"))
         title = getattr(ctx, "title", None) or "Claude minta izin"
@@ -7815,7 +7832,8 @@ body.side-open .side-inner { animation: slidein var(--t-move) both; }
 @media (hover: none) { .sess .acts { opacity: 1; } }
 .sess.on { background: var(--active); border-color: var(--border2); }
 .sess.on .t { font-weight: 500; }
-.sess .t { font: 400 14px/20px var(--sans); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sess .t { font: 400 14px/20px var(--sans); color: var(--text); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  line-clamp: 2; overflow-wrap: anywhere; }
 .sess .w { font: 400 12px/16px var(--sans); color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sess-empty { color: var(--faint); font: 400 14px/20px var(--sans); padding: 8px 12px; }
 #running { padding: 0 8px 8px; margin-bottom: 4px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 2px; }
@@ -7824,12 +7842,16 @@ body.side-open .side-inner { animation: slidein var(--t-move) both; }
 .rdot { display: inline-block; width: 8px; height: 8px; border-radius: 9999px; margin-right: 8px; vertical-align: 1px; background: var(--faint); }
 .rdot.rd-busy { background: var(--accent); animation: shimmer 1.2s var(--ease) infinite; }
 .rdot.rd-ask { background: var(--warn); }
-#histbtn .count { font: 600 12px/16px var(--sans); min-width: 16px; padding: 0 4px; border-radius: 9999px; background: var(--active); color: var(--text); text-align: center; }
-#histbtn .count.warn { background: var(--warn); color: #000000; }
-#histbtn[aria-pressed="true"], #gitbtn[aria-pressed="true"] { background: var(--active); border-color: var(--border2); color: var(--text); }
+/* jumlah percakapan yang terbuka: lencana kecil di pojok tombol sidebar */
+#sidetoggle { position: relative; }
+#sidetoggle .count { position: absolute; top: -4px; right: -4px; font: 600 12px/16px var(--sans); min-width: 16px; padding: 0 4px; border-radius: 9999px;
+  background: var(--accent); color: var(--primary-fg); text-align: center; cursor: pointer; }
+#sidetoggle .count.warn { background: var(--warn); color: #000000; }
+#gitbtn[aria-pressed="true"] { background: var(--active); border-color: var(--border2); color: var(--text); }
+#gitbtn .gitcount { font: 400 12px/16px var(--sans); color: var(--muted); }
 /* panel Perubahan (diff per giliran / belum masuk commit / branch), diadopsi dari T3 Code */
 #gitbtn span { font: 400 12px/16px var(--mono); max-width: 224px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#gitbtn.dirty span::after { content: ""; display: inline-block; width: 8px; height: 8px; margin-left: 8px; border-radius: 9999px; background: var(--warn); vertical-align: 1px; }
+#gitbtn.dirty #gittext::after { content: ""; display: inline-block; width: 8px; height: 8px; margin-left: 8px; border-radius: 9999px; background: var(--warn); vertical-align: 1px; }
 #changes { display: flex; width: 0; flex: none; min-height: 0; overflow: hidden; background: var(--panel); border-left: 0 solid var(--border); }
 body.chg-open #changes { width: min(600px, 48vw); border-left-width: 1px; }
 .chg-inner { width: min(600px, 48vw); flex: none; display: flex; flex-direction: column; min-height: 0; }
@@ -7879,6 +7901,17 @@ body.chg-open .chg-inner { animation: slideleft var(--t-move) both; }
 .menu button:hover:not(:disabled) { background: var(--hover); }
 .menu button small { color: var(--faint); font: 400 12px/16px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu .menu-note { color: var(--faint); font: 400 12px/16px var(--sans); padding: 8px 12px; }
+.menu .menu-sep { height: 1px; background: var(--border); margin: 4px 8px; }
+.menu button > span { display: inline-flex; align-items: center; gap: 8px; }
+.menu button.danger, .menu button.danger small { color: var(--err); }
+#moremenu button small { font-family: var(--sans); padding-left: 24px; }
+/* panel Mode / Model / Effort (dibuka dari chip ringkasan di footer) */
+.setpanel { padding: 12px; gap: 8px; min-width: 288px; }
+.setpanel label { display: grid; grid-template-columns: 64px 1fr; align-items: center; gap: 8px; font: 400 12px/16px var(--sans); color: var(--muted); }
+.setpanel select { font: 400 14px/20px var(--sans); background: var(--raised); color: var(--text); border: 1px solid var(--border2); border-radius: 8px;
+  padding: 4px 8px; min-width: 0; cursor: pointer; }
+.setpanel select.yolo { color: var(--err); font-weight: 600; border-color: var(--err); }
+.setpanel .menu-note { padding: 4px 0 0; }
 @media (max-width: 859px) {
   #changes, body.chg-open #changes { position: fixed; z-index: 40; top: 0; bottom: 0; right: 0; width: min(600px, 96vw);
     transform: translateX(102%); transition: transform var(--t-move); border-left-width: 1px; }
@@ -7913,6 +7946,24 @@ details.thinking div { white-space: pre-wrap; padding: 4px 0 0; }
 .tool details summary { cursor: pointer; font: 500 12px/16px var(--sans); color: var(--accent); margin-top: 4px; }
 .tool details pre { max-height: 360px; overflow: auto; background: var(--code); padding: 8px 12px; border-radius: 8px; margin-top: 4px; color: var(--text); border: 1px solid var(--border); }
 pre.log { padding: 0 2px; color: var(--muted); }
+.tool pre.prose { font: 400 14px/20px var(--sans); white-space: normal; }
+.tool .result pre.prose { font-size: 13px; }
+.steps { display: flex; flex-direction: column; gap: 8px; }
+.steps-head { align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 4px 12px 4px 8px; border-radius: 9999px;
+  font: 400 13px/20px var(--sans); color: var(--muted); background: var(--panel); border-color: var(--border); }
+.steps-head:hover:not(:disabled) { color: var(--text); }
+.steps-head .steps-sum { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.steps-head::before { content: ""; width: 8px; height: 8px; border-radius: 9999px; background: var(--ok); flex: none; order: -1; }
+.steps.run .steps-head::before { background: var(--accent); animation: blink 1.6s var(--ease) infinite; }
+.steps.err .steps-head::before { background: var(--err); }
+.steps-head .caret { transition: transform var(--t-ui); }
+.steps.open .steps-head .caret { transform: rotate(90deg); }
+.steps-body { display: flex; flex-direction: column; gap: 8px; }
+.steps:not(.open) .steps-body { display: none; }
+/* akhir giliran: "✓ Selesai · 14.4 detik · $0.18" (rincian di tooltip) */
+.donestat { display: flex; gap: 8px; align-items: center; font: 400 12px/16px var(--sans); color: var(--faint); font-variant-numeric: tabular-nums; cursor: default; }
+.donestat > span + span::before { content: "·"; margin-right: 8px; }
+.donestat .ok { color: var(--ok); font-weight: 500; }
 /* kartu tanya (izin / rencana / pertanyaan): radius 16, padding 16 */
 .ask { border: 1px solid var(--warn); background: var(--panel); border-radius: 16px; padding: 16px; }
 .ask.questions { border-color: var(--accent-line); }
@@ -7962,9 +8013,10 @@ pre.log { padding: 0 2px; color: var(--muted); }
 #working .beat .pulse { stroke-dasharray: 22 100; stroke-dashoffset: 22; animation: ecg 1.3s linear infinite; }
 @keyframes ecg { from { stroke-dashoffset: 22; } to { stroke-dashoffset: -100; } }
 @media (prefers-reduced-motion: reduce) { #working .beat .pulse { animation: none; stroke-dasharray: none; } }
-#working .txt { flex: 1; min-width: 0; font: 400 12px/16px var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#working button { padding: 4px 12px; font: 600 12px/16px var(--sans); }
-.rows { font: 400 12px/16px var(--mono); color: var(--muted); padding: 0 2px 8px; }
+#working .txt { flex: 1; min-width: 0; font: 400 12px/16px var(--sans); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#working button { padding: 4px 8px 4px 12px; font: 600 12px/16px var(--sans); }
+#stop kbd { font: 400 12px/16px var(--mono); padding: 0 4px; border-radius: 4px; border: 1px solid currentColor; opacity: .7; }
+.rows { font: 400 12px/16px var(--sans); color: var(--muted); padding: 0 2px 8px; }
 .rows:empty { display: none; }
 .rows div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* kolom pesan: radius 16, padding 4 -> isi radius 12 */
@@ -8005,6 +8057,7 @@ textarea { flex: 1; resize: none; font: 400 16px/24px var(--sans); padding: 8px;
   max-height: 40vh; min-height: 40px; }
 textarea:focus, textarea:focus-visible { outline: none; }
 textarea::placeholder, input::placeholder { color: var(--faint); }
+.hintkeys { font: 400 12px/16px var(--sans); color: var(--faint); padding: 8px 4px 0; }
 #send { height: 40px; width: 40px; padding: 0; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; }
 #send svg { width: 20px; height: 20px; }
 #sugg { position: absolute; left: 0; right: 0; bottom: 100%; margin-bottom: 8px; background: var(--panel); border: 1px solid var(--border2);
@@ -8014,11 +8067,12 @@ textarea::placeholder, input::placeholder { color: var(--faint); }
 #sugg div.on { background: var(--hover); color: var(--text); }
 /* Caption 5: 12/16 */
 footer { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; font: 400 12px/16px var(--sans); color: var(--muted); padding: 8px 2px 0; }
-footer label { display: inline-flex; align-items: center; gap: 8px; }
-footer select { font: 400 12px/16px var(--sans); background: var(--raised); color: var(--text); border: 1px solid var(--border2); border-radius: 9999px;
-  padding: 4px 8px; max-width: 232px; cursor: pointer; transition: border-color var(--t-ui); }
-footer select:hover { border-color: var(--faint); }
-footer select.yolo { color: var(--err); font-weight: 600; border-color: var(--err); }
+#setbtn { display: inline-flex; align-items: center; gap: 4px; font: 500 12px/16px var(--sans); padding: 4px 8px 4px 12px; border-radius: 9999px;
+  max-width: min(420px, 100%); color: var(--text); }
+#setbtn #settext { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+#setbtn .ic { color: var(--muted); }
+#setbtn.yolo { color: var(--err); border-color: var(--err); font-weight: 600; }
+#setbtn[aria-expanded="true"] { background: var(--active); }
 footer .pill { display: inline-flex; align-items: center; gap: 8px; padding: 2px 8px; border-radius: 9999px; border: 1px solid var(--border); background: var(--raised); font: 400 12px/16px var(--mono); }
 footer .pill:empty { display: none; }
 footer button { font: 600 12px/16px var(--sans); padding: 4px 8px; }
@@ -8027,7 +8081,7 @@ footer button { font: 600 12px/16px var(--sans); padding: 4px 8px; }
 #ctx.high::before { background: color-mix(in srgb, var(--err) 18%, transparent); }
 #goal { color: var(--accent); }
 footer .fstat { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }  /* pindah baris bersama-sama */
-#mode { max-width: 176px; } #effort { max-width: 152px; }
+
 #conn { display: inline-flex; align-items: center; gap: 8px; }
 #conn::before { content: ""; width: 8px; height: 8px; border-radius: 9999px; background: var(--ok); }
 #conn.lost::before { background: var(--err); }
@@ -8040,12 +8094,13 @@ footer .fstat { display: inline-flex; align-items: center; gap: 8px; flex-wrap: 
   .tool .detail, .tool .result { padding-left: 12px; } #chat { padding: 16px 12px 24px; } #dock .inner { padding: 8px 12px 12px; }
   .actions button span { display: none; } .actions button { padding: 8px; } .repo { display: none; }
   .empty .ideas { grid-template-columns: 1fr; } .empty { margin-top: 32px; } .empty h2 { font-size: 24px; line-height: 32px; }
-  footer select { max-width: 136px; }
-  footer label span { display: none; } header { gap: 8px; padding: 8px 12px; flex-wrap: nowrap; } .actions { flex-wrap: nowrap; gap: 4px; margin-left: auto; }
+ header { gap: 8px; padding: 8px 12px; flex-wrap: nowrap; } .actions { flex-wrap: nowrap; gap: 4px; margin-left: auto; }
   #tobottom { right: 12px; }
 }
 @media (max-width: 640px) {  /* ponsel: tanpa scroll horizontal; Riwayat = tombol panel di kiri, logo menggantikan nama */
-  .brand .name, #histbtn { display: none; }
+  .brand .name { display: none; }
+  #gitbtn .gitcount { display: none; } #setbtn { max-width: 100%; }
+  .hintkeys { display: none; }  /* layar sentuh: tanpa pintasan keyboard */
   header .actions button { padding: 4px; min-width: 32px; min-height: 32px; justify-content: center; }
   #changes .chg-foot button span { display: inline; }
   footer { gap: 8px; } footer .fstat { margin-left: 0; }
@@ -8071,15 +8126,16 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
 /* target klik minimal 24x24 CSS px (WCAG 2.2 AA) */
 .chip button { min-width: 24px; min-height: 24px; display: inline-flex; align-items: center; justify-content: center; }
 /* label pembicara: jawaban AI selalu ditandai "Claude" */
-.uacts { align-self: flex-end; display: flex; gap: 4px; margin-top: -8px; opacity: 0; transition: opacity var(--t-ui); }
+.uacts { align-self: flex-end; display: flex; gap: 4px; height: 24px; margin: -10px 0 -26px; position: relative; z-index: 1; opacity: 0; transition: opacity var(--t-ui); }
 .user:hover + .uacts, .uacts:hover, .uacts:focus-within { opacity: 1; }
 @media (hover: none) { .uacts { opacity: 1; } }
 .uacts .cpy { width: 24px; height: 24px; border-color: transparent; background: none; }
 .uacts .cpy::after { right: 0; }
 #ci.fail { color: var(--err); border-color: var(--err); }
 #limit { color: var(--warn); border-color: var(--warn); font-variant-numeric: tabular-nums; }
-.speaker { display: flex; align-items: center; gap: 8px; font: 500 14px/20px var(--sans); color: var(--muted); margin-top: 8px; }
+.speaker { display: flex; align-items: center; gap: 8px; font: 500 14px/20px var(--sans); color: var(--muted); margin-top: 4px; }
 .speaker .logo { width: 20px; height: 20px; }
+.reply .acts .cpy.wide { width: auto; padding: 0 8px; gap: 4px; font: 500 12px/16px var(--sans); }
 .reply .acts .retry { width: auto; padding: 0 8px; gap: 4px; font: 500 12px/16px var(--sans); }
 .retryrow { display: flex; gap: 8px; align-items: center; color: var(--muted); font: 400 14px/20px var(--sans); }
 .retryrow button { display: inline-flex; align-items: center; gap: 8px; }
@@ -8242,7 +8298,8 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
 :root:not([data-theme="light"]) .rdot.rd-busy { box-shadow: 0 0 8px var(--accent); }
 :root:not([data-theme="light"]) #conn::before { box-shadow: 0 0 8px var(--ok); }
 :root:not([data-theme="light"]) #conn.lost::before { box-shadow: 0 0 8px var(--err); }
-:root:not([data-theme="light"]) footer select, :root:not([data-theme="light"]) footer .pill { background: rgba(14,26,56,.8); }
+:root:not([data-theme="light"]) #setbtn, :root:not([data-theme="light"]) footer .pill { background: rgba(14,26,56,.8); }
+:root:not([data-theme="light"]) .steps-head { background: rgba(9,17,39,.78); }
 :root:not([data-theme="light"]) .reply.draft .md::after { text-shadow: 0 0 8px var(--accent); }
 
 /* sidebar, panel Perubahan, menu, dialog */
@@ -8267,17 +8324,13 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
 </head>
 <body>
 <header>
-  <button id="sidetoggle" class="iconbtn" aria-controls="side" aria-pressed="false"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM40,56H80V200H40ZM216,200H96V56H216V200Z"/></svg></button>
+  <button id="sidetoggle" class="iconbtn" aria-controls="side" aria-pressed="false"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM40,56H80V200H40ZM216,200H96V56H216V200Z"/></svg><span id="runcount" class="count" hidden title="Percakapan yang sedang terbuka"></span></button>
   <div class="brand"><svg class="logo" viewBox="0 0 256 256" aria-hidden="true"><mask id="lgsa" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256"><rect width="256" height="256" fill="#fff"/><g fill="#000"><circle cx="128" cy="43.2" r="22"/><circle cx="201.4" cy="170.4" r="22"/><circle cx="54.6" cy="170.4" r="22"/></g><path d="M252 128A124 30 0 0 1 4 128" fill="none" stroke="#000" stroke-width="29"/></mask><mask id="lgsb" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256"><rect width="256" height="256" fill="#fff"/><g transform="translate(128 128) scale(0.8) translate(-128 -128)" fill="none" stroke="#000" stroke-width="37.5"><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(90 128 128)"/><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(30 128 128)"/><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(150 128 128)"/></g><g fill="#000"><circle cx="128" cy="128" r="30"/><circle cx="128" cy="43.2" r="22"/><circle cx="201.4" cy="170.4" r="22"/><circle cx="54.6" cy="170.4" r="22"/></g></mask><g mask="url(#lgsb)"><path d="M252 128A124 30 0 0 0 4 128" class="lr" stroke-width="15" stroke-linecap="round"/></g><g mask="url(#lgsa)"><g transform="translate(128 128) scale(0.8) translate(-128 -128)" class="lo" stroke-width="20"><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(90 128 128)"/><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(30 128 128)"/><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(150 128 128)"/></g></g><g class="la"><circle cx="128" cy="128" r="23"/><circle cx="128" cy="43.2" r="15"/><circle cx="201.4" cy="170.4" r="15"/><circle cx="54.6" cy="170.4" r="15"/></g><path d="M252 128A124 30 0 0 1 4 128" class="lr" stroke-width="15" stroke-linecap="round"/></svg><span class="name">claude-code-mini</span></div>
   <div class="repo" id="repo"></div>
   <div class="actions">
-    <button data-cmd="/clear" title="Mulai percakapan baru (konteks lama dibuang)"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg><span>Baru</span></button>
-    <button id="histbtn" title="Riwayat obrolan di folder ini (tampilkan/sembunyikan)" aria-controls="side" aria-pressed="false"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M136,80v43.47l36.12,21.67a8,8,0,0,1-8.24,13.72l-40-24A8,8,0,0,1,120,128V80a8,8,0,0,1,16,0Zm-8-48A95.44,95.44,0,0,0,60.08,60.15C52.81,67.51,46.35,74.59,40,82V64a8,8,0,0,0-16,0v40a8,8,0,0,0,8,8H72a8,8,0,0,0,0-16H49c7.15-8.42,14.27-16.35,22.39-24.57a80,80,0,1,1,1.66,114.75,8,8,0,1,0-11,11.64A96,96,0,1,0,128,32Z"/></svg><span>Riwayat</span><span id="runcount" class="count" hidden title="Percakapan yang sedang terbuka"></span></button>
-    <button id="gitbtn" hidden title="Perubahan file: diff per giliran, commit, pull request (Ctrl+Shift+G)" aria-controls="changes" aria-pressed="false"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M232,64a32,32,0,1,0-40,31v17a8,8,0,0,1-8,8H96a23.84,23.84,0,0,0-8,1.38V95a32,32,0,1,0-16,0v66a32,32,0,1,0,16,0V144a8,8,0,0,1,8-8h88a24,24,0,0,0,24-24V95A32.06,32.06,0,0,0,232,64ZM64,64A16,16,0,1,1,80,80,16,16,0,0,1,64,64ZM96,192a16,16,0,1,1-16-16A16,16,0,0,1,96,192ZM200,80a16,16,0,1,1,16-16A16,16,0,0,1,200,80Z"/></svg><span id="gittext">Perubahan</span></button>
-    <button data-cmd="/rewind" title="Kembalikan file ke kondisi sebelum prompt tertentu"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M232,144a64.07,64.07,0,0,1-64,64H80a8,8,0,0,1,0-16h88a48,48,0,0,0,0-96H51.31l34.35,34.34a8,8,0,0,1-11.32,11.32l-48-48a8,8,0,0,1,0-11.32l48-48A8,8,0,0,1,85.66,45.66L51.31,80H168A64.07,64.07,0,0,1,232,144Z"/></svg><span>Rewind</span></button>
-    <button data-cmd="/help" title="Bantuan: perintah dan pintasan"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M140,180a12,12,0,1,1-12-12A12,12,0,0,1,140,180ZM128,72c-22.06,0-40,16.15-40,36v4a8,8,0,0,0,16,0v-4c0-11,10.77-20,24-20s24,9,24,20-10.77,20-24,20a8,8,0,0,0-8,8v8a8,8,0,0,0,16,0v-.72c18.24-3.35,32-17.9,32-35.28C168,88.15,150.06,72,128,72Zm104,56A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z"/></svg><span>Bantuan</span></button>
+    <button id="gitbtn" hidden title="Perubahan file: diff per giliran, commit, pull request (Ctrl+Shift+G)" aria-controls="changes" aria-pressed="false"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M232,64a32,32,0,1,0-40,31v17a8,8,0,0,1-8,8H96a23.84,23.84,0,0,0-8,1.38V95a32,32,0,1,0-16,0v66a32,32,0,1,0,16,0V144a8,8,0,0,1,8-8h88a24,24,0,0,0,24-24V95A32.06,32.06,0,0,0,232,64ZM64,64A16,16,0,1,1,80,80,16,16,0,0,1,64,64ZM96,192a16,16,0,1,1-16-16A16,16,0,0,1,96,192ZM200,80a16,16,0,1,1,16-16A16,16,0,0,1,200,80Z"/></svg><span id="gittext">Perubahan</span><span id="gitcount" class="gitcount" hidden></span></button>
     <button id="themebtn" class="iconbtn" type="button"></button>
-    <button data-cmd="/exit" class="danger" title="Tutup claude-code-mini (percakapan tetap tersimpan)"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M120,216a8,8,0,0,1-8,8H48a8,8,0,0,1-8-8V40a8,8,0,0,1,8-8h64a8,8,0,0,1,0,16H56V208h56A8,8,0,0,1,120,216Zm109.66-93.66-40-40a8,8,0,0,0-11.32,11.32L204.69,120H112a8,8,0,0,0,0,16h92.69l-26.35,26.34a8,8,0,0,0,11.32,11.32l40-40A8,8,0,0,0,229.66,122.34Z"/></svg><span>Keluar</span></button>
+    <button id="morebtn" class="iconbtn" type="button" title="Menu lainnya" aria-label="Menu lainnya" aria-haspopup="menu" aria-expanded="false" aria-controls="moremenu"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M140,128a12,12,0,1,1-12-12A12,12,0,0,1,140,128Zm56-12a12,12,0,1,0,12,12A12,12,0,0,0,196,116ZM60,116a12,12,0,1,0,12,12A12,12,0,0,0,60,116Z"/></svg></button>
   </div>
 </header>
 <a class="skip" href="#input" id="skip">Langsung ke kolom pesan</a>
@@ -8288,6 +8341,13 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
 <div id="errtoast" class="toast on" role="alert" hidden><svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm-8-80V80a8,8,0,0,1,16,0v56a8,8,0,0,1-16,0Zm20,36a12,12,0,1,1-12-12A12,12,0,0,1,140,172Z"/></svg><span id="errtext"></span><button id="errclose" class="iconbtn" type="button" title="Tutup pesan" aria-label="Tutup pesan"><svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg></button></div>
 <div id="notice" class="notice" hidden><span id="noticeText"></span><span id="noticeCopy"></span>
   <button id="noticeClose" class="iconbtn" title="Tutup" aria-label="Tutup">×</button></div>
+<div id="moremenu" class="menu" role="menu" aria-label="Menu lainnya" hidden></div>
+<div id="setpanel" class="menu setpanel" role="dialog" aria-label="Mode, model, dan effort" hidden>
+  <label><span>Mode</span><select id="mode" title="Mode izin (Shift+Tab untuk ganti)" aria-label="Mode izin"></select></label>
+  <label><span>Model</span><select id="model" title="Model Claude" aria-label="Model"></select></label>
+  <label title="Seberapa keras Claude berpikir: makin tinggi makin teliti, tapi lebih lambat dan lebih mahal"><span>Effort</span><select id="effort" aria-label="Effort"></select></label>
+  <div class="menu-note">Shift+Tab di kolom pesan = ganti mode</div>
+</div>
 <div id="drop"><div>Lepaskan untuk melampirkan</div></div>
 <dialog id="usage" aria-labelledby="usagetitle"><div class="uhead"><h2 id="usagetitle">Biaya 30 hari terakhir</h2>
 <form method="dialog"><button class="iconbtn" value="close" aria-label="Tutup dashboard biaya" title="Tutup (Esc)"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg></button></form></div>
@@ -8311,7 +8371,7 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
 <button id="tobottom" type="button" hidden title="Ke pesan terbaru" aria-label="Ke pesan terbaru"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,149.66l-72,72a8,8,0,0,1-11.32,0l-72-72a8,8,0,0,1,11.32-11.32L120,196.69V40a8,8,0,0,1,16,0V196.69l58.34-58.35a8,8,0,0,1,11.32,11.32Z"/></svg></button>
 <div id="dock"><div class="inner">
   <div id="working" hidden aria-live="polite"><svg class="beat" viewBox="0 0 256 128" aria-hidden="true"><polyline class="trace" points="8,64 76,64 96,40 116,64 132,64 152,8 176,120 196,64 248,64"/><polyline class="pulse" pathLength="100" points="8,64 76,64 96,40 116,64 132,64 152,8 176,120 196,64 248,64"/></svg><div class="txt" id="workingText"></div>
-    <button id="stop" class="danger" title="Hentikan Claude (Esc)"><svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M200,40H56A16,16,0,0,0,40,56V200a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V56A16,16,0,0,0,200,40Zm0,160H56V56H200V200Z"/></svg><span>Stop</span></button></div>
+    <button id="stop" class="danger" title="Hentikan Claude (Esc)"><svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M200,40H56A16,16,0,0,0,40,56V200a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V56A16,16,0,0,0,200,40Zm0,160H56V56H200V200Z"/></svg><span>Stop</span><kbd>Esc</kbd></button></div>
   <div class="rows" id="rows"></div>
   <div id="chips"></div>
   <div class="composer">
@@ -8321,10 +8381,9 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
     <textarea id="input" rows="1" aria-label="Pesan untuk Claude" aria-autocomplete="list" aria-controls="sugg" autofocus></textarea>
     <button id="send" class="primary" title="Kirim (Enter)" aria-label="Kirim"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,117.66a8,8,0,0,1-11.32,0L136,59.31V216a8,8,0,0,1-16,0V59.31L61.66,117.66a8,8,0,0,1-11.32-11.32l72-72a8,8,0,0,1,11.32,0l72,72A8,8,0,0,1,205.66,117.66Z"/></svg></button>
   </div>
+  <div id="keyhint" class="hintkeys" hidden><kbd>Enter</kbd> kirim · <kbd>Shift+Enter</kbd> baris baru · <kbd>/</kbd> perintah · <kbd>@</kbd> file · <kbd>!</kbd> command</div>
   <footer>
-    <label><span>Mode</span><select id="mode" title="Mode izin (Shift+Tab untuk ganti)" aria-label="Mode izin"></select></label>
-    <label><span>Model</span><select id="model" title="Model Claude" aria-label="Model"></select></label>
-    <label title="Seberapa keras Claude berpikir: makin tinggi makin teliti, tapi lebih lambat dan lebih mahal"><span>Effort</span><select id="effort" aria-label="Effort"></select></label>
+    <button id="setbtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="setpanel"><span id="settext"></span><svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M213.66,101.66l-80,80a8,8,0,0,1-11.32,0l-80-80A8,8,0,0,1,53.66,90.34L128,164.69l74.34-74.35a8,8,0,0,1,11.32,11.32Z"/></svg></button>
     <span class="fstat"><span id="ci" class="pill" title="Status CI pull request yang dipantau (/pr watch)"></span><span id="limit" class="pill" role="status" title="Menunggu limit API reset · /limit untuk mengatur lanjut otomatis atau manual"></span><span id="goal" class="pill"></span><span id="ctx" class="pill"></span><button id="cost" class="pill" type="button" title="Biaya · klik untuk dashboard biaya (/cost)" aria-haspopup="dialog"></button>
       <button id="actbtn" type="button" title="Aksi proyek (.claude-code-mini.json / t3.json): setup, dev, test…" aria-haspopup="menu" aria-expanded="false" aria-controls="actmenu" hidden><svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M232.4,114.49,88.32,26.35a16,16,0,0,0-16.2-.3A15.86,15.86,0,0,0,64,39.87V216.13A15.94,15.94,0,0,0,80,232a16.07,16.07,0,0,0,8.36-2.35L232.4,141.51a15.81,15.81,0,0,0,0-27ZM80,215.94V40l143.83,88Z"/></svg><span>Aksi</span></button>
       <button id="notifybtn" class="iconbtn" type="button"></button>
@@ -8388,6 +8447,7 @@ function jump() { const sb = main.style.scrollBehavior; main.style.scrollBehavio
 function toBottom(stick) { if (stick) jump(); else if (!nearBottom()) { $("tobottom").hidden = false; $("tobottom").classList.add("new"); } }
 function add(node, isLog) {
   const stick = nearBottom();
+  sealSteps();
   const empty = chat.querySelector(".empty");
   if (empty) empty.remove();
   chat.appendChild(node);
@@ -8468,16 +8528,18 @@ async function copyText(text) {
     return ok;
   }
 }
-function copyBtn(tip, getText) {
-  const b = mk("button", "cpy"); b.type = "button"; b.innerHTML = ICON_COPY;
+function copyBtn(tip, getText, label) {  // label: teks di samping ikon (mis. "Salin" di bawah jawaban)
+  const b = mk("button", "cpy" + (label ? " wide" : "")); b.type = "button";
+  const paint = (svg, text) => { b.innerHTML = svg; if (label) b.appendChild(document.createTextNode(text)); };
+  paint(ICON_COPY, label);
   b.dataset.tip = tip; b.setAttribute("aria-label", tip);
   b.onclick = async (e) => {
     e.stopPropagation();
     const ok = await copyText(getText());
-    b.innerHTML = ok ? ICON_OK : ICON_COPY; b.classList.toggle("ok", ok); b.classList.toggle("fail", !ok);
+    paint(ok ? ICON_OK : ICON_COPY, ok ? "Disalin" : label); b.classList.toggle("ok", ok); b.classList.toggle("fail", !ok);
     b.dataset.tip = ok ? "Disalin" : "Gagal menyalin";
     clearTimeout(b._t);
-    b._t = setTimeout(() => { b.innerHTML = ICON_COPY; b.classList.remove("ok", "fail"); b.dataset.tip = tip; }, 1600);
+    b._t = setTimeout(() => { paint(ICON_COPY, label); b.classList.remove("ok", "fail"); b.dataset.tip = tip; }, 1600);
   };
   return b;
 }
@@ -8514,7 +8576,7 @@ const sideOpen = () => document.body.classList.contains("side-open");
 const SIDE_KEY = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘B" : "Ctrl+B";
 function setSide(open, remember) {
   document.body.classList.toggle("side-open", open);
-  ["histbtn", "sidetoggle"].forEach(id => $(id).setAttribute("aria-pressed", open ? "true" : "false"));
+  $("sidetoggle").setAttribute("aria-pressed", open ? "true" : "false");
   const tip = (open ? "Sembunyikan" : "Tampilkan") + " riwayat obrolan (" + SIDE_KEY + ")";
   ["sidetoggle", "sidehide"].forEach(id => { $(id).title = tip; $(id).setAttribute("aria-label", tip); });
   $("side").inert = !open;  // tersembunyi: isinya tidak bisa difokus lewat Tab
@@ -8809,6 +8871,48 @@ function showUpdate(text) {
   $("notice").hidden = false;
 }
 
+// ---------- kelompok langkah: kartu tool berturut-turut; yang sudah sukses diciutkan jadi satu baris ----------
+let steps = null;  // kelompok yang masih menerima kartu (selama belum ada elemen lain sesudahnya)
+const ICON_CARET = '<svg class="ic caret" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M181.66,133.66l-80,80a8,8,0,0,1-11.32-11.32L164.69,128,90.34,53.66a8,8,0,0,1,11.32-11.32l80,80A8,8,0,0,1,181.66,133.66Z"/></svg>';
+function stepsGroup() {
+  if (steps && steps.el === chat.lastElementChild) return steps;
+  const el = mk("div", "steps open"), head = mk("button", "steps-head"), body = mk("div", "steps-body");
+  head.type = "button"; head.setAttribute("aria-expanded", "true");
+  head.innerHTML = ICON_CARET; head.appendChild(mk("span", "steps-sum"));
+  head.onclick = () => { const o = !el.classList.contains("open"); el.classList.toggle("open", o); head.setAttribute("aria-expanded", o ? "true" : "false"); el.dataset.user = "1"; };
+  el.append(head, body);
+  const stick = nearBottom();
+  chat.appendChild(el); lastLog = null;
+  toBottom(stick);
+  steps = { el, head, body, cards: [] };
+  return steps;
+}
+function stepsSummary(g) {  // "3 langkah · Update ×2 · Bash" (+ "1 gagal" / "berjalan…")
+  const counts = new Map();
+  g.cards.forEach(c => counts.set(c.dataset.name, (counts.get(c.dataset.name) || 0) + 1));
+  const names = [...counts].map(([n, k]) => n + (k > 1 ? " ×" + k : "")).join(" · ");
+  const err = g.cards.filter(c => c.classList.contains("err")).length, run = g.cards.some(c => c.classList.contains("run"));
+  let t = (g.cards.length === 1 ? names + (g.cards[0].dataset.sum ? " · " + g.cards[0].dataset.sum : "") : g.cards.length + " langkah · " + names);
+  if (err) t += " · " + err + " gagal";
+  g.head.querySelector(".steps-sum").textContent = t;
+  g.el.classList.toggle("err", !!err); g.el.classList.toggle("run", run);
+  g.head.title = run ? "Sedang berjalan" : "Klik untuk " + (g.el.classList.contains("open") ? "menyembunyikan" : "melihat") + " rincian langkah";
+}
+function sealSteps() {  // ada elemen lain sesudah kelompok: ciutkan kalau semua langkahnya sukses
+  const g = steps;
+  if (!g) return;
+  steps = null;
+  stepsSummary(g);
+  if (g.el.dataset.user) return;  // dibuka/ditutup sendiri oleh user: jangan diubah
+  const ok = g.cards.every(c => !c.classList.contains("run") && !c.classList.contains("err"));
+  g.el.classList.toggle("open", !ok); g.head.setAttribute("aria-expanded", ok ? "false" : "true");
+}
+function addTool(card) {
+  const g = stepsGroup(), stick = nearBottom();
+  g.body.appendChild(card); g.cards.push(card); stepsSummary(g);
+  toBottom(stick);
+}
+
 // ---------- event dari claude-code-mini ----------
 const H = {
   user(ev) {  // lampiran tampil sebagai label kecil, bukan daftar path
@@ -8858,7 +8962,7 @@ const H = {
   models(ev) { st.models = ev.models || {}; st.modelInfo = ev.model_info || {}; selects(); },
   reset(ev) {  // percakapan berganti: lembar baru, bukan lanjut di bawah percakapan sebelumnya
     switching(false);
-    chat.textContent = ""; tools.clear(); asks.clear(); lastLog = null; answers.length = 0; lastSpeaker = ""; lastUserText = "";
+    chat.textContent = ""; tools.clear(); asks.clear(); lastLog = null; steps = null; answers.length = 0; lastSpeaker = ""; lastUserText = "";
     if (ev.kind === "resume") {
       const t = mk("div", "convtitle"); t.appendChild(mk("span", null, ev.title || "Percakapan sebelumnya")); chat.appendChild(t);
     } else chat.appendChild(emptyState());
@@ -8881,7 +8985,7 @@ const H = {
     if (ev.text) {
       answers.push(ev.text);
       const acts = mk("div", "acts");
-      acts.appendChild(copyBtn("Salin jawaban · /copy", () => ev.text));
+      acts.appendChild(copyBtn("Salin jawaban · /copy", () => ev.text, "Salin"));
       if (lastUserText && !lastUserText.startsWith("/")) acts.appendChild(retryBtn(lastUserText));
       box.appendChild(acts);
     }
@@ -8898,19 +9002,26 @@ const H = {
   tool(ev) {
     if (!ev.nested) speaker();
     const card = mk("div", "tool run" + (ev.nested ? " nested" : ""));
+    card.dataset.name = ev.name || ""; card.dataset.sum = (ev.summary || "").slice(0, 80);
     const head = mk("div", "head");
     head.appendChild(mk("span", "dot", "●"));
     head.appendChild(mk("span", "name", ev.name));
     if (ev.summary) head.appendChild(mk("span", "sum", ev.summary));
     if (ev.copy) head.appendChild(copyBtn("Salin command", () => ev.copy));
     card.appendChild(head);
-    if (ev.detail) { const pre = mk("pre", "detail"); pre.innerHTML = ev.detail; card.appendChild(pre); }
+    if (ev.detail) {  // satu baris (mis. keterangan command) = teks biasa; beberapa baris (diff, kode) = monospace
+      const pre = mk("pre", "detail"); pre.innerHTML = ev.detail;
+      if (!pre.textContent.trim().includes("\n")) pre.classList.add("prose");
+      card.appendChild(pre);
+    }
     tools.set(ev.id, card);
-    add(card);
+    addTool(card);
   },
   tool_result(ev) {
     const box = mk("div", "result" + (ev.error ? " err" : ""));
-    box.appendChild(mk("pre", null, "⎿  " + ev.summary));
+    const out = mk("pre", null, ev.summary || "");
+    if (!(ev.summary || "").includes("\n") && !ev.full) out.classList.add("prose");
+    box.appendChild(out);
     if (ev.full) {
       const d = mk("details");
       d.appendChild(mk("summary", null, "Lihat output lengkap"));
@@ -8923,9 +9034,37 @@ const H = {
     card.classList.remove("run");
     if (ev.error) card.classList.add("err");
     card.appendChild(box);
+    const g = card.closest(".steps");
+    if (g) {
+      if (steps && steps.el === g) stepsSummary(steps);
+      else {  // kelompok sudah ditutup (hasil datang belakangan): perbarui ringkasannya
+        const cards = [...g.querySelectorAll(":scope > .steps-body > .tool")];
+        stepsSummary({ el: g, head: g.querySelector(".steps-head"), cards });
+        if (ev.error && !g.dataset.user) { g.classList.add("open"); g.querySelector(".steps-head").setAttribute("aria-expanded", "true"); }
+      }
+    }
     toBottom(stick);
   },
   log(ev) {
+    // akhir giliran: "✓ Selesai" lalu "  ·  4 langkah · … · biaya: $x · total sesi: $y" (bisa datang sebagai dua event)
+    const tmp = mk("div"); tmp.innerHTML = ev.html;
+    const txt = tmp.textContent.trim();
+    const head = /^(✓ (?:Selesai|Respons otomatis selesai))(?:\s+·\s+(.+))?$/s.exec(txt);
+    const tail = !head && lastLog && lastLog.classList.contains("donestat") && !lastLog.dataset.full
+      && lastLog === chat.lastElementChild && /^·\s+(.+)$/s.exec(txt);
+    if (head || tail) {
+      const row = head ? mk("div", "donestat") : lastLog;
+      if (head) { row.appendChild(mk("span", "ok", head[1])); row.title = head[1]; add(row, true); }
+      const stats = head ? head[2] : tail[1];
+      if (stats) {
+        const parts = stats.split(" · ").map(x => x.trim());
+        const dur = parts.find(x => / detik$/.test(x)), cost = (parts.find(x => /^biaya: /.test(x)) || "").replace(/^biaya: /, "");
+        [dur, cost.replace(/^\$(\d+\.\d{2})\d*$/, "$$$1")].filter(Boolean).forEach(x => row.appendChild(mk("span", null, x)));
+        row.title = row.title + " · " + parts.join(" · ");
+        row.dataset.full = "1";
+      }
+      return;
+    }
     if (lastLog && lastLog === chat.lastElementChild) {
       const stick = nearBottom();
       lastLog.insertAdjacentHTML("beforeend", ev.html);
@@ -9024,10 +9163,8 @@ const H = {
     $("cost").textContent = (s.cost || "") + (s.cost_all ? " · semua " + s.cost_all : "");
     $("cost").title = s.cost_all ? "Biaya percakapan ini · total semua percakapan yang terbuka (--budget berlaku untuk totalnya)" : "Biaya percakapan ini";
     $("goal").innerHTML = s.goal ? icon("target") : ""; if (s.goal) $("goal").appendChild(document.createTextNode(s.goal.replace(EMOJI_LEAD, "")));
-    const narrow = (input.clientWidth || window.innerWidth) < 600;  // lebar kolom pesan (panel samping ikut dihitung)
-    input.placeholder = s.busy
-      ? (narrow ? "Pesan susulan… (Esc = hentikan)" : "Ketik pesan susulan… Enter = kirim (dibaca Claude setelah langkah ini) · Esc = hentikan")
-      : (narrow ? "Ketik pesan…" : "Ketik pesan… Enter kirim · Shift+Enter baris baru · / perintah · @ file · ! command");
+    input.placeholder = s.busy ? "Pesan susulan (dibaca Claude setelah langkah ini)…" : "Ketik pesan…";
+    keyHint();
     title();
   },
   fatal(ev) { banner(ev.text, "err"); },
@@ -9213,6 +9350,10 @@ function guard(cmd) {
     return confirm("Claude masih bekerja atau ada tugas background; " + word + " akan menghentikannya. Lanjut?");
   return true;
 }
+// baris petunjuk tombol di bawah kolom pesan: tampil untuk pengguna baru, hilang setelah beberapa pesan terkirim
+const HINT_SENDS = 5;
+function hintCount() { try { return Number(localStorage.getItem("ccmini.hintsends") || 0); } catch (e) { return HINT_SENDS; } }
+function keyHint() { $("keyhint").hidden = st.busy || hintCount() >= HINT_SENDS || !!input.value; }
 function send() {
   let text = input.value.trim();
   if (pending.some(a => a.state === "busy")) { toast("Tunggu sebentar, lampiran masih diunggah…"); return; }
@@ -9239,14 +9380,20 @@ function send() {
   });
   sent.push(text); histIdx = -1;
   input.value = ""; autosize(); hideSugg();
+  try { localStorage.setItem("ccmini.hintsends", String(hintCount() + 1)); } catch (e) { /* tanpa storage */ }
+  keyHint();
 }
-document.querySelectorAll("[data-cmd]").forEach(b => b.onclick = () => {
-  const cmd = b.dataset.cmd;
-  if (cmd === "/exit" && !confirm("Tutup claude-code-mini? Percakapan tetap tersimpan dan bisa dilanjutkan nanti.")) return;
+function runCmd(cmd) {
+  if (cmd === "/exit") {
+    const busy = st.busy || st.asking || st.tasks.length;
+    if (!confirm(busy ? "Claude masih bekerja. Tutup claude-code-mini dan hentikan pekerjaannya?\n\nPercakapan tetap tersimpan dan bisa dilanjutkan nanti."
+                      : "Tutup claude-code-mini? Percakapan tetap tersimpan dan bisa dilanjutkan nanti.")) return;
+    post("send", { text: cmd }); return;
+  }
   if (cmd === "/clear") { goConversation(cmd); return; }
   if (!guard(cmd)) return;
   post("send", { text: cmd });
-});
+}
 $("send").onclick = send;
 $("stop").onclick = () => post("stop");
 function pickSetting(action, body) {
@@ -9288,6 +9435,7 @@ function selects() {
     ef.dataset.sig = levels.join();
   }
   ef.value = st.effort;
+  settingsChip();
 }
 
 // saran /perintah dan @path
@@ -9329,7 +9477,7 @@ function applySugg(it) {
   if (it.value.endsWith("/") || it.value.endsWith("\\")) scheduleSugg();  // folder: lanjut ke isinya
 }
 
-input.addEventListener("input", () => { if (histIdx >= 0 && input.value !== sent[histIdx]) histIdx = -1; autosize(); scheduleSugg(); });
+input.addEventListener("input", () => { if (histIdx >= 0 && input.value !== sent[histIdx]) histIdx = -1; autosize(); scheduleSugg(); keyHint(); });
 input.addEventListener("blur", () => setTimeout(hideSugg, 150));
 input.addEventListener("keydown", (e) => {
   if (!sugg.hidden && suggItems.length) {
@@ -9373,7 +9521,6 @@ document.addEventListener("keydown", (e) => {
   if (e.key.length === 1 && e.key !== " " && t.tagName !== "BUTTON") input.focus();  // mengetik di mana saja -> kolom pesan
 });
 
-$("histbtn").onclick = () => setSide(!sideOpen(), true);
 $("sidetoggle").onclick = () => setSide(!sideOpen(), true);
 $("sidehide").onclick = () => setSide(false, true);
 document.addEventListener("keydown", (e) => {  // Ctrl+B / ⌘B: tampilkan/sembunyikan sidebar (juga saat mengetik)
@@ -9383,7 +9530,7 @@ document.addEventListener("keydown", (e) => {  // Ctrl+B / ⌘B: tampilkan/sembu
 });
 $("sidenew").onclick = () => goConversation("/clear");
 document.addEventListener("click", (e) => {  // layar sempit: sidebar menutupi halaman, klik di luarnya = tutup
-  if (sideOpen() && !sideWide() && !$("side").contains(e.target) && !e.target.closest("#histbtn, #sidetoggle")) setSide(false, false);
+  if (sideOpen() && !sideWide() && !$("side").contains(e.target) && !e.target.closest("#sidetoggle")) setSide(false, false);
 });
 {
   const savedOpen = () => { try { return localStorage.getItem("ccmini.side") !== "0"; } catch (e) { return true; } };
@@ -9568,8 +9715,12 @@ H.open_changes = (ev) => { if (!replaying) setChanges(true, ev.view || "uncommit
     $("gitbtn").hidden = !s.is_git;
     if (g !== chg.git) {
       chg.git = g;
-      $("gittext").textContent = g.replace(/^⎇\s*/, "") || "Perubahan";  // ikon cabang sudah ada di tombol
-      $("gitbtn").classList.toggle("dirty", g.includes("±"));
+      const m = /^⎇?\s*(.*?)\s*(?:±(\d+))?$/.exec(g) || [], br = m[1] || "", n = m[2] ? Number(m[2]) : 0;
+      $("gittext").textContent = br || "Perubahan";  // ikon cabang sudah ada di tombol
+      const cnt = $("gitcount"); cnt.hidden = !n; cnt.textContent = n ? n + " berubah" : "";
+      $("gitbtn").classList.toggle("dirty", !!n);
+      $("gitbtn").title = (br ? "Branch " + br + " · " : "") + (n ? n + " file berubah, belum di-commit" : "tidak ada perubahan yang belum di-commit")
+        + " · klik untuk melihat diff, commit, atau buat PR (Ctrl+Shift+G)";
       if (chgOpen() && !st.busy) loadChanges();
     }
   };
@@ -9789,6 +9940,68 @@ $("actmenu").addEventListener("keydown", (e) => {
   } else if (e.key === "Tab") closeActMenu(false);
 });
 document.addEventListener("click", (e) => { if (!$("actmenu").hidden && !$("actmenu").contains(e.target)) closeActMenu(false); });
+
+// ---------- menu ⋯ (percakapan baru, rewind, bantuan, keluar) & panel Mode/Model/Effort ----------
+function popup(menu, btn, below) {  // menu melayang di dekat tombolnya: Esc / klik di luar = tutup, panah = pindah
+  document.body.appendChild(menu);
+  const items = () => [...menu.querySelectorAll("button, select")];
+  const close = (focusBtn) => {
+    if (menu.hidden) return;
+    menu.hidden = true; btn.setAttribute("aria-expanded", "false");
+    if (focusBtn) btn.focus();
+  };
+  const open = () => {
+    menu.hidden = false; btn.setAttribute("aria-expanded", "true");
+    const r = btn.getBoundingClientRect();
+    menu.style.left = Math.max(8, Math.min(below ? r.right - menu.offsetWidth : r.left, innerWidth - menu.offsetWidth - 8)) + "px";
+    menu.style.top = (below ? r.bottom + 8 : Math.max(8, r.top - menu.offsetHeight - 8)) + "px";
+    const first = items()[0]; if (first) first.focus();
+  };
+  btn.addEventListener("click", (e) => { e.stopPropagation(); if (menu.hidden) open(); else close(false); });
+  menu.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(true); return; }
+    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && e.target.tagName === "BUTTON") {
+      const list = items(), i = list.indexOf(document.activeElement);
+      e.preventDefault(); e.stopPropagation();
+      list[(i + (e.key === "ArrowDown" ? 1 : -1) + list.length) % list.length].focus();
+    }
+  });
+  document.addEventListener("click", (e) => { if (!menu.hidden && !menu.contains(e.target)) close(false); });
+  return { open, close };
+}
+const ICON_PLUS = '<svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg>';
+const ICON_REWIND = '<svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M232,144a64.07,64.07,0,0,1-64,64H80a8,8,0,0,1,0-16h88a48,48,0,0,0,0-96H51.31l34.35,34.34a8,8,0,0,1-11.32,11.32l-48-48a8,8,0,0,1,0-11.32l48-48A8,8,0,0,1,85.66,45.66L51.31,80H168A64.07,64.07,0,0,1,232,144Z"/></svg>';
+const ICON_EXIT = '<svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M120,216a8,8,0,0,1-8,8H48a8,8,0,0,1-8-8V40a8,8,0,0,1,8-8h64a8,8,0,0,1,0,16H56V208h56A8,8,0,0,1,120,216Zm109.66-93.66-40-40a8,8,0,0,0-11.32,11.32L204.69,120H112a8,8,0,0,0,0,16h92.69l-26.35,26.34a8,8,0,0,0,11.32,11.32l40-40A8,8,0,0,0,229.66,122.34Z"/></svg>';
+const MORE = [
+  ["/clear", ICON_PLUS, "Percakapan baru", "Konteks lama dibuang (tetap ada di riwayat)"],
+  ["/rewind", ICON_REWIND, "Rewind", "Kembalikan file ke sebelum prompt tertentu"],
+  ["/help", icon("question"), "Bantuan", "Perintah dan pintasan"],
+  null,
+  ["/exit", ICON_EXIT, "Keluar", "Tutup claude-code-mini; percakapan tetap tersimpan"],
+];
+const moreMenu = popup($("moremenu"), $("morebtn"), true);
+MORE.forEach(it => {
+  if (!it) { $("moremenu").appendChild(mk("div", "menu-sep")); return; }
+  const [cmd, svg, label, sub] = it, b = mk("button", cmd === "/exit" ? "danger" : null);
+  b.type = "button"; b.setAttribute("role", "menuitem");
+  const nm = mk("span"); nm.innerHTML = svg; nm.appendChild(document.createTextNode(label));
+  b.append(nm, mk("small", null, sub));
+  b.onclick = () => { moreMenu.close(false); runCmd(cmd); };
+  $("moremenu").appendChild(b);
+});
+popup($("setpanel"), $("setbtn"), false);
+["mode", "model", "effort"].forEach(id => $(id).addEventListener("change", settingsChip));
+function settingsChip() {  // ringkasan di footer: "Sonnet 5.5 · auto-terima edit · effort tinggi"
+  const label = (sel) => { const o = sel.options[sel.selectedIndex]; return o ? o.textContent : ""; };
+  const model = (((st.modelInfo || {})[st.model] || {}).label || label($("model")) || st.model || "").split(" · ")[0];
+  const mode = (label($("mode")) || "").replace(/^[^\p{L}\p{N}]+/u, "");
+  const bits = [model, mode];
+  if (st.effort) bits.push("effort " + (st.efforts[st.effort] || st.effort));
+  $("settext").textContent = bits.filter(Boolean).join(" · ");
+  const b = $("setbtn");
+  b.classList.toggle("yolo", st.mode === "bypassPermissions");
+  b.title = "Mode izin, model, dan effort (klik untuk ganti) · Shift+Tab = ganti mode";
+}
 
 applyTheme();
 chat.appendChild(emptyState());
@@ -10500,6 +10713,7 @@ class WebUI(UI):
             working = "! command sedang berjalan… (esc untuk berhenti)"
         else:
             working = ""
+        working = re.sub(r"\s*·\s*esc untuk berhenti(?=\))|\s*\(esc untuk berhenti\)", "", working)  # GUI: tombol "Stop Esc"
         g = self.goal
         return {
             "busy": self.busy() or auto, "working": working, "asking": bool(self.waiters),

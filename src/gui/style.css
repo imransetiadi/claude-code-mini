@@ -190,7 +190,8 @@ body.side-open .side-inner { animation: slidein var(--t-move) both; }
 @media (hover: none) { .sess .acts { opacity: 1; } }
 .sess.on { background: var(--active); border-color: var(--border2); }
 .sess.on .t { font-weight: 500; }
-.sess .t { font: 400 14px/20px var(--sans); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sess .t { font: 400 14px/20px var(--sans); color: var(--text); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  line-clamp: 2; overflow-wrap: anywhere; }
 .sess .w { font: 400 12px/16px var(--sans); color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sess-empty { color: var(--faint); font: 400 14px/20px var(--sans); padding: 8px 12px; }
 #running { padding: 0 8px 8px; margin-bottom: 4px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 2px; }
@@ -199,12 +200,16 @@ body.side-open .side-inner { animation: slidein var(--t-move) both; }
 .rdot { display: inline-block; width: 8px; height: 8px; border-radius: 9999px; margin-right: 8px; vertical-align: 1px; background: var(--faint); }
 .rdot.rd-busy { background: var(--accent); animation: shimmer 1.2s var(--ease) infinite; }
 .rdot.rd-ask { background: var(--warn); }
-#histbtn .count { font: 600 12px/16px var(--sans); min-width: 16px; padding: 0 4px; border-radius: 9999px; background: var(--active); color: var(--text); text-align: center; }
-#histbtn .count.warn { background: var(--warn); color: #000000; }
-#histbtn[aria-pressed="true"], #gitbtn[aria-pressed="true"] { background: var(--active); border-color: var(--border2); color: var(--text); }
+/* jumlah percakapan yang terbuka: lencana kecil di pojok tombol sidebar */
+#sidetoggle { position: relative; }
+#sidetoggle .count { position: absolute; top: -4px; right: -4px; font: 600 12px/16px var(--sans); min-width: 16px; padding: 0 4px; border-radius: 9999px;
+  background: var(--accent); color: var(--primary-fg); text-align: center; cursor: pointer; }
+#sidetoggle .count.warn { background: var(--warn); color: #000000; }
+#gitbtn[aria-pressed="true"] { background: var(--active); border-color: var(--border2); color: var(--text); }
+#gitbtn .gitcount { font: 400 12px/16px var(--sans); color: var(--muted); }
 /* panel Perubahan (diff per giliran / belum masuk commit / branch), diadopsi dari T3 Code */
 #gitbtn span { font: 400 12px/16px var(--mono); max-width: 224px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#gitbtn.dirty span::after { content: ""; display: inline-block; width: 8px; height: 8px; margin-left: 8px; border-radius: 9999px; background: var(--warn); vertical-align: 1px; }
+#gitbtn.dirty #gittext::after { content: ""; display: inline-block; width: 8px; height: 8px; margin-left: 8px; border-radius: 9999px; background: var(--warn); vertical-align: 1px; }
 #changes { display: flex; width: 0; flex: none; min-height: 0; overflow: hidden; background: var(--panel); border-left: 0 solid var(--border); }
 body.chg-open #changes { width: min(600px, 48vw); border-left-width: 1px; }
 .chg-inner { width: min(600px, 48vw); flex: none; display: flex; flex-direction: column; min-height: 0; }
@@ -254,6 +259,17 @@ body.chg-open .chg-inner { animation: slideleft var(--t-move) both; }
 .menu button:hover:not(:disabled) { background: var(--hover); }
 .menu button small { color: var(--faint); font: 400 12px/16px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu .menu-note { color: var(--faint); font: 400 12px/16px var(--sans); padding: 8px 12px; }
+.menu .menu-sep { height: 1px; background: var(--border); margin: 4px 8px; }
+.menu button > span { display: inline-flex; align-items: center; gap: 8px; }
+.menu button.danger, .menu button.danger small { color: var(--err); }
+#moremenu button small { font-family: var(--sans); padding-left: 24px; }
+/* panel Mode / Model / Effort (dibuka dari chip ringkasan di footer) */
+.setpanel { padding: 12px; gap: 8px; min-width: 288px; }
+.setpanel label { display: grid; grid-template-columns: 64px 1fr; align-items: center; gap: 8px; font: 400 12px/16px var(--sans); color: var(--muted); }
+.setpanel select { font: 400 14px/20px var(--sans); background: var(--raised); color: var(--text); border: 1px solid var(--border2); border-radius: 8px;
+  padding: 4px 8px; min-width: 0; cursor: pointer; }
+.setpanel select.yolo { color: var(--err); font-weight: 600; border-color: var(--err); }
+.setpanel .menu-note { padding: 4px 0 0; }
 @media (max-width: 859px) {
   #changes, body.chg-open #changes { position: fixed; z-index: 40; top: 0; bottom: 0; right: 0; width: min(600px, 96vw);
     transform: translateX(102%); transition: transform var(--t-move); border-left-width: 1px; }
@@ -288,6 +304,24 @@ details.thinking div { white-space: pre-wrap; padding: 4px 0 0; }
 .tool details summary { cursor: pointer; font: 500 12px/16px var(--sans); color: var(--accent); margin-top: 4px; }
 .tool details pre { max-height: 360px; overflow: auto; background: var(--code); padding: 8px 12px; border-radius: 8px; margin-top: 4px; color: var(--text); border: 1px solid var(--border); }
 pre.log { padding: 0 2px; color: var(--muted); }
+.tool pre.prose { font: 400 14px/20px var(--sans); white-space: normal; }
+.tool .result pre.prose { font-size: 13px; }
+.steps { display: flex; flex-direction: column; gap: 8px; }
+.steps-head { align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 4px 12px 4px 8px; border-radius: 9999px;
+  font: 400 13px/20px var(--sans); color: var(--muted); background: var(--panel); border-color: var(--border); }
+.steps-head:hover:not(:disabled) { color: var(--text); }
+.steps-head .steps-sum { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.steps-head::before { content: ""; width: 8px; height: 8px; border-radius: 9999px; background: var(--ok); flex: none; order: -1; }
+.steps.run .steps-head::before { background: var(--accent); animation: blink 1.6s var(--ease) infinite; }
+.steps.err .steps-head::before { background: var(--err); }
+.steps-head .caret { transition: transform var(--t-ui); }
+.steps.open .steps-head .caret { transform: rotate(90deg); }
+.steps-body { display: flex; flex-direction: column; gap: 8px; }
+.steps:not(.open) .steps-body { display: none; }
+/* akhir giliran: "✓ Selesai · 14.4 detik · $0.18" (rincian di tooltip) */
+.donestat { display: flex; gap: 8px; align-items: center; font: 400 12px/16px var(--sans); color: var(--faint); font-variant-numeric: tabular-nums; cursor: default; }
+.donestat > span + span::before { content: "·"; margin-right: 8px; }
+.donestat .ok { color: var(--ok); font-weight: 500; }
 /* kartu tanya (izin / rencana / pertanyaan): radius 16, padding 16 */
 .ask { border: 1px solid var(--warn); background: var(--panel); border-radius: 16px; padding: 16px; }
 .ask.questions { border-color: var(--accent-line); }
@@ -337,9 +371,10 @@ pre.log { padding: 0 2px; color: var(--muted); }
 #working .beat .pulse { stroke-dasharray: 22 100; stroke-dashoffset: 22; animation: ecg 1.3s linear infinite; }
 @keyframes ecg { from { stroke-dashoffset: 22; } to { stroke-dashoffset: -100; } }
 @media (prefers-reduced-motion: reduce) { #working .beat .pulse { animation: none; stroke-dasharray: none; } }
-#working .txt { flex: 1; min-width: 0; font: 400 12px/16px var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#working button { padding: 4px 12px; font: 600 12px/16px var(--sans); }
-.rows { font: 400 12px/16px var(--mono); color: var(--muted); padding: 0 2px 8px; }
+#working .txt { flex: 1; min-width: 0; font: 400 12px/16px var(--sans); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#working button { padding: 4px 8px 4px 12px; font: 600 12px/16px var(--sans); }
+#stop kbd { font: 400 12px/16px var(--mono); padding: 0 4px; border-radius: 4px; border: 1px solid currentColor; opacity: .7; }
+.rows { font: 400 12px/16px var(--sans); color: var(--muted); padding: 0 2px 8px; }
 .rows:empty { display: none; }
 .rows div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* kolom pesan: radius 16, padding 4 -> isi radius 12 */
@@ -380,6 +415,7 @@ textarea { flex: 1; resize: none; font: 400 16px/24px var(--sans); padding: 8px;
   max-height: 40vh; min-height: 40px; }
 textarea:focus, textarea:focus-visible { outline: none; }
 textarea::placeholder, input::placeholder { color: var(--faint); }
+.hintkeys { font: 400 12px/16px var(--sans); color: var(--faint); padding: 8px 4px 0; }
 #send { height: 40px; width: 40px; padding: 0; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; }
 #send svg { width: 20px; height: 20px; }
 #sugg { position: absolute; left: 0; right: 0; bottom: 100%; margin-bottom: 8px; background: var(--panel); border: 1px solid var(--border2);
@@ -389,11 +425,12 @@ textarea::placeholder, input::placeholder { color: var(--faint); }
 #sugg div.on { background: var(--hover); color: var(--text); }
 /* Caption 5: 12/16 */
 footer { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; font: 400 12px/16px var(--sans); color: var(--muted); padding: 8px 2px 0; }
-footer label { display: inline-flex; align-items: center; gap: 8px; }
-footer select { font: 400 12px/16px var(--sans); background: var(--raised); color: var(--text); border: 1px solid var(--border2); border-radius: 9999px;
-  padding: 4px 8px; max-width: 232px; cursor: pointer; transition: border-color var(--t-ui); }
-footer select:hover { border-color: var(--faint); }
-footer select.yolo { color: var(--err); font-weight: 600; border-color: var(--err); }
+#setbtn { display: inline-flex; align-items: center; gap: 4px; font: 500 12px/16px var(--sans); padding: 4px 8px 4px 12px; border-radius: 9999px;
+  max-width: min(420px, 100%); color: var(--text); }
+#setbtn #settext { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+#setbtn .ic { color: var(--muted); }
+#setbtn.yolo { color: var(--err); border-color: var(--err); font-weight: 600; }
+#setbtn[aria-expanded="true"] { background: var(--active); }
 footer .pill { display: inline-flex; align-items: center; gap: 8px; padding: 2px 8px; border-radius: 9999px; border: 1px solid var(--border); background: var(--raised); font: 400 12px/16px var(--mono); }
 footer .pill:empty { display: none; }
 footer button { font: 600 12px/16px var(--sans); padding: 4px 8px; }
@@ -402,7 +439,7 @@ footer button { font: 600 12px/16px var(--sans); padding: 4px 8px; }
 #ctx.high::before { background: color-mix(in srgb, var(--err) 18%, transparent); }
 #goal { color: var(--accent); }
 footer .fstat { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }  /* pindah baris bersama-sama */
-#mode { max-width: 176px; } #effort { max-width: 152px; }
+
 #conn { display: inline-flex; align-items: center; gap: 8px; }
 #conn::before { content: ""; width: 8px; height: 8px; border-radius: 9999px; background: var(--ok); }
 #conn.lost::before { background: var(--err); }
@@ -415,12 +452,13 @@ footer .fstat { display: inline-flex; align-items: center; gap: 8px; flex-wrap: 
   .tool .detail, .tool .result { padding-left: 12px; } #chat { padding: 16px 12px 24px; } #dock .inner { padding: 8px 12px 12px; }
   .actions button span { display: none; } .actions button { padding: 8px; } .repo { display: none; }
   .empty .ideas { grid-template-columns: 1fr; } .empty { margin-top: 32px; } .empty h2 { font-size: 24px; line-height: 32px; }
-  footer select { max-width: 136px; }
-  footer label span { display: none; } header { gap: 8px; padding: 8px 12px; flex-wrap: nowrap; } .actions { flex-wrap: nowrap; gap: 4px; margin-left: auto; }
+ header { gap: 8px; padding: 8px 12px; flex-wrap: nowrap; } .actions { flex-wrap: nowrap; gap: 4px; margin-left: auto; }
   #tobottom { right: 12px; }
 }
 @media (max-width: 640px) {  /* ponsel: tanpa scroll horizontal; Riwayat = tombol panel di kiri, logo menggantikan nama */
-  .brand .name, #histbtn { display: none; }
+  .brand .name { display: none; }
+  #gitbtn .gitcount { display: none; } #setbtn { max-width: 100%; }
+  .hintkeys { display: none; }  /* layar sentuh: tanpa pintasan keyboard */
   header .actions button { padding: 4px; min-width: 32px; min-height: 32px; justify-content: center; }
   #changes .chg-foot button span { display: inline; }
   footer { gap: 8px; } footer .fstat { margin-left: 0; }
@@ -446,15 +484,16 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
 /* target klik minimal 24x24 CSS px (WCAG 2.2 AA) */
 .chip button { min-width: 24px; min-height: 24px; display: inline-flex; align-items: center; justify-content: center; }
 /* label pembicara: jawaban AI selalu ditandai "Claude" */
-.uacts { align-self: flex-end; display: flex; gap: 4px; margin-top: -8px; opacity: 0; transition: opacity var(--t-ui); }
+.uacts { align-self: flex-end; display: flex; gap: 4px; height: 24px; margin: -10px 0 -26px; position: relative; z-index: 1; opacity: 0; transition: opacity var(--t-ui); }
 .user:hover + .uacts, .uacts:hover, .uacts:focus-within { opacity: 1; }
 @media (hover: none) { .uacts { opacity: 1; } }
 .uacts .cpy { width: 24px; height: 24px; border-color: transparent; background: none; }
 .uacts .cpy::after { right: 0; }
 #ci.fail { color: var(--err); border-color: var(--err); }
 #limit { color: var(--warn); border-color: var(--warn); font-variant-numeric: tabular-nums; }
-.speaker { display: flex; align-items: center; gap: 8px; font: 500 14px/20px var(--sans); color: var(--muted); margin-top: 8px; }
+.speaker { display: flex; align-items: center; gap: 8px; font: 500 14px/20px var(--sans); color: var(--muted); margin-top: 4px; }
 .speaker .logo { width: 20px; height: 20px; }
+.reply .acts .cpy.wide { width: auto; padding: 0 8px; gap: 4px; font: 500 12px/16px var(--sans); }
 .reply .acts .retry { width: auto; padding: 0 8px; gap: 4px; font: 500 12px/16px var(--sans); }
 .retryrow { display: flex; gap: 8px; align-items: center; color: var(--muted); font: 400 14px/20px var(--sans); }
 .retryrow button { display: inline-flex; align-items: center; gap: 8px; }
@@ -617,7 +656,8 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
 :root:not([data-theme="light"]) .rdot.rd-busy { box-shadow: 0 0 8px var(--accent); }
 :root:not([data-theme="light"]) #conn::before { box-shadow: 0 0 8px var(--ok); }
 :root:not([data-theme="light"]) #conn.lost::before { box-shadow: 0 0 8px var(--err); }
-:root:not([data-theme="light"]) footer select, :root:not([data-theme="light"]) footer .pill { background: rgba(14,26,56,.8); }
+:root:not([data-theme="light"]) #setbtn, :root:not([data-theme="light"]) footer .pill { background: rgba(14,26,56,.8); }
+:root:not([data-theme="light"]) .steps-head { background: rgba(9,17,39,.78); }
 :root:not([data-theme="light"]) .reply.draft .md::after { text-shadow: 0 0 8px var(--accent); }
 
 /* sidebar, panel Perubahan, menu, dialog */
