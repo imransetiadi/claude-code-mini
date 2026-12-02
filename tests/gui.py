@@ -284,6 +284,18 @@ def test_flow(g):
           closed.get("ok") and [x["id"] for x in closed.get("items", [])] != [slot2] and len(closed.get("items", [])) == 1
           and not last.get("ok"), json.dumps([closed, last])[:400])
 
+    if shutil.which("git"):  # percakapan paralel di worktree sendiri (repo perlu minimal satu commit)
+        subprocess.run(["git", "add", "-A"], cwd=REPO, capture_output=True)
+        subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "dasar"], cwd=REPO, capture_output=True)
+        sp = g.api("spawn", {"worktree": True, "name": "tes-paralel"})
+        items = g.api("slots").get("items", [])
+        wt_slot = next((x for x in items if x["id"] == sp.get("slot")), {})
+        hello = next((e for e in g.replay(1.5, sp.get("slot", "")) if e["type"] == "hello"), {})
+        check("G31 percakapan paralel di worktree: folder & branch ccm/<nama> sendiri, tercantum di daftar",
+              sp.get("ok") and sp.get("branch") == "ccm/tes-paralel" and wt_slot.get("worktree") == "tes-paralel"
+              and "tes-paralel" in hello.get("repo", "") and hello.get("repo") != str(REPO), json.dumps([sp, wt_slot, hello.get("repo")])[:500])
+        g.api("close", {"id": sp.get("slot", "")})
+
     # plan mode -> persetujuan rencana (isi rencana dari file rencana)
     g.api("mode", {"mode": "plan"})
     g.wait(lambda e: e["type"] == "status" and e.get("mode") == "plan", 10)

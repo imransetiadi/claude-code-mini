@@ -1208,7 +1208,7 @@ LOCAL_COMMANDS = {
     "/commit": "commit semua perubahan; tanpa pesan = Claude yang menulis pesannya ( /commit <pesan> )",
     "/pr": "push branch + buat pull request GitHub (judul & deskripsi ditulis Claude, butuh gh)",
     "/run": "aksi proyek dari .claude-code-mini.json / t3.json ( /run = daftar, /run test = jalankan )",
-    "/worktree": "info worktree sesi ini (mulai di worktree baru: claude-code-mini --worktree nama)",
+    "/worktree": "daftar worktree · /worktree remove <nama> · /worktree prune (baru: claude-code-mini --worktree nama)",
     "/clear": "mulai percakapan baru (konteks lama dibuang)",
     "/exit": "keluar",
 }
@@ -5169,10 +5169,11 @@ async def confirm_text(ui: UI, title: str, text: str, yes: str, edit_hint: str) 
             return why.strip()
         return None
     console.print(Panel(Text(text), title=title, title_align="left", border_style="cyan"))
-    ans = ask(f"[bold]{yes}?[/] [dim](Enter/y = ya · e = ubah · n = batal)[/] › ")
-    if ans in ("", "y", "ya", "yes"):
+    ans = choose_menu([f"[bold]1[/] {yes}", "[bold]2[/] Ubah teksnya", "[bold]3[/] Batal"],
+                      f"[bold]{yes}?[/] [dim]\\[1/2/3, Enter=1 · e = ubah · n = batal][/] › ").strip().lower()
+    if ans in ("", "1", "y", "ya", "yes"):
         return text
-    if ans in ("e", "edit", "ubah"):
+    if ans in ("2", "e", "edit", "ubah"):
         new = ask(f"{edit_hint} › ", raw=True)
         return new.strip() if new not in (CANCEL, "") and new.strip() else None
     return None
@@ -5246,6 +5247,21 @@ async def pr_command(ui: UI, arg: str) -> None:
     base_name = base.split("/", 1)[1] if base.startswith("origin/") else base
     info = await asyncio.to_thread(git_status_info, repo)
     branch = info.get("branch", "")
+    if branch and branch != base_name and not branch.startswith("HEAD "):
+        open_pr = await asyncio.to_thread(gh_open_pr, repo, branch)
+        if open_pr:  # PR untuk branch ini sudah ada: cukup push commit barunya ke sana
+            if not await ask_yes_no(ui, f"Branch {branch} sudah punya pull request terbuka ({open_pr}). Push commit baru ke sana?",
+                                    "Ya, push"):
+                console.print("[dim]Tidak jadi push.[/]")
+                return
+            r = await asyncio.to_thread(git_run, repo, "push", "-u", "origin", branch, timeout=300)
+            ui.git_badge(force=True)
+            if r.returncode:
+                console.print(f"[red]✗ Push gagal:[/] {rich_escape(clip((r.stderr or r.stdout).strip(), 800))}")
+                return
+            console.print(f"[green]✓ Commit baru di-push ke pull request yang sudah ada:[/] {rich_escape(open_pr)}")
+            ui.pending_context.append(f"(Catatan: user mem-push commit baru ke pull request {open_pr}.)")
+            return
     log = await asyncio.to_thread(git_out, repo, "log", "--format=%s%n%b", f"{base}..HEAD") or ""
     if not log.strip():
         console.print(f"[dim]Tidak ada commit baru dibanding {base}; tidak ada yang bisa dijadikan PR.[/]")
@@ -5270,8 +5286,15 @@ async def pr_command(ui: UI, arg: str) -> None:
         if r.returncode:
             console.print(f"[red]✗ Gagal membuat branch {new}:[/] {rich_escape(clip(r.stderr.strip(), 400))}")
             return
-        console.print(f"[green]✓ Branch baru {new}[/] [dim](commit-nya tetap juga ada di {base_name} lokal)[/]")
+        console.print(f"[green]✓ Branch baru {new}[/]")
         branch = new
+        # Commit-nya sudah pindah ke branch baru: kembalikan main lokal ke origin/main supaya tidak "maju sendiri"
+        # (pull berikutnya bersih). Hanya kalau origin/main memang leluhurnya: tidak ada commit yang hilang.
+        if base.startswith("origin/") and git_out(repo, "merge-base", "--is-ancestor", base, new, timeout=10) is not None:
+            r = await asyncio.to_thread(git_run, repo, "branch", "-f", base_name, base)
+            if not r.returncode:
+                console.print(f"[dim]  {rich_escape(base_name)} lokal dikembalikan ke {rich_escape(base)} "
+                              f"(commit-nya sekarang ada di {rich_escape(new)})[/]")
     await ui.say(f"[dim]⇡ Push {rich_escape(branch)} ke origin…[/]")
     r = await asyncio.to_thread(git_run, repo, "push", "-u", "origin", branch, timeout=300)
     if r.returncode:
@@ -5289,6 +5312,17 @@ async def pr_command(ui: UI, arg: str) -> None:
     url = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
     console.print(f"[green]✓ Pull request dibuat:[/] {rich_escape(url)}")
     ui.pending_context.append(f"(Catatan: user membuat pull request {url} dari branch {branch} ke {base_name}.)")
+
+
+def gh_open_pr(repo: Path, branch: str) -> str:
+    """URL pull request terbuka untuk branch ini, atau "" (tidak ada / gh gagal)."""
+    try:
+        r = subprocess.run(["gh", "pr", "view", branch, "--json", "url,state", "-q", 'select(.state == "OPEN") | .url'],
+                           cwd=repo, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           stdin=subprocess.DEVNULL, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return r.stdout.strip() if r.returncode == 0 else ""
 
 
 # --- worktree: tiap sesi boleh punya salinan kerja + branch sendiri (T3 Code: "thread in its own worktree") ---
@@ -5325,26 +5359,104 @@ def setup_worktree(repo: Path, name: str) -> tuple[Path, dict[str, str]]:
     return (sub if sub.is_dir() else path), {"name": name, "branch": branch, "base": base, "created": "1", "top": str(top)}
 
 
-def worktree_command(ui: UI, arg: str) -> None:
+def worktree_list(repo: Path) -> list[dict[str, str]]:
+    """Semua worktree repo ini (dari repo utama maupun dari dalam worktree): path, branch, utama?, dibuat claude-code-mini?"""
+    out = git_out(repo, "worktree", "list", "--porcelain") or ""
+    items, cur = [], {}
+    for line in out.splitlines() + [""]:
+        if not line.strip():
+            if cur.get("path"):
+                items.append(cur)
+            cur = {}
+            continue
+        key, _, val = line.partition(" ")
+        if key == "worktree":
+            cur = {"path": val, "branch": "", "main": "" if items else "1"}
+        elif key == "branch":
+            cur["branch"] = val.replace("refs/heads/", "", 1)
+        elif key == "detached":
+            cur["branch"] = "(detached)"
+    for it in items:
+        with contextlib.suppress(OSError, ValueError):
+            it["ours"] = "1" if Path(it["path"]).resolve().is_relative_to(WORKTREE_DIR.resolve()) else ""
+        it["name"] = Path(it["path"]).name if it.get("ours") else ""
+    return items
+
+
+async def ask_yes_no(ui: UI, question: str, yes: str = "Ya", no: str = "Batal") -> bool:
+    """Pertanyaan ya/tidak di terminal (menu panah) atau di GUI (kartu pilihan)."""
+    if getattr(ui, "gui", False):
+        value, _ = await ui.ask_web("choice", question, "", [("yes", yes), ("cancel", no)])
+        return value == "yes"
+    console.print(f"[yellow]{question}[/]")
+    return choose_menu([f"[bold]1[/] {yes}", f"[bold]2[/] {no}"], "[yellow]Pilih[/] [dim]\\[1/2, Enter=1][/] › ").strip() in ("", "1", "y", "ya")
+
+
+async def worktree_command(ui: UI, arg: str) -> None:
+    """/worktree [list] · /worktree remove <nama> [--force] · /worktree prune"""
     top = ui.git_root()
     if top is None:
         console.print("[yellow]Folder ini bukan repo git.[/]")
         return
+    sub, _, rest = arg.strip().partition(" ")
+    sub = sub.lower()
+    if sub in ("remove", "rm", "hapus"):
+        words = rest.split()
+        force = "--force" in words or "-f" in words
+        names = [w for w in words if not w.startswith("-")]
+        if not names:
+            console.print("[yellow]Sebutkan namanya, mis.[/] /worktree remove fitur-login [dim](lihat daftarnya: /worktree)[/]")
+            return
+        name = names[0]
+        items = await asyncio.to_thread(worktree_list, top)
+        wt = next((it for it in items if it.get("ours") and it["name"] == name), None)
+        if wt is None:
+            console.print(f"[yellow]Worktree {rich_escape(name)} tidak ada (hanya worktree buatan claude-code-mini yang bisa "
+                          "dihapus dari sini).[/] [dim]Lihat daftarnya: /worktree[/]")
+            return
+        wpath = Path(wt["path"])
+        with contextlib.suppress(OSError, ValueError):
+            if ui.repo.resolve().is_relative_to(wpath.resolve()):
+                console.print("[yellow]Sesi ini sedang jalan di worktree itu. Tutup sesinya dulu, lalu hapus dari repo utama.[/]")
+                return
+        dirty = [x for x in (await asyncio.to_thread(git_out, wpath, "status", "--porcelain") or "").splitlines() if x.strip()]
+        if dirty and not force:
+            if not await ask_yes_no(ui, f"Worktree {name} punya {len(dirty)} file yang belum masuk commit. Hapus juga perubahan itu?",
+                                    "Ya, hapus beserta perubahannya"):
+                console.print("[dim]Tidak jadi dihapus.[/]")
+                return
+            force = True
+        r = await asyncio.to_thread(git_run, top, "worktree", "remove", *(["--force"] if force else []), str(wpath))
+        if r.returncode:
+            console.print(f"[red]✗ Gagal menghapus worktree:[/] {rich_escape(clip((r.stderr or r.stdout).strip(), 400))}")
+            return
+        await asyncio.to_thread(git_run, top, "worktree", "prune")
+        br = wt.get("branch", "")
+        console.print(f"[green]✓ Worktree {rich_escape(name)} dihapus.[/]" + (
+            f" [dim]Branch {rich_escape(br)} tetap ada (berisi commit-nya); hapus kalau sudah tidak perlu: "
+            f"git branch -D {rich_escape(br)}[/]" if br and br != "(detached)" else ""))
+        return
+    if sub == "prune":
+        await asyncio.to_thread(git_run, top, "worktree", "prune")
+        console.print("[green]✓ Catatan worktree yang foldernya sudah hilang dibersihkan.[/]")
+        return
     wt = ui.worktree
     if wt:
         console.print(f"🌿 Sesi ini jalan di worktree [bold]{rich_escape(wt['name'])}[/] · branch "
-                      f"[cyan]{rich_escape(wt['branch'])}[/] (dari {rich_escape(wt['base'])})\n  📂 {rich_escape(str(top))}")
-        console.print(f"[dim]  Gabungkan: /pr (push + pull request), atau dari repo utama: git merge {rich_escape(wt['branch'])}\n"
-                      f"  Hapus sesudahnya: git -C {quote_arg(wt['top'])} worktree remove {quote_arg(str(top))}[/]")
-    out = git_out(top, "worktree", "list") or ""
-    rows = [x for x in out.splitlines() if x.strip()]
-    if rows:
-        console.print("[bold]Worktree repo ini:[/]")
-        for x in rows:
-            console.print(f"  {rich_escape(x)}", soft_wrap=True)
-    if not wt:
-        console.print(f"[dim]Mulai sesi di worktree baru (branch sendiri, folder kerja utama tidak tersentuh):\n"
-                      f"  {self_command()} {quote_arg(str(ui.repo))} --worktree nama-fitur[/]")
+                      f"[cyan]{rich_escape(wt['branch'])}[/] (dari {rich_escape(wt['base'])})")
+        console.print(f"[dim]  Gabungkan: /pr (push + pull request), atau dari repo utama: git merge {rich_escape(wt['branch'])}[/]")
+    items = await asyncio.to_thread(worktree_list, top)
+    console.print("[bold]Worktree repo ini:[/]")
+    for it in items:
+        here = ""
+        with contextlib.suppress(OSError, ValueError):
+            here = " [green](sesi ini)[/]" if ui.repo.resolve().is_relative_to(Path(it["path"]).resolve()) else ""
+        label = "utama" if it.get("main") else (it["name"] if it.get("ours") else "lainnya")
+        dirty = len([x for x in (await asyncio.to_thread(git_out, Path(it["path"]), "status", "--porcelain") or "").splitlines() if x.strip()])
+        console.print(f"  [cyan]{rich_escape(label):<18}[/] {rich_escape(it.get('branch', '')):<28} "
+                      f"{('±' + str(dirty)) if dirty else 'bersih':<8} [dim]{rich_escape(it['path'])}[/]{here}", soft_wrap=True)
+    console.print("[dim]Baru: " + f"{self_command()} {quote_arg(str(top))} --worktree nama" + " · di GUI: + Baru saat Claude bekerja → "
+                  "Worktree terpisah · hapus: /worktree remove <nama> · bersihkan catatan: /worktree prune[/]")
 
 
 # --- aksi proyek: script setup/dev/test dari .claude-code-mini.json (atau t3.json milik T3 Code) ---
@@ -5615,7 +5727,7 @@ async def handle_command(cmd: str, client: ClaudeSDKClient, ui: UI) -> Any:
     elif name == "/run":
         await run_action_command(ui, arg)
     elif name == "/worktree":
-        worktree_command(ui, arg)
+        await worktree_command(ui, arg)
     elif name == "/goal":
         # Dikerjakan Claude Code sendiri; kita cuma menandai jawaban apa yang ditunggu lalu meneruskannya
         # lewat run_turn biasa (spinner, Esc, label /rewind ikut jalan). Jawabannya diterjemahkan di on_goal_reply.
@@ -6476,6 +6588,15 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
 #errtoast { pointer-events: auto; border-color: var(--err); bottom: 216px; padding-right: 4px; max-width: min(640px, 92vw); white-space: normal; }
 #errtoast .ic { color: var(--err); }
 #errtoast .iconbtn { width: 32px; height: 32px; }
+#choice { border: 1px solid var(--border2); border-radius: 16px; background: var(--panel); color: var(--text); padding: 24px; width: min(480px, 92vw); box-shadow: var(--shadow); }
+#choice::backdrop { background: rgba(0,0,0,.6); }
+#choice[open] { animation: pop var(--t-move) both; }
+#choice h2 { margin: 0 0 8px; font: 600 18px/28px var(--sans); }
+#choice p { margin: 0 0 16px; color: var(--muted); font: 400 14px/20px var(--sans); }
+#choice .opts { display: flex; flex-direction: column; gap: 8px; }
+#choice .opts button { text-align: left; display: flex; flex-direction: column; gap: 2px; }
+#choice .opts button small { color: var(--muted); font: 400 12px/16px var(--sans); }
+#choice .opts button.primary small { color: var(--primary-fg); opacity: .75; }
 #sugg div[aria-selected="true"] { background: var(--hover); color: var(--text); }
 #lightbox:focus { outline: none; }
 @media (prefers-reduced-motion: reduce) { .toast, .toast.on { transform: translate(-50%, 0); } }
@@ -6511,6 +6632,7 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
 <div id="notice" class="notice" hidden><span id="noticeText"></span><span id="noticeCopy"></span>
   <button id="noticeClose" class="iconbtn" title="Tutup" aria-label="Tutup">×</button></div>
 <div id="drop"><div>Lepaskan untuk melampirkan</div></div>
+<dialog id="choice" aria-labelledby="choicetitle"><form method="dialog"><h2 id="choicetitle"></h2><p id="choicebody"></p><div class="opts" id="choiceopts"></div></form></dialog>
 <div id="lightbox" role="dialog" aria-modal="true" aria-label="Pratinjau gambar (Esc atau klik untuk menutup)" tabindex="-1"><img alt=""></div>
 <div id="body">
 <aside id="side" aria-label="Riwayat obrolan">
@@ -6839,16 +6961,45 @@ function switching(on) {  // umpan balik langsung saat pindah / mulai percakapan
   clearTimeout(switchTimer);
   if (on) switchTimer = setTimeout(() => chat.classList.remove("switching"), 8000);
 }
+function chooseDialog(title, body, options) {  // [{value, label, note}] -> Promise<value | null> (Esc / Batal = null)
+  const dlg = $("choice"), opts = $("choiceopts");
+  $("choicetitle").textContent = title; $("choicebody").textContent = body || ""; $("choicebody").hidden = !body;
+  opts.textContent = "";
+  options.forEach(o => {
+    const b = mk("button", o.primary ? "primary" : null); b.type = "submit"; b.value = o.value;
+    b.appendChild(mk("span", null, o.label)); if (o.note) b.appendChild(mk("small", null, o.note));
+    opts.appendChild(b);
+  });
+  return new Promise(resolve => {
+    dlg.returnValue = "";
+    dlg.onclose = () => { resolve(dlg.returnValue && dlg.returnValue !== "cancel" ? dlg.returnValue : null); };
+    dlg.showModal();
+  });
+}
+async function spawnConversation(resume) {
+  let where = "same";
+  if (!resume && st.isGit) {
+    where = await chooseDialog("Percakapan baru selagi Claude bekerja",
+      "Percakapan yang sedang berjalan tidak dihentikan. Kalau keduanya akan mengubah file, worktree terpisah mencegah bentrok.",
+      [{ value: "same", label: "Di folder yang sama", note: "Cepat; cocok untuk bertanya atau tugas yang tidak mengubah file yang sama", primary: true },
+       { value: "worktree", label: "Di worktree terpisah", note: "Folder & branch sendiri (ccm/paralel-…); gabungkan nanti lewat /pr atau git merge" },
+       { value: "cancel", label: "Batal" }]);
+    if (!where) return;
+  }
+  if (where === "worktree") toast("Membuat worktree…", "info");
+  const r = await post("spawn", resume ? { resume } : where === "worktree" ? { worktree: true } : {});
+  if (r.ok) {
+    switchSlot(r.slot);
+    toast(r.worktree ? "Percakapan baru di worktree " + r.worktree + " (branch " + r.branch + ")" : resume ? "Percakapan dibuka berdampingan; yang tadi tetap berjalan" : "Percakapan baru dibuka; yang tadi tetap berjalan", "ok");
+  } else toast(r.error || "Tidak bisa membuka percakapan baru", "err");
+}
 function goConversation(cmd, item) {
   const resume = cmd.startsWith("/resume ") ? cmd.slice(8).trim() : "";
   const there = resume && st.slots.find(x => x.session === resume);
   if (there) { switchSlot(there.id); if (!sideWide()) setSide(false, false); return; }  // sudah terbuka di percakapan lain
   if (st.busy || st.asking || st.tasks.length) {  // Claude sedang bekerja: buka percakapan paralel, jangan hentikan
-    post("spawn", resume ? { resume } : {}).then(r => {
-      if (r.ok) { switchSlot(r.slot); toast(resume ? "Percakapan dibuka berdampingan; yang tadi tetap berjalan" : "Percakapan baru dibuka; yang tadi tetap berjalan"); }
-      else toast(r.error || "Tidak bisa membuka percakapan baru", "err");
-    });
     if (!sideWide()) setSide(false, false);
+    spawnConversation(resume);
     return;
   }
   if (!guard(cmd.split(" ")[0])) return;
@@ -7187,7 +7338,9 @@ const H = {
     $("ctx").textContent = s.ctx == null ? "" : "konteks " + s.ctx + "%";
     $("ctx").style.setProperty("--pct", s.ctx == null ? 0 : Math.min(100, s.ctx));
     $("ctx").classList.toggle("high", s.ctx != null && s.ctx >= 80);
-    $("cost").textContent = s.cost || "";
+    st.isGit = !!s.is_git;
+    $("cost").textContent = (s.cost || "") + (s.cost_all ? " · semua " + s.cost_all : "");
+    $("cost").title = s.cost_all ? "Biaya percakapan ini · total semua percakapan yang terbuka (--budget berlaku untuk totalnya)" : "Biaya percakapan ini";
     $("goal").innerHTML = s.goal ? icon("target") : ""; if (s.goal) $("goal").appendChild(document.createTextNode(s.goal.replace(EMOJI_LEAD, "")));
     const narrow = (input.clientWidth || window.innerWidth) < 600;  // lebar kolom pesan (panel samping ikut dihitung)
     input.placeholder = s.busy
@@ -7756,9 +7909,10 @@ function switchSlot(id) {
   input.focus({ preventScroll: true });
 }
 function slotState(x) {
-  if (x.asking) return ["rd-ask", "menunggu jawabanmu"];
-  if (x.busy) return ["rd-busy", "sedang bekerja" + (x.tasks ? " · " + x.tasks + " tugas background" : "")];
-  return ["rd-idle", (x.tasks ? x.tasks + " tugas background · " : "siap · ") + x.cost];
+  const wt = x.worktree ? " · worktree " + x.worktree : "";
+  if (x.asking) return ["rd-ask", "menunggu jawabanmu" + wt];
+  if (x.busy) return ["rd-busy", "sedang bekerja" + (x.tasks ? " · " + x.tasks + " tugas background" : "") + wt];
+  return ["rd-idle", (x.tasks ? x.tasks + " tugas background · " : "siap · ") + x.cost + wt];
 }
 function renderRunning() {
   const many = st.slots.length > 1;
@@ -8573,6 +8727,8 @@ class WebUI(UI):
             "tasks": [self.task_line(t, 160).plain.strip() for t in self.running_bg()],
             "session": self.session_id or "",
             "git": self.git_badge(), "is_git": self.git_top not in (None, False),
+            "cost_all": (f"${self.app.total_cost():.4f}" if getattr(self, "app", None) is not None and len(self.app.slots) > 1 else ""),
+            "worktree": (self.worktree or {}).get("name", ""),
         }
 
     async def show_turn_changes(self, files: list[dict[str, Any]]) -> None:
@@ -8900,12 +9056,13 @@ MAX_SLOTS = 8  # percakapan paralel di GUI (tiap percakapan = satu proses Claude
 class GuiSlot:
     """Satu percakapan di GUI: UI, aliran event ke browser, Console, dan task loop percakapannya sendiri."""
 
-    def __init__(self, app: "GuiApp", num: int, args: argparse.Namespace):
+    def __init__(self, app: "GuiApp", num: int, args: argparse.Namespace, repo: Path | None = None):
         self.app, self.id = app, f"s{num}"
         self.hub = WebHub()
         self.hub.loop = app.loop
-        self.ui = WebUI(app.repo, args, self.hub)
+        self.ui = WebUI(repo or app.repo, args, self.hub)
         self.ui.slot_id = self.id
+        self.ui.app = app  # type: ignore[attr-defined]
         self.console = WebConsole(self.hub.emit)
         self.task: asyncio.Task | None = None
 
@@ -8920,16 +9077,54 @@ class GuiApp:
         self.seq = 0
         self.done = asyncio.Event()
         self.error: BaseException | None = None
+        self.closed_cost = 0.0  # biaya percakapan yang sudah ditutup (tetap dihitung untuk --budget)
+        self.budget_hit = False
+
+    def total_cost(self) -> float:
+        """Biaya semua percakapan GUI di run ini (yang terbuka + yang sudah ditutup)."""
+        return self.closed_cost + sum(sl.ui.cost_total for sl in self.slots.values())
+
+    def budget_left(self) -> float | None:
+        return None if not self.args.budget else self.args.budget - self.total_cost()
+
+    async def budget_guard(self) -> None:
+        """--budget berlaku untuk semua percakapan bersama: begitu totalnya habis, giliran yang jalan dihentikan dan
+        pesan baru ditolak (batas per proses dari SDK hanya melihat proses itu sendiri)."""
+        while True:
+            await asyncio.sleep(1)
+            left = self.budget_left()
+            if left is None or left > 0 or self.budget_hit:
+                continue
+            self.budget_hit = True
+            for sl in list(self.slots.values()):
+                ui = sl.ui
+                token = _CONSOLE_VAR.set(sl.console)
+                try:
+                    if ui.busy() or ui.auto_running():
+                        ui.interrupt_turn()
+                        ui.interrupt_auto()
+                    console.print(f"[red]✗ Budget ${self.args.budget} untuk semua percakapan sudah habis "
+                                  f"(terpakai ${self.total_cost():.4f}). Giliran dihentikan; jalankan ulang dengan --budget "
+                                  "yang lebih besar untuk melanjutkan.[/]")
+                finally:
+                    _CONSOLE_VAR.reset(token)
 
     def get(self, slot_id: Any) -> GuiSlot:
         return self.slots.get(str(slot_id or "")) or next(iter(self.slots.values()))
 
-    def spawn(self, resume_id: str | None = None, cont: bool = False, like: GuiSlot | None = None) -> GuiSlot:
-        """Percakapan baru (atau lanjutan resume_id) dengan model/mode/effort yang sama seperti `like`."""
+    def spawn(self, resume_id: str | None = None, cont: bool = False, like: GuiSlot | None = None,
+              repo: Path | None = None, worktree: dict[str, str] | None = None) -> GuiSlot:
+        """Percakapan baru (atau lanjutan resume_id) dengan model/mode/effort yang sama seperti `like`; repo/worktree:
+        percakapan itu jalan di worktree terpisah."""
         self.seq += 1
         args = copy.copy(like.ui.args if like else self.args)
         args.resume, args.cont = None, False
-        slot = GuiSlot(self, self.seq, args)
+        if worktree is not None:
+            args.worktree_info = worktree
+        left = self.budget_left()
+        if left is not None:  # batas per proses = sisa budget bersama
+            args.budget = round(max(left, 0.01), 4)
+        slot = GuiSlot(self, self.seq, args, repo)
         self.slots[slot.id] = slot
         slot.task = asyncio.ensure_future(self.run_slot(slot, resume_id, cont))
         return slot
@@ -8975,6 +9170,7 @@ class GuiApp:
         if len(self.slots) == 1:
             return "Ini satu-satunya percakapan yang terbuka."
         del self.slots[slot_id]
+        self.closed_cost += slot.ui.cost_total
         if slot.task is not None:
             slot.task.cancel()
             with contextlib.suppress(BaseException):
@@ -8989,6 +9185,7 @@ class GuiApp:
         for sl in self.slots.values():
             ui = sl.ui
             out.append({"id": sl.id, "title": ui.slot_title or "Percakapan baru", "session": ui.session_id or "",
+                        "worktree": (ui.worktree or {}).get("name", ""),
                         "busy": bool(ui.busy() or ui.auto_running()), "asking": bool(ui.waiters),
                         "tasks": len(ui.running_bg()), "cost": f"${ui.cost_total:.4f}"})
         return out
@@ -9000,6 +9197,21 @@ class GuiApp:
         if action == "spawn":
             from_slot = self.get(body.get("slot"))
             sid = str(body.get("resume") or "")
+            left = self.budget_left()
+            if left is not None and left <= 0:
+                return {"ok": False, "error": f"Budget ${self.args.budget} untuk semua percakapan sudah habis."}
+            if body.get("worktree") and not sid:  # percakapan baru di worktree sendiri: tidak bentrok file
+                if len(self.slots) >= MAX_SLOTS:
+                    return {"ok": False, "error": f"Maksimal {MAX_SLOTS} percakapan paralel. Tutup salah satu dulu."}
+                name = slugify(str(body.get("name") or "")) if body.get("name") else "paralel-" + time.strftime("%H%M%S")
+                try:
+                    path, info = await asyncio.to_thread(setup_worktree, self.repo, name)
+                except SystemExit as e:  # setup_worktree melapor kesalahan lewat SystemExit (dipakai juga oleh CLI)
+                    return {"ok": False, "error": str(e).lstrip("✗ ").strip() or "Worktree gagal dibuat."}
+                if info.get("created"):
+                    await asyncio.to_thread(run_worktree_setup, path)
+                return {"ok": True, "slot": self.spawn(like=from_slot, repo=path, worktree=info).id,
+                        "worktree": info["name"], "branch": info["branch"]}
             if sid:
                 open_in = next((sl for sl in self.slots.values() if sl.ui.session_id == sid), None)
                 if open_in is not None:  # sudah terbuka di percakapan lain: pindah ke sana saja
@@ -9013,6 +9225,8 @@ class GuiApp:
             err = await self.close_slot(str(body.get("id") or ""))
             return {"ok": not err, "error": err, "items": self.summary()}
         slot = self.get(body.get("slot"))
+        if action == "send" and self.budget_hit:
+            return {"ok": False, "error": f"Budget ${self.args.budget} untuk semua percakapan sudah habis."}
         if action == "delete" and any(sl.ui.session_id == str(body.get("id") or "") for sl in self.slots.values()):
             return {"ok": False, "error": "Percakapan itu sedang terbuka. Tutup dulu dari daftar Sedang berjalan."}
         token = _CONSOLE_VAR.set(slot.console)  # output perintah dari browser ke tab percakapan itu
@@ -9077,7 +9291,9 @@ def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continu
                         sl.hub.emit("update", {"text": note})
 
             asyncio.ensure_future(update_watch())
+            guard = asyncio.ensure_future(app.budget_guard())
             await app.done.wait()
+            guard.cancel()
         finally:
             slots = list(app.slots.values())
             for sl in slots:  # percakapan lain yang masih jalan ikut ditutup (prosesnya dihentikan dengan rapi)

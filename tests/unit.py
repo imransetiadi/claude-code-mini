@@ -791,6 +791,40 @@ capture(lambda: globals().__setitem__("tok", ui.paste_big_text(big)))  # console
 check("Z16 tempelan teks >= 32 KB jadi lampiran .txt; yang kecil tetap teks",
       tok and tok.startswith("[Lampiran #") and ui.paste_big_text("pendek") is None
       and ui.attachments[ui.att_seq].read_text() == big and ui.attachments[ui.att_seq].suffix == ".txt", repr(tok))
+if _sh.which("git"):  # /worktree list / remove (lanjutan dari repo Z13)
+    ui = ng.UI(gd, argparse.Namespace(mode="acceptEdits", model="claude-haiku-5-5", budget=None, effort=None, print=None, buffer_mb=64, cont=False, resume=None))
+    items = ng.worktree_list(gd)
+    check("Z17 worktree_list: repo utama + worktree buatan claude-code-mini (nama, branch)",
+          items[0].get("main") and any(it.get("ours") and it["name"] == "fitur-baru" and it["branch"] == "ccm/fitur-baru" for it in items), repr(items))
+    out = capture(lambda: run(ng.handle_command("/worktree", FakeClient(), ui)))
+    check("Z18 /worktree: daftar dengan status", "fitur-baru" in out and "utama" in out and "/worktree remove" in out, out)
+    (path / "kotor.txt").write_text("x")
+    async def no(*a, **k): return False
+    saved_yn = ng.ask_yes_no; ng.ask_yes_no = no
+    try:
+        out = capture(lambda: run(ng.handle_command("/worktree remove fitur-baru", FakeClient(), ui)))
+    finally:
+        ng.ask_yes_no = saved_yn
+    check("Z19 /worktree remove pada worktree kotor: ditanya dulu, batal = tidak dihapus", path.is_dir() and "Tidak jadi" in out, out)
+    ui_in = ng.UI(path, ui.args)
+    out = capture(lambda: run(ng.handle_command("/worktree remove fitur-baru --force", FakeClient(), ui_in)))
+    check("Z20 /worktree remove menolak menghapus worktree tempat sesi ini jalan", path.is_dir() and "sedang jalan" in out, out)
+    out = capture(lambda: run(ng.handle_command("/worktree remove fitur-baru --force", FakeClient(), ui)))
+    check("Z21 /worktree remove --force: folder hilang, branch tetap (berisi commit)", not path.exists() and "dihapus" in out
+          and "ccm/fitur-baru" in g("branch", "--list", "ccm/*"), out)
+
+# --- budget bersama untuk percakapan paralel GUI
+class _SlotUI:
+    def __init__(self, cost): self.cost_total = cost
+class _Slot:
+    def __init__(self, cost): self.ui = _SlotUI(cost)
+app = ng.GuiApp(Path("."), argparse.Namespace(budget=1.0), loop)
+app.slots = {"s1": _Slot(0.4), "s2": _Slot(0.35)}; app.closed_cost = 0.2
+check("Z22 --budget di GUI berlaku untuk total semua percakapan (termasuk yang sudah ditutup)",
+      abs(app.total_cost() - 0.95) < 1e-9 and abs(app.budget_left() - 0.05) < 1e-9 and ng.GuiApp(Path("."), argparse.Namespace(budget=None), loop).budget_left() is None)
+app.budget_hit = True
+res = run(app.handle_api("send", {"slot": "s1", "text": "halo"}))
+check("Z23 budget habis: pesan baru ditolak dengan alasan jelas", res.get("ok") is False and "Budget $1.0" in res.get("error", ""), repr(res))
 print("\nFAILS (git/T3 additions):", fails[nfails:] or "none")
 
 sys.exit(1 if fails else 0)

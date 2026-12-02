@@ -32,7 +32,9 @@ and CI. The examples come from real sessions on macOS and Ubuntu 26.04. Windows 
 17. [Updating and uninstalling](#17-updating-and-uninstalling)
 18. [Troubleshooting](#18-troubleshooting)
 19. [FAQ](#19-faq)
-20. [Appendix](#20-appendix)
+20. [Git: changes, commits, pull requests, worktrees](#20-git-changes-commits-pull-requests-worktrees)
+21. [Parallel conversations in the GUI](#21-parallel-conversations-in-the-gui)
+22. [Appendix](#22-appendix)
 
 ---
 
@@ -588,13 +590,13 @@ type.
 │ Bash                                    │
 │ python3 -m unittest -v 2>&1 | tail -40  │
 ╰─────────────────────────────────────────╯
-  1 Ya
+❯ 1 Ya
   2 Ya, dan jangan tanya lagi untuk Bash(python3 -m unittest -v) (disimpan di .claude/settings.local.json)
   3 Tidak, dan beri tahu Claude harus bagaimana
-Pilih [1/2/3, Enter=1] ›
+Pilih [1/2/3, Enter=1] ›   (↑↓ pilih · Enter kirim · atau ketik)
 ```
 
-The options read: 1 "Yes", 2 "Yes, and don't ask again for … (saved in …)", 3 "No, and tell Claude what to do".
+Move the `❯` marker with ↑/↓ and press Enter, or type the number. The options read: 1 "Yes", 2 "Yes, and don't ask again for … (saved in …)", 3 "No, and tell Claude what to do".
 
 | Answer | Effect |
 |---|---|
@@ -671,18 +673,18 @@ options:
 ● Pertanyaan(Pakai database apa?)
 ╭─ ❓ Claude bertanya · Database ─────────────────────────────────╮
 │ Pakai database apa?                                             │
-│   1. Postgres  cocok untuk banyak user                          │
-│   2. SQLite  satu file, tanpa server                            │
-│   3. Lainnya  ketik jawabanmu sendiri                           │
 ╰─────────────────────────────────────────────────────────────────╯
+  1. Postgres  cocok untuk banyak user
+❯ 2. SQLite  satu file, tanpa server
+  3. Lainnya  ketik jawabanmu sendiri
 Jawab [1-3, Enter=1, atau langsung ketik jawabanmu] › 2
   → SQLite
 ```
 
 (`Claude bertanya` = "Claude asks", `Lainnya` = "other: type your own answer", `Jawab` = "answer".)
 
-- Type the number and press Enter (Enter alone picks 1).
-- Where it says `boleh beberapa` ("several allowed"), type several numbers at once, for example `1,3`.
+- Move the `❯` marker with ↑/↓ and press Enter, or type the number and press Enter (Enter alone picks 1).
+- Where it says `boleh beberapa` ("several allowed"), Space ticks options (`[x]`) and Enter sends them; or type several numbers at once, for example `1,3`.
 - Want something else? Just type your own answer (or pick `Lainnya`).
 - Ctrl+C cancels the question and stops Claude.
 - In `-p` mode without a terminal nobody can answer, so Claude is told to choose itself and state its assumption.
@@ -1361,7 +1363,77 @@ works too; follow the Ubuntu steps there.
 **Where are conversations stored?**
 In `~/.claude/projects/`, in Claude Code's format. Your typing history is in `~/.claude-code-mini_history`.
 
-## 20. Appendix
+## 20. Git: changes, commits, pull requests, worktrees
+
+claude-code-mini records what each turn changed (with git, without touching your staging area or history). When files
+changed, the turn ends with a line like:
+
+```text
+📝 2 file berubah +6 −1 · kalkulator.py, test_kalkulator.py · /diff turn untuk detail · /commit untuk commit
+```
+
+(`file berubah` = "files changed", `untuk detail` = "for details".)
+
+| Command | What it does |
+|---|---|
+| `/diff turn` | the last turn's diff only |
+| `/diff` | everything not committed yet |
+| `/diff branch` | the whole branch compared to main/master |
+| `/diff stat`, `/diff turn app.py` | only the file list / only some files |
+| `/commit` | commit all changes; Claude (Haiku) writes the message from the diff, you approve it (↑↓ + Enter), edit it, or cancel |
+| `/commit <message>` | commit right away with that message |
+| `/pr` | commit what is left, create a `ccm/<title>` branch when on main, push, and run `gh pr create` with a title and description from Claude (needs a signed-in `gh`) |
+
+After `/pr` creates a branch from main, **local main is reset to `origin/main`** (the commits now live on the new
+branch), so your next `git pull` stays clean. When the branch **already has an open pull request**, `/pr` just pushes
+the new commits to it.
+
+**Worktrees.** `claude-code-mini --worktree login-fix` creates a separate working copy under
+`~/.local/share/claude-code-mini/worktrees/` on branch `ccm/login-fix` and starts the session there; your main checkout
+is not touched. Running the same command again continues that worktree.
+
+| Command | What it does |
+|---|---|
+| `/worktree` | list this repo's worktrees: main and the ones claude-code-mini made (name, branch, clean or ±files) |
+| `/worktree remove <name>` | remove a worktree; if it has uncommitted changes you are asked first. Its branch is kept |
+| `/worktree remove <name> --force` | remove without asking |
+| `/worktree prune` | clean up records of worktrees whose folder is gone |
+
+A session can't remove the worktree it is running in.
+
+**Project actions.** Keep the commands you run often in `.claude-code-mini.json` (T3 Code's `t3.json` format is read
+too):
+
+```json
+{ "scripts": [
+  { "name": "Setup", "command": "pip install -r requirements.txt", "runOnWorktreeCreate": true },
+  { "name": "Test", "command": "pytest -q" } ] }
+```
+
+`/run` lists them, `/run test` or `/run 2` runs one (its output goes to Claude). Actions with `runOnWorktreeCreate` run
+once when a new worktree is created. In the GUI they are in the **▶ Aksi** menu, and changes are in the **Perubahan**
+panel (the branch button in the top bar, or Ctrl+Shift+G).
+
+## 21. Parallel conversations in the GUI
+
+The GUI can run several conversations at once, each with its own Claude process. While Claude is working, **+ Baru**
+("new") doesn't stop it; it asks where to open the new conversation instead:
+
+- **Di folder yang sama** ("in the same folder"): quick; fine for questions or tasks that don't touch the same files.
+- **Di worktree terpisah** ("in a separate worktree"): the new conversation gets its own folder and branch
+  (`ccm/paralel-…`), so the two can't overwrite each other's files. Merge it later with `/pr` or `git merge`, then
+  remove it with `/worktree remove`.
+
+Clicking an old conversation in the history while Claude works also opens it alongside. The **Sedang berjalan**
+("running") list in the sidebar shows every open conversation and its state (working, waiting for you, ready, plus its
+worktree name), and the number on the **Riwayat** button counts them. ✕ closes one (its process stops, the conversation
+stays in the history). Up to 8 at once.
+
+**The budget covers all of them.** `--budget 5` in the GUI caps the *total* of all conversations, including closed
+ones. The bottom bar shows `this conversation's cost · semua $…` ("all"). Once the total is used up, running turns are
+stopped and new messages are refused.
+
+## 22. Appendix
 
 ### A. Command-line options
 
@@ -1372,7 +1444,7 @@ usage: claude-code-mini [-h] [--model MODEL]
                         [--budget BUDGET] [--yolo] [-c] [-r [SESSION_ID]]
                         [-p PROMPT] [--buffer-mb BUFFER_MB] [--setup]
                         [--update] [--set-key] [--doctor] [--version] [--gui]
-                        [--port PORT] [--no-browser]
+                        [--port PORT] [--no-browser] [-w [NAME]]
                         [repo]
 ```
 
@@ -1382,7 +1454,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `--model MODEL` | a model or the alias `opus`/`sonnet`/`haiku`/`fable` (default: `claude-opus-5-5`) |
 | `--mode MODE` | the starting permission mode (default: `acceptEdits`) |
 | `--effort LEVEL` | `low`, `medium`, `high`, `xhigh`, `max` |
-| `--budget USD` | the session's cost limit, e.g. `5` |
+| `--budget USD` | cost limit, e.g. `5` (in the GUI: the total of all conversations, section 21) |
 | `--yolo` | every tool without asking (`bypassPermissions`) |
 | `-c`, `--continue` | continue the last conversation |
 | `-r`, `--resume [ID]` | continue an older conversation (without an ID: pick from a list) |
@@ -1396,6 +1468,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `--gui` | open the GUI in your browser (section 4.1) |
 | `--port PORT` | GUI port (default: 8765; if it is taken, the next free one is used) |
 | `--no-browser` | GUI: don't open a browser (e.g. on a server, section 16.1) |
+| `-w`, `--worktree [NAME]` | work in a separate git worktree on branch `ccm/NAME` (section 20) |
 
 ### B. In-session commands
 
@@ -1417,6 +1490,11 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `/copy` / `/copy N` | copy Claude's last answer / code block N (section 7.5) |
 | `/resume` / `/resume ID` | continue an older conversation in this folder / go straight to conversation ID |
 | `/rewind` | restore files to how they were before an earlier prompt |
+| `/diff [turn\|branch\|stat] [file]` | show changes (section 20) |
+| `/commit [message]` | commit all changes; without a message Claude writes it |
+| `/pr` | push + GitHub pull request (needs `gh`) |
+| `/run [name\|number]` | list / run project actions |
+| `/worktree [remove <name>\|prune]` | list / remove / clean up worktrees |
 | `/clear` | start a new conversation |
 | `/exit` (or `/quit`) | quit |
 
@@ -1430,6 +1508,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | Ctrl+V (Windows Terminal: Alt+V) | paste the clipboard image as an attachment (section 7.2) |
 | ↑ / ↓ | message history; ↑ in the empty field with a queue = take the queued entry back |
 | Shift+Tab | switch the permission mode |
+| ↑ / ↓ then Enter | in permission, plan and question prompts: move between options and pick one; Space ticks in multi-select |
 | Esc | stop Claude, or close the completion menu |
 | Ctrl+C | stop Claude; at the prompt press it twice to quit; in a question = cancel |
 | Ctrl+D | quit (while Claude works: asks first) |
@@ -1444,6 +1523,8 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `~/.local/share/claude-code-mini/uploads/` | attachments from the GUI (deleted after 14 days) |
 | `~/.local/share/claude-code-mini/update-check.json` | the result of the last version check |
 | `~/.local/share/claude-code-mini/usage.jsonl` | cost per turn for `/cost` (time, cost, model, folder name) |
+| `~/.local/share/claude-code-mini/worktrees/` | worktrees from `--worktree` and parallel conversations (section 20) |
+| `<project>/.claude-code-mini.json` | project actions for `/run` (section 20) |
 | `~/.config/claude-code-mini/api_key` | the API key (macOS/Linux; readable only by your account) |
 | `~/.config/claude-code-mini/rotated_keys` | SHA-256 fingerprints of replaced keys (not the keys) |
 | `~/.claude-code-mini_history` | your typing history |
@@ -1466,6 +1547,8 @@ If `XDG_DATA_HOME` is set, the data folder moves to `$XDG_DATA_HOME/claude-code-
 | `IS_SANDBOX=1` | allow YOLO mode as root (disposable containers/VMs only) |
 | `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` | the limit on consecutive `/goal` rejections (Claude Code default: 8) |
 | `XDG_DATA_HOME` | where the data folder lives (default: `~/.local/share`) |
+| `CCMINI_NO_ARROWS=1` | use the plain typed prompt instead of arrow-key menus |
+| `CCMINI_NO_TURN_DIFF=1` | turn off the per-turn change summary (section 20) |
 
 ## License
 
