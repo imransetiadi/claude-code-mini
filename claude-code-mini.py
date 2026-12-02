@@ -2600,14 +2600,16 @@ class UI:
                 async def apply_mode() -> None:  # mesin bisa menolak (mis. bypassPermissions tanpa --yolo)
                     try:
                         await client.set_permission_mode(arg)  # type: ignore[union-attr]
-                    except Exception as e:
+                    except Exception as e:  # pesan sama dengan jalur biasa (loop prompt): "✗ /mode gagal: …"
                         self.args.mode = prev
-                        self.note(f"[red]✗ Mode izin tidak bisa diganti ke {arg}: "
-                                  f"{rich_escape(clip(oneline(str(e)), 200))}[/]")
+                        self.note(f"[red]✗ /mode gagal: {rich_escape(clip(oneline(str(e) or type(e).__name__), 300))}[/]")
+                        return
+                    self.note(f"[green]✓ Mode izin diganti ke {arg}[/]")  # baru setelah mesin menerimanya
 
                 if client is not None:
                     asyncio.ensure_future(apply_mode())
-                console.print(f"[green]✓ Mode izin diganti ke {arg}[/]")
+                else:
+                    console.print(f"[green]✓ Mode izin diganti ke {arg}[/]")
             elif client is not None:
                 await handle_command(text, client, self)
 
