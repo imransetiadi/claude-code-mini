@@ -231,6 +231,20 @@ def test_flow(g):
               json.dumps([chg, data, acts])[:600])
         (REPO / ".claude-code-mini.json").unlink()
 
+    # huruf Geist disajikan server GUI sendiri (offline), halaman mengizinkannya lewat CSP font-src 'self'
+    conn = http.client.HTTPConnection("127.0.0.1", g.port, timeout=30)
+    conn.request("GET", "/font/geist.woff2")
+    r = conn.getresponse(); font = r.read(); ctype = r.getheader("Content-Type"); conn.close()
+    missing, _ = g.request("GET", "/font/../api.woff2")
+    unknown, _ = g.request("GET", "/font/inter.woff2")
+    _, page_html = g.request("GET", "/?t=" + g.token)
+    conn = http.client.HTTPConnection("127.0.0.1", g.port, timeout=30)
+    conn.request("GET", "/?t=" + g.token); csp = conn.getresponse().getheader("Content-Security-Policy") or ""; conn.close()
+    check("G26 huruf Geist: /font/geist.woff2 tersaji (woff2), nama lain 404, CSP font-src 'self', halaman memakai Geist",
+          r.status == 200 and font[:4] == b"wOF2" and ctype == "font/woff2" and unknown == 404 and missing == 404
+          and "font-src 'self'" in csp and 'url("/font/geist.woff2")' in page_html and "Inter," not in page_html,
+          repr((r.status, font[:4], ctype, unknown, missing, csp)))
+
     # plan mode -> persetujuan rencana (isi rencana dari file rencana)
     g.api("mode", {"mode": "plan"})
     g.wait(lambda e: e["type"] == "status" and e.get("mode") == "plan", 10)
