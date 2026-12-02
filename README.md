@@ -68,7 +68,7 @@ the tests again. Every part of the screen is explained in [Your first session](#
   reconnect after a crash.
 - **Copy answers and commands**: every code block in Claude's answers gets a number (`📋 /copy 2` in the terminal,
   a copy button in the GUI). `/copy` copies the last answer and `/copy 2` that code block, also over SSH.
-- **A GUI that feels like a chat app**: a modern neon theme (dark, light, or following your system); answers
+- **A GUI that feels like a chat app**: a calm, flat design (dark, light, or following your system) built on the visual rules of [ai-design-skills](https://github.com/imransetiadi/ai-design-skills): the Geist typeface, Phosphor icons, one spacing and type scale; answers
   stream in as Claude writes them; a history sidebar lists the conversations in the project folder, grouped by day,
   with search, rename and delete; attach files and images with 📎, drag and drop, or paste, with previews in the
   chat; a soft chime and a browser notification when Claude finishes or needs your permission while you are in
@@ -483,13 +483,13 @@ open. Keep this terminal open; Ctrl+C, or /exit in the GUI, stops it."):
   Browser sudah dibuka. Biarkan terminal ini terbuka; Ctrl+C (atau /exit di GUI) untuk berhenti.
 ```
 
-Everything works as in the terminal; only the presentation differs. The GUI has a neon theme: dark by default,
+Everything works as in the terminal; only the presentation differs. The GUI has a flat dark theme by default (Geist type, Phosphor icons, no gradients or glow),
 with a light variant. The moon/sun button in the top bar switches between dark, light and "follow my system", and
 your choice is remembered. The screenshots below show the dark theme, or the light one when GitHub is in light mode.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/gui-permission-dark.png">
-  <img src="docs/images/gui-permission.png" width="100%" alt="The GUI in its neon theme, asking for permission: the top bar with the folder and the buttons Baru, Riwayat, Rewind, Bantuan, the theme button and Keluar; on the left the history sidebar 'Riwayat obrolan' with a search box and the conversation under 'Hari ini'; a Bash tool card with the command python3 -m unittest -v; a glowing permission card with the buttons 1 Ya, 2 Ya dan jangan tanya lagi, and 3 Tidak; above the message box, the status line with a Stop button; at the bottom, the Mode, Model (with its price) and Effort selectors, the cost and the connection status.">
+  <img src="docs/images/gui-permission.png" width="100%" alt="The GUI asking for permission: the top bar with the folder and the buttons Baru, Riwayat, Rewind, Bantuan, the theme button and Keluar; on the left the history sidebar 'Riwayat obrolan' with a search box and the conversation under 'Hari ini'; a Bash tool card with the command python3 -m unittest -v; a glowing permission card with the buttons 1 Ya, 2 Ya dan jangan tanya lagi, and 3 Tidak; above the message box, the status line with a Stop button; at the bottom, the Mode, Model (with its price) and Effort selectors, the cost and the connection status.">
 </picture>
 
 *The same first request in the GUI, waiting for permission.*
@@ -769,9 +769,9 @@ If Claude starts background tasks, `-p` waits for them (and for Claude's follow-
 | `Baru` · `Riwayat` · `Bantuan` · `Keluar` · `Kirim` | New · History · Help · Quit · Send (GUI buttons) |
 | `Apa yang mau dikerjakan?` | What do you want to work on? (GUI start page) |
 | `Hari ini` · `Kemarin` · `7 hari terakhir` · `Lebih lama` | Today · Yesterday · Last 7 days · Older (history groups) |
-| `Tema: neon gelap` · `neon terang` · `ikuti sistem` | Theme: neon dark · neon light · follow the system |
+| `Tema: gelap` · `terang` · `ikuti sistem` | Theme: dark · light · follow the system |
 | `📝 2 file berubah` · `/diff turn untuk detail` | 2 files changed · details with /diff turn |
-| `Perubahan` · `Giliran terakhir` · `Belum di-commit` | Changes · Last turn · Not committed yet (GUI panel) |
+| `Perubahan` · `Giliran terakhir` · `Belum masuk commit` | Changes · Last turn · Not committed yet (GUI panel) |
 | `Lihat perubahan` · `Buat PR` · `Review oleh Claude` | View changes · Create PR · Review by Claude |
 | `Pesan commit` · `Ubah teksnya…` · `Batal` | Commit message · Edit the text… · Cancel |
 | `▶ Aksi` · `Aksi proyek` | Actions · Project actions (`/run`) |
@@ -1003,6 +1003,11 @@ scripted demo session against the fake API (no API key) and photographs it with 
 - The terminal screenshots in this README come from a real session with Claude Sonnet; only the project folder's
   path was replaced with a generic one. The GUI screenshots show a scripted demo session.
 - Use of Claude is subject to [Anthropic's terms](https://www.anthropic.com/legal/commercial-terms).
+- The GUI follows the visual rules (Part B) of
+  [ai-design-skills](https://github.com/imransetiadi/ai-design-skills). It embeds the
+  [Geist and Geist Mono](https://github.com/vercel/geist-font) typefaces (SIL Open Font License 1.1, subset to
+  Latin and UI symbols and served by the local GUI server, so it works offline) and icons from
+  [Phosphor](https://phosphoricons.com) (MIT).
 
 ## License
 

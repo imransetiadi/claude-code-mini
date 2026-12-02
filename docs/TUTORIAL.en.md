@@ -428,8 +428,8 @@ browser. The terminal stays open and shows the address:
 ("The browser is open. Keep this terminal open; Ctrl+C (or /exit in the GUI) to stop.") Everything works as in the
 terminal; only the presentation differs:
 
-- **Theme.** The GUI has a neon theme: dark by default, with a light variant. The moon/sun button in the top bar
-  switches between neon dark, neon light and "follow my system"; the choice is remembered.
+- **Theme.** The GUI has a flat design (Geist type, Phosphor icons): dark by default, with a light variant. The
+  moon/sun button in the top bar switches between dark, light and "follow my system"; the choice is remembered.
 - **Start page.** A new conversation opens with four starter prompts you can click (explain the project, find
   bugs, write tests, summarize changes); the text lands in the message box, where you can edit it first.
 - **Conversation.** Your messages appear as bubbles, and Claude's answers are rendered as Markdown (headings, lists,

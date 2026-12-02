@@ -145,11 +145,16 @@ window.fetch = (u) => Promise.resolve({ ok: true, json: () => Promise.resolve(
 """
 
 
+FONTS: dict = {}  # nama -> woff2 base64, dari GUI_FONTS di claude-code-mini.py
+
+
 def page(html, events, sessions, theme):
     """Halaman GUI yang memutar ulang rekaman, dengan tema tertentu (tanpa server)."""
     shown = json.dumps(events, ensure_ascii=False).replace(json.dumps(str(DEMO))[1:-1], SHOWN_PATH)
     sess = json.dumps(sessions, ensure_ascii=False).replace(json.dumps(str(DEMO))[1:-1], SHOWN_PATH)
     out = html.replace("__CCM_TOKEN__", '"demo"')
+    for name, data in FONTS.items():  # halaman file:// tanpa server: huruf Geist disisipkan langsung
+        out = out.replace(f'url("/font/{name}.woff2")', f'url("data:font/woff2;base64,{data}")')
     # tanpa animasi: foto diambil pada keadaan akhir, bukan di tengah animasi masuk
     out = out.replace("</style>", "*, *::before, *::after { animation: none !important; transition: none !important; }\n</style>", 1)
     out = out.replace("<script>\n(() => {", (SHIM % (shown, sess)) + "<script>\n(() => {", 1)
@@ -178,12 +183,16 @@ def main():
     source = (ROOT / "claude-code-mini.py").read_text(encoding="utf-8")  # halaman GUI diambil dari teks sumbernya
     start = source.index("GUI_HTML = r\'\'\'") + len("GUI_HTML = r\'\'\'")
     gui_html = source[start:source.index("\n\'\'\'\n", start)]
+    import ast
+    fstart = source.index("GUI_FONTS = {")
+    FONTS.update(ast.literal_eval(source[fstart + len("GUI_FONTS = "):source.index("}\n", fstart) + 1]))
 
     shutil.rmtree(DEMO, ignore_errors=True)  # folder milik skrip ini sendiri
     shutil.rmtree(e2e.APP_HOME / ".claude" / "projects", ignore_errors=True)  # riwayat demo sebelumnya (HOME tes)
     DEMO.mkdir(parents=True)
     (DEMO / "kalkulator.py").write_text(KALKULATOR, encoding="utf-8")
     (DEMO / "test_kalkulator.py").write_text(TESTS, encoding="utf-8")
+    (DEMO / ".gitignore").write_text("__pycache__/\n", encoding="utf-8")  # seperti proyek sungguhan: .pyc tidak dihitung berubah
     if shutil.which("git"):  # repo sendiri: sidebar menampilkan branch "main", bukan branch repo claude-code-mini
         subprocess.run(["git", "init", "-q", "-b", "main"], cwd=DEMO, check=False, capture_output=True)
     script_file = OUT / "demo-script.json"

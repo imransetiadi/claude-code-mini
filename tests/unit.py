@@ -729,7 +729,7 @@ if _sh.which("git"):
     out = capture(lambda: run(ng.handle_command("/diff turn", ui.client, ui)))
     check("Z2 /diff turn: daftar file + baris diff berwarna", "giliran terakhir" in out and "A baru.py" in out and "+dua" in out, out)
     out = capture(lambda: run(ng.handle_command("/diff stat", ui.client, ui)))
-    check("Z3 /diff stat: ringkasan tanpa isi diff", "belum di-commit" in out and "M a.txt" in out and "+dua" not in out, out)
+    check("Z3 /diff stat: ringkasan tanpa isi diff", "belum masuk commit" in out and "M a.txt" in out and "+dua" not in out, out)
     check("Z4 parse_diff_arg: kata Indonesia + file", ng.parse_diff_arg("cabang stat a.txt") == ("branch", ["a.txt"], True)
           and ng.parse_diff_arg("giliran")[0] == "turn" and ng.parse_diff_arg("x.py") == ("uncommitted", ["x.py"], False))
     info = ng.git_status_info(gd)
