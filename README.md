@@ -599,8 +599,10 @@ page or opening a second tab does not interrupt anything.
 ### Parallel conversations
 
 The GUI can run several conversations at once, each with its own Claude process. While Claude is working (or a
-background task is running), **+ Baru** opens a new conversation next to it, and clicking an old conversation in
-the history opens it next to it, instead of asking to stop the running one. When nothing is running, both behave as
+background task is running), **+ Baru** asks where to open a new conversation next to it: **Di folder yang sama**
+("in the same folder") or **Di worktree terpisah** ("in a separate worktree", its own folder and `ccm/paralel-…`
+branch, so the two can't overwrite each other's files). Clicking an old conversation in the history opens it next to
+the running one, instead of asking to stop it. When nothing is running, both behave as
 before and simply switch.
 
 The sidebar then shows **Sedang berjalan** ("running") above the history, with each open conversation and its state:
@@ -610,9 +612,10 @@ stops, the conversation stays in the history). The **Riwayat** button shows how 
 another conversation waits for you, and a toast (plus a notification when 🔔 is on) tells you when another
 conversation finishes or asks for permission. Each conversation keeps its own model, mode, effort and unsent text.
 
-Up to 8 conversations can be open. `/exit`, **Keluar** or Ctrl+C in the terminal closes all of them, and the
-terminal prints how to continue each one. Conversations in the same folder work on the same files, so give them
-separate tasks, or start the GUI in a [worktree](#git-review-commit-pull-request) for work that must not collide.
+Up to 8 conversations can be open. `--budget` caps the **total** of all of them (closed ones included): the bottom
+bar shows `this conversation · semua $…` ("all"), and once the total is used up, running turns stop and new messages
+are refused. `/exit`, **Keluar** or Ctrl+C in the terminal closes all of them, and the terminal prints how to continue
+each one.
 The terminal version runs one conversation at a time.
 
 > **Security.** The GUI server only accepts connections from the same computer, and every request must carry the
@@ -667,7 +670,7 @@ computer, and open the printed address in your browser.
 | `/commit`, `/commit <message>` | Commit all changes; without a message Claude (Haiku) writes one from the diff for you to approve or edit |
 | `/pr` | Commit what is left, push, and open a GitHub pull request with a title and description Claude writes (needs `gh`) |
 | `/run`, `/run test` | List or run the project actions from `.claude-code-mini.json` / `t3.json`; the output goes to Claude |
-| `/worktree` | Show the worktree of this session and the repo's other worktrees |
+| `/worktree`, `/worktree remove <name>`, `/worktree prune` | List the repo's worktrees, remove one (its branch is kept), or clean up records of deleted folders |
 | `/resume`, `/clear` | Switch to an older conversation (`/resume ID` goes straight to one), or start a fresh one |
 | `/model`, `/mode`, `/status`, `/cost`, `/context` | Model (with a list of models and prices), permission mode, session info, cost (this session, today, 7 and 30 days), context usage |
 | `/mcp` | The MCP servers of this project (from `.mcp.json`) and their status |
@@ -708,7 +711,9 @@ turn it compares. When something changed you see a line like:
   from the diff in the style of your recent commits; you approve it (Enter), edit it (`e`) or cancel (`n`). Its cost
   shows up in `/cost`.
 - `/pr` commits what is left, creates a branch `ccm/<title>` if you are on `main`, pushes it, and opens a pull request
-  with `gh pr create`. Claude writes the title and description and you approve them before anything is pushed.
+  with `gh pr create`. Claude writes the title and description and you approve them before anything is pushed. Local
+  `main` is then reset to `origin/main` (its commits moved to the new branch), and when the branch already has an open
+  pull request, `/pr` just pushes the new commits to it.
 
 In the GUI, the ⎇ button in the top bar (Ctrl+Shift+G) opens the **Changes** panel with the three views, a diff per
 file, and Commit, Buat PR and "Review oleh Claude" buttons. Click a line number in a diff to put a reference such as
@@ -722,6 +727,8 @@ off for that session; `/diff` keeps working. Set `CCMINI_NO_TURN_DIFF=1` to turn
 `~/.local/share/claude-code-mini/worktrees/` on a new branch `ccm/my-feature` and starts the session there. Your
 main checkout is not touched, so you can run two sessions on the same repo side by side. Running the same command
 again continues that worktree. When you are done, `/pr` opens a pull request from it, or merge the branch yourself.
+`/worktree` lists the repo's worktrees with their branch and state, `/worktree remove <name>` removes one (asking first
+when it has uncommitted changes; the branch is kept), and `/worktree prune` cleans up records of deleted folders.
 
 **Project actions.** Put the commands you run often in `.claude-code-mini.json` at the root of the repo:
 

@@ -29,7 +29,9 @@ lihat bagian 2.3 dan 3.5.
 17. [Update dan uninstall](#17-update-dan-uninstall)
 18. [Troubleshooting](#18-troubleshooting)
 19. [FAQ](#19-faq)
-20. [Lampiran](#20-lampiran)
+20. [Git: perubahan, commit, pull request, worktree](#20-git-perubahan-commit-pull-request-worktree)
+21. [Percakapan paralel di GUI](#21-percakapan-paralel-di-gui)
+22. [Lampiran](#22-lampiran)
 
 ---
 
@@ -567,15 +569,15 @@ kamu sedang mengetik.
 │ Bash                                    │
 │ python3 -m unittest -v 2>&1 | tail -40  │
 ╰─────────────────────────────────────────╯
-  1 Ya
+❯ 1 Ya
   2 Ya, dan jangan tanya lagi untuk Bash(python3 -m unittest -v) (disimpan di .claude/settings.local.json)
   3 Tidak, dan beri tahu Claude harus bagaimana
-Pilih [1/2/3, Enter=1] ›
+Pilih [1/2/3, Enter=1] ›   (↑↓ pilih · Enter kirim · atau ketik)
 ```
 
 | Jawaban | Efek |
 |---|---|
-| `1` atau Enter | izinkan sekali ini |
+| `1` atau Enter (atau ↑↓ ke pilihan lalu Enter) | izinkan sekali ini |
 | `2` | izinkan, lalu simpan aturan yang disarankan Claude Code ke `.claude/settings.local.json` proyek (berlaku seterusnya di proyek itu). Kalau tidak ada saran aturan, izin berlaku untuk tool tersebut sampai claude-code-mini ditutup. |
 | `3` | tolak, lalu (opsional) ketik instruksi untuk Claude, mis. "pakai pytest -q saja" |
 | Ctrl+C | batalkan: permintaan ditolak dan giliran dihentikan |
@@ -645,16 +647,16 @@ dengan pilihan bernomor:
 ● Pertanyaan(Pakai database apa?)
 ╭─ ❓ Claude bertanya · Database ─────────────────────────────────╮
 │ Pakai database apa?                                             │
-│   1. Postgres  cocok untuk banyak user                          │
-│   2. SQLite  satu file, tanpa server                            │
-│   3. Lainnya  ketik jawabanmu sendiri                           │
 ╰─────────────────────────────────────────────────────────────────╯
+  1. Postgres  cocok untuk banyak user
+❯ 2. SQLite  satu file, tanpa server
+  3. Lainnya  ketik jawabanmu sendiri
 Jawab [1-3, Enter=1, atau langsung ketik jawabanmu] › 2
   → SQLite
 ```
 
-- Ketik nomornya lalu Enter (Enter saja = pilihan 1).
-- Kalau tertulis `boleh beberapa`, ketik beberapa nomor sekaligus, misalnya `1,3`.
+- Pindahkan tanda `❯` dengan ↑/↓ lalu Enter, atau ketik nomornya lalu Enter (Enter saja = pilihan 1).
+- Kalau tertulis `boleh beberapa`, Spasi mencentang pilihan (`[x]`) dan Enter mengirim; atau ketik beberapa nomor sekaligus, misalnya `1,3`.
 - Mau jawaban lain? Langsung ketik jawabanmu (atau pilih `Lainnya`).
 - Ctrl+C membatalkan pertanyaan dan menghentikan Claude.
 - Di mode `-p` tanpa terminal, tidak ada yang bisa menjawab: Claude diminta memilih sendiri dan menyebutkan
@@ -1315,7 +1317,75 @@ Bisa, di Windows 11 (bagian 2.3 dan 3.5). Git for Windows disarankan supaya Clau
 **Di mana percakapan disimpan?**
 Di `~/.claude/projects/`, dalam format Claude Code. Riwayat ketikanmu ada di `~/.claude-code-mini_history`.
 
-## 20. Lampiran
+## 20. Git: perubahan, commit, pull request, worktree
+
+claude-code-mini mencatat apa yang diubah tiap giliran (lewat git, tanpa menyentuh staging dan riwayat commit-mu). Kalau
+ada file yang berubah, giliran itu ditutup dengan baris seperti:
+
+```text
+📝 2 file berubah +6 −1 · kalkulator.py, test_kalkulator.py · /diff turn untuk detail · /commit untuk commit
+```
+
+| Perintah | Fungsi |
+|---|---|
+| `/diff turn` | diff giliran terakhir saja |
+| `/diff` | semua perubahan yang belum masuk commit |
+| `/diff branch` | seluruh perubahan branch ini dibanding main/master |
+| `/diff stat`, `/diff turn app.py` | hanya daftar file / hanya file tertentu |
+| `/commit` | commit semua perubahan; pesan commit ditulis Claude (Haiku) dari diff, lalu kamu setujui (↑↓ + Enter), ubah, atau batalkan |
+| `/commit <pesan>` | commit langsung dengan pesan itu |
+| `/pr` | commit sisa perubahan, buat branch `ccm/<judul>` kalau masih di main, push, lalu `gh pr create` dengan judul & deskripsi dari Claude (butuh `gh` yang sudah login) |
+
+Setelah `/pr` membuat branch baru dari main, **main lokal dikembalikan ke `origin/main`** (commit-nya sudah pindah ke
+branch baru), jadi `git pull` berikutnya tetap bersih. Kalau branch itu **sudah punya pull request terbuka**, `/pr`
+cukup mem-push commit baru ke PR tersebut.
+
+**Worktree.** `claude-code-mini --worktree fitur-login` membuat salinan kerja terpisah di
+`~/.local/share/claude-code-mini/worktrees/` dengan branch `ccm/fitur-login`, lalu memulai sesi di sana; folder kerja
+utama tidak tersentuh. Perintah yang sama sekali lagi melanjutkan worktree itu.
+
+| Perintah | Fungsi |
+|---|---|
+| `/worktree` | daftar worktree repo ini: utama dan buatan claude-code-mini (nama, branch, bersih atau ±file) |
+| `/worktree remove <nama>` | hapus worktree; kalau masih ada perubahan yang belum masuk commit, kamu ditanya dulu. Branch-nya tetap ada |
+| `/worktree remove <nama> --force` | hapus tanpa bertanya |
+| `/worktree prune` | bersihkan catatan worktree yang foldernya sudah hilang |
+
+Worktree tempat sesi itu sendiri berjalan tidak bisa dihapus dari dalam sesinya.
+
+**Aksi proyek.** Simpan perintah yang sering dipakai di `.claude-code-mini.json` (format `t3.json` dari T3 Code juga
+dibaca):
+
+```json
+{ "scripts": [
+  { "name": "Setup", "command": "pip install -r requirements.txt", "runOnWorktreeCreate": true },
+  { "name": "Test", "command": "pytest -q" } ] }
+```
+
+`/run` menampilkan daftarnya, `/run test` atau `/run 2` menjalankannya (output-nya ikut dikirim ke Claude). Aksi dengan
+`runOnWorktreeCreate` jalan sekali saat worktree baru dibuat. Di GUI, aksinya ada di menu **▶ Aksi**, dan perubahannya
+ada di panel **Perubahan** (tombol branch di bar atas, atau Ctrl+Shift+G).
+
+## 21. Percakapan paralel di GUI
+
+Di GUI, beberapa percakapan bisa jalan bersamaan, masing-masing dengan proses Claude sendiri. Saat Claude sedang
+bekerja, **+ Baru** tidak menghentikannya, tapi menanyakan di mana percakapan baru dibuka:
+
+- **Di folder yang sama**: cepat; cocok untuk bertanya, atau untuk tugas yang tidak mengubah file yang sama.
+- **Di worktree terpisah**: percakapan baru mendapat folder dan branch sendiri (`ccm/paralel-…`), jadi kedua percakapan
+  tidak saling menimpa file. Gabungkan hasilnya nanti dengan `/pr` atau `git merge`, lalu hapus dengan
+  `/worktree remove`.
+
+Mengklik percakapan lama di riwayat saat Claude bekerja juga membukanya berdampingan. Daftar **Sedang berjalan** di
+sidebar menampilkan semua percakapan yang terbuka beserta statusnya (sedang bekerja, menunggu jawabanmu, siap, plus nama
+worktree-nya), dan angka di tombol **Riwayat** menunjukkan jumlahnya. ✕ menutup percakapan (prosesnya berhenti,
+percakapannya tetap di riwayat). Maksimal 8 percakapan.
+
+**Budget berlaku untuk semuanya.** `--budget 5` di GUI adalah batas *total* semua percakapan, termasuk yang sudah
+ditutup. Bar bawah menampilkan `biaya percakapan ini · semua $…`. Begitu totalnya habis, giliran yang sedang jalan
+dihentikan dan pesan baru ditolak.
+
+## 22. Lampiran
 
 ### A. Opsi baris perintah
 
@@ -1326,7 +1396,7 @@ usage: claude-code-mini [-h] [--model MODEL]
                         [--budget BUDGET] [--yolo] [-c] [-r [SESSION_ID]]
                         [-p PROMPT] [--buffer-mb BUFFER_MB] [--setup]
                         [--update] [--set-key] [--doctor] [--version] [--gui]
-                        [--port PORT] [--no-browser]
+                        [--port PORT] [--no-browser] [-w [NAMA]]
                         [repo]
 ```
 
@@ -1336,7 +1406,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `--model MODEL` | model atau alias `opus`/`sonnet`/`haiku`/`fable` (bawaan: `claude-opus-5-5`) |
 | `--mode MODE` | mode izin awal (bawaan: `acceptEdits`) |
 | `--effort LEVEL` | `low`, `medium`, `high`, `xhigh`, `max` |
-| `--budget USD` | batas biaya sesi, misalnya `5` |
+| `--budget USD` | batas biaya, misalnya `5` (di GUI: total semua percakapan, bagian 21) |
 | `--yolo` | semua tool tanpa tanya (`bypassPermissions`) |
 | `-c`, `--continue` | lanjutkan percakapan terakhir |
 | `-r`, `--resume [ID]` | lanjutkan percakapan lama (tanpa ID: pilih dari daftar) |
@@ -1350,6 +1420,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `--gui` | buka tampilan GUI di browser (bagian 4.1) |
 | `--port PORT` | port GUI (bawaan: 8765; kalau terpakai, dipilih port berikutnya) |
 | `--no-browser` | GUI: jangan buka browser otomatis (mis. di server, bagian 16.1) |
+| `-w`, `--worktree [NAMA]` | kerjakan di git worktree terpisah, branch `ccm/NAMA` (bagian 20) |
 
 ### B. Perintah di dalam sesi
 
@@ -1371,6 +1442,11 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `/copy` / `/copy N` | salin jawaban terakhir Claude / blok kode nomor N (bagian 7.5) |
 | `/resume` / `/resume ID` | lanjutkan percakapan lama di folder ini / langsung ke percakapan ID itu |
 | `/rewind` | kembalikan file ke kondisi sebelum prompt tertentu |
+| `/diff [turn\|branch\|stat] [file]` | lihat perubahan (bagian 20) |
+| `/commit [pesan]` | commit semua perubahan; tanpa pesan = ditulis Claude |
+| `/pr` | push + pull request GitHub (butuh `gh`) |
+| `/run [nama\|nomor]` | daftar / jalankan aksi proyek |
+| `/worktree [remove <nama>\|prune]` | daftar / hapus / bersihkan worktree |
 | `/clear` | mulai percakapan baru |
 | `/exit` (atau `/quit`) | keluar |
 
@@ -1384,6 +1460,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | Ctrl+V (Windows Terminal: Alt+V) | tempel gambar dari clipboard sebagai lampiran (bagian 7.2) |
 | ↑ / ↓ | riwayat pesan; ↑ di kolom kosong saat ada antrean = ambil kembali antrean |
 | Shift+Tab | ganti mode izin |
+| ↑ / ↓ lalu Enter | di panel izin, rencana, dan pertanyaan Claude: pindah pilihan lalu pilih; Spasi = centang di pilihan ganda |
 | Esc | hentikan Claude, atau tutup menu pelengkapan |
 | Ctrl+C | hentikan Claude; di prompt tekan 2x untuk keluar; di pertanyaan = batal |
 | Ctrl+D | keluar (saat Claude bekerja: tanya dulu) |
@@ -1398,6 +1475,8 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `~/.local/share/claude-code-mini/uploads/` | lampiran dari GUI (dihapus otomatis setelah 14 hari) |
 | `~/.local/share/claude-code-mini/update-check.json` | hasil pengecekan versi terakhir |
 | `~/.local/share/claude-code-mini/usage.jsonl` | catatan biaya per giliran untuk `/cost` (waktu, biaya, model, nama folder) |
+| `~/.local/share/claude-code-mini/worktrees/` | worktree dari `--worktree` dan percakapan paralel (bagian 20) |
+| `<proyek>/.claude-code-mini.json` | aksi proyek untuk `/run` (bagian 20) |
 | `~/.config/claude-code-mini/api_key` | API key (macOS/Linux; hanya bisa dibaca akunmu) |
 | `~/.config/claude-code-mini/rotated_keys` | sidik jari SHA-256 key lama yang sudah diganti (bukan key-nya) |
 | `~/.claude-code-mini_history` | riwayat ketikan |
@@ -1420,6 +1499,8 @@ Kalau `XDG_DATA_HOME` di-set, folder data pindah ke `$XDG_DATA_HOME/claude-code-
 | `IS_SANDBOX=1` | izinkan mode YOLO sebagai root (hanya untuk container/VM sekali pakai) |
 | `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` | batas penolakan beruntun `/goal` (bawaan Claude Code: 8) |
 | `XDG_DATA_HOME` | lokasi folder data (bawaan: `~/.local/share`) |
+| `CCMINI_NO_ARROWS=1` | pakai prompt ketik biasa, tanpa menu panah |
+| `CCMINI_NO_TURN_DIFF=1` | matikan ringkasan perubahan per giliran (bagian 20) |
 
 ## Lisensi
 
