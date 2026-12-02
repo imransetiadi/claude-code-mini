@@ -245,6 +245,11 @@ def test_flow(g):
           r.status == 200 and font[:4] == b"wOF2" and ctype == "font/woff2" and unknown == 404 and missing == 404
           and "font-src 'self'" in csp and 'url("/font/geist.woff2")' in page_html and "Inter," not in page_html,
           repr((r.status, font[:4], ctype, unknown, missing, csp)))
+    icon = re.search(r'<link rel="icon" href="(data:image/svg\+xml,[^"]+)">', page_html)
+    check("G29 logo atom: favicon SVG (3 orbit + inti + elektron), tanda di bar atas dan layar kosong, tanpa bintang lama",
+          icon and icon.group(1).count("%3Cellipse") == 3 and icon.group(1).count("%3Ccircle") >= 4
+          and '<div class="brand"><svg class="logo"' in page_html and "const LOGO = '<svg class=\"logo\"" in page_html
+          and 'class="star"' not in page_html, (icon.group(1)[:200] if icon else "tanpa favicon"))
 
     # percakapan paralel: percakapan baru dibuka dan dijawab selagi percakapan pertama masih bekerja
     m = g.mark()

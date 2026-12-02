@@ -332,7 +332,7 @@ dipotong):
 ```text
 $ cd ~/proyek/kalkulator && claude-code-mini --model sonnet --budget 0.5
 ╭───────────────────────────────────────────────────────────────────╮
-│ ✻ claude-code-mini (Claude Code via API key)                      │
+│ ⚛ claude-code-mini (Claude Code via API key)                      │
 │ 📂 /home/dev/proyek/kalkulator                                    │
 │ 🤖 claude-sonnet-5-5 · mode: acceptEdits · budget: $0.5           │
 │ ? bantuan · ! shell · @ file · # memori · Esc menghentikan Claude │
@@ -407,7 +407,7 @@ Kalau ada Edge atau Chrome, tampilannya dibuka sebagai jendela aplikasi tanpa ad
 bawaan. Terminalnya tetap terbuka dan menampilkan alamatnya:
 
 ```text
-✻ claude-code-mini GUI · 📂 /home/dev/proyek/kalkulator
+⚛ claude-code-mini GUI · 📂 /home/dev/proyek/kalkulator
   http://127.0.0.1:8765/?t=…
   Browser sudah dibuka. Biarkan terminal ini terbuka; Ctrl+C (atau /exit di GUI) untuk berhenti.
 ```
@@ -1246,7 +1246,7 @@ claude-code-mini --doctor
 ```
 
 ```text
-✻ claude-code-mini --doctor
+⚛ claude-code-mini --doctor
 ✓ Versi      5d6dbc3 (~/.local/share/claude-code-mini/claude-code-mini.py) · sama dengan GitHub
 ✓ Sistem     Darwin 25.6.0 · arm64 · Python 3.13.5 (…/venv/bin/python)
 ✓ Library    claude-agent-sdk 0.2.189 · rich 15.0.0 · prompt_toolkit 3.0.53
