@@ -116,12 +116,13 @@ SLEEP = r"(Bash\(sleep \d\)|PowerShell\(Start-Sleep -Seconds \d\))"
 def test_setup():
     if os.environ.get("CCMINI_APP"):  # aplikasi dijalankan dengan perintah lain, bukan launcher hasil --setup
         return
+    e = dict(os.environ, CCMINI_LANG="id")  # HOME asli (tempat launcher dipasang); teks yang dicek berbahasa Indonesia
     check("S1 perintah claude-code-mini ada setelah --setup", LAUNCHER.is_file(), str(LAUNCHER))
-    r = subprocess.run([str(LAUNCHER), "--help"], capture_output=True, timeout=120)
+    r = subprocess.run([str(LAUNCHER), "--help"], env=e, capture_output=True, timeout=120)
     out = (r.stdout + r.stderr).decode("utf-8", "replace")
     check("S2 claude-code-mini --help", r.returncode == 0 and "usage: claude-code-mini" in out, out[-300:])
     # --setup lewat perintahnya sendiri. Windows: .exe yang sedang jalan harus bisa diganti, pip tidak boleh terkunci
-    r = subprocess.run([str(LAUNCHER), "--setup"], capture_output=True, timeout=900)
+    r = subprocess.run([str(LAUNCHER), "--setup"], env=e, capture_output=True, timeout=900)
     out = (r.stdout + r.stderr).decode("utf-8", "replace")
     (OUT / "setup2.txt").write_text(out, encoding="utf-8")
     check("S3 claude-code-mini --setup lewat perintahnya sendiri",
@@ -129,7 +130,7 @@ def test_setup():
     if WIN:
         check("S4 pesan setup Windows (mesin, shell, PATH/key)",
               "Mesin Claude Code" in out and ("Git Bash" in out or "PowerShell" in out), out[-600:])
-    r = subprocess.run([str(LAUNCHER), "--help"], capture_output=True, timeout=120)
+    r = subprocess.run([str(LAUNCHER), "--help"], env=e, capture_output=True, timeout=120)
     check("S5 perintah hasil setup ulang jalan", r.returncode == 0)
 
 
