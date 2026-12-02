@@ -3,16 +3,19 @@ async def show_mcp(client: Any) -> None:
     try:
         status = await asyncio.wait_for(client.get_mcp_status(), 10)
     except Exception as e:
-        console.print(f"[red]✗ Gagal membaca status MCP: {rich_escape(str(e) or type(e).__name__)}[/]")
+        console.print(T(f"[red]✗ Couldn't read MCP status: {rich_escape(str(e) or type(e).__name__)}[/]",
+                        f"[red]✗ Gagal membaca status MCP: {rich_escape(str(e) or type(e).__name__)}[/]"))
         return
     servers = [x for x in (status or {}).get("mcpServers") or [] if isinstance(x, dict)]
     if not servers:
-        console.print("Belum ada server MCP di proyek ini.\n[dim]Tambahkan lewat file .mcp.json di folder proyek "
-                      "(format Claude Code), lalu mulai ulang claude-code-mini.[/]")
+        console.print(T("No MCP servers in this project yet.\n[dim]Add them in a .mcp.json file in the project folder "
+                        "(Claude Code format), then restart claude-code-mini.[/]",
+                        "Belum ada server MCP di proyek ini.\n[dim]Tambahkan lewat file .mcp.json di folder proyek "
+                        "(format Claude Code), lalu mulai ulang claude-code-mini.[/]"))
         return
     marks = {"connected": "[green]●[/]", "failed": "[red]✗[/]", "needs-auth": "[yellow]![/]", "pending": "[yellow]…[/]",
              "disabled": "[dim]○[/]"}
-    console.print("[bold]Server MCP:[/]")
+    console.print(T("[bold]MCP servers:[/]", "[bold]Server MCP:[/]"))
     for sv in servers:
         st = str(sv.get("status") or "?")
         tools = sv.get("tools") or []
@@ -31,7 +34,8 @@ async def apply_flags(client: Any, ui: UI, **changes: Any) -> None:
     sesi ini, tidak ada yang ditulis ke file. Yang dikirim selalu gabungan semua pengaturan sesi sejauh ini."""
     query = getattr(client, "_query", None)
     if query is None or not hasattr(query, "_send_control_request"):
-        raise RuntimeError("SDK ini belum mendukung pengaturan di tengah sesi")
+        raise RuntimeError(T("this SDK doesn't support changing settings mid-session",
+                             "SDK ini belum mendukung pengaturan di tengah sesi"))
     merged = {**ui.flag_settings, **changes}
     await asyncio.wait_for(query._send_control_request({"subtype": "apply_flag_settings", "settings": merged}), 10)
     ui.flag_settings = merged
@@ -42,15 +46,21 @@ async def set_effort(client: Any, ui: UI, level: str) -> bool:
     try:
         await apply_flags(client, ui, effortLevel=level or None)
     except Exception as e:
-        console.print(f"[red]✗ Gagal mengganti effort: {rich_escape(str(e) or type(e).__name__)}[/]")
+        console.print(T(f"[red]✗ Couldn't change effort: {rich_escape(str(e) or type(e).__name__)}[/]",
+                        f"[red]✗ Gagal mengganti effort: {rich_escape(str(e) or type(e).__name__)}[/]"))
         return False
     ui.args.effort = level or None
-    console.print(f"[green]✓ Effort diganti ke {level or 'bawaan model'}[/] [dim](mulai permintaan berikutnya)[/]")
+    console.print(T(f"[green]✓ Effort set to {level or 'model default'}[/] [dim](from the next request)[/]",
+                    f"[green]✓ Effort diganti ke {level or 'bawaan model'}[/] [dim](mulai permintaan berikutnya)[/]"))
     return True
 
 
-SETTINGS_FILES = ((".claude/settings.local.json", "hanya di komputer ini"),
-                  (".claude/settings.json", "ikut di git, dipakai semua orang di proyek ini"))
+@localized
+def _settings_files_texts() -> None:
+    global SETTINGS_FILES
+    SETTINGS_FILES = ((".claude/settings.local.json", T("this computer only", "hanya di komputer ini")),
+                      (".claude/settings.json", T("checked into git, shared with everyone on this project",
+                                                  "ikut di git, dipakai semua orang di proyek ini")))
 
 
 def permission_rules(repo: Path) -> list[dict[str, str]]:
@@ -90,42 +100,55 @@ async def show_permissions(ui: UI, arg: str) -> None:
     word, _, rest = arg.partition(" ")
     if word.lower() in ("hapus", "remove", "rm", "delete", "cabut"):
         if not rest.strip().isdigit() or not 1 <= int(rest) <= len(items):
-            console.print(f"[yellow]Tulis nomornya, mis. /permissions hapus 1[/] [dim](ada {len(items)} aturan)[/]")
+            console.print(T(f"[yellow]Give the number, e.g. /permissions remove 1[/] [dim]({len(items)} rules)[/]",
+                            f"[yellow]Tulis nomornya, mis. /permissions hapus 1[/] [dim](ada {len(items)} aturan)[/]"))
             return
         item = items[int(rest) - 1]
         try:
             remove_permission_rule(ui.repo, item)
         except (OSError, ValueError, KeyError) as e:
-            console.print(f"[red]✗ Gagal mengubah {rich_escape(item['file'])}: {rich_escape(str(e))}[/]")
+            console.print(T(f"[red]✗ Couldn't update {rich_escape(item['file'])}: {rich_escape(str(e))}[/]",
+                            f"[red]✗ Gagal mengubah {rich_escape(item['file'])}: {rich_escape(str(e))}[/]"))
             return
         if ui.client is not None:  # tunggu mesin membaca ulang file, supaya pesan berikutnya sudah memakai aturan baru
-            console.print("[dim]  menunggu Claude Code memuat ulang aturan izin…[/]")
+            console.print(T("[dim]  waiting for Claude Code to reload the permission rules…[/]",
+                            "[dim]  menunggu Claude Code memuat ulang aturan izin…[/]"))
             await asyncio.sleep(SETTINGS_RELOAD_WAIT)
-        console.print(f"[green]✓ Aturan dicabut:[/] {rich_escape(item['rule'])} [dim]({item['kind']}, dari "
-                      f"{rich_escape(item['file'])}; Claude akan ditanya lagi mulai sekarang)[/]")
+        console.print(T(f"[green]✓ Rule removed:[/] {rich_escape(item['rule'])} [dim]({item['kind']}, from "
+                        f"{rich_escape(item['file'])}; Claude will ask again from now on)[/]",
+                        f"[green]✓ Aturan dicabut:[/] {rich_escape(item['rule'])} [dim]({item['kind']}, dari "
+                        f"{rich_escape(item['file'])}; Claude akan ditanya lagi mulai sekarang)[/]"))
         return
-    labels = {"allow": "boleh tanpa tanya", "ask": "selalu tanya", "deny": "dilarang"}
+    labels = {"allow": T("allowed without asking", "boleh tanpa tanya"), "ask": T("always ask", "selalu tanya"),
+              "deny": T("denied", "dilarang")}
     if items:
-        console.print("[bold]Aturan izin tersimpan di proyek ini:[/]")
+        console.print(T("[bold]Permission rules saved in this project:[/]", "[bold]Aturan izin tersimpan di proyek ini:[/]"))
         for i, it in enumerate(items, 1):
             console.print(f"  [bold]{i:>2}.[/] {rich_escape(it['rule'])}  [dim]{labels[it['kind']]} · {it['file']} "
                           f"({it['note']})[/]")
-        console.print("[dim]Cabut satu aturan: /permissions hapus <nomor>[/]")
+        console.print(T("[dim]Remove a rule: /permissions remove <number>[/]",
+                        "[dim]Cabut satu aturan: /permissions hapus <nomor>[/]"))
     else:
-        console.print("Belum ada aturan izin tersimpan di proyek ini.\n[dim]Aturan dibuat saat kamu memilih "
-                      "\"Ya, dan jangan tanya lagi\" di pertanyaan izin.[/]")
+        console.print(T("No permission rules saved in this project yet.\n[dim]Rules are created when you choose "
+                        "\"Yes, and don't ask again\" at a permission prompt.[/]",
+                        "Belum ada aturan izin tersimpan di proyek ini.\n[dim]Aturan dibuat saat kamu memilih "
+                        "\"Ya, dan jangan tanya lagi\" di pertanyaan izin.[/]"))
     if ui.session_allow:
-        console.print(f"[bold]Izin sesi ini:[/] {rich_escape(', '.join(sorted(ui.session_allow)))} "
-                      "[dim](hilang saat claude-code-mini ditutup · /allow reset untuk mencabutnya sekarang)[/]")
+        console.print(T(f"[bold]Allowed for this session:[/] {rich_escape(', '.join(sorted(ui.session_allow)))} "
+                        "[dim](cleared when claude-code-mini closes · /allow reset to revoke now)[/]",
+                        f"[bold]Izin sesi ini:[/] {rich_escape(', '.join(sorted(ui.session_allow)))} "
+                        "[dim](hilang saat claude-code-mini ditutup · /allow reset untuk mencabutnya sekarang)[/]"))
 
 
 async def add_dir(client: Any, ui: UI, arg: str) -> None:
     """/add-dir <folder>: Claude boleh membaca dan mengedit di folder itu juga, sampai sesi ditutup."""
     if not arg:
         if ui.extra_dirs:
-            console.print("[bold]Folder tambahan sesi ini:[/]\n  " + "\n  ".join(rich_escape(d) for d in ui.extra_dirs))
+            console.print(T("[bold]Extra folders this session:[/]\n  ", "[bold]Folder tambahan sesi ini:[/]\n  ")
+                          + "\n  ".join(rich_escape(d) for d in ui.extra_dirs))
         else:
-            console.print("Belum ada folder tambahan. [dim]Contoh: /add-dir ../lib-bersama[/]")
+            console.print(T("No extra folders yet. [dim]Example: /add-dir ../shared-lib[/]",
+                            "Belum ada folder tambahan. [dim]Contoh: /add-dir ../lib-bersama[/]"))
         return
     path = ui.abs_path(arg.strip().strip('"').strip("'"))
     try:
@@ -133,20 +156,25 @@ async def add_dir(client: Any, ui: UI, arg: str) -> None:
     except OSError:
         pass
     if not path.is_dir():
-        console.print(f"[yellow]Folder tidak ditemukan: {rich_escape(str(path))}[/]")
+        console.print(T(f"[yellow]Folder not found: {rich_escape(str(path))}[/]",
+                        f"[yellow]Folder tidak ditemukan: {rich_escape(str(path))}[/]"))
         return
     if str(path) in ui.extra_dirs or path == ui.repo.resolve():
-        console.print(f"[dim]{rich_escape(str(path))} sudah bisa dipakai Claude.[/]")
+        console.print(T(f"[dim]Claude can already use {rich_escape(str(path))}.[/]",
+                        f"[dim]{rich_escape(str(path))} sudah bisa dipakai Claude.[/]"))
         return
     dirs = ui.extra_dirs + [str(path)]
     try:
         await apply_flags(client, ui, permissions={"additionalDirectories": [str(UPLOAD_DIR), *dirs]})
     except Exception as e:
-        console.print(f"[red]✗ Folder tidak bisa ditambahkan: {rich_escape(str(e) or type(e).__name__)}[/]")
+        console.print(T(f"[red]✗ Couldn't add the folder: {rich_escape(str(e) or type(e).__name__)}[/]",
+                        f"[red]✗ Folder tidak bisa ditambahkan: {rich_escape(str(e) or type(e).__name__)}[/]"))
         return
     ui.extra_dirs = dirs
-    console.print(f"[green]✓ Claude sekarang boleh bekerja di {rich_escape(str(path))} juga[/] [dim](sampai "
-                  "claude-code-mini ditutup; di mode acceptEdits, edit di sana langsung diterapkan)[/]")
+    console.print(T(f"[green]✓ Claude can now work in {rich_escape(str(path))} too[/] [dim](until "
+                    "claude-code-mini closes; in acceptEdits mode, edits there apply right away)[/]",
+                    f"[green]✓ Claude sekarang boleh bekerja di {rich_escape(str(path))} juga[/] [dim](sampai "
+                    "claude-code-mini ditutup; di mode acceptEdits, edit di sana langsung diterapkan)[/]"))
 
 
 async def rename_current(ui: UI, arg: str) -> None:
@@ -154,22 +182,28 @@ async def rename_current(ui: UI, arg: str) -> None:
     title = oneline(arg)[:100]
     sid = ui.session_id
     if not sid:
-        console.print("[yellow]Belum ada percakapan untuk diberi nama: kirim pesan pertama dulu.[/]")
+        console.print(T("[yellow]No conversation to name yet: send the first message first.[/]",
+                        "[yellow]Belum ada percakapan untuk diberi nama: kirim pesan pertama dulu.[/]"))
         return
     if not title:
         now = next((session_title(s) for s in session_infos(ui.repo, 200) if s.session_id == sid), "")
-        console.print(f"Nama percakapan ini: [bold]{rich_escape(now or '(belum ada)')}[/]\n[dim]Ganti dengan: "
-                      "/rename <judul baru>[/]")
+        console.print(T(f"This conversation's name: [bold]{rich_escape(now or '(none yet)')}[/]\n[dim]Change it with: "
+                        "/rename <new title>[/]",
+                        f"Nama percakapan ini: [bold]{rich_escape(now or '(belum ada)')}[/]\n[dim]Ganti dengan: "
+                        "/rename <judul baru>[/]"))
         return
     if rename_session is None:
-        console.print("[red]SDK ini belum mendukung ganti nama. Update dengan: claude-code-mini --update[/]")
+        console.print(T("[red]This SDK doesn't support renaming yet. Update with: claude-code-mini --update[/]",
+                        "[red]SDK ini belum mendukung ganti nama. Update dengan: claude-code-mini --update[/]"))
         return
     try:
         await asyncio.to_thread(rename_session, sid, title, str(ui.repo))
     except Exception as e:
-        console.print(f"[red]✗ Gagal mengganti nama: {rich_escape(str(e))}[/]")
+        console.print(T(f"[red]✗ Couldn't rename: {rich_escape(str(e))}[/]",
+                        f"[red]✗ Gagal mengganti nama: {rich_escape(str(e))}[/]"))
         return
-    console.print(f"[green]✓ Percakapan ini sekarang bernama:[/] {rich_escape(title)}")
+    console.print(T(f"[green]✓ This conversation is now named:[/] {rich_escape(title)}",
+                    f"[green]✓ Percakapan ini sekarang bernama:[/] {rich_escape(title)}"))
 
 
 # ---------------------------------------------------------------- registry slash command
@@ -198,7 +232,8 @@ async def handle_command(cmd: str, client: ClaudeSDKClient, ui: UI) -> Any:
         return "forward"  # /compact, /init, /review, perintah custom dari .claude/commands, skill, dll
     if "/" in name[1:] or "\\" in name[1:]:
         return "prompt"  # path absolut (mis. file yang diseret ke terminal) di awal pesan: kirim sebagai pesan biasa
-    console.print(f"[red]Perintah tidak dikenal: {rich_escape(name)}[/]. Ketik /help")
+    console.print(T(f"[red]Unknown command: {rich_escape(name)}[/]. Type /help",
+                    f"[red]Perintah tidak dikenal: {rich_escape(name)}[/]. Ketik /help"))
     return None
 
 
@@ -208,7 +243,7 @@ def command_aliases(name: str) -> list[str]:
 
 @command("/exit")
 async def cmd_exit(client: Any, ui: UI, arg: str) -> Any:
-    return "exit" if confirm_drop_tasks(ui, "keluar") else None
+    return "exit" if confirm_drop_tasks(ui, T("exiting", "keluar")) else None
 
 
 @command("/clear")
@@ -228,14 +263,15 @@ async def cmd_stop(client: Any, ui: UI, arg: str) -> Any:
 
 @command("/help")
 async def cmd_help(client: Any, ui: UI, arg: str) -> Any:
-    console.print("[bold]Perintah:[/]")
+    console.print(T("[bold]Commands:[/]", "[bold]Perintah:[/]"))
     for c, desc in LOCAL_COMMANDS.items():
         aliases = command_aliases(c)
-        also = f" [dim](juga {', '.join(aliases)})[/]" if aliases else ""
+        also = T(f" [dim](also {', '.join(aliases)})[/]", f" [dim](juga {', '.join(aliases)})[/]") if aliases else ""
         console.print(f"  [cyan]{c:<12}[/] {desc}{also}")
     forwarded = sorted(c for c in ui.prompt.commands if c not in LOCAL_COMMANDS)
     if forwarded:
-        console.print("[bold]Perintah Claude Code / proyek[/] [dim](diteruskan ke Claude)[/]:")
+        console.print(T("[bold]Claude Code / project commands[/] [dim](passed on to Claude)[/]:",
+                        "[bold]Perintah Claude Code / proyek[/] [dim](diteruskan ke Claude)[/]:"))
         console.print("  " + "  ".join(f"[cyan]{c}[/]" for c in forwarded))
     console.print(GUI_SHORTCUTS_TEXT if getattr(ui, "gui", False) else SHORTCUTS_TEXT)
 
@@ -246,16 +282,20 @@ async def cmd_status(client: Any, ui: UI, arg: str) -> Any:
     console.print(
         f"  📂 Folder       {ui.repo}\n"
         f"  🤖 Model        {args.model}\n"
-        f"  🧠 Effort       {args.effort or 'bawaan model'}\n"
+        f"  🧠 Effort       {args.effort or T('model default', 'bawaan model')}\n"
         f"  🔐 Mode         {args.mode}\n"
         f"  🔑 Auth         {ui.auth_source}\n"
-        f"  🧾 Session      {ui.session_id or '(belum ada)'}\n"
-        f"  ⚙️  Claude Code  {ui.cli_version or '(muncul setelah pesan pertama)'}\n"
-        f"  ⧗ Background   {len(ui.running_bg())} berjalan · {len(ui.tasks)} total di sesi ini (/tasks)\n"
-        f"  🎯 Goal         {goal_status_row(ui)}\n"
-        f"  🗂  Setelan      {' + '.join(setting_sources(args))}"
-        + ("" if user_settings_enabled(args) else " (~/.claude tidak dimuat: --user-settings)") + "\n"
-        f"  💰 Biaya        ${ui.cost_total:.4f}" + (f" / budget ${args.budget}" if args.budget else "")
+        f"  🧾 Session      {ui.session_id or T('(none yet)', '(belum ada)')}\n"
+        f"  ⚙️  Claude Code  {ui.cli_version or T('(shown after the first message)', '(muncul setelah pesan pertama)')}\n"
+        + T(f"  ⧗ Background   {len(ui.running_bg())} running · {len(ui.tasks)} total this session (/tasks)\n",
+            f"  ⧗ Background   {len(ui.running_bg())} berjalan · {len(ui.tasks)} total di sesi ini (/tasks)\n")
+        + f"  🎯 Goal         {goal_status_row(ui)}\n"
+        + T(f"  🗂  Settings     {' + '.join(setting_sources(args))}",
+            f"  🗂  Setelan      {' + '.join(setting_sources(args))}")
+        + ("" if user_settings_enabled(args) else T(" (~/.claude not loaded: --user-settings)",
+                                                     " (~/.claude tidak dimuat: --user-settings)")) + "\n"
+        + T(f"  💰 Cost         ${ui.cost_total:.4f}", f"  💰 Biaya        ${ui.cost_total:.4f}")
+        + (f" / budget ${args.budget}" if args.budget else "")
     )
 
 
@@ -273,7 +313,8 @@ async def cmd_copy(client: Any, ui: UI, arg: str) -> Any:
 async def cmd_cost(client: Any, ui: UI, arg: str) -> Any:
     if getattr(ui, "gui", False):
         ui.hub.emit("open_usage", {})  # GUI: dashboard biaya dengan grafik
-    console.print(f"Total biaya sesi ini: [bold]${ui.cost_total:.4f}[/]"
+    console.print(T(f"Total cost this session: [bold]${ui.cost_total:.4f}[/]",
+                    f"Total biaya sesi ini: [bold]${ui.cost_total:.4f}[/]")
                   + (f" [dim](budget ${ui.args.budget})[/]" if ui.args.budget else ""))
     show_cost_history()
 
@@ -287,17 +328,18 @@ async def cmd_context(client: Any, ui: UI, arg: str) -> Any:
 async def cmd_model(client: Any, ui: UI, arg: str) -> Any:
     args = ui.args
     if not arg:
-        console.print(f"Model sekarang: [bold]{args.model}[/]")
-        for k, v in MODEL_ALIASES.items():
+        console.print(T(f"Current model: [bold]{args.model}[/]", f"Model sekarang: [bold]{args.model}[/]"))
+        for k, v in model_choices():
             desc = model_label(v)
             console.print(f"  [cyan]{k:<7}[/] {v}" + (f" [dim]· {rich_escape(desc)}[/]" if desc else ""))
-        console.print("[dim]Ganti dengan /model <alias atau id lengkap>, mis. /model sonnet[/]")
+        console.print(T("[dim]Switch with /model <alias or full id>, e.g. /model sonnet[/]",
+                        "[dim]Ganti dengan /model <alias atau id lengkap>, mis. /model sonnet[/]"))
         return
     model = MODEL_ALIASES.get(arg.lower(), arg)
     await client.set_model(model)
     args.model = model
     args.model_alias = arg.lower() if arg.lower() in MODEL_ALIASES else None
-    console.print(f"[green]✓ Model diganti ke {model}[/]"
+    console.print(T(f"[green]✓ Model set to {model}[/]", f"[green]✓ Model diganti ke {model}[/]")
                   + (f" [dim]· {rich_escape(model_label(model))}[/]" if model_label(model) else ""))
 
 
@@ -315,10 +357,13 @@ async def cmd_mcp(client: Any, ui: UI, arg: str) -> Any:
 async def cmd_effort(client: Any, ui: UI, arg: str) -> Any:
     level = arg.lower()
     if not level:
-        console.print(f"Effort sekarang: [bold]{ui.args.effort or 'bawaan model'}[/]")
-        console.print(f"[dim]Pilihan: {', '.join(EFFORTS)}, atau auto (bawaan model)[/]")
+        console.print(T(f"Current effort: [bold]{ui.args.effort or 'model default'}[/]",
+                        f"Effort sekarang: [bold]{ui.args.effort or 'bawaan model'}[/]"))
+        console.print(T(f"[dim]Options: {', '.join(EFFORTS)}, or auto (model default)[/]",
+                        f"[dim]Pilihan: {', '.join(EFFORTS)}, atau auto (bawaan model)[/]"))
     elif level not in EFFORTS and level not in EFFORT_DEFAULT_WORDS:
-        console.print(f"[yellow]Effort tidak dikenal: {rich_escape(arg)}.[/] Pilihan: {', '.join(EFFORTS)}, auto")
+        console.print(T(f"[yellow]Unknown effort: {rich_escape(arg)}.[/] Options: {', '.join(EFFORTS)}, auto",
+                        f"[yellow]Effort tidak dikenal: {rich_escape(arg)}.[/] Pilihan: {', '.join(EFFORTS)}, auto"))
     else:
         await set_effort(client, ui, "" if level in EFFORT_DEFAULT_WORDS else level)
 
@@ -326,11 +371,12 @@ async def cmd_effort(client: Any, ui: UI, arg: str) -> Any:
 @command("/mode")
 async def cmd_mode(client: Any, ui: UI, arg: str) -> Any:
     if arg not in MODES:
-        console.print(f"Mode sekarang: [bold]{ui.args.mode}[/]. Pilihan: {', '.join(MODES)}")
+        console.print(T(f"Current mode: [bold]{ui.args.mode}[/]. Options: {', '.join(MODES)}",
+                        f"Mode sekarang: [bold]{ui.args.mode}[/]. Pilihan: {', '.join(MODES)}"))
         return
     await client.set_permission_mode(arg)
     ui.args.mode = arg
-    console.print(f"[green]✓ Mode izin diganti ke {arg}[/]")
+    console.print(T(f"[green]✓ Permission mode set to {arg}[/]", f"[green]✓ Mode izin diganti ke {arg}[/]"))
 
 
 @command("/permissions")
@@ -352,14 +398,17 @@ async def cmd_rename(client: Any, ui: UI, arg: str) -> Any:
 async def cmd_allow(client: Any, ui: UI, arg: str) -> Any:
     if arg == "reset":
         ui.session_allow.clear()
-        console.print("[green]✓ Izin sesi dihapus[/] [dim](aturan di .claude/settings*.json tidak diubah)[/]")
+        console.print(T("[green]✓ Session permissions cleared[/] [dim](rules in .claude/settings*.json are unchanged)[/]",
+                        "[green]✓ Izin sesi dihapus[/] [dim](aturan di .claude/settings*.json tidak diubah)[/]"))
         return
-    console.print(f"[bold]Otomatis:[/] {', '.join(AUTO_TOOLS)}")
-    console.print(f"[bold]Izin sesi:[/] {', '.join(sorted(ui.session_allow)) or '(belum ada)'}")
+    console.print(T(f"[bold]Automatic:[/] {', '.join(AUTO_TOOLS)}", f"[bold]Otomatis:[/] {', '.join(AUTO_TOOLS)}"))
+    console.print(T(f"[bold]Session permissions:[/] {', '.join(sorted(ui.session_allow)) or '(none yet)'}",
+                    f"[bold]Izin sesi:[/] {', '.join(sorted(ui.session_allow)) or '(belum ada)'}"))
     rules = settings_rules(ui.repo)
-    console.print("[bold]Aturan tersimpan:[/] " + ("\n  " + "\n  ".join(rules) if rules else "(belum ada)"))
+    console.print(T("[bold]Saved rules:[/] ", "[bold]Aturan tersimpan:[/] ")
+                  + ("\n  " + "\n  ".join(rules) if rules else T("(none yet)", "(belum ada)")))
     if rules:
-        console.print("[dim]Mencabut aturan tersimpan: /permissions[/]")
+        console.print(T("[dim]To remove saved rules: /permissions[/]", "[dim]Mencabut aturan tersimpan: /permissions[/]"))
 
 
 @command("/resume")
@@ -367,16 +416,17 @@ async def cmd_resume(client: Any, ui: UI, arg: str) -> Any:
     if arg:  # /resume <session id>: dari sidebar riwayat di GUI, atau diketik langsung
         sid: str | None = arg
         if sid == ui.session_id:
-            console.print("[dim]Percakapan itu sedang dibuka.[/]")
+            console.print(T("[dim]That conversation is already open.[/]", "[dim]Percakapan itu sedang dibuka.[/]"))
             sid = None
         elif sid not in {s.session_id for s in session_infos(ui.repo, 500)}:
-            console.print(f"[yellow]Percakapan {rich_escape(clip(arg, 60))} tidak ada di folder ini.[/]")
+            console.print(T(f"[yellow]Conversation {rich_escape(clip(arg, 60))} isn't in this folder.[/]",
+                            f"[yellow]Percakapan {rich_escape(clip(arg, 60))} tidak ada di folder ini.[/]"))
             sid = None
     elif getattr(ui, "gui", False):
         sid = await ui.pick_session(exclude=ui.session_id)
     else:
         sid = pick_session(ui.repo, exclude=ui.session_id)
-    if sid and confirm_drop_tasks(ui, "pindah percakapan"):
+    if sid and confirm_drop_tasks(ui, T("switching conversations", "pindah percakapan")):
         return ("resume", sid)
     return None
 
@@ -384,17 +434,21 @@ async def cmd_resume(client: Any, ui: UI, arg: str) -> Any:
 @command("/rewind")
 async def cmd_rewind(client: Any, ui: UI, arg: str) -> Any:
     if not ui.checkpoints:
-        console.print("[dim]Belum ada titik rewind di percakapan ini.[/]")
+        console.print(T("[dim]No rewind points in this conversation yet.[/]",
+                        "[dim]Belum ada titik rewind di percakapan ini.[/]"))
         return None
     recent = ui.checkpoints[-10:]
     if getattr(ui, "gui", False):
-        pick = await ui.choose("Kembalikan file ke kondisi sebelum prompt:",
+        pick = await ui.choose(T("Restore files to how they were before the prompt:",
+                                 "Kembalikan file ke kondisi sebelum prompt:"),
                                [clip(oneline(label), 90) for _, label in reversed(recent)])
         ans = str(pick + 1) if pick is not None else ""
     else:
-        console.print("[bold]Kembalikan file ke kondisi sebelum prompt:[/]")
+        console.print(T("[bold]Restore files to how they were before the prompt:[/]",
+                        "[bold]Kembalikan file ke kondisi sebelum prompt:[/]"))
         ans = choose_menu([f"[bold]{i:>2}[/] {rich_escape(clip(oneline(label), 90))}" for i, (_, label) in enumerate(reversed(recent), 1)],
-                          "Pilih [dim](↑↓ lalu Enter, atau nomor · Esc batal)[/] › ").strip()
+                          T("Choose [dim](↑↓ then Enter, or a number · Esc to cancel)[/] › ",
+                            "Pilih [dim](↑↓ lalu Enter, atau nomor · Esc batal)[/] › ")).strip()
     if not (ans.isdigit() and 1 <= int(ans) <= len(recent)):
         return None
     idx = len(ui.checkpoints) - int(ans)
@@ -402,14 +456,17 @@ async def cmd_rewind(client: Any, ui: UI, arg: str) -> Any:
     try:
         await client.rewind_files(uuid)
     except Exception as e:
-        console.print(f"[red]✗ Gagal rewind: {e}[/]")
+        console.print(T(f"[red]✗ Rewind failed: {e}[/]", f"[red]✗ Gagal rewind: {e}[/]"))
         return None
     del ui.checkpoints[idx:]
-    console.print(f"[green]✓ File dikembalikan ke kondisi sebelum:[/] {clip(oneline(label), 80)}")
-    ui.pending_context.append(
+    console.print(T(f"[green]✓ Files restored to how they were before:[/] {clip(oneline(label), 80)}",
+                    f"[green]✓ File dikembalikan ke kondisi sebelum:[/] {clip(oneline(label), 80)}"))
+    ui.pending_context.append(T(
+        f'(Note: the user used /rewind. All file changes since the message "{clip(oneline(label), 120)}" '
+        "have been undone, so the files are back to how they were before that message.)",
         f'(Catatan: user memakai /rewind. Semua perubahan file sejak pesan "{clip(oneline(label), 120)}" '
         "sudah dibatalkan, jadi file kembali ke kondisi sebelum pesan itu.)"
-    )
+    ))
     return None
 
 
@@ -467,20 +524,29 @@ async def cmd_goal(client: Any, ui: UI, arg: str) -> Any:
         ui.goal_cmd, ui.goal_why = "clear", None
         if ui.auto_running():  # Claude Code mengantre perintah sampai giliran yang sedang jalan selesai
             ui.interrupt_auto()
-            console.print("[dim]⏹ Giliran otomatis dihentikan dulu supaya /goal clear tidak mengantre di belakangnya.[/]")
+            console.print(T("[dim]⏹ Stopped the automatic turn first so /goal clear doesn't queue behind it.[/]",
+                            "[dim]⏹ Giliran otomatis dihentikan dulu supaya /goal clear tidak mengantre di belakangnya.[/]"))
     else:
         if ui.goal:
-            console.print(f"[yellow]🎯 Goal sebelumnya akan diganti:[/] {rich_escape(ui.goal_cond(ui.goal.condition))} "
-                          f"[dim]({ui.goal.stats(ui.cost_total)})[/]")
+            console.print(T(f"[yellow]🎯 Replacing the previous goal:[/] {rich_escape(ui.goal_cond(ui.goal.condition))} "
+                            f"[dim]({ui.goal.stats(ui.cost_total)})[/]",
+                            f"[yellow]🎯 Goal sebelumnya akan diganti:[/] {rich_escape(ui.goal_cond(ui.goal.condition))} "
+                            f"[dim]({ui.goal.stats(ui.cost_total)})[/]"))
         mode = ui.args.mode
         if mode == "plan":
-            console.print("[yellow]⚠ Mode plan: Claude tidak bisa mengedit file, jadi goal ini mungkin tidak pernah "
-                          "terpenuhi (pemeriksa akan menolak terus sampai batasnya).[/]")
+            console.print(T("[yellow]⚠ Plan mode: Claude can't edit files, so this goal may never be met "
+                            "(the checker will keep rejecting until its limit).[/]",
+                            "[yellow]⚠ Mode plan: Claude tidak bisa mengedit file, jadi goal ini mungkin tidak pernah "
+                            "terpenuhi (pemeriksa akan menolak terus sampai batasnya).[/]"))
         elif mode in ("default", "acceptEdits"):
-            what = "edit file & command" if mode == "default" else "command (Bash dll.)"
-            console.print(f"[yellow]⚠ Mode {mode}: {what} yang belum diizinkan tetap ditanya dulu, jadi goal bisa "
-                          "berhenti menunggu jawabanmu — jawab 2 (jangan tanya lagi) atau pakai --yolo kalau mau "
-                          "lepas tangan.[/]")
+            what = (T("file edits & commands", "edit file & command") if mode == "default"
+                    else T("commands (Bash etc.)", "command (Bash dll.)"))
+            console.print(T(f"[yellow]⚠ {mode} mode: {what} not yet allowed still ask first, so the goal can "
+                            "stop and wait for your answer — answer 2 (don't ask again) or use --yolo to go "
+                            "hands-off.[/]",
+                            f"[yellow]⚠ Mode {mode}: {what} yang belum diizinkan tetap ditanya dulu, jadi goal bisa "
+                            "berhenti menunggu jawabanmu — jawab 2 (jangan tanya lagi) atau pakai --yolo kalau mau "
+                            "lepas tangan.[/]"))
         ui.goal_cmd, ui.goal_why = "set", None
     return "forward"
 
@@ -488,11 +554,11 @@ async def cmd_goal(client: Any, ui: UI, arg: str) -> Any:
 def goal_status_row(ui: UI) -> str:
     g = ui.goal
     if not g:
-        return "(tidak ada)"
-    row = f"{rich_escape(clip(oneline(g.condition), 80))} · {g.checks} cek"
+        return T("(none)", "(tidak ada)")
+    row = f"{rich_escape(clip(oneline(g.condition), 80))} · {g.checks} " + T("checks", "cek")
     if g.paused:
-        row += f" · ⏸ dijeda ({g.pause_cause})"
-    return row + " · detail: /goal"
+        row += T(f" · ⏸ paused ({g.pause_cause})", f" · ⏸ dijeda ({g.pause_cause})")
+    return row + T(" · details: /goal", " · detail: /goal")
 
 
 async def load_commands(client: ClaudeSDKClient, ui: UI) -> None:
@@ -530,7 +596,8 @@ async def load_models(client: Any, ui: UI, models: Any) -> None:
     if want and want != ui.args.model:  # alias (mis. "fable") sekarang menunjuk model yang lebih baru
         with contextlib.suppress(Exception):
             await client.set_model(want)
-            console.print(f"[dim]✻ Model {alias} sekarang {want} (sebelumnya {ui.args.model}).[/]")
+            console.print(T(f"[dim]✻ Model {alias} is now {want} (was {ui.args.model}).[/]",
+                            f"[dim]✻ Model {alias} sekarang {want} (sebelumnya {ui.args.model}).[/]"))
             ui.args.model = want
     if changed:
         ui.models_changed()
@@ -579,7 +646,10 @@ def build_options(ui: UI, resume_id: str | None = None, continue_last: bool = Fa
 def explain_error(e: Exception, buffer_mb: int) -> str:
     text = str(e) or type(e).__name__
     if "maximum buffer size" in text:
-        return (
+        return T(
+            f"Tool output is too large for the buffer ({buffer_mb} MB), e.g. a very long file/log.\n"
+            "  Tip: run again with a larger --buffer-mb, or ask Claude to read the "
+            "file in parts / trim the output (e.g. `| tail -200`).",
             f"Output tool terlalu besar untuk buffer ({buffer_mb} MB), mis. file/log yang sangat panjang.\n"
             "  Tips: jalankan ulang dengan --buffer-mb lebih besar, atau minta Claude membaca "
             "file per bagian / memotong output (mis. `| tail -200`)."
@@ -594,7 +664,7 @@ def compose(ui: UI, prompt: str) -> str:
     prompt = ui.expand_attachments(prompt, getattr(ui, "mention_files", None))
     if ui.pending_context:
         # Teks user tetap di depan supaya judul sesi (/resume) = apa yang user ketik.
-        prompt += "\n\nKonteks tambahan dari user:\n" + "\n\n".join(ui.pending_context)
+        prompt += T("\n\nAdditional context from the user:\n", "\n\nKonteks tambahan dari user:\n") + "\n\n".join(ui.pending_context)
         ui.pending_context.clear()
     return prompt
 
@@ -607,15 +677,21 @@ async def limit_command(ui: UI, arg: str) -> None:
     task = ui.limit_task
     waiting = bool(ui.limit_at) and task is not None and not task.done()
     if not word:
-        console.print(f"[bold]Kalau kena limit API:[/] {ui.limit_mode} [dim]({LIMIT_MODES[ui.limit_mode]})[/]")
+        console.print(T(f"[bold]On API limit:[/] {limit_word(ui.limit_mode)} [dim]({LIMIT_MODES[ui.limit_mode]})[/]",
+                        f"[bold]Kalau kena limit API:[/] {ui.limit_mode} [dim]({LIMIT_MODES[ui.limit_mode]})[/]"))
         if waiting:
-            console.print(f"[yellow]⏸ Menunggu {rich_escape(ui.limit_kind)} reset {fmt_clock(ui.limit_at)}[/] "
-                          f"[dim]({fmt_dur(ui.limit_at - time.time())} lagi) · "
-                          + ("lanjut otomatis saat reset" if ui.limit_auto else "dilanjutkan manual") + "[/]")
+            console.print(T(f"[yellow]⏸ Waiting for the {rich_escape(ui.limit_kind)} to reset at {fmt_clock(ui.limit_at)}[/] "
+                            f"[dim]({fmt_dur(ui.limit_at - time.time())} left) · "
+                            + ("continues automatically on reset" if ui.limit_auto else "continue manually") + "[/]",
+                            f"[yellow]⏸ Menunggu {rich_escape(ui.limit_kind)} reset {fmt_clock(ui.limit_at)}[/] "
+                            f"[dim]({fmt_dur(ui.limit_at - time.time())} lagi) · "
+                            + ("lanjut otomatis saat reset" if ui.limit_auto else "dilanjutkan manual") + "[/]"))
         for mode, desc in LIMIT_MODES.items():
-            console.print(f"  [cyan]/limit {mode}[/] [dim]— {desc}[/]")
-        console.print("  [cyan]/limit batal[/] [dim]— berhenti menunggu[/]   [cyan]/limit sekarang[/] [dim]— coba lanjutkan "
-                      "sekarang juga[/]")
+            console.print(f"  [cyan]/limit {limit_word(mode)}[/] [dim]— {desc}[/]")
+        console.print(T("  [cyan]/limit cancel[/] [dim]— stop waiting[/]   [cyan]/limit now[/] [dim]— try to continue "
+                        "right now[/]",
+                        "  [cyan]/limit batal[/] [dim]— berhenti menunggu[/]   [cyan]/limit sekarang[/] [dim]— coba lanjutkan "
+                        "sekarang juga[/]"))
         return
     if word in LIMIT_ALIASES:
         mode = LIMIT_ALIASES[word]
@@ -624,26 +700,36 @@ async def limit_command(ui: UI, arg: str) -> None:
         note = ""
         if waiting and mode != "tanya":
             ui.limit_auto = mode == "otomatis"
-            note = (f" · Claude lanjut otomatis saat reset ({fmt_clock(ui.limit_at)})" if ui.limit_auto
-                    else " · kamu diberi tahu saat reset")
-        console.print(f"[green]✓ Kalau kena limit: {LIMIT_MODES[mode]}[/][dim]{note} · tersimpan untuk sesi berikutnya[/]")
+            note = (T(f" · Claude continues automatically on reset ({fmt_clock(ui.limit_at)})",
+                      f" · Claude lanjut otomatis saat reset ({fmt_clock(ui.limit_at)})") if ui.limit_auto
+                    else T(" · you'll be notified on reset", " · kamu diberi tahu saat reset"))
+        console.print(T(f"[green]✓ On limit: {LIMIT_MODES[mode]}[/][dim]{note} · saved for next sessions[/]",
+                        f"[green]✓ Kalau kena limit: {LIMIT_MODES[mode]}[/][dim]{note} · tersimpan untuk sesi berikutnya[/]"))
         return
     if word in ("batal", "stop", "off", "cancel"):
         if not waiting:
-            console.print("[dim]Tidak sedang menunggu limit reset.[/]")
+            console.print(T("[dim]Not waiting for a limit reset.[/]", "[dim]Tidak sedang menunggu limit reset.[/]"))
             return
         task.cancel()  # type: ignore[union-attr]
         ui.limit_task, ui.limit_at, ui.limit_auto = None, 0.0, False
-        console.print("[dim]Berhenti menunggu limit reset. Ketik 'lanjutkan' kapan saja untuk mencoba lagi.[/]")
+        console.print(T("[dim]Stopped waiting for the limit reset. Type 'continue' anytime to try again.[/]",
+                        "[dim]Berhenti menunggu limit reset. Ketik 'lanjutkan' kapan saja untuk mencoba lagi.[/]"))
         return
-    if word in ("sekarang", "now", "lanjut"):
+    if word in ("sekarang", "now", "lanjut", "continue"):
         if waiting:
             task.cancel()  # type: ignore[union-attr]
             ui.limit_task, ui.limit_at, ui.limit_auto = None, 0.0, False
         if ui.busy():
-            console.print("[dim]Claude sedang bekerja; tidak perlu dilanjutkan.[/]")
+            console.print(T("[dim]Claude is already working; nothing to continue.[/]",
+                            "[dim]Claude sedang bekerja; tidak perlu dilanjutkan.[/]"))
             return
         ui.prompt.queue.append(LIMIT_CONTINUE)
         ui.prompt.drain()
         return
-    console.print("[yellow]Pilihan /limit:[/] otomatis · manual · tanya · batal · sekarang")
+    console.print(T("[yellow]/limit options:[/] auto · manual · ask · cancel · now",
+                    "[yellow]Pilihan /limit:[/] otomatis · manual · tanya · batal · sekarang"))
+
+
+def limit_word(mode: str) -> str:
+    """Kata /limit untuk mode itu dalam bahasa sekarang (nilai yang disimpan tetap tanya/otomatis/manual)."""
+    return T({"tanya": "ask", "otomatis": "auto"}.get(mode, mode), mode)

@@ -9,7 +9,7 @@ Mesin Claude Code yang asli diarahkan ke sini lewat ANTHROPIC_BASE_URL. Skenario
   [[read:PATH]]      tool Read PATH, lalu jawab "DIBACA"
   [[edit:PATH|LAMA|BARU]]  Read PATH, lalu Edit (LAMA -> BARU), lalu jawab "SELESAI"
   [[plan:TEKS]]      ExitPlanMode dengan rencana TEKS (di plan mode), lalu jawab "SELESAI"
-  [[readatt:]]       tool Read untuk lampiran pertama di pesan ("- PATH" di bawah baris "📎 Lampiran dari user"),
+  [[readatt:]]       tool Read untuk lampiran pertama di pesan ("- PATH" di bawah baris "📎 Lampiran dari user" / "📎 Attachments from the user"),
                      lalu jawab "DIBACA"; tanpa lampiran: "TANPA LAMPIRAN"
   [[ask:Q|A|B||*Q2|C|D]]  AskUserQuestion: pertanyaan dipisah "||", pilihannya "|", awalan * = boleh pilih banyak;
                      lalu jawab "JAWABAN: " + isi tool_result-nya (jadi tes melihat jawaban yang sampai ke Claude)
@@ -178,7 +178,7 @@ def decide(body):
         return ("text", "DIBACA")
     if kind == "readatt":
         text = "\n".join(texts_of(msgs[where]))
-        m = re.search(r"📎 Lampiran dari user[^\n]*\n- (.+?)(?: \(gambar\))?\s*(?:\n|$)", text)
+        m = re.search(r"📎 (?:Lampiran dari user|Attachments from the user)[^\n]*\n- (.+?)(?: \((?:gambar|image)\))?\s*(?:\n|$)", text)
         if not m:
             return ("text", "TANPA LAMPIRAN")
         if done == 0 and "Read" in tools:

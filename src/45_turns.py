@@ -7,7 +7,8 @@ async def pump(client: ClaudeSDKClient, ui: UI) -> None:
     try:
         async for msg in client.receive_messages():
             await ui.dispatch(msg)
-        err = ClaudeSDKError("mesin Claude Code berhenti (koneksi tertutup)")
+        err = ClaudeSDKError(T("Claude Code engine stopped (connection closed)",
+                               "mesin Claude Code berhenti (koneksi tertutup)"))
     except asyncio.CancelledError:
         raise
     except Exception as e:
@@ -54,15 +55,17 @@ async def run_turn(client: ClaudeSDKClient, ui: UI, prompt: str, label: str | No
         before = await asyncio.to_thread(git_snapshot, ui.repo)
         if time.monotonic() - t0 > SNAPSHOT_SLOW:  # repo raksasa / folder besar yang tidak di-.gitignore
             ui.turn_diff_off, before = True, None
-            await ui.say(f"[dim]📝 Ringkasan perubahan per giliran dimatikan untuk sesi ini: membaca isi folder lewat git "
-                         f"butuh >{SNAPSHOT_SLOW:.0f} detik (cek .gitignore). /diff tetap bisa dipakai.[/]")
+            await ui.say(T(f"[dim]📝 Per-turn change summaries are off for this session: reading the folder through git "
+                           f"took >{SNAPSHOT_SLOW:.0f}s (check .gitignore). /diff still works.[/]",
+                           f"[dim]📝 Ringkasan perubahan per giliran dimatikan untuk sesi ini: membaca isi folder lewat git "
+                           f"butuh >{SNAPSHOT_SLOW:.0f} detik (cek .gitignore). /diff tetap bisa dipakai.[/]"))
 
     ui.begin_turn(label)
     ui.quiet_turn, ui.turn_prompt, ui.tui_turn = quiet, prompt, tui
     if not quiet:
         ui.turn_seq += 1
     if quiet:
-        ui.verb = "Mengecek status goal"
+        ui.verb = T("Checking goal status", "Mengecek status goal")
     ui.turn_future, ui.echo_seen, ui.fg_active = fut, False, True
     if not tui:
         ui.keys.start(loop, ui.interrupt_turn)
@@ -101,16 +104,22 @@ async def turn_job(client: ClaudeSDKClient, ui: UI, to_send: str, label: str) ->
 
 async def ask_limit_mode(ui: UI, when: str) -> str:
     """Kena limit dan mode "tanya": lanjut otomatis saat reset, selalu otomatis (diingat), atau manual."""
-    opts = [("otomatis", f"Lanjut otomatis saat limit reset ({when})"),
-            ("selalu", "Selalu lanjut otomatis kalau kena limit (jangan tanya lagi)"),
-            ("manual", "Saya lanjutkan sendiri nanti (diberi tahu saat reset)")]
+    opts = [("otomatis", T(f"Continue automatically when the limit resets ({when})",
+                           f"Lanjut otomatis saat limit reset ({when})")),
+            ("selalu", T("Always continue automatically after a limit (don't ask again)",
+                         "Selalu lanjut otomatis kalau kena limit (jangan tanya lagi)")),
+            ("manual", T("I'll continue myself later (notify me at reset)",
+                         "Saya lanjutkan sendiri nanti (diberi tahu saat reset)"))]
     if getattr(ui, "gui", False):
-        value, _ = await ui.ask_web("choice", "Kena limit API. Lanjutkan bagaimana?", f"Limit reset {when}.", opts)
+        value, _ = await ui.ask_web("choice", T("API limit reached. How should we continue?",
+                                                "Kena limit API. Lanjutkan bagaimana?"),
+                                    T(f"Limit resets {when}.", f"Limit reset {when}."), opts)
     else:
         def pick() -> str:
-            console.print("[yellow]Lanjutkan bagaimana?[/]")
+            console.print(T("[yellow]How should we continue?[/]", "[yellow]Lanjutkan bagaimana?[/]"))
             raw = choose_menu([f"[bold]{i + 1}[/] {label}" for i, (_, label) in enumerate(opts)],
-                              "[yellow]Pilih[/] [dim]\\[1/2/3, Enter=1][/] › ").strip().lower()
+                              T("[yellow]Choose[/] [dim]\\[1/2/3, Enter=1][/] › ",
+                                "[yellow]Pilih[/] [dim]\\[1/2/3, Enter=1][/] › ")).strip().lower()
             if raw == CANCEL:
                 return "manual"
             if raw in ("", "1"):
@@ -120,7 +129,8 @@ async def ask_limit_mode(ui: UI, when: str) -> str:
     if value == "selalu":
         ui.limit_mode = "otomatis"
         save_pref("on_limit", "otomatis")
-        await ui.say("[dim]Tersimpan: kalau kena limit, Claude lanjut otomatis saat reset (ubah: /limit tanya / manual).[/]")
+        await ui.say(T("[dim]Saved: after a limit, Claude continues automatically at reset (change: /limit ask / manual).[/]",
+                       "[dim]Tersimpan: kalau kena limit, Claude lanjut otomatis saat reset (ubah: /limit tanya / manual).[/]"))
         return "otomatis"
     return value if value in ("otomatis", "manual") else "manual"
 
@@ -137,10 +147,12 @@ async def limit_flow(ui: UI, reset_at: float, kind: str) -> None:
         seq = ui.turn_seq
         ui.limit_at, ui.limit_kind, ui.limit_auto = reset_at, kind, False
         when = fmt_clock(reset_at)
-        await ui.say(f"[yellow]⏸ Kena {kind}[/] [dim]· reset {when} ({fmt_dur(reset_at - time.time())} lagi)[/]")
+        await ui.say(T(f"[yellow]⏸ Hit the {kind}[/] [dim]· resets {when} (in {fmt_dur(reset_at - time.time())})[/]",
+                       f"[yellow]⏸ Kena {kind}[/] [dim]· reset {when} ({fmt_dur(reset_at - time.time())} lagi)[/]"))
         mode = ui.limit_mode
         if mode == "otomatis" and ui.limit_streak >= LIMIT_MAX_AUTO:
-            await ui.say(f"[yellow]⚠ Sudah {ui.limit_streak}x lanjut otomatis dan tetap kena limit; kali ini dilanjutkan manual.[/]")
+            await ui.say(T(f"[yellow]⚠ Continued automatically {ui.limit_streak}x and still hit the limit; continuing manually this time.[/]",
+                           f"[yellow]⚠ Sudah {ui.limit_streak}x lanjut otomatis dan tetap kena limit; kali ini dilanjutkan manual.[/]"))
             mode = "manual"
         if mode == "tanya":
             mode = await ask_limit_mode(ui, when)
@@ -148,11 +160,15 @@ async def limit_flow(ui: UI, reset_at: float, kind: str) -> None:
                 return
         ui.limit_auto = mode == "otomatis"
         if ui.limit_auto:
-            await ui.say(f"[cyan]▶ Claude lanjut otomatis saat limit reset ({when})[/] [dim]· /limit manual = jangan · "
-                         "/limit sekarang = coba sekarang · atau kirim pesan apa saja[/]")
+            await ui.say(T(f"[cyan]▶ Claude will continue automatically when the limit resets ({when})[/] [dim]· "
+                           "/limit manual = don't · /limit now = try now · or send any message[/]",
+                           f"[cyan]▶ Claude lanjut otomatis saat limit reset ({when})[/] [dim]· /limit manual = jangan · "
+                           "/limit sekarang = coba sekarang · atau kirim pesan apa saja[/]"))
         else:
-            await ui.say(f"[dim]Kamu diberi tahu saat limit reset ({when}); ketik 'lanjutkan' untuk melanjutkan · "
-                         "/limit otomatis = lanjut sendiri saat reset[/]")
+            await ui.say(T(f"[dim]You'll be notified when the limit resets ({when}); send any message (e.g. 'continue') to "
+                           "resume · /limit auto = continue on its own at reset[/]",
+                           f"[dim]Kamu diberi tahu saat limit reset ({when}); ketik 'lanjutkan' untuk melanjutkan · "
+                           "/limit otomatis = lanjut sendiri saat reset[/]"))
         while time.time() < reset_at + LIMIT_MARGIN:
             if ui.turn_seq != seq:
                 return  # user sudah melanjutkan / mengirim pesan lain
@@ -161,13 +177,15 @@ async def limit_flow(ui: UI, reset_at: float, kind: str) -> None:
             return
         if ui.limit_auto:
             ui.limit_streak += 1
-            await ui.say("[cyan]▶ Limit sudah reset — Claude melanjutkan[/]")
-            ui.notify_done("Limit reset — Claude melanjutkan")
+            await ui.say(T("[cyan]▶ Limit has reset — Claude is continuing[/]",
+                           "[cyan]▶ Limit sudah reset — Claude melanjutkan[/]"))
+            ui.notify_done(T("Limit reset — Claude is continuing", "Limit reset — Claude melanjutkan"))
             ui.prompt.queue.append(LIMIT_CONTINUE)
             ui.prompt.drain()
         else:
-            await ui.say("[green]✓ Limit sudah reset[/] [dim]· ketik 'lanjutkan' untuk melanjutkan[/]")
-            ui.notify_done("Limit sudah reset")
+            await ui.say(T("[green]✓ Limit has reset[/] [dim]· send any message (e.g. 'continue') to resume[/]",
+                           "[green]✓ Limit sudah reset[/] [dim]· ketik 'lanjutkan' untuk melanjutkan[/]"))
+            ui.notify_done(T("Limit has reset", "Limit sudah reset"))
     finally:
         if ui.limit_task is me:
             ui.limit_task, ui.limit_at, ui.limit_kind, ui.limit_auto = None, 0.0, "", False
@@ -180,18 +198,22 @@ async def print_limit_retry(client: ClaudeSDKClient, ui: UI) -> None:
     while ui.limit_hit is not None:
         reset_at, kind = ui.limit_hit
         if ui.limit_mode != "otomatis" or tries >= LIMIT_MAX_AUTO:
-            console.print(f"[yellow]⏸ Kena {kind}[/] [dim]· reset {fmt_clock(reset_at)}[/]")
+            console.print(T(f"[yellow]⏸ Hit the {kind}[/] [dim]· resets {fmt_clock(reset_at)}[/]",
+                            f"[yellow]⏸ Kena {kind}[/] [dim]· reset {fmt_clock(reset_at)}[/]"))
             if ui.session_id:
-                console.print("[dim]Lanjutkan setelah reset dengan:[/]")
+                console.print(T("[dim]Continue after the reset with:[/]", "[dim]Lanjutkan setelah reset dengan:[/]"))
                 console.print(f"  {self_command()} {quote_arg(str(ui.repo))} --resume {ui.session_id} -p {LIMIT_CONTINUE}",
                               soft_wrap=True)
             if ui.limit_mode != "otomatis":
-                console.print("[dim](atau pakai --on-limit otomatis supaya menunggu dan lanjut sendiri)[/]")
+                console.print(T("[dim](or use --on-limit auto to wait and continue on its own)[/]",
+                                "[dim](atau pakai --on-limit otomatis supaya menunggu dan lanjut sendiri)[/]"))
             return
         tries += 1
         wait = max(0.0, reset_at - time.time()) + LIMIT_MARGIN
-        console.print(f"[yellow]⏸ Kena {kind}[/] [dim]· menunggu reset {fmt_clock(reset_at)} ({fmt_dur(wait)}), lalu "
-                      f"lanjut otomatis ({tries}/{LIMIT_MAX_AUTO})[/]", soft_wrap=True)
+        console.print(T(f"[yellow]⏸ Hit the {kind}[/] [dim]· waiting for the reset at {fmt_clock(reset_at)} ({fmt_dur(wait)}), "
+                        f"then continuing automatically ({tries}/{LIMIT_MAX_AUTO})[/]",
+                        f"[yellow]⏸ Kena {kind}[/] [dim]· menunggu reset {fmt_clock(reset_at)} ({fmt_dur(wait)}), lalu "
+                        f"lanjut otomatis ({tries}/{LIMIT_MAX_AUTO})[/]"), soft_wrap=True)
         await asyncio.sleep(wait)
         await run_turn(client, ui, LIMIT_CONTINUE, LIMIT_CONTINUE)
 
@@ -209,11 +231,15 @@ async def goal_check(client: ClaudeSDKClient, ui: UI, why: str) -> None:
     except asyncio.TimeoutError:
         ui.goal_late = True  # jawabannya mungkin masih datang; on_goal_reply tetap mengenalinya
         if ui.auto_during_quiet or ui.cli_busy:
-            await ui.say("[dim]Status goal belum bisa dicek: Claude Code sedang menjalankan giliran otomatis · "
-                         "ketik /goal nanti untuk mengecek.[/]")
+            await ui.say(T("[dim]Couldn't check the goal status yet: Claude Code is running an automatic turn · "
+                           "type /goal later to check.[/]",
+                           "[dim]Status goal belum bisa dicek: Claude Code sedang menjalankan giliran otomatis · "
+                           "ketik /goal nanti untuk mengecek.[/]"))
         else:
-            await ui.say("[yellow]⚠ Status goal tidak bisa dicek (Claude Code tidak menjawab) · ketik /goal untuk "
-                         "mencoba lagi.[/]")
+            await ui.say(T("[yellow]⚠ Couldn't check the goal status (Claude Code didn't respond) · type /goal to "
+                           "try again.[/]",
+                           "[yellow]⚠ Status goal tidak bisa dicek (Claude Code tidak menjawab) · ketik /goal untuk "
+                           "mencoba lagi.[/]"))
     finally:
         ui.goal_cmd = ui.goal_why = None
 
@@ -229,9 +255,11 @@ async def goal_after_turn(client: ClaudeSDKClient, ui: UI) -> None:
             await goal_check(client, ui, "after_turn")
         return
     if ui.interrupted or res.terminal_reason in ("aborted_streaming", "aborted_tools"):
-        g.paused, g.pause_cause = True, "dihentikan user"  # Esc / Ctrl+C: goal tetap aktif di Claude Code
-        await ui.say("[yellow]⏸ Goal dijeda · dihentikan user · kirim pesan untuk melanjutkan, /goal clear untuk "
-                     "membatalkan[/]")
+        g.paused, g.pause_cause = True, T("stopped by user", "dihentikan user")  # Esc / Ctrl+C: goal tetap aktif di Claude Code
+        await ui.say(T("[yellow]⏸ Goal paused · stopped by user · send a message to continue, /goal clear to "
+                       "cancel[/]",
+                       "[yellow]⏸ Goal dijeda · dihentikan user · kirim pesan untuk melanjutkan, /goal clear untuk "
+                       "membatalkan[/]"))
         return
     if ui.turn_capped or ui.running_bg():
         return  # batas cek sudah dijelaskan / penilaian ditunda selama ada tugas background
@@ -276,11 +304,15 @@ async def wait_background(ui: UI) -> None:
         ui.keys.stop()
         release_ctrl_c()
     if stop.is_set() and ui.running_bg():
-        console.print("[yellow]⏹ Berhenti menunggu tugas background.[/]")
+        console.print(T("[yellow]⏹ Stopped waiting for background tasks.[/]",
+                        "[yellow]⏹ Berhenti menunggu tugas background.[/]"))
     elif getattr(ui, "bg_timed_out", False):
-        console.print(f"[yellow]⏹ {len(ui.running_bg())} tugas background masih berjalan setelah "
-                      f"{fmt_dur(limit)}: berhenti menunggu.[/] [dim](batasnya bisa diatur dengan CCMINI_BG_TIMEOUT, "
-                      "dalam detik; 0 = tanpa batas)[/]")
+        console.print(T(f"[yellow]⏹ {len(ui.running_bg())} background task(s) still running after "
+                        f"{fmt_dur(limit)}: stopped waiting.[/] [dim](set the limit with CCMINI_BG_TIMEOUT, "
+                        "in seconds; 0 = no limit)[/]",
+                        f"[yellow]⏹ {len(ui.running_bg())} tugas background masih berjalan setelah "
+                        f"{fmt_dur(limit)}: berhenti menunggu.[/] [dim](batasnya bisa diatur dengan CCMINI_BG_TIMEOUT, "
+                        "dalam detik; 0 = tanpa batas)[/]"))
 
 
 def confirm_drop_tasks(ui: UI, action: str) -> bool:
@@ -290,14 +322,16 @@ def confirm_drop_tasks(ui: UI, action: str) -> bool:
         return True
     n = len(ui.running_bg())
     if ui.busy() or ui.auto_running():
-        lead = "Claude masih bekerja" + (f" dan {n} tugas background berjalan" if n else "")
+        lead = T("Claude is still working" + (f" and {n} background task(s) are running" if n else ""),
+                 "Claude masih bekerja" + (f" dan {n} tugas background berjalan" if n else ""))
     elif n:
-        lead = f"Masih ada {n} tugas background berjalan"
+        lead = T(f"{n} background task(s) still running", f"Masih ada {n} tugas background berjalan")
     else:
         return True
     if not is_terminal(sys.stdin):  # stdin sudah habis (pipe): tidak ada yang bisa menjawab -> lanjut, jangan berputar
         return True
-    ans = ask(f"[yellow]{lead}; {action} akan menghentikannya. Lanjut?[/] [dim]\\[y/N][/] › ")
+    ans = ask(T(f"[yellow]{lead}; {action} will stop them. Continue?[/] [dim]\\[y/N][/] › ",
+                f"[yellow]{lead}; {action} akan menghentikannya. Lanjut?[/] [dim]\\[y/N][/] › "))
     return ans in ("y", "ya", "yes")
 
 
@@ -306,36 +340,44 @@ def show_tasks(ui: UI, arg: str) -> None:
     if arg.split()[:1] == ["log"]:
         word = arg.split()[1].lower() if len(arg.split()) > 1 else ""
         ui.bg_log = {"on": True, "nyala": True, "off": False, "mati": False}.get(word, not ui.bg_log)
-        console.print("[green]✓ Log aktivitas agent background di layar: " + ("nyala" if ui.bg_log else "mati")
-                      + "[/] [dim](progres live di bawah prompt tetap tampil)[/]")
+        console.print(T("[green]✓ On-screen background agent activity log: " + ("on" if ui.bg_log else "off")
+                        + "[/] [dim](live progress below the prompt is still shown)[/]",
+                        "[green]✓ Log aktivitas agent background di layar: " + ("nyala" if ui.bg_log else "mati")
+                        + "[/] [dim](progres live di bawah prompt tetap tampil)[/]"))
         return
     tasks = list(ui.tasks.values())
     if not tasks:
-        console.print("[dim]Belum ada agent / tugas background di sesi ini. Contoh: minta Claude "
-                      "\"jalankan test di background\" atau \"pakai agent background untuk …\".[/]")
+        console.print(T("[dim]No agents or background tasks in this session yet. For example, ask Claude to "
+                        "\"run the tests in the background\" or \"use a background agent to …\".[/]",
+                        "[dim]Belum ada agent / tugas background di sesi ini. Contoh: minta Claude "
+                        "\"jalankan test di background\" atau \"pakai agent background untuk …\".[/]"))
         return
     if arg.lstrip("#").isdigit():
         t = next((x for x in tasks if x.num == int(arg.lstrip("#"))), None)
         if t is None:
-            console.print(f"[red]Tugas #{arg.lstrip('#')} tidak ada.[/] Ketik /tasks untuk daftarnya.")
+            console.print(T(f"[red]Task #{arg.lstrip('#')} doesn't exist.[/] Type /tasks for the list.",
+                            f"[red]Tugas #{arg.lstrip('#')} tidak ada.[/] Ketik /tasks untuk daftarnya."))
             return
         show_task_detail(t)
         return
     width = max(console.width - 1, 40)
     running = sum(1 for t in tasks if t.status == "running")
-    console.print(f"[bold]Agent & tugas background[/] [dim]({running} berjalan, {len(tasks) - running} selesai)[/]")
+    console.print(T(f"[bold]Agents & background tasks[/] [dim]({running} running, {len(tasks) - running} done)[/]",
+                    f"[bold]Agent & tugas background[/] [dim]({running} berjalan, {len(tasks) - running} selesai)[/]"))
     for t in tasks:
         line = ui.task_line(t, width)
         if not t.background:
             line.append(" · foreground", style="dim")
             line.truncate(width, overflow="ellipsis")
         console.print(line)
-    console.print("[dim]/tasks <no> detail, log & output · /stop <no> hentikan · /tasks log on/off log di layar[/]")
+    console.print(T("[dim]/tasks <no> details, log & output · /stop <no> stop · /tasks log on/off on-screen log[/]",
+                    "[dim]/tasks <no> detail, log & output · /stop <no> hentikan · /tasks log on/off log di layar[/]"))
 
 
 def show_task_detail(t: BgTask) -> None:
     icon, style, word = STATUS_VIEW.get(t.status, ("•", "dim", t.status))
-    head = Text.assemble((f"#{t.num} ", "bold"), (f"{t.label} ", "cyan"), (t.desc or "(tanpa deskripsi)", "bold"))
+    head = Text.assemble((f"#{t.num} ", "bold"), (f"{t.label} ", "cyan"),
+                         (t.desc or T("(no description)", "(tanpa deskripsi)"), "bold"))
     if t.agent_type:
         head.append(f" ({t.agent_type})", style="dim")
     head.append(" · ")
@@ -343,11 +385,12 @@ def show_task_detail(t: BgTask) -> None:
     head.append(" · " + " · ".join(t.stats()) + (" · background" if t.background else " · foreground"), style="dim")
     console.print(head)
     if t.prompt:
-        console.print(Padding(Text("Tugas: " + clip(oneline(t.prompt), 500), style="dim"), (0, 0, 0, 2)))
+        console.print(Padding(Text(T("Task: ", "Tugas: ") + clip(oneline(t.prompt), 500), style="dim"), (0, 0, 0, 2)))
     if t.last_tool:
-        console.print(Padding(Text(f"Tool terakhir: {t.last_tool}", style="dim"), (0, 0, 0, 2)))
+        console.print(Padding(Text(T(f"Last tool: {t.last_tool}", f"Tool terakhir: {t.last_tool}"), style="dim"),
+                              (0, 0, 0, 2)))
     if t.log:
-        console.print("  [bold]Aktivitas[/] [dim](terbaru di bawah)[/]")
+        console.print(T("  [bold]Activity[/] [dim](newest at the bottom)[/]", "  [bold]Aktivitas[/] [dim](terbaru di bawah)[/]"))
         for ts, entry in list(t.log)[-20:]:
             console.print(Padding(Text(f"{time.strftime('%H:%M:%S', time.localtime(ts))}  {clip(entry, 220)}",
                                        style="dim"), (0, 0, 0, 4)))
@@ -355,25 +398,27 @@ def show_task_detail(t: BgTask) -> None:
     if t.kind == "agent":
         report = agent_report(t.output_file) if t.output_file and t.status != "running" else ""
         if report:
-            console.print("  [bold]Laporan agent[/]")
+            console.print(T("  [bold]Agent report[/]", "  [bold]Laporan agent[/]"))
             console.print(Padding(Markdown(clip(report, 4000)), (0, 0, 0, 4)))
     elif t.output_file:
         out = tail_lines(t.output_file, 20)
-        console.print("  [bold]Output terakhir[/]")
-        for line in out or ["(belum ada output)"]:
+        console.print(T("  [bold]Latest output[/]", "  [bold]Output terakhir[/]"))
+        for line in out or [T("(no output yet)", "(belum ada output)")]:
             console.print(Padding(Text(clip(line, 220), style="dim"), (0, 0, 0, 4)))
-        console.print(Padding(Text(f"file lengkap: {t.output_file}", style="dim"), (0, 0, 0, 2)))
+        console.print(Padding(Text(T(f"full file: {t.output_file}", f"file lengkap: {t.output_file}"), style="dim"),
+                              (0, 0, 0, 2)))
     if t.summary and t.summary != t.desc and not report:
-        console.print(Padding(Text("Ringkasan: " + clip(oneline(t.summary), 400), style="dim"), (0, 0, 0, 2)))
+        console.print(Padding(Text(T("Summary: ", "Ringkasan: ") + clip(oneline(t.summary), 400), style="dim"),
+                              (0, 0, 0, 2)))
     if t.status == "running" and t.detached:
-        console.print(f"[dim]  /stop {t.num} untuk menghentikan[/]")
+        console.print(T(f"[dim]  /stop {t.num} to stop it[/]", f"[dim]  /stop {t.num} untuk menghentikan[/]"))
 
 
 def stop_targets(ui: UI, arg: str) -> list[BgTask]:
     """Tugas background mana yang dimaksud /stop (cetak daftar / kesalahan kalau belum jelas)."""
     running = ui.running_bg()
     if not running:
-        console.print("[dim]Tidak ada tugas background yang sedang berjalan.[/]")
+        console.print(T("[dim]No background tasks are running.[/]", "[dim]Tidak ada tugas background yang sedang berjalan.[/]"))
         return []
     num = arg.lstrip("#")
     if arg == "all":
@@ -381,14 +426,15 @@ def stop_targets(ui: UI, arg: str) -> list[BgTask]:
     if num.isdigit():
         targets = [t for t in running if t.num == int(num)]
         if not targets:
-            console.print(f"[red]Tugas #{num} tidak sedang berjalan.[/] Ketik /tasks untuk daftarnya.")
+            console.print(T(f"[red]Task #{num} isn't running.[/] Type /tasks for the list.",
+                            f"[red]Tugas #{num} tidak sedang berjalan.[/] Ketik /tasks untuk daftarnya."))
         return targets
     if not arg and len(running) == 1:
         return running
-    console.print("Tugas background yang berjalan:")
+    console.print(T("Running background tasks:", "Tugas background yang berjalan:"))
     for t in running:
         console.print(ui.task_line(t, max(console.width - 1, 40)))
-    console.print("[dim]Ketik /stop <no> atau /stop all[/]")
+    console.print(T("[dim]Type /stop <no> or /stop all[/]", "[dim]Ketik /stop <no> atau /stop all[/]"))
     return []
 
 
@@ -397,13 +443,14 @@ async def stop_bg(client: ClaudeSDKClient, ui: UI, targets: list[BgTask]) -> Non
         try:
             await client.stop_task(t.id)
         except Exception as e:
-            ui.note(f"[red]✗ Gagal menghentikan #{t.num}: {e}[/]")
+            ui.note(T(f"[red]✗ Couldn't stop #{t.num}: {e}[/]", f"[red]✗ Gagal menghentikan #{t.num}: {e}[/]"))
 
 
 async def stop_tasks(client: ClaudeSDKClient, ui: UI, arg: str) -> None:
     targets = stop_targets(ui, arg)
     for t in targets:
-        console.print(f"[yellow]⏹ Menghentikan #{t.num} {clip(oneline(t.desc), 60)}…[/]")
+        console.print(T(f"[yellow]⏹ Stopping #{t.num} {clip(oneline(t.desc), 60)}…[/]",
+                        f"[yellow]⏹ Menghentikan #{t.num} {clip(oneline(t.desc), 60)}…[/]"))
     await stop_bg(client, ui, targets)
 
 
@@ -411,20 +458,22 @@ async def show_context(client: ClaudeSDKClient) -> None:
     try:
         u = await asyncio.wait_for(client.get_context_usage(), 15)
     except Exception as e:
-        console.print(f"[red]Gagal membaca pemakaian konteks: {e}[/]")
+        console.print(T(f"[red]Couldn't read context usage: {e}[/]", f"[red]Gagal membaca pemakaian konteks: {e}[/]"))
         return
     pct = float(u.get("percentage", 0))
     filled = int(round(pct / 100 * 30))
     bar = Text("█" * filled, style="red" if pct >= 80 else "yellow" if pct >= 50 else "green")
     bar.append("░" * (30 - filled), style="dim")
-    console.print(Text.assemble(("Konteks ", "bold"), bar,
-                                f"  {u.get('totalTokens', 0):,} / {u.get('maxTokens', 0):,} token ({pct:.0f}%)"))
+    console.print(Text.assemble((T("Context ", "Konteks "), "bold"), bar,
+                                T(f"  {u.get('totalTokens', 0):,} / {u.get('maxTokens', 0):,} tokens ({pct:.0f}%)",
+                                  f"  {u.get('totalTokens', 0):,} / {u.get('maxTokens', 0):,} token ({pct:.0f}%)")))
     total = max(u.get("maxTokens", 0), 1)
     for c in sorted(u.get("categories", []), key=lambda c: -c.get("tokens", 0)):
         if c.get("tokens"):
             console.print(f"  [dim]●[/] {c['name']:<28} {c['tokens']:>9,}  [dim]{c['tokens'] / total * 100:4.1f}%[/]")
     if u.get("isAutoCompactEnabled"):
-        console.print("[dim]Auto-compact aktif. Ketik /compact untuk meringkas sekarang.[/]")
+        console.print(T("[dim]Auto-compact is on. Type /compact to summarize now.[/]",
+                        "[dim]Auto-compact aktif. Ketik /compact untuk meringkas sekarang.[/]"))
 
 
 def settings_rules(repo: Path) -> list[str]:
@@ -505,7 +554,7 @@ def usage_stats(days: int = 30, now: float | None = None) -> dict[str, Any]:
             per_day[day][1] += 1
         m = str(row.get("model") or "?")
         models[m] = models.get(m, 0.0) + cost
-        r = str(row.get("repo") or "(tanpa nama)")
+        r = str(row.get("repo") or T("(unnamed)", "(tanpa nama)"))
         repos[r] = repos.get(r, 0.0) + cost
     h = cost_history(now)
     top = lambda d: [{"name": k, "cost": round(v, 4)} for k, v in sorted(d.items(), key=lambda kv: -kv[1])[:8]]
@@ -518,11 +567,13 @@ def show_cost_history() -> None:
     h = cost_history()
     if not h["turns"]:
         return
-    console.print(f"[dim]Di komputer ini:[/] hari ini [bold]${h['today']:.2f}[/] · 7 hari [bold]${h['week']:.2f}[/] · "
-                  f"30 hari [bold]${h['month']:.2f}[/] [dim]({h['turns']} giliran)[/]")
+    console.print(T(f"[dim]On this computer:[/] today [bold]${h['today']:.2f}[/] · 7 days [bold]${h['week']:.2f}[/] · "
+                    f"30 days [bold]${h['month']:.2f}[/] [dim]({h['turns']} turns)[/]",
+                    f"[dim]Di komputer ini:[/] hari ini [bold]${h['today']:.2f}[/] · 7 hari [bold]${h['week']:.2f}[/] · "
+                    f"30 hari [bold]${h['month']:.2f}[/] [dim]({h['turns']} giliran)[/]"))
     top = sorted(h["models"].items(), key=lambda kv: -kv[1])[:4]
     if top:
-        console.print("[dim]Per model (30 hari): " + " · ".join(f"{m.replace('claude-', '')} ${c:.2f}" for m, c in top)
-                      + "[/]")
+        console.print(T("[dim]By model (30 days): ", "[dim]Per model (30 hari): ")
+                      + " · ".join(f"{m.replace('claude-', '')} ${c:.2f}" for m, c in top) + "[/]")
 
 

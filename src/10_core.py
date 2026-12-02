@@ -9,7 +9,8 @@ try:
     from rich.spinner import Spinner
     from rich.text import Text
 except ImportError:
-    sys.exit(f"Library 'rich' belum terpasang. Jalankan: {PY_CMD} claude-code-mini.py --setup")
+    sys.exit(T(f"Library 'rich' is not installed. Run: {PY_CMD} claude-code-mini.py --setup",
+               f"Library 'rich' belum terpasang. Jalankan: {PY_CMD} claude-code-mini.py --setup"))
 
 # Spinner "detak jantung" saat Claude bekerja: dua denyut (lub-dub) lalu jeda (♥ dan ♡ selebar satu kolom).
 # Didaftarkan ke tabel spinner rich (modul internal): kalau tidak ada, pakai spinner bawaan.
@@ -35,7 +36,8 @@ try:
     from prompt_toolkit.keys import Keys
     from prompt_toolkit.styles import Style
 except ImportError:
-    sys.exit(f"Library 'prompt_toolkit' belum terpasang. Jalankan: {PY_CMD} claude-code-mini.py --setup")
+    sys.exit(T(f"Library 'prompt_toolkit' is not installed. Run: {PY_CMD} claude-code-mini.py --setup",
+               f"Library 'prompt_toolkit' belum terpasang. Jalankan: {PY_CMD} claude-code-mini.py --setup"))
 
 try:
     from claude_agent_sdk import (
@@ -57,7 +59,8 @@ try:
         UserMessage,
     )
 except ImportError:
-    sys.exit(f"Library 'claude-agent-sdk' belum terpasang / terlalu lama. Jalankan: {PY_CMD} claude-code-mini.py --setup")
+    sys.exit(T(f"Library 'claude-agent-sdk' is not installed / too old. Run: {PY_CMD} claude-code-mini.py --setup",
+               f"Library 'claude-agent-sdk' belum terpasang / terlalu lama. Jalankan: {PY_CMD} claude-code-mini.py --setup"))
 
 # Fitur dari SDK versi baru. Kalau SDK-nya lama, fitur ini dimatikan tanpa bikin crash.
 try:
@@ -146,30 +149,97 @@ MODEL_ALIASES = {
 MODEL_INFO: dict[str, dict[str, Any]] = {}  # id model -> {"alias", "desc", "efforts"}
 
 
+# Harga cadangan per Mtok (input/output), dipakai kalau keterangan dari mesin tidak memuat harga.
+MODEL_PRICES = {
+    "claude-fable-5-2": "$8/$40 per Mtok",
+    "claude-opus-5-5": "$4/$20 per Mtok",
+    "claude-sonnet-5-5": "$2/$10 per Mtok",
+    "claude-haiku-5-5": "$0.10/$0.50 per Mtok",
+}
+
+
+def model_base(model: str) -> str:
+    """Id model tanpa akhiran varian: 'claude-fable-5-2[1m]' -> 'claude-fable-5-2'."""
+    return str(model or "").split("[")[0].strip().lower()
+
+
+def _model_desc(model: str) -> list[str]:
+    info = MODEL_INFO.get(model) or MODEL_INFO.get(model_base(model)) or {}
+    return [x.strip() for x in str(info.get("desc") or "").split("·") if x.strip()]
+
+
+def _desc_price(parts: list[str]) -> str:
+    return parts[-1].split(" (")[0] if len(parts) > 1 and "$" in parts[-1] else ""  # tanpa catatan dalam kurung
+
+
+def model_name(model: str) -> str:
+    """Nama model untuk manusia: dari keterangan mesin, atau dari id-nya ('claude-opus-5-5' -> 'Opus 5.5')."""
+    parts = _model_desc(model)
+    if parts:
+        return parts[0]
+    m = re.fullmatch(r"claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?", model_base(model))
+    return (f"{m[1].capitalize()} {m[2]}" + (f".{m[3]}" if m[3] else "")) if m else ""
+
+
+def model_price(model: str) -> str:
+    """Harga model: dari keterangan mesin, dari entri lain untuk model yang sama, atau dari tabel cadangan."""
+    price = _desc_price(_model_desc(model))
+    if price:
+        return price
+    name, base = model_name(model), model_base(model)
+    for other in list(MODEL_INFO):
+        parts = _model_desc(other)
+        if parts and _desc_price(parts) and (model_base(other) == base or (name and parts[0] == name)):
+            return _desc_price(parts)
+    return next((p for k, p in MODEL_PRICES.items() if base == k or base.startswith(k + "-20")), "")
+
+
 def model_label(model: str) -> str:
     """Keterangan singkat sebuah model untuk daftar pilihan: 'Sonnet 5.5 · $2/$10 per Mtok'."""
-    parts = [x.strip() for x in str(MODEL_INFO.get(model, {}).get("desc") or "").split("·") if x.strip()]
-    if not parts:
+    name = model_name(model)
+    if not name:
         return ""
-    price = parts[-1].split(" (")[0] if len(parts) > 1 and "$" in parts[-1] else ""  # tanpa catatan dalam kurung
-    return parts[0] + (f" · {price}" if price else "")
+    price = model_price(model)
+    return name + (f" · {price}" if price else "")
+
+
+def model_choices() -> list[tuple[str, str]]:
+    """(alias, id) untuk daftar pilihan, satu baris per model: alias yang menunjuk model yang sama digabung
+    (mis. 'fable' dan 'claude-fable-5-2[1m]'), alias pendek seperti 'fable' yang ditampilkan."""
+    best: dict[str, tuple[str, str]] = {}
+    for alias, rid in MODEL_ALIASES.items():
+        key = model_base(rid)
+        cur = best.get(key)
+        if cur is None:
+            best[key] = (alias, rid)
+        else:
+            best[key] = (alias if alias.isalpha() and not cur[0].isalpha() else cur[0],
+                         rid if "[" in cur[1] and "[" not in rid else cur[1])
+    return list(best.values())
 # Batas ukuran satu pesan dari mesin Claude ke script. Bawaan SDK cuma 1 MB, jadi output
 # tool yang besar (file panjang, log, gambar) bikin error "exceeded maximum buffer size".
 DEFAULT_BUFFER_MB = 64
 MAX_RECOVERY = 3  # berapa kali boleh auto-recovery berturut-turut sebelum menyerah
 MODES = ["default", "acceptEdits", "plan", "auto", "bypassPermissions", "dontAsk"]
 MODE_CYCLE = ["default", "acceptEdits", "plan"]  # urutan Shift+Tab, sama seperti Claude Code
-MODE_LABEL = {
-    "default": "? tanya dulu sebelum edit & command",
-    "acceptEdits": "⏵⏵ auto-terima edit",
-    "plan": "⏸ plan mode",
-    "auto": "⏵ auto mode",
-    "bypassPermissions": "⚠ YOLO: tanpa izin",
-    "dontAsk": "dontAsk",
-}
 EFFORTS = ["low", "medium", "high", "xhigh", "max"]
-EFFORT_LABEL = {"": "bawaan model", "low": "low · cepat", "medium": "medium", "high": "high",
-                "xhigh": "xhigh", "max": "max · paling teliti"}
+
+
+@localized
+def _texts_modes() -> None:
+    global MODE_LABEL, EFFORT_LABEL
+    MODE_LABEL = {
+        "default": T("? ask before edits & commands", "? tanya dulu sebelum edit & command"),
+        "acceptEdits": T("⏵⏵ auto-accept edits", "⏵⏵ auto-terima edit"),
+        "plan": "⏸ plan mode",
+        "auto": "⏵ auto mode",
+        "bypassPermissions": T("⚠ YOLO: no permission checks", "⚠ YOLO: tanpa izin"),
+        "dontAsk": "dontAsk",
+    }
+    EFFORT_LABEL = {"": T("model default", "bawaan model"), "low": T("low · fast", "low · cepat"), "medium": "medium",
+                    "high": "high", "xhigh": "xhigh", "max": T("max · most thorough", "max · paling teliti")}
+
+
 EFFORT_DEFAULT_WORDS = ("auto", "bawaan", "default", "reset")
 
 # Tool yang aman (cuma baca / catatan) -> langsung jalan tanpa tanya.
@@ -180,10 +250,18 @@ BELL_AFTER = 30.0  # detik: bunyi bel terminal kalau Claude selesai / bertanya s
 # Tool yang tidak boleh dipakai Claude di sini (kosong: AskUserQuestion dijawab lewat panel pertanyaan).
 BLOCKED_TOOLS: list[str] = []
 # AskUserQuestion tanpa ada yang bisa menjawab (mode -p tanpa terminal): Claude diminta memutuskan sendiri.
-SKIP_ANSWER_MSG = ("User memilih tidak menjawab dan menyerahkan keputusannya kepadamu. Pilih opsi yang paling masuk "
-                   "akal, sebutkan pilihanmu dan alasannya singkat, lalu lanjutkan.")
-NO_ANSWER_MSG = ("Tidak ada user yang bisa menjawab pertanyaan ini sekarang (berjalan tanpa terminal). Pilih sendiri "
-                 "opsi yang paling masuk akal, sebutkan asumsimu di jawaban, lalu lanjutkan.")
+@localized
+def _texts_answers() -> None:
+    global SKIP_ANSWER_MSG, NO_ANSWER_MSG
+    SKIP_ANSWER_MSG = T("The user chose not to answer and left the decision to you. Pick the most sensible option, "
+                        "state your choice and a brief reason, then continue.",
+                        "User memilih tidak menjawab dan menyerahkan keputusannya kepadamu. Pilih opsi yang paling masuk "
+                        "akal, sebutkan pilihanmu dan alasannya singkat, lalu lanjutkan.")
+    NO_ANSWER_MSG = T("No user is available to answer this question right now (running without a terminal). Pick the "
+                      "most sensible option yourself, state your assumptions in your answer, then continue.",
+                      "Tidak ada user yang bisa menjawab pertanyaan ini sekarang (berjalan tanpa terminal). Pilih sendiri "
+                      "opsi yang paling masuk akal, sebutkan asumsimu di jawaban, lalu lanjutkan.")
+
 
 # Riwayat prompt (format prompt_toolkit). Riwayat lama dari versi readline dipindahkan sekali.
 HISTORY_FILE = Path.home() / ".claude-code-mini_history"
@@ -193,49 +271,124 @@ OLD_HISTORY_FILES = (Path.home() / ".ngoding_history", Path.home() / ".ngoding_h
 MAX_MENTION_BYTES = 200_000  # batas isi satu file yang dilampirkan lewat @mention
 MAX_SHELL_CONTEXT = 30_000  # batas output "!command" yang dikirim ke Claude
 BIG_PASTE_BYTES = 32 * 1024  # tempelan teks sebesar ini jadi lampiran .txt (sama dengan GUI)
-SPINNER_VERBS = ["Berpikir", "Mengulik", "Meracik", "Menimbang", "Ngoding", "Merenung", "Menelusuri", "Menyusun"]
-TOOL_LABEL = {"TodoWrite": "Update Todos", "Edit": "Update", "MultiEdit": "Update", "AskUserQuestion": "Pertanyaan"}
+
+
+@localized
+def _texts_spinner() -> None:
+    global SPINNER_VERBS, TOOL_LABEL
+    SPINNER_VERBS = (["Thinking", "Tinkering", "Brewing", "Pondering", "Coding", "Musing", "Exploring", "Composing"]
+                     if LANG != "id" else
+                     ["Berpikir", "Mengulik", "Meracik", "Menimbang", "Ngoding", "Merenung", "Menelusuri", "Menyusun"])
+    TOOL_LABEL = {"TodoWrite": "Update Todos", "Edit": "Update", "MultiEdit": "Update",
+                  "AskUserQuestion": T("Question", "Pertanyaan")}
+
+
 MAX_TASK_LINES = 4  # baris tugas background yang tampil live di bawah prompt / spinner
 TERMINAL_STATUSES = {"completed", "failed", "stopped", "killed"}
 PROMPT_TEXT = "\x1b[1;36m› \x1b[0m"
 PT_STYLE = Style.from_dict({"bottom-toolbar": "noreverse"})
 
-LOCAL_COMMANDS = {
-    "/help": "tampilkan bantuan ini",
-    "/status": "info sesi: model, mode, folder, session id",
-    "/cost": "total biaya sesi ini",
-    "/context": "pemakaian context window",
-    "/copy": "salin jawaban terakhir Claude ( /copy 2 = blok kode nomor 2 )",
-    "/export": "simpan percakapan ini ke file Markdown ( /export nama.md )",
-    "/mcp": "server MCP di proyek ini (.mcp.json) dan statusnya",
-    "/memory": "file memori (CLAUDE.md) yang dibaca Claude ( /memory edit = buka di editor · /memory add <catatan> )",
-    "/model": "ganti model: opus, sonnet, haiku, fable, atau id lengkap",
-    "/effort": "seberapa keras Claude berpikir: low, medium, high, xhigh, max ( /effort auto = bawaan model )",
-    "/mode": "ganti mode izin (atau tekan Shift+Tab)",
-    "/allow": "lihat tool yang diizinkan ( /allow reset = hapus izin sesi )",
-    "/permissions": "aturan izin tersimpan, bernomor ( /permissions hapus 2 = cabut aturan nomor 2 )",
-    "/add-dir": "izinkan Claude bekerja di folder lain juga, sampai sesi ditutup ( /add-dir ../lib )",
-    "/rename": "ganti nama percakapan ini ( /rename Perbaikan login )",
-    "/paralel": "jalankan tugas lain bersamaan di latar ( /paralel <tugas> · --worktree · /paralel = daftar · /paralel 2 = hasil )",
-    "/tasks": "pantau agent/command background ( /tasks 2 = detail & log, /tasks log = on/off log )",
-    "/stop": "hentikan tugas background ( /stop 2, /stop all )",
-    "/goal": "kerja terus sampai kondisi terpenuhi (/goal = status, clear = batal)",
-    "/resume": "lanjutkan percakapan lama di folder ini ( /resume ID = langsung ke percakapan itu )",
-    "/rewind": "kembalikan file ke kondisi sebelum prompt tertentu",
-    "/edit": "edit pesan lama: percakapan (dan file) kembali ke sebelum pesan itu, lalu ubah dan kirim lagi",
-    "/diff": "lihat perubahan: /diff (belum masuk commit) · /diff turn (giliran terakhir) · /diff branch · /diff stat",
-    "/commit": "commit semua perubahan; tanpa pesan = Claude yang menulis pesannya ( /commit <pesan> )",
-    "/pr": "push branch + buat pull request GitHub (judul & deskripsi ditulis Claude, butuh gh) · /pr watch = pantau CI",
-    "/run": "aksi proyek dari .claude-code-mini.json / t3.json ( /run = daftar, /run test = jalankan )",
-    "/limit": "kalau kena limit API: lanjut otomatis saat reset atau manual ( /limit otomatis · manual · tanya · batal · sekarang )",
-    "/worktree": "daftar worktree · /worktree remove <nama> · /worktree prune (baru: claude-code-mini --worktree nama)",
-    "/statusline": "baris status buatanmu di bawah prompt: output sebuah command ( /statusline <command> · off )",
-    "/vim": "mode vim di kolom ketik: on / off (tersimpan)",
-    "/clear": "mulai percakapan baru (konteks lama dibuang)",
-    "/exit": "keluar",
-}
 
-SHORTCUTS_TEXT = """\
+@localized
+def _texts_commands() -> None:
+    global LOCAL_COMMANDS, SHORTCUTS_TEXT
+    LOCAL_COMMANDS = {
+        "/help": T("show this help",
+                   "tampilkan bantuan ini"),
+        "/status": T("session info: model, mode, folder, session id",
+                     "info sesi: model, mode, folder, session id"),
+        "/cost": T("total cost of this session",
+                   "total biaya sesi ini"),
+        "/context": T("context window usage",
+                      "pemakaian context window"),
+        "/copy": T("copy Claude's last answer ( /copy 2 = code block number 2 )",
+                   "salin jawaban terakhir Claude ( /copy 2 = blok kode nomor 2 )"),
+        "/export": T("save this conversation to a Markdown file ( /export name.md )",
+                     "simpan percakapan ini ke file Markdown ( /export nama.md )"),
+        "/mcp": T("MCP servers in this project (.mcp.json) and their status",
+                  "server MCP di proyek ini (.mcp.json) dan statusnya"),
+        "/memory": T("memory files (CLAUDE.md) Claude reads ( /memory edit = open in editor · /memory add <note> )",
+                     "file memori (CLAUDE.md) yang dibaca Claude ( /memory edit = buka di editor · /memory add <catatan> )"),
+        "/model": T("switch model: opus, sonnet, haiku, fable, or a full id",
+                    "ganti model: opus, sonnet, haiku, fable, atau id lengkap"),
+        "/effort": T("how hard Claude thinks: low, medium, high, xhigh, max ( /effort auto = model default )",
+                     "seberapa keras Claude berpikir: low, medium, high, xhigh, max ( /effort auto = bawaan model )"),
+        "/mode": T("switch permission mode (or press Shift+Tab)",
+                   "ganti mode izin (atau tekan Shift+Tab)"),
+        "/allow": T("show allowed tools ( /allow reset = clear session permissions )",
+                    "lihat tool yang diizinkan ( /allow reset = hapus izin sesi )"),
+        "/permissions": T("saved permission rules, numbered ( /permissions remove 2 = revoke rule 2 )",
+                          "aturan izin tersimpan, bernomor ( /permissions hapus 2 = cabut aturan nomor 2 )"),
+        "/add-dir": T("let Claude work in another folder too, until the session ends ( /add-dir ../lib )",
+                      "izinkan Claude bekerja di folder lain juga, sampai sesi ditutup ( /add-dir ../lib )"),
+        "/rename": T("rename this conversation ( /rename Fix login )",
+                     "ganti nama percakapan ini ( /rename Perbaikan login )"),
+        "/paralel": T("run another task in the background at the same time ( /paralel <task> · --worktree · /paralel = list · /paralel 2 = result )",
+                      "jalankan tugas lain bersamaan di latar ( /paralel <tugas> · --worktree · /paralel = daftar · /paralel 2 = hasil )"),
+        "/tasks": T("monitor background agents/commands ( /tasks 2 = details & log, /tasks log = log on/off )",
+                    "pantau agent/command background ( /tasks 2 = detail & log, /tasks log = on/off log )"),
+        "/stop": T("stop background tasks ( /stop 2, /stop all )",
+                   "hentikan tugas background ( /stop 2, /stop all )"),
+        "/goal": T("keep working until a condition is met (/goal = status, clear = cancel)",
+                   "kerja terus sampai kondisi terpenuhi (/goal = status, clear = batal)"),
+        "/resume": T("resume an earlier conversation in this folder ( /resume ID = jump straight to it )",
+                     "lanjutkan percakapan lama di folder ini ( /resume ID = langsung ke percakapan itu )"),
+        "/rewind": T("restore files to how they were before a given prompt",
+                     "kembalikan file ke kondisi sebelum prompt tertentu"),
+        "/edit": T("edit an earlier message: the conversation (and files) go back to before it, then change it and send again",
+                   "edit pesan lama: percakapan (dan file) kembali ke sebelum pesan itu, lalu ubah dan kirim lagi"),
+        "/diff": T("show changes: /diff (uncommitted) · /diff turn (last turn) · /diff branch · /diff stat",
+                   "lihat perubahan: /diff (belum masuk commit) · /diff turn (giliran terakhir) · /diff branch · /diff stat"),
+        "/commit": T("commit all changes; without a message Claude writes it ( /commit <message> )",
+                     "commit semua perubahan; tanpa pesan = Claude yang menulis pesannya ( /commit <pesan> )"),
+        "/pr": T("push the branch + open a GitHub pull request (title & description by Claude, needs gh) · /pr watch = watch CI",
+                 "push branch + buat pull request GitHub (judul & deskripsi ditulis Claude, butuh gh) · /pr watch = pantau CI"),
+        "/run": T("project actions from .claude-code-mini.json / t3.json ( /run = list, /run test = run it )",
+                  "aksi proyek dari .claude-code-mini.json / t3.json ( /run = daftar, /run test = jalankan )"),
+        "/limit": T("when an API limit is hit: continue automatically at reset or manually ( /limit auto · manual · ask · cancel · now )",
+                    "kalau kena limit API: lanjut otomatis saat reset atau manual ( /limit otomatis · manual · tanya · batal · sekarang )"),
+        "/worktree": T("list worktrees · /worktree remove <name> · /worktree prune (new: claude-code-mini --worktree name)",
+                       "daftar worktree · /worktree remove <nama> · /worktree prune (baru: claude-code-mini --worktree nama)"),
+        "/statusline": T("your own status line below the prompt: a command's output ( /statusline <command> · off )",
+                         "baris status buatanmu di bawah prompt: output sebuah command ( /statusline <command> · off )"),
+        "/vim": T("vim mode in the input box: on / off (saved)",
+                  "mode vim di kolom ketik: on / off (tersimpan)"),
+        "/clear": T("start a new conversation (old context is dropped)",
+                    "mulai percakapan baru (konteks lama dibuang)"),
+        "/language": T("display language: English or Indonesian ( /language en · /language id )",
+                       "tampilan dalam bahasa Inggris atau Indonesia ( /language en · /language id )"),
+        "/exit": T("exit",
+                   "keluar"),
+    }
+    SHORTCUTS_TEXT = T("""\
+[bold]Shortcuts:[/]
+  [cyan]![/][dim]command[/]        run a shell command directly (output goes into Claude's context)
+  [cyan]@[/][dim]path[/]           attach a file/folder to the message (Tab to complete)
+  [cyan]Ctrl+V[/]          paste an image/screenshot from the clipboard as an attachment (Windows Terminal: [cyan]Alt+V[/]);
+                  image files dragged into the terminal become attachments automatically too
+  [cyan]#[/][dim] note[/]          save a note to CLAUDE.md (project memory)
+  [cyan]Tab[/]             complete /commands and @paths
+  [cyan]Shift+Tab[/]       switch permission mode: default → acceptEdits → plan
+  [cyan]Esc[/] / [cyan]Ctrl+C[/]    stop Claude while it's working (also while it responds to background tasks)
+  [cyan]Ctrl+C 2x[/] / [cyan]Ctrl+D[/]  exit
+  end a line with [cyan]\\\\[/] or [cyan]Alt+Enter[/]  multi-line message (a multi-line paste becomes one message automatically)
+[bold]Copy:[/] [cyan]/copy[/] Claude's last answer · [cyan]/copy 2[/] code block number 2 (the number is shown below each
+  code block: 📋 /copy 2) · goes to the clipboard; over SSH it's sent through the terminal (OSC 52) and the text is shown too
+[bold]While Claude works:[/] the input box stays usable.
+  [cyan]Enter[/]  sends the message right away; Claude reads it as soon as the current step (tool) finishes
+  /commands, !command, # notes  queue until the turn ends ([cyan]↑[/] in an empty box = take it back)
+  /tasks /help /status /cost /stop /mode /copy  run immediately
+[bold]Background tasks:[/] progress of background agents/commands shows live below the prompt.
+  [cyan]/tasks[/] list & progress · [cyan]/tasks 2[/] details, log & output · [cyan]/stop 2[/] stop
+[bold]Goal:[/] [cyan]/goal[/] [dim]condition[/]   Claude keeps working until a checker judges the condition met · [cyan]/goal[/] status · [cyan]/goal clear[/] cancel
+  write a condition that Claude's output can prove (e.g. "`pytest` exits 0 and `git status` is clean") and cap it,
+  e.g. "or stop after 20 turns" · Esc = pause (the goal stays active, send a message to continue) · each check = 1
+  small API call · commands not allowed yet are still asked: answer 2 (don't ask again) or use --yolo
+[bold]Git:[/] every turn that changes files is summarized (📝 N files changed) · [cyan]/diff turn[/] details · [cyan]/diff[/] uncommitted ·
+  [cyan]/diff branch[/] · [cyan]/commit[/] (Claude writes the message) · [cyan]/pr[/] push + pull request · toolbar: ⎇ branch ±files ↑ahead
+  session in a separate worktree: [cyan]claude-code-mini --worktree name[/] · [cyan]/run[/] project actions (.claude-code-mini.json / t3.json)
+[bold]Long pastes:[/] pasted text ≥ 32 KB automatically becomes a .txt attachment (\\[File #N])
+""", """\
 [bold]Shortcut:[/]
   [cyan]![/][dim]command[/]        jalankan command shell langsung (output masuk konteks Claude)
   [cyan]@[/][dim]path[/]           lampirkan file/folder ke pesan (Tab untuk melengkapi)
@@ -263,13 +416,13 @@ SHORTCUTS_TEXT = """\
   [cyan]/diff branch[/] · [cyan]/commit[/] (pesan ditulis Claude) · [cyan]/pr[/] push + pull request · toolbar: ⎇ branch ±file ↑ahead
   sesi di worktree terpisah: [cyan]claude-code-mini --worktree nama[/] · [cyan]/run[/] aksi proyek (.claude-code-mini.json / t3.json)
 [bold]Tempelan panjang:[/] teks ≥ 32 KB yang ditempel otomatis jadi lampiran .txt (\\[Lampiran #N])
-"""
+""")
+    if WINDOWS:  # Alt+Enter dipakai Windows Terminal untuk layar penuh: tawarkan \ saja
+        SHORTCUTS_TEXT = SHORTCUTS_TEXT.replace(T(" or [cyan]Alt+Enter[/]", " atau [cyan]Alt+Enter[/]"), "")
 
-if WINDOWS:  # Alt+Enter dipakai Windows Terminal untuk layar penuh: tawarkan \ saja
-    SHORTCUTS_TEXT = SHORTCUTS_TEXT.replace(" atau [cyan]Alt+Enter[/]", "")
 
 # Nama lain untuk perintah lokal (ditampilkan di /help, tidak ikut di daftar Tab supaya menunya tetap pendek).
-COMMAND_ALIASES = {"/quit": "/exit", "/kill": "/stop", "/parallel": "/paralel"}
+COMMAND_ALIASES = {"/quit": "/exit", "/kill": "/stop", "/parallel": "/paralel", "/bahasa": "/language", "/lang": "/language"}
 
 # Kata yang diterima Claude Code untuk membatalkan goal (+ padanan Indonesia yang kita ubah ke "clear").
 GOAL_CLEAR_WORDS = {"clear", "stop", "off", "reset", "none", "cancel"}
@@ -278,7 +431,13 @@ GOAL_CLEAR_ALIASES = {"batal", "hapus"}
 # Perintah lokal yang aman dijalankan saat Claude sedang bekerja (cuma membaca status / tidak menyentuh percakapan).
 IMMEDIATE_COMMANDS = {"/help", "/tasks", "/status", "/cost", "/allow", "/stop", "/mode", "/copy", "/limit"}
 DRAIN = object()  # hasil khusus prompt: ditutup sementara untuk memproses antrean (bukan ketikan user)
-BUSY_HINT = "ketik pesan susulan… Enter = kirim (dibaca Claude setelah langkah ini) · Esc = hentikan"
+
+
+@localized
+def _texts_busy() -> None:
+    global BUSY_HINT
+    BUSY_HINT = T("type a follow-up… Enter = send (Claude reads it after this step) · Esc = stop",
+                  "ketik pesan susulan… Enter = kirim (dibaca Claude setelah langkah ini) · Esc = hentikan")
 
 
 class WrongAuthSource(Exception):
@@ -322,7 +481,8 @@ def update_notice(remote: str | None = None) -> str | None:
     except OSError:
         return None
     if remote and remote != local:
-        return "Versi baru claude-code-mini tersedia. Update dengan:  claude-code-mini --update"
+        return T("A new version of claude-code-mini is available. Update with:  claude-code-mini --update",
+                 "Versi baru claude-code-mini tersedia. Update dengan:  claude-code-mini --update")
     return None
 
 
@@ -471,7 +631,7 @@ def copy_to_clipboard(text: str) -> str | None:
         if WINDOWS:
             with contextlib.suppress(Exception):
                 if _win_clipboard(text):
-                    return "clipboard Windows"
+                    return T("Windows clipboard", "clipboard Windows")
         elif sys.platform == "darwin":
             if _run_copy(["pbcopy"], text, {"LANG": "en_US.UTF-8"}):
                 return "pbcopy"
@@ -496,13 +656,15 @@ def copy_target(ui: Any, arg: str) -> tuple[str, str] | None:
     arg = arg.strip()
     if not arg:
         if not ui.answers:
-            console.print("[yellow]Belum ada jawaban Claude untuk disalin.[/]")
+            console.print(T("[yellow]No answer from Claude to copy yet.[/]",
+                            "[yellow]Belum ada jawaban Claude untuk disalin.[/]"))
             return None
-        return ui.answers[-1].strip("\n"), "Jawaban terakhir Claude"
+        return ui.answers[-1].strip("\n"), T("Claude's last answer", "Jawaban terakhir Claude")
     if arg.isdigit() and 1 <= int(arg) <= len(ui.code_blocks):
-        return ui.code_blocks[int(arg) - 1], f"Blok kode {int(arg)}"
-    have = f"1–{len(ui.code_blocks)}" if ui.code_blocks else "belum ada"
-    console.print(f"[yellow]Pakai /copy (jawaban terakhir) atau /copy N (blok kode nomor N; yang ada: {have}).[/]")
+        return ui.code_blocks[int(arg) - 1], T(f"Code block {int(arg)}", f"Blok kode {int(arg)}")
+    have = f"1–{len(ui.code_blocks)}" if ui.code_blocks else T("none yet", "belum ada")
+    console.print(T(f"[yellow]Use /copy (last answer) or /copy N (code block number N; available: {have}).[/]",
+                    f"[yellow]Pakai /copy (jawaban terakhir) atau /copy N (blok kode nomor N; yang ada: {have}).[/]"))
     return None
 
 
@@ -513,16 +675,22 @@ def copy_command(ui: Any, arg: str) -> None:
     if target is None:
         return
     text, what = target
-    size = f"{text.count(chr(10)) + 1} baris"
+    n_lines = text.count(chr(10)) + 1
+    size = T(f"{n_lines} line" + ("s" if n_lines != 1 else ""), f"{n_lines} baris")
     how = copy_to_clipboard(text)
     if how and how != "OSC 52":
-        console.print(f"[green]✓ {what} disalin ke clipboard[/] [dim]({size} · {how})[/]")
+        console.print(T(f"[green]✓ {what} copied to the clipboard[/] [dim]({size} · {how})[/]",
+                        f"[green]✓ {what} disalin ke clipboard[/] [dim]({size} · {how})[/]"))
         return
     if how:
-        console.print(f"[green]✓ {what} dikirim ke clipboard lewat terminal (OSC 52)[/] [dim]({size})[/]\n"
-                      "[dim]  Kalau tidak masuk (terminalnya belum mendukung OSC 52), blok teks di bawah ini dengan mouse:[/]")
+        console.print(T(f"[green]✓ {what} sent to the clipboard through the terminal (OSC 52)[/] [dim]({size})[/]\n"
+                        "[dim]  If it didn't arrive (the terminal doesn't support OSC 52 yet), select the text below with "
+                        "the mouse:[/]",
+                        f"[green]✓ {what} dikirim ke clipboard lewat terminal (OSC 52)[/] [dim]({size})[/]\n"
+                        "[dim]  Kalau tidak masuk (terminalnya belum mendukung OSC 52), blok teks di bawah ini dengan mouse:[/]"))
     else:
-        console.print(f"[yellow]📋 {what}: clipboard tidak tersedia di sini, blok teks di bawah ini dengan mouse:[/]")
+        console.print(T(f"[yellow]📋 {what}: no clipboard available here, select the text below with the mouse:[/]",
+                        f"[yellow]📋 {what}: clipboard tidak tersedia di sini, blok teks di bawah ini dengan mouse:[/]"))
     console.rule(style="dim")
     console.print(text, markup=False, highlight=False, emoji=False, soft_wrap=True)
     console.rule(style="dim")
@@ -549,7 +717,11 @@ def ago(ts: Any) -> str:
         return ""
     d = max(time.time() - t, 0)
     if d < 60:
-        return "baru saja"
+        return T("just now", "baru saja")
+    n, unit = ((int(d // 60), "minute") if d < 3600 else (int(d // 3600), "hour") if d < 86400
+               else (int(d // 86400), "day"))
+    if LANG != "id":
+        return f"{n} {unit}{'' if n == 1 else 's'} ago"
     if d < 3600:
         return f"{int(d // 60)} menit lalu"
     if d < 86400:
@@ -567,16 +739,25 @@ def fmt_dur(sec: float) -> str:
         return f"{sec}s"
     if sec < 3600:
         return f"{sec // 60}m {sec % 60:02d}s"
-    return f"{sec // 3600}j {sec % 3600 // 60:02d}m"
+    return T(f"{sec // 3600}h {sec % 3600 // 60:02d}m", f"{sec // 3600}j {sec % 3600 // 60:02d}m")
 
 
 # ---------------------------------------------------------------- batas pemakaian (limit) API
 # Kalau giliran berhenti karena limit (rate limit 429, batas pemakaian bulanan "regain access on ...", server penuh),
 # percakapan bisa dilanjutkan otomatis saat limitnya reset, atau manual. Pilihan bawaan: /limit atau --on-limit.
-LIMIT_MODES = {"tanya": "tanya setiap kali kena limit", "otomatis": "lanjut otomatis saat limit reset",
-               "manual": "beri tahu saat reset, saya yang melanjutkan"}
 LIMIT_ALIASES = {"ask": "tanya", "auto": "otomatis", "otomatis": "otomatis", "manual": "manual", "tanya": "tanya"}
-LIMIT_CONTINUE = "lanjutkan"  # pesan yang dikirim saat lanjut otomatis
+
+
+@localized
+def _texts_limit() -> None:
+    global LIMIT_MODES, LIMIT_CONTINUE
+    # kuncinya nilai mode internal (dibandingkan di tempat lain): jangan diterjemahkan
+    LIMIT_MODES = {"tanya": T("ask every time a limit is hit", "tanya setiap kali kena limit"),
+                   "otomatis": T("continue automatically when the limit resets", "lanjut otomatis saat limit reset"),
+                   "manual": T("notify me at reset, I'll continue myself", "beri tahu saat reset, saya yang melanjutkan")}
+    LIMIT_CONTINUE = T("continue", "lanjutkan")  # pesan yang dikirim saat lanjut otomatis
+
+
 LIMIT_DEFAULT_WAIT = int(os.environ.get("CCMINI_LIMIT_WAIT") or 60)  # 429 tanpa jam reset: limit API per menit
 LIMIT_MARGIN = 5  # detik ekstra setelah jam reset, supaya tidak langsung kena lagi
 LIMIT_MAX_AUTO = 5  # lanjut otomatis berturut-turut yang masih kena limit -> berhenti, jangan berputar terus
@@ -619,16 +800,16 @@ def parse_limit(text: str, error: str | None = None, now: float | None = None) -
     if m:
         y, mo, d = (int(x) for x in m.group(1).split("-"))
         at = _dt.datetime(y, mo, d, int(m.group(2)), int(m.group(3)), tzinfo=_dt.timezone.utc).timestamp()
-        return max(at, now), "batas pemakaian API"
+        return max(at, now), T("API usage limit", "batas pemakaian API")
     m = re.search(r"usage limit[^|]*\|(\d{9,11})\b", t, re.I)  # format Claude Code: "...limit reached|1735689600"
     if m:
-        return max(float(m.group(1)), now), "batas pemakaian"
+        return max(float(m.group(1)), now), T("usage limit", "batas pemakaian")
     m = re.search(r"resets? (?:at )?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", t, re.I)
     if m and ("limit" in low or error == "rate_limit"):
         h = int(m.group(1)) % 12 + (12 if m.group(3).lower() == "pm" else 0)
         base = _dt.datetime.fromtimestamp(now).replace(hour=h, minute=int(m.group(2) or 0), second=0, microsecond=0)
         at = base.timestamp()
-        return (at if at > now else at + 86400), "batas pemakaian"
+        return (at if at > now else at + 86400), T("usage limit", "batas pemakaian")
     rate = error == "rate_limit" or bool(re.search(r"\b429\b|rate_limit_error|rate limit", low))
     busy = bool(re.search(r"\b529\b|overloaded", low))
     if not (rate or busy):
@@ -637,7 +818,8 @@ def parse_limit(text: str, error: str | None = None, now: float | None = None) -
     m = re.search(r"(?:retry|try again)\s+(?:in|after)\s+(\d+)\s*(s|sec|second|seconds|m|min|minute|minutes)?\b", low)
     if m:
         wait = int(m.group(1)) * (60 if (m.group(2) or "s").startswith("m") else 1)
-    return now + wait, ("rate limit API" if rate else "server Anthropic sedang penuh")
+    return now + wait, (T("API rate limit", "rate limit API") if rate
+                        else T("Anthropic servers overloaded", "server Anthropic sedang penuh"))
 
 
 def fmt_clock(ts: float, now: float | None = None) -> str:
@@ -647,6 +829,10 @@ def fmt_clock(ts: float, now: float | None = None) -> str:
     at, today = _dt.datetime.fromtimestamp(ts), _dt.datetime.fromtimestamp(now)
     if at.date() == today.date():
         return at.strftime("%H:%M:%S") if ts - now < 600 else at.strftime("%H:%M")
+    if LANG != "id":  # "Mon Dec 3 09:00"
+        days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+        months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        return f"{days[at.weekday()]} {months[at.month - 1]} {at.day} {at.strftime('%H:%M')}"
     days = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"]
     months = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
     return f"{days[at.weekday()]} {at.day} {months[at.month - 1]} {at.strftime('%H:%M')}"
@@ -680,7 +866,8 @@ class Goal:
     def stats(self, cost_now: float) -> str:
         end = self.ended_mono or time.monotonic()
         cost = (self.cost_at_end if self.ended_mono else cost_now) - self.cost_at_set
-        return f"{self.checks} cek · {fmt_dur(end - self.set_at)} · biaya ${max(cost, 0.0):.4f}"
+        return T(f"{self.checks} check{'' if self.checks == 1 else 's'} · {fmt_dur(end - self.set_at)} · cost ${max(cost, 0.0):.4f}",
+                 f"{self.checks} cek · {fmt_dur(end - self.set_at)} · biaya ${max(cost, 0.0):.4f}")
 
 
 def same_goal(a: str, b: str) -> bool:
@@ -804,12 +991,17 @@ def migrate_history() -> None:
 # ---------- tugas background (agent / command / monitor) ----------
 TASK_KIND = {"local_agent": "agent", "local_bash": "bash", "monitor": "monitor", "local_workflow": "workflow"}
 KIND_LABEL = {"agent": "Agent", "bash": "Command", "monitor": "Monitor", "workflow": "Workflow"}
-STATUS_VIEW = {  # status -> (ikon, warna, kata)
-    "running": ("⧗", "yellow", "berjalan"),
-    "completed": ("✓", "green", "selesai"),
-    "failed": ("✗", "red", "gagal"),
-    "stopped": ("⏹", "yellow", "dihentikan"),
-}
+
+
+@localized
+def _texts_status() -> None:
+    global STATUS_VIEW
+    STATUS_VIEW = {  # status -> (ikon, warna, kata)
+        "running": ("⧗", "yellow", T("running", "berjalan")),
+        "completed": ("✓", "green", T("done", "selesai")),
+        "failed": ("✗", "red", T("failed", "gagal")),
+        "stopped": ("⏹", "yellow", T("stopped", "dihentikan")),
+    }
 
 
 @dataclass
@@ -838,7 +1030,7 @@ class BgTask:
 
     @property
     def label(self) -> str:
-        return KIND_LABEL.get(self.kind, "Tugas")
+        return KIND_LABEL.get(self.kind, T("Task", "Tugas"))
 
     def elapsed(self) -> float:
         return (self.ended or time.monotonic()) - self.started
@@ -854,9 +1046,9 @@ class BgTask:
     def stats(self) -> list[str]:
         bits = [fmt_dur(self.elapsed())]
         if self.tool_uses:
-            bits.append(f"{self.tool_uses} tool")
+            bits.append(T(f"{self.tool_uses} tools", f"{self.tool_uses} tool"))
         if self.tokens:
-            bits.append(f"{fmt_tokens(self.tokens)} token")
+            bits.append(T(f"{fmt_tokens(self.tokens)} tokens", f"{fmt_tokens(self.tokens)} token"))
         return bits
 
     def latest(self) -> str:

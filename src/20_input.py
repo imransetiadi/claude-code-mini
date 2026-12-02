@@ -82,7 +82,8 @@ def choose_menu(lines: list[Any], prompt: str, multi: bool = False, default: int
         return ask(prompt, raw=True)
     n = len(lines)
     cur, checked, typed, drawn = max(0, min(default, n - 1)), set(), "", 0
-    hint = ("↑↓ pindah · spasi centang · Enter kirim" if multi else "↑↓ pilih · Enter kirim") + " · atau ketik"
+    hint = (T("↑↓ move · space toggle · Enter send", "↑↓ pindah · spasi centang · Enter kirim") if multi
+            else T("↑↓ select · Enter send", "↑↓ pilih · Enter kirim")) + T(" · or type", " · atau ketik")
 
     def render() -> None:
         nonlocal drawn
@@ -316,7 +317,7 @@ class Completions(Completer):
             for c in sorted(self.prompt.commands):
                 if c.startswith(word):
                     yield Completion(c + " ", start_position=-len(word), display=c,
-                                     display_meta=clip(self.prompt.commands.get(c) or "", 70))
+                                     display_meta=clip(LOCAL_COMMANDS.get(c) or self.prompt.commands.get(c) or "", 70))
         elif word.startswith("@"):
             try:
                 matches = self.prompt.path_matches(word)
@@ -446,8 +447,10 @@ class PromptInput:
             if text:
                 event.current_buffer.insert_text(ui.paste_paths(text) or text)
             else:
-                ui.note("[dim]Clipboard tidak berisi gambar atau teks yang bisa ditempel di sini "
-                        "(lewat SSH clipboard komputermu tidak terjangkau: pakai @path atau --gui).[/]")
+                ui.note(T("[dim]The clipboard has no image or text that can be pasted here "
+                          "(over SSH your computer's clipboard is out of reach: use @path or --gui).[/]",
+                          "[dim]Clipboard tidak berisi gambar atau teks yang bisa ditempel di sini "
+                          "(lewat SSH clipboard komputermu tidak terjangkau: pakai @path atau --gui).[/]"))
 
         @kb.add(Keys.BracketedPaste)
         def _bracketed(event: Any) -> None:  # file gambar yang diseret ke terminal (path-nya ditempel) -> lampiran

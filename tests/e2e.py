@@ -15,6 +15,7 @@ Aplikasi dijalankan dengan HOME (Windows: USERPROFILE) di dalam folder log, jadi
 asli tidak tersentuh.
 """
 import base64
+import contextlib
 import json
 import os
 import re
@@ -79,6 +80,7 @@ def env(isolate=True, **extra):
     e.update(ANTHROPIC_API_KEY="sk-ant-fake-test-key", ANTHROPIC_BASE_URL=f"http://127.0.0.1:{PORT}",
              CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", CCMINI_NO_CAFFEINATE="1", TERM="xterm-256color",
              CCMINI_CLIPBOARD="osc52",  # /copy tidak menyentuh clipboard asli komputer; hasilnya dibaca dari log PTY
+             CCMINI_LANG="id",  # tes lama memeriksa teks Indonesia; tes bahasa Inggris memakai lang="en"
              PYTHONIOENCODING="")
     e.pop("PYTHONIOENCODING")
     if isolate:
@@ -558,6 +560,56 @@ def test_arrow_keys():
             t.kill()
 
 
+def test_english():
+    """Bahasa Inggris bawaan (tanpa CCMINI_LANG / config.json): banner, panel izin, dan baris selesai berbahasa
+    Inggris; /language id mengganti bahasa saat itu juga dan diingat; --lang menang atas pilihan yang tersimpan."""
+    cfg = APP_HOME / ".config" / "claude-code-mini" / "config.json"
+    with contextlib.suppress(OSError):
+        cfg.unlink()
+    t = Term(APP + [str(REPO), "--model", "haiku", "--mode", "default"], env=env(CCMINI_LANG=None),
+             log=str(OUT / "tui-english.raw"))
+    try:
+        t.wait(r"shift\+tab", timeout=90)
+        time.sleep(1.0)
+        check("EN1 bawaan bahasa Inggris: banner dan toolbar", t.has("⚛ claude-code-mini") and t.has("for help")
+              and not t.has("untuk bantuan"), t.screen_text()[:400])
+        t.type(f'[[sh:{PY} -c "print(13579)"]]')
+        t.key("Enter")
+        t.wait(r"Claude needs your permission", timeout=90)
+        t.wait(r"select · Enter send", timeout=30)
+        screen = t.screen_text()
+        t.key("Enter")
+        t.wait(r"✓ Done", timeout=90)
+        hist = t.history()
+        check("EN2 panel izin dan baris selesai berbahasa Inggris", "1 Yes" in screen and "don't ask again" in screen
+              and "No, and tell Claude" in screen and hist.count("13579") >= 2, screen[-600:])
+        t.type("/language id")
+        t.key("Enter")
+        t.wait(r"Bahasa: Bahasa Indonesia", timeout=30)
+        n = t.count(r"✓ Selesai")
+        t.type("[[say:sudah-indonesia]]")
+        t.key("Enter")
+        t.wait(r"✓ Selesai", after=n, timeout=90)
+        time.sleep(0.5)
+        check("EN3 /language id: langsung berbahasa Indonesia (baris selesai, toolbar)",
+              "sudah-indonesia" in t.history() and t.has("untuk bantuan"), t.screen_text()[-400:])
+        t.key("C-d")
+        t.wait_exit(20)
+    finally:
+        if t.alive():
+            t.kill()
+    saved = ""
+    with contextlib.suppress(OSError, ValueError):
+        saved = json.loads(cfg.read_text(encoding="utf-8")).get("language", "")
+    rc, out_id = run_p("[[say:x]]", extra_env={"CCMINI_LANG": None, "ANTHROPIC_API_KEY": None})
+    rc2, out_en = run_p("[[say:x]]", "--lang", "en", extra_env={"CCMINI_LANG": None, "ANTHROPIC_API_KEY": None})
+    check("EN4 pilihan bahasa disimpan di config.json; --lang en menang atas pilihan tersimpan",
+          saved == "id" and "belum di-set" in out_id and "is not set" in out_en and rc == rc2 == 1,
+          repr((saved, out_id[-200:], out_en[-200:])))
+    with contextlib.suppress(OSError):
+        cfg.unlink()
+
+
 def test_parallel():
     """/paralel: tugas lain jalan bersamaan sebagai proses -p di latar; status di toolbar, hasil + cara melanjutkan."""
     t = Term(APP + [str(REPO), "--model", "haiku"], env=env(), log=str(OUT / "tui-paralel.raw"))
@@ -574,7 +626,7 @@ def test_parallel():
         time.sleep(0.5)
         hist = t.history()
         check("PL1 /paralel: tugas jalan di latar, selesai dengan notifikasi, hasil + --resume untuk melanjutkan",
-              "hasil-paralel" in hist and "--resume" in hist and "exit 0" in hist, hist[-900:])
+              "hasil-paralel" in hist and "--resume" in re.sub(r"\s+", "", hist) and "exit 0" in hist, hist[-900:])
         t.key("C-d")
         t.wait_exit(20)
     finally:
@@ -783,6 +835,7 @@ def main():
             test_arrow_keys()
             test_limit()
             test_prefs_vim_statusline()
+            test_english()
     finally:
         fake.terminate()
     (OUT / "results.txt").write_text("\n".join(results) + f"\nFAILS: {fails or 'none'}\n", encoding="utf-8")

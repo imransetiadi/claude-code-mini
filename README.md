@@ -8,16 +8,18 @@
 
 A Claude Code–style coding assistant for your terminal, or your browser, that runs on an **Anthropic API key**
 through the [Claude Agent SDK](https://pypi.org/project/claude-agent-sdk/). It is a single Python file that runs on
-macOS, Linux and Windows 11, installs without sudo or admin rights, and its interface is in **Bahasa Indonesia**.
+macOS, Linux and Windows 11, installs without sudo or admin rights, and its interface is in English by default, with
+Bahasa Indonesia one command away ([Language](#language)).
 
 > Unofficial community project, not affiliated with or endorsed by Anthropic. "Claude" and "Claude Code" are
 > trademarks of Anthropic.
 
-<img src="docs/images/terminal-session.svg" width="100%" alt="Terminal screenshot of a claude-code-mini session: Claude asks permission to run the tests, sees test_bagi fail, fixes kalkulator.py with a line-numbered diff, runs the tests again, and reports 5 steps, 6.7 seconds and a cost of $0.0298, followed by '1 file berubah'.">
+<img src="docs/images/terminal-session.svg" width="100%" alt="Terminal screenshot of a claude-code-mini session: Claude asks permission to run the tests, sees test_divide fail, finds that divide multiplies, fixes calculator.py with a line-numbered diff, runs the tests again, and reports 5 steps, 15.3 seconds and a cost of $0.0297, followed by '1 file changed'.">
 
-*A real session with Claude Sonnet. Asked (in Indonesian) to run the tests and fix whatever fails, Claude asks
-before running the test command (picked with the arrow-key menu), sees `test_bagi` fail, finds that `bagi` ("divide")
-multiplies, fixes it, and runs the tests again. The last line sums up which files the turn changed. Every part of the screen is explained in [Your first session](#your-first-session).*
+*A real session with Claude Sonnet. Asked to run the tests and fix whatever fails, Claude asks before running the
+test command (picked with the arrow-key menu), sees `test_divide` fail, finds that `divide` multiplies, fixes it, and
+runs the tests again. The last line sums up which files the
+turn changed. Every part of the screen is explained in [Your first session](#your-first-session).*
 
 ## Contents
 
@@ -36,7 +38,7 @@ multiplies, fixes it, and runs the tests again. The last line sums up which file
   [parallel conversations](#parallel-conversations)
 - [Everyday use](#everyday-use) ·
   [Git: review, commit, pull request](#git-review-commit-pull-request)
-- [What the Indonesian labels mean](#what-the-indonesian-labels-mean)
+- [Language](#language) (English or Indonesian)
 - [Changing your API key](#changing-your-api-key) (rotate)
 - [Update and uninstall](#update-and-uninstall)
 - [Troubleshooting](#troubleshooting)
@@ -50,8 +52,10 @@ multiplies, fixes it, and runs the tests again. The last line sums up which file
 - **Claude Code permission prompts**: `1` yes · `2` yes, and don't ask again (saved to
   `.claude/settings.local.json`) · `3` no, and tell Claude what to do instead. Pick with ↑/↓ and Enter, or type the
   number.
-- **Permission modes**: `default`, `acceptEdits` and `plan` (cycle with Shift+Tab), a plan approval panel, and
-  `--yolo` for sandboxes.
+- **Permission modes**: `default`, `acceptEdits` and `plan` (cycle with Shift+Tab), a plan approval panel, `auto`
+  and `dontAsk` through `--mode` or `/mode`, and `--yolo` for sandboxes.
+- **English or Indonesian**: the terminal, the GUI and the installers speak English by default; `/language id`
+  switches everything to Bahasa Indonesia at once and is remembered (see [Language](#language)).
 - **Terminal or browser**: the same assistant runs in the terminal or, with `--gui`, as a local web app in your
   browser (chat bubbles, tool cards with diffs, permission buttons), with no extra dependencies.
 - **Type while Claude works**: the prompt never locks. A message you send mid-turn is read by Claude as soon as
@@ -60,14 +64,14 @@ multiplies, fixes it, and runs the tests again. The last line sums up which file
   Claude automatically follows up when they finish.
 - **`/goal`**: Claude keeps working until a condition you define is met (built on Claude Code's own `/goal`).
 - **Review, commit and open PRs from the chat** (ideas adopted from [T3 Code](https://github.com/pingdotgg/t3code)):
-  every turn that changes files ends with `📝 N file berubah +12 −4`; `/diff turn` shows exactly what that turn
+  every turn that changes files ends with `📝 N file(s) changed +12 −4`; `/diff turn` shows exactly what that turn
   changed, `/diff` everything not yet committed and `/diff branch` the whole branch. `/commit` commits with a message
   Claude writes from the diff (you approve or edit it), and `/pr` pushes and opens a GitHub pull request. The GUI has
   a **Changes** panel with per-file diffs (click a line number to reference it in your message), Commit and PR
   buttons, and the branch shown in the top bar; the terminal toolbar shows `⎇ branch ±files ↑ahead`.
 - **Parallel conversations in the GUI**: start a new chat, or open an old one, while Claude is still working on
-  another; nothing is stopped. Each conversation runs its own Claude process. The sidebar's **Sedang berjalan**
-  ("running") list shows them all with their state (working, waiting for you, ready), the History button shows how
+  another; nothing is stopped. Each conversation runs its own Claude process. The sidebar's **Running** list shows
+  them all with their state (working, waiting for your answer, ready), the sidebar button shows how
   many are open, and you get a notification when one finishes or needs permission. Up to 8 at once. Two
   conversations in the same folder can edit the same files, so give them separate tasks or use `--worktree`.
 - **Edit an earlier message**: `/edit` (or ✎ under your message in the GUI) takes the conversation, and optionally
@@ -78,7 +82,7 @@ multiplies, fixes it, and runs the tests again. The last line sums up which file
 - **Hit a rate limit? Continue when it resets**: when a turn stops on an API limit (429 rate limit, your monthly
   usage limit, or an overloaded server), you choose: continue automatically when the limit resets, always do that,
   or continue yourself (you get a bell/notification at reset time). A countdown shows in the bottom bar. Set the
-  default with `/limit otomatis|manual|tanya` (remembered) or `--on-limit`; `-p --on-limit otomatis` waits and
+  default with `/limit auto|manual|ask` (remembered) or `--on-limit`; `-p --on-limit auto` waits and
   resumes on its own, handy for long unattended jobs.
 - **Cost dashboard** in the GUI: click the cost in the bottom bar (or type `/cost`) for today / 7 / 30 days, a daily
   chart, and the split per model and per project folder.
@@ -87,9 +91,9 @@ multiplies, fixes it, and runs the tests again. The last line sums up which file
 - **Worktrees**: `claude-code-mini --worktree my-feature` works on its own branch in a separate git worktree, so your
   main checkout stays untouched.
 - **Project actions**: put setup, dev and test commands in `.claude-code-mini.json` (T3 Code's `t3.json` is read
-  too) and run them with `/run test` or the GUI's ▶ Aksi menu; setup actions can run automatically for new worktrees.
-- **Big pastes become files**: pasting 32 KB or more of text (a log, a dump) attaches it as a `.txt` file instead of
-  flooding the message box.
+  too) and run them with `/run test` or the GUI's ▶ Actions menu; setup actions can run automatically for new worktrees.
+- **Big pastes become files**: pasting 32 KB or more of text (a log, a dump) attaches it as a `.txt` file (`[File #1]`
+  in the terminal) instead of flooding the message box.
 - **Session control**: `/rewind` file changes, continue old conversations with `/resume` or `-c`, automatic
   reconnect after a crash.
 - **Copy answers and commands**: every code block in Claude's answers gets a number (`📋 /copy 2` in the terminal,
@@ -100,15 +104,17 @@ multiplies, fixes it, and runs the tests again. The last line sums up which file
   chat; a soft chime and a browser notification when Claude finishes or needs your permission while you are in
   another tab.
 - **Paste images anywhere**: in the terminal, Ctrl+V turns the screenshot on your clipboard into an attachment
-  (`[Gambar #1]`), and an image file dragged into the terminal is attached too; in the GUI, paste or drop works
+  (`[Image #1]`), and an image file dragged into the terminal is attached too; in the GUI, paste or drop works
   wherever the cursor is.
 - **Claude asks when it needs you**: multiple-choice questions from Claude (Claude Code's `AskUserQuestion`)
   appear as a menu in the terminal and as cards in the GUI: choose with ↑/↓ and Enter (Space ticks options in
   multi-select questions), type a number, or write your own answer.
-- **Effort on the fly**: change how hard Claude thinks mid-session with `/effort high` or the GUI's Effort menu.
+- **Effort on the fly**: change how hard Claude thinks mid-session with `/effort high` or the Effort selector in the
+  GUI's settings panel (the chip at the bottom, next to Mode, Model and Language).
 - **Export**: `/export` saves the conversation as a Markdown file.
 - **Know what you spend**: live cost per turn and session, and `/cost` adds today, the last 7 and the last 30 days,
-  per model. The model menu shows each model's price.
+  per model. The model menu (`/model`, or the GUI's Model selector) shows the price per million tokens of Opus,
+  Sonnet, Haiku and Fable, from the Claude Code engine or a built-in table when the engine doesn't give one.
 - **Self-check**: `claude-code-mini --doctor` checks the whole installation (version, libraries, the command, PATH,
   your API key, the connection) and says how to fix what is wrong. `--doctor --bundle` also zips its output and the
   event log (no message content, API keys masked) for a bug report.
@@ -154,8 +160,8 @@ irm https://raw.githubusercontent.com/imransetiadi/claude-code-mini/main/install
 > terminal or the separate Git Bash window: those are not Windows consoles. In WSL, use the macOS/Linux line
 > instead: it installs the Linux version inside WSL.
 
-When it asks `Tempel API key` ("paste the API key"), paste your key and press Enter. Nothing appears while you
-paste, so the key never shows on screen. Then go to a project folder and start it:
+When it asks `Paste your API key`, paste your key and press Enter. Nothing appears while you paste, so the key never
+shows on screen. Then go to a project folder and start it:
 
 - macOS and Linux: open a new terminal first (or run the `source …` command the installer prints), then run
   `claude-code-mini`.
@@ -186,14 +192,25 @@ asked for again. To replace the key, run `claude-code-mini --set-key` (see
 [Changing your API key](#changing-your-api-key)). Without a terminal (CI, Docker) the installer asks nothing,
 installs what it needs, and skips the API key.
 
-| Installer line | Meaning |
+| Installer line | Notes |
 |---|---|
-| `Pasang Python 3.13 lewat …? [Y/n]` | Install Python 3.13 with …? Enter means yes. |
-| `Mengunduh claude-code-mini.py (main) …` | Downloading claude-code-mini.py from the `main` branch. |
-| `Tempel API key (tidak tampil di layar; Enter kosong = lewati)` | Paste the API key (not shown on screen; an empty Enter skips it). |
-| `Key diterima Anthropic` / `Key ditolak Anthropic (401)` | Anthropic accepted / rejected the key. |
-| `Itu bukan API key Anthropic (harus diawali sk-ant-)` | That isn't an Anthropic API key (it must start with `sk-ant-`). |
-| `claude-code-mini siap dipakai` | claude-code-mini is ready to use. |
+| `Install Python 3.13 with …? [Y/n]` | Enter means yes. |
+| `Downloading claude-code-mini.py (main) …` | `main` is the branch it downloads. |
+| `Paste your API key (hidden; empty Enter = skip):` | Nothing appears while you paste; an empty Enter skips this step. |
+| `Key accepted by Anthropic` / `Key rejected by Anthropic (401): …` | A rejected key is asked for again, up to three times. |
+| `That is not an Anthropic API key (it must start with sk-ant-). Try again.` | Copy the whole key from the Console. |
+| `✓ claude-code-mini is ready.` | Done: start it as described above. |
+
+The installer speaks English. For Indonesian messages, which also makes Indonesian the app's language, put
+`CCMINI_LANG=id` in front of `bash`, or set it first in PowerShell:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/imransetiadi/claude-code-mini/main/install.sh | CCMINI_LANG=id bash
+```
+
+```powershell
+$env:CCMINI_LANG = "id"; irm https://raw.githubusercontent.com/imransetiadi/claude-code-mini/main/install.ps1 | iex
+```
 
 Prefer to read a script before running it? Download it first, read it, then run it:
 
@@ -317,36 +334,31 @@ py claude-code-mini.py --setup
 4. It checks your `PATH` and your API key, and prints the exact command for anything still missing. On Windows it
    also checks the Claude Code engine and Git Bash.
 
-Its messages are in Indonesian. On a fresh Ubuntu machine the output looks like this:
+On a fresh Ubuntu machine the output looks like this:
 
 ```text
-→ Membuat virtualenv di /home/dev/.local/share/claude-code-mini/venv …
-→ Memasang claude-agent-sdk>=0.2.178, rich>=13, prompt_toolkit>=3.0.40 …
-✓ Library terpasang (/home/dev/.local/share/claude-code-mini/venv)
-✓ Perintah claude-code-mini dibuat (/home/dev/.local/bin/claude-code-mini → /home/dev/.local/share/claude-code-mini/claude-code-mini.py)
-! ~/.local/bin belum ada di PATH. Jalankan ini (sekali saja):
+→ Creating a virtualenv at /home/dev/.local/share/claude-code-mini/venv …
+→ Installing claude-agent-sdk>=0.2.178, rich>=13, prompt_toolkit>=3.0.40 …
+✓ Libraries installed (/home/dev/.local/share/claude-code-mini/venv)
+✓ Created the claude-code-mini command (/home/dev/.local/bin/claude-code-mini → /home/dev/.local/share/claude-code-mini/claude-code-mini.py)
+! ~/.local/bin isn't on your PATH yet. Run this (just once):
     echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && source ~/.bashrc
-! ANTHROPIC_API_KEY belum di-set. Simpan sekali dengan (key tidak tampil di layar):
+! ANTHROPIC_API_KEY isn't set. Save it once with (the key stays hidden):
     /home/dev/.local/bin/claude-code-mini --set-key
 
-Coba: claude-code-mini /path/ke/repo
-Versi baru (setelah git pull / edit claude-code-mini.py) dipasang dengan: python3 /home/dev/claude-code-mini/claude-code-mini.py --setup
+Try: claude-code-mini /path/to/repo
+Install a new version (after git pull / editing claude-code-mini.py) with: python3 /home/dev/claude-code-mini/claude-code-mini.py --setup
 ```
 
-| Line | Meaning |
+| Line | What to do |
 |---|---|
-| `→ Membuat virtualenv …`, `→ Memasang …` | Creating the virtualenv, installing the libraries. |
-| `✓ Library terpasang` | The libraries are installed. |
-| `✓ Perintah claude-code-mini dibuat` | The `claude-code-mini` command was created. |
-| `! ~/.local/bin belum ada di PATH. Jalankan ini (sekali saja):` | `~/.local/bin` is not on your PATH yet; run this, once. See [step 5](#step-5-put-the-command-on-your-path). |
-| `! ANTHROPIC_API_KEY belum di-set. Simpan sekali dengan (key tidak tampil di layar):` | The API key is not set; save it once with this command (the key is not shown on screen). See [step 6](#step-6-save-your-api-key). |
-| `Coba: …` | "Try: …", how to start it. |
-| `Versi baru (…) dipasang dengan: …` | After a `git pull` or an edit, this command installs the new version. |
+| `! ~/.local/bin isn't on your PATH yet` | Run the command under it, once. See [step 5](#step-5-put-the-command-on-your-path). |
+| `! ANTHROPIC_API_KEY isn't set` | Save your key with the command under it. See [step 6](#step-6-save-your-api-key). |
+| `Install a new version (…) with: …` | After a `git pull` or an edit, this command installs the new version. |
 
 `✓` means done, `!` means something is left for you to do, and `✗` means an error (see
-[Troubleshooting](#troubleshooting)). On Windows there are two more lines: `✓ Mesin Claude Code: claude.exe bawaan
-claude-agent-sdk` ("Claude Code engine: the claude.exe bundled with claude-agent-sdk") and `✓ Git Bash: C:\Program
-Files\Git\bin\bash.exe (Claude menjalankan command lewat Bash)` ("Claude runs commands through Bash").
+[Troubleshooting](#troubleshooting)). On Windows there are two more lines: `✓ Claude Code engine: claude.exe bundled
+with claude-agent-sdk` and `✓ Git Bash: C:\Program Files\Git\bin\bash.exe (Claude runs commands through Bash)`.
 
 The `claude-code-mini` command runs the installed copy, not the file in your clone. After a `git pull`, run
 `--setup` again (see [Update and uninstall](#update-and-uninstall)).
@@ -382,9 +394,9 @@ Run this on any system:
 claude-code-mini --set-key
 ```
 
-Paste the key when it asks `Tempel API key baru` ("paste the new API key") and press Enter. Nothing appears while
-you paste: the key is read without echo, so it never shows on screen or in your shell history. claude-code-mini
-checks it with a free request to Anthropic (`✓ Key diterima Anthropic`, "key accepted") and saves it:
+Paste the key when it asks `Paste the new API key` and press Enter. Nothing appears while you paste: the key is
+read without echo, so it never shows on screen or in your shell history. claude-code-mini checks it with a free
+request to Anthropic (`✓ Key accepted by Anthropic`) and saves it:
 
 - on macOS and Linux in `~/.config/claude-code-mini/api_key`, a file only your account can read. claude-code-mini
   reads it by itself whenever `ANTHROPIC_API_KEY` isn't set.
@@ -406,7 +418,7 @@ end:
 claude-code-mini -p "Reply with one word: hello" --model haiku
 ```
 
-Claude's answer appears, followed by a `✓ Selesai` ("done") line with the cost of the request. If you get an error
+Claude's answer appears, followed by a `✓ Done` line with the cost of the request. If you get an error
 instead, see [Troubleshooting](#troubleshooting). You're ready.
 
 ## Your first session
@@ -423,81 +435,77 @@ You can also run `claude-code-mini ~/projects/my-app` from anywhere (on Windows,
 `claude-code-mini C:\projects\my-app`). Without `--model`, the model is Opus (`claude-opus-5-5`), the most capable
 one; the screenshots below use `--model sonnet`, which is cheaper.
 
-They come from a tiny Python project with a bug: `kalkulator.py` ("calculator") has a function `bagi` ("divide")
-that multiplies instead of dividing, and `test_kalkulator.py` tests it. Type what you want in plain words and press
-Enter. Any language works; the prompts here are in Indonesian, like the interface.
+They come from a tiny Python project with a bug: `calculator.py` has a function `divide` that multiplies instead of
+dividing, and `test_calculator.py` tests it. Type what you want in plain words and press Enter. Any language works:
+Claude answers in the language you write in. (The interface itself can be switched to Indonesian with
+`/language id`; see [Language](#language).)
 
 ### 1. Ask, and answer permission questions
 
-<img src="docs/images/terminal-permission.svg" width="100%" alt="claude-code-mini in a terminal: the startup banner, the message 'jalankan test-nya dengan python3 -m unittest -v, lalu perbaiki kalau ada yang gagal', the connected line, and the permission panel 'Claude minta izin' for a Bash command with the choices 1, 2 and 3.">
+<img src="docs/images/terminal-permission.svg" width="100%" alt="claude-code-mini in a terminal: the startup banner, the message 'run the tests with python3 -m unittest -v, then fix anything that fails', the Connected line, and the permission panel 'Claude needs your permission' for a Bash command with the choices 1, 2 and 3.">
 
 1. **The banner** shows the project folder (📂), the model and permission mode (🤖), and the shortcuts: `?` help,
    `!` shell command, `@` attach a file, `#` save a note, Esc stops Claude.
-2. **`›` is your message.** Here: "run the tests with python3 -m unittest -v, then fix whatever fails".
-3. **`✓ Terhubung`** ("connected") names the model and the mode, and `auth: ANTHROPIC_API_KEY` confirms that your
-   API key is being used.
+2. **`›` is your message.** Here: "run the tests with python3 -m unittest -v, then fix anything that fails".
+3. **`✓ Connected`** names the model and the mode, and `auth: ANTHROPIC_API_KEY` confirms that your API key is being
+   used.
 4. **Each action is an activity line**: `● Bash(…)` runs a command, `● Read(…)` reads a file, `● Update(…)` edits
    one, and so on.
-5. **`🔐 Claude minta izin`** ("Claude asks for permission") appears before Claude runs a command. Move the `❯`
-   marker with ↑/↓ and press Enter, or type a number and press Enter (Enter alone means `1`; Esc or Ctrl+C
-   cancels):
-   - `1 Ya`: yes, this once.
-   - `2 Ya, dan jangan tanya lagi untuk Bash(python3 -m unittest -v)`: yes, and don't ask again for this command.
-     The rule is saved in `.claude/settings.local.json` in your project.
-   - `3 Tidak, dan beri tahu Claude harus bagaimana`: no, and tell Claude what to do instead. You are asked for the
-     instruction next.
+5. **`🔐 Claude needs your permission`** appears before Claude runs a command. Move the `❯` marker with ↑/↓ and
+   press Enter, or type a number and press Enter (Enter alone means `1`; Esc or Ctrl+C cancels):
+   - `1 Yes`: yes, this once.
+   - `2 Yes, and don't ask again for Bash(python3 -m unittest -v)`: the rule is saved in
+     `.claude/settings.local.json` in your project.
+   - `3 No, and tell Claude what to do differently`: you are asked for the instruction next.
 
 ### 2. Watch Claude work
 
-<img src="docs/images/terminal-result.svg" width="100%" alt="The rest of the turn: the rule is added, the tests run and test_bagi fails, Claude reads kalkulator.py, an Update with a line-numbered diff replaces 'return a * b' with 'return a / b', the tests pass, Claude explains the fix, the Selesai line shows 5 steps, 6.7 seconds, 493 tokens and $0.0298, the '1 file berubah' line follows, and the toolbar shows mode, model, context, cost and the git branch.">
+<img src="docs/images/terminal-result.svg" width="100%" alt="The rest of the turn: the rule is added, the tests run and test_divide fails, Claude greps for def divide, an Update with a line-numbered diff replaces 'return a * b' with 'return a / b', the tests pass, Claude explains the fix, the Done line shows 5 steps, 15.3 seconds, 454 tokens and $0.0297, the '1 file changed' line follows, and the toolbar shows mode, model, context, cost and the git branch.">
 
-1. **`Pilih [1/2/3, Enter=1] › 2`**: the answer was `2`, so `✓ Aturan ditambahkan` ("rule added"): from now on
-   Claude may run this test command without asking.
-2. **The output of each command** appears under it, after `⎿`. Long output is cut short on screen (`… +13 baris`,
-   "13 more lines"), but Claude receives all of it. Here, `test_bagi` fails.
-3. **Edits are shown as diffs.** Claude read `kalkulator.py` and fixed it: `● Update(kalkulator.py)` shows the
-   changed lines with their line numbers (`Ditambah 1 baris, dihapus 1 baris`, "1 line added, 1 removed") and
-   `Tersimpan` ("saved"). Edits inside the project are applied without asking, because the starting permission
-   mode is `acceptEdits`. You still see every change, and `/rewind` undoes them.
+1. **`Choose [1/2/3, Enter=1] › 2`**: the answer was `2`, so `✓ Rule added`: from now on Claude may run this test
+   command without asking.
+2. **The output of each command** appears under it, after `⎿`. Long output is cut short on screen (`… +13 lines`),
+   but Claude receives all of it. Here, `test_divide` fails.
+3. **Edits are shown as diffs.** Claude searched for `def divide` and fixed it: `● Update(calculator.py)` shows the
+   changed lines with their line numbers (`Added 1 line, removed 1 line`) and `Saved`. Edits inside the project are
+   applied without asking, because the starting permission mode is `acceptEdits`. You still see every change, and
+   `/rewind` undoes them.
 4. **Claude checks its work.** It ran the tests again, without asking this time, and they pass. Then it explains:
-   "One test failed: test_bagi. The cause is that bagi in kalkulator.py:10 uses a * b (multiplication), not
-   division. I changed it to a / b, and now all three tests pass."
-5. **`✓ Selesai`** ("done") sums up the turn: 5 steps (`langkah`), 6.7 seconds (`detik`), 493 output tokens, the
-   cost of this turn (`biaya`) and of the whole session so far (`total sesi`).
-6. **The toolbar** under the empty prompt shows the permission mode (`⏵⏵ auto-terima edit`, "accept edits
-   automatically", which Shift+Tab changes), the model, how full the context window is (`konteks 2%`), the session
-   cost, and `? untuk bantuan` ("? for help").
+   "All three tests pass now. test_divide was the only one failing. divide in calculator.py used a * b instead of
+   a / b, so I changed it to a / b."
+5. **`✓ Done`** sums up the turn: 5 steps, 15.3 seconds, 454 output tokens, the cost of this turn and of the whole
+   session so far (`session total`).
+6. **`📝 1 file changed +1 −1 · calculator.py`** lists what this turn changed; `/diff turn` shows the details and
+   `/commit` commits them (see [Git](#git-review-commit-pull-request)).
+7. **The toolbar** under the empty prompt shows the permission mode (`⏵⏵ auto-accept edits`, which Shift+Tab
+   changes), the model, how full the context window is (`context 2%`), the session cost, `? for help`, and the git
+   branch with the number of changed files (`⎇ main ±1`).
 
 ### 3. Type while Claude works
 
-<img src="docs/images/terminal-typing.svg" width="100%" alt="Claude is working on the next request (Read test_kalkulator.py). The prompt is still usable, the spinner line shows a heart and 'Merenung… (1s · ↓ 16 token · esc untuk berhenti)', and a follow-up waits under it: 'dibaca Claude setelah langkah ini: pakai assertRaises ya'.">
+<img src="docs/images/terminal-typing.svg" width="100%" alt="Claude is working on the next request (Read test_calculator.py). The prompt is still usable, the spinner line shows a heartbeat trace and 'Tinkering… (2s · ↓ 16 tokens · esc to interrupt)', and a follow-up waits under it: 'read by Claude after this step: use assertRaises please'.">
 
 The prompt never locks. In this screenshot Claude is working on the next request, "add a test for division by
-zero, then run all the tests", and a follow-up, "pakai assertRaises ya" ("use assertRaises"), has just been sent:
+zero, then run all the tests", and a follow-up, "use assertRaises please", has just been sent:
 
-1. **The prompt stays at the bottom** with the hint `ketik pesan susulan… Enter = kirim (dibaca Claude setelah
-   langkah ini) · Esc = hentikan`: "type a follow-up… Enter = send (Claude reads it after this step) · Esc = stop".
-2. **The spinner line** shows that Claude is working: a red heartbeat trace (`─╱╲╱─`, like a heart
-   monitor) and a word such as `Merenung…` ("pondering"; the word changes), for how long, and the tokens so far. The
-   GUI shows the same red trace.
-   Esc or Ctrl+C stops the turn; the conversation is kept.
-3. **`⏳ dibaca Claude setelah langkah ini: …`** ("Claude reads it after this step"): a plain message is sent to
-   Claude right away and read as soon as the running tool call finishes, so you can correct course without
-   stopping Claude.
+1. **The prompt stays at the bottom** with the hint `type a follow-up… Enter = send (Claude reads it after this
+   step) · Esc = stop`.
+2. **The spinner line** shows that Claude is working: a red heartbeat trace (`─╱╲╱─`, like a heart monitor) and a
+   word such as `Tinkering…` (the word changes), for how long, and the tokens so far. The GUI shows the same red
+   trace. Esc or Ctrl+C stops the turn; the conversation is kept.
+3. **`⏳ read by Claude after this step: …`**: a plain message is sent to Claude right away and read as soon as the
+   running tool call finishes, so you can correct course without stopping Claude.
 4. **Commands wait their turn.** `/commands`, `!command` and `# note` typed now run after the turn ends, shown as
-   `⏳ setelah giliran selesai: …` ("after the turn ends"). Press ↑ in the empty prompt to take a queued entry back.
-
-Claude read the follow-up after its next step and replied that its new test already used `assertRaises`. All three
-tests passed, and the session cost $0.0410 in total.
+   `⏳ after the turn ends: …`. Press ↑ in the empty prompt to take a queued entry back.
 
 ### 4. Quit, and continue later
 
 Press **Ctrl+D**, type `/exit`, or press **Ctrl+C** twice. claude-code-mini prints the total cost and the command
-that continues this conversation ("Total cost · Continue later with:"):
+that continues this conversation:
 
 ```text
-Total biaya: $0.0410 · Lanjutkan nanti dengan:
-  claude-code-mini /home/dev/proyek/kalkulator --resume a1530349-b521-4b7a-995a-1e2efcdec637
+Total cost: $0.0410 · Continue later with:
+  claude-code-mini /home/dev/projects/calculator --resume a1530349-b521-4b7a-995a-1e2efcdec637
 ```
 
 You don't have to keep that ID: `claude-code-mini -c` continues the last conversation in the current folder,
@@ -512,92 +520,103 @@ claude-code-mini --gui
 ```
 
 claude-code-mini starts a small server on your own computer (`127.0.0.1`) and opens the interface in your browser,
-as an app window when Edge or Chrome is installed. The terminal stays open and shows the address ("The browser is
-open. Keep this terminal open; Ctrl+C, or /exit in the GUI, stops it."):
+as an app window when Edge or Chrome is installed. The terminal stays open and shows the address:
 
 ```text
-⚛ claude-code-mini GUI · 📂 /home/dev/proyek/kalkulator
+⚛ claude-code-mini GUI · 📂 /home/dev/projects/calculator
   http://127.0.0.1:8765/?t=…
-  Browser sudah dibuka. Biarkan terminal ini terbuka; Ctrl+C (atau /exit di GUI) untuk berhenti.
+  The browser is open. Keep this terminal open; Ctrl+C (or /exit in the GUI) to stop.
 ```
 
-Everything works as in the terminal; only the presentation differs. The GUI has a flat dark theme by default (Geist type, Phosphor icons, no gradients or glow),
-with a light variant. The moon/sun button in the top bar switches between dark, light and "follow my system", and
-your choice is remembered. The screenshots below show the dark theme, or the light one when GitHub is in light mode.
+Everything works as in the terminal; only the presentation differs. The GUI has a "neon space" dark theme by default
+(a starry deep-navy background with glowing blue accents) and a flat light theme, both with the Geist typeface and
+Phosphor icons. The sun/moon button in the top bar switches between dark, light and "follow my system", and your
+choice is remembered. The screenshots below show the dark theme, or the light one when GitHub is in light mode.
+
+They come from a scripted demo in a small project, `/home/dev/projects/calculator`: `calculator.py` has `add`,
+`subtract` and `divide`, and `test_calculator.py` tests the first two. The first request is "Add a test for divide()
+in test_calculator.py, then run the tests".
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/gui-permission-dark.png">
-  <img src="docs/images/gui-permission.png" width="100%" alt="The GUI asking for permission: the top bar with the sidebar button, the folder, the git branch, the theme button and the ⋯ menu; on the left the history sidebar 'Riwayat obrolan' with a search box and the conversation under 'Hari ini'; a Bash tool card with the command python3 -m unittest -v; a permission card with the buttons 1 Ya, 2 Ya dan jangan tanya lagi, and 3 Tidak; above the message box, the status line with a Stop button; at the bottom, one button summarizing the model and permission mode (it opens the Mode, Model and Effort selectors), the cost and the connection status.">
+  <img src="docs/images/gui-permission.png" width="100%" alt="The GUI asking for permission. The top bar shows the sidebar button, the folder /home/dev/projects/calculator, the git branch button 'main · 3 changed', the theme button and the ⋯ menu. On the left, the 'Chat history' sidebar with '+ New', a 'Search conversations…' box and the conversation 'Add a test for divide() in test_calculator.py, then run…' under 'Today'. In the conversation, the end of an edit adding test_divide ('Saved'), a Bash card with python3 -m unittest -v, and the permission card 'Claude needs your permission' with the buttons '1 Yes', '2 Yes, and don't ask again for Bash(python3 -m unittest -v)' with the note '(saved in .claude/settings.local.json)', and '3 No, and tell Claude what to do instead'. Above the message box, the status line 'Exploring… Bash (1s · ↓ 3 tokens)' with a 'Stop Esc' button; the box says 'Follow-up message (Claude reads it after the current step)…'. At the bottom, the settings chip 'Sonnet 5.5 · auto-accept edits', the cost, the notification bell and 'connected'.">
 </picture>
 
-*The same first request in the GUI, waiting for permission.*
+*The first request in the GUI: Claude added the test and asks before running the tests.*
 
 1. **Top bar**: the sidebar button (shows or hides the history; a number on it counts the open conversations), the
-   project folder, the git branch (`main · 3 berubah`: 3 files changed; it opens the **Perubahan** panel, see
-   [Git](#git-review-commit-pull-request)), the theme button, and the **⋯** menu with **Percakapan baru** ("new
-   conversation"; while Claude is still working it opens a [parallel conversation](#parallel-conversations) instead of
-   stopping anything), **Rewind** (undo file changes), **Bantuan** ("help") and **Keluar** ("quit", asks first). A new
-   conversation starts with four starter prompts you can click (explain the project, find bugs, write tests,
-   summarize recent changes). Finished tool steps collapse into one line (`3 langkah · Update ×2 · Bash`); click it to
-   see the details. Failed or running steps stay open.
-2. **History sidebar** (`Riwayat obrolan`): the conversations in the project folder, newest first, with the open one
-   marked. Click one to continue it, or **+ Baru** to start a new one. Each switch opens a clean page: a new
-   conversation starts empty, and a continued one shows its own messages, answers and tool cards from the start,
-   under its title. Reloading the page shows only the open conversation. The search box above the list filters it
-   by title, and pointing at a conversation shows ✎ (rename) and 🗑 (delete, after a confirmation; the open
-   conversation can't be deleted). To hide the sidebar, use the panel button at the top left, the ‹ button next to
-   **+ Baru**, or Ctrl+B (⌘B on a Mac); the choice is remembered. In a narrow window the sidebar slides in over the
-   page.
+   project folder, the git branch (`main · 3 changed`: 3 files changed; it opens the **Changes** panel, see
+   [Git](#git-review-commit-pull-request)), the theme button, and the **⋯** menu with **New conversation** (while
+   Claude is still working it opens a [parallel conversation](#parallel-conversations) instead of stopping anything),
+   **Rewind** (undo file changes), **Help** and **Quit** (asks first). A new conversation starts with "What should we
+   work on?" and four starter prompts you can click (**Explain this project**, **Find bugs**, **Write tests**,
+   **Summarize changes**). Finished tool steps collapse into one line (`3 steps · Update ×2 · Bash`); click it to see the
+   details. Failed or running steps stay open.
+2. **History sidebar** (`Chat history`): the conversations in the project folder, newest first and grouped by day
+   (`Today`, `Yesterday`, `Last 7 days`, `Older`), with the open one marked. Click one to continue it, or **+ New** to
+   start a new one. Each switch opens a clean page: a new conversation starts empty, and a continued one shows its
+   own messages, answers and tool cards from the start, under its title. Reloading the page shows only the open
+   conversation. The search box above the list filters it by title, and pointing at a conversation shows ✎ (rename)
+   and 🗑 (delete, after a confirmation; the open conversation can't be deleted). To hide the sidebar, use the panel
+   button at the top left, the one next to **+ New**, or Ctrl+B (⌘B on a Mac); the choice is remembered. In a narrow
+   window the sidebar slides in over the page.
 3. **The conversation**: your messages are bubbles on the right, and each tool call is a card (here `Bash` with its
-   command).
+   command and description).
 4. **Permission questions are cards with buttons.** Click one, press `1`, `2` or `3`, or move with ↑/↓ and press
-   Enter. Choosing `3` ("Tidak", "no") opens a field for what Claude should do instead. While a question waits, the
-   tab title shows 🔐.
-5. **Above the message box**: what Claude is doing, for how long, and a **■ Stop** button (Esc does the same).
-6. **Bottom bar**: the permission mode, model and effort selectors, the session cost (the context usage joins it
-   after the first answer), and the connection status (`terhubung`, "connected"). A new effort applies from Claude's
-   next request on, without restarting anything.
+   Enter (`↑↓ move · Enter select · or press 1–3`). Choosing `3` opens a field for what Claude should do instead.
+   While a question waits, the tab title shows 🔐.
+5. **Above the message box**: what Claude is doing, for how long and how many tokens so far, with a red heartbeat
+   trace like the terminal's, and a **Stop** button (Esc does the same). While Claude works, the box itself says
+   `Follow-up message (Claude reads it after the current step)…`.
+6. **Bottom bar**: one chip that sums up the model and permission mode (`Sonnet 5.5 · auto-accept edits`); click it
+   for the settings panel with the **Mode**, **Model** (with each model's price), **Effort** and **Language / Bahasa**
+   selectors. Then the context usage (`context 2%`, after the first answer), the session cost (click it for the
+   cost dashboard, see below), the 🔔 notification button, and the connection status (`connected`). A new
+   mode, model or effort applies from Claude's next request on, without restarting anything.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/gui-typing-dark.png">
-  <img src="docs/images/gui-typing.png" width="100%" alt="The GUI while Claude works on the second request, with the history sidebar on the left: the answered permission card, Claude's Markdown answer with a list, a code block with a copy button and a copy button under the answer, the Selesai line with the cost, the next request as a bubble, a Read card, and above the message box the status line with a Stop button plus the waiting follow-up 'dibaca Claude setelah langkah ini: pakai assertRaises ya'.">
+  <img src="docs/images/gui-typing.png" width="100%" alt="The GUI while Claude works on the second request, with the history sidebar on the left: the answered permission card and '✓ Rule added: Bash(python3 -m unittest -v)'; Claude's Markdown answer 'I added test_divide to test_calculator.py, and all three tests pass' with a list of test_add, test_subtract and test_divide, a python3 -m unittest -v code block with a copy button, and a Copy button under the answer; the line '✓ Done · 1.7s · $0.14'; the card '1 file changed +3 −0 test_calculator.py' with 'View changes' and 'Commit' buttons; the next request 'Now handle division by zero in divide(), with a test for it' as a bubble; a Read card for calculator.py ('Read 14 lines'); and above the message box the status line 'Musing… (2s · ↓ 1 tokens)' with a Stop button, plus the waiting follow-up '⏳ Claude reads this after the current step: use assertRaises please'. The bottom bar shows context 2%, the cost and connected.">
 </picture>
 
 *The first turn finished; Claude is working on the second request, and a follow-up is waiting.*
 
-1. **Tool cards** show diffs in color with line numbers, and command output under the command (see the last
-   screenshot). Long output is cut short, and **Lihat output lengkap** ("show full output") opens the rest.
+1. **Tool cards** show diffs in color with line numbers, and command output under the command. Long output is cut
+   short, and **Show full output** opens the rest.
 2. **Claude's answers are rendered as Markdown** and stream in while Claude writes them (a blinking caret marks
-   the end); each Claude turn starts with a "Claude" label, and `✓ Selesai` sums up each turn, as in the terminal.
-   **Ulangi** ("retry") under the latest answer sends your last request again; when a turn stops on an error, a
-   **Kirim ulang pesan terakhir** button offers the same.
-3. **Copy buttons.** Every code block in an answer has a copy button in its top-right corner (tooltip
-   `Salin kode · /copy 2`), every answer has one underneath (`Salin jawaban`), and a command card (`Bash`) shows one
-   when you point at it. The copied code has no Enter at the end, so pasting it into a terminal doesn't run it yet.
-4. **The message box stays usable** while Claude works, with the same rules as in the terminal: the follow-up waits
-   above the box (`⏳ dibaca Claude setelah langkah ini`) until Claude reads it after the current step.
-5. **Attachments.** Click 📎 left of the message box, drag files onto the page, or paste an image or a screenshot
+   the end); each Claude turn starts with a "Claude" label, and `✓ Done` sums up each turn (time and cost), as in the
+   terminal. **Retry** under the latest answer sends your last request again; when a turn stops on an error, a
+   **Resend the last message** button offers the same.
+3. **A card per turn that changed files**: `1 file changed +3 −0 test_calculator.py`, with **View changes** (the
+   **Changes** panel) and **Commit**.
+4. **Copy buttons.** Every code block in an answer has a copy button in its top-right corner (tooltip
+   `Copy code · /copy 2`), every answer has **Copy** underneath, and a command card (`Bash`) shows one when you point
+   at it. The copied code has no Enter at the end, so pasting it into a terminal doesn't run it yet.
+5. **The message box stays usable** while Claude works, with the same rules as in the terminal: the follow-up waits
+   above the box (`⏳ Claude reads this after the current step: …`) until Claude reads it after the current step.
+6. **Attachments.** Click 📎 left of the message box, drag files onto the page, or paste an image or a screenshot
    with Ctrl+V; pasting works wherever the cursor is, not only in the message box. Each file shows as a chip above
    the box (× removes it); images get a thumbnail. When you send, the files are saved under
    `~/.local/share/claude-code-mini/uploads/` (up to 25 MB each, cleaned up after 14 days) and Claude reads them
    with its `Read` tool, which handles images, PDFs and text. Your bubble shows the images themselves; click one to
    enlarge it.
-6. **Claude's questions.** When Claude asks a multiple-choice question, it appears as a card: click an option
-   (press its number, or move with ↑/↓ and press Enter or Space), tick several where the card says `boleh pilih lebih dari satu` ("pick more than one"),
-   or type your own answer under `Lainnya` ("other"). Then click **Kirim jawaban** ("send answer"); a single
-   question with one choice is sent as soon as you click. **Biarkan Claude memutuskan** ("let Claude decide") hands
-   the choice back to Claude.
-7. **Notifications.** The 🔔 button in the bottom bar turns on a soft chime plus a browser notification
-   (`✓ Claude selesai`, `🔐 Claude minta izin`) for when Claude finishes or asks for permission while you are in
+7. **Claude's questions.** When Claude asks a multiple-choice question, it appears as a card: click an option
+   (press its number, or move with ↑/↓ and press Enter or Space), tick several where the card says `pick one or more`,
+   or type your own answer in the `Other: type your own answer…` field. Then click **Send answer**; a single question
+   with one choice is sent as soon as you click. **Let Claude decide** hands the choice back to Claude.
+8. **Notifications.** The 🔔 button in the bottom bar turns on a soft chime plus a browser notification
+   (`✓ Claude is done`, `🔐 Claude needs permission`) for when Claude finishes or asks for permission while you are in
    another tab or window. The browser asks for permission the first time you send a message; click 🔔 to turn it
    off.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/gui-session-dark.png">
-  <img src="docs/images/gui-session.png" width="100%" alt="The end of the GUI session, with the history sidebar on the left: an Update card with a colored, line-numbered diff adding the division-by-zero check to kalkulator.py, the follow-up 'pakai assertRaises ya' as a bubble, an Update card adding test_bagi_dengan_nol with assertRaises, the Bash card with four passing tests and 'Lihat output lengkap', Claude's answer, and the Selesai line with the turn cost and the session total; the bottom bar shows konteks 2% and the session cost.">
+  <img src="docs/images/gui-session.png" width="100%" alt="The end of the GUI session, with the history sidebar on the left: Claude's first answer with '✓ Done · 1.7s · $0.14' and the '1 file changed' card; the request 'Now handle division by zero in divide(), with a test for it'; a collapsed step line '2 steps · Read · Update'; the follow-up 'use assertRaises please' as a bubble; a second collapsed step line '2 steps · Update · Bash'; Claude's answer 'divide() now raises ValueError when the divisor is zero, and the new test uses assertRaises as you asked. All four tests pass.' with Copy and Retry buttons; the line '✓ Done · 14.3s · $0.18'; and the card '2 files changed +6 −0 calculator.py, test_calculator.py' with 'View changes' and 'Commit'. The empty message box says 'Type a message…' with the keyboard hints under it, and the bottom bar shows context 2%, the session cost and connected.">
 </picture>
 
-*The end of the session: the follow-up appears where Claude read it, followed by Claude's answer and the totals.*
+*The end of the session: the follow-up appears where Claude read it, followed by Claude's answer and the totals. The
+collapsed step lines hold the edits (a `b == 0` check that raises `ValueError("cannot divide by zero")` in
+`calculator.py`, and `test_divide_by_zero` with `assertRaises`) and the test run; click one to see the diffs.*
 
 Keys in the GUI:
 
@@ -609,40 +628,40 @@ Keys in the GUI:
 | Tab | Pick the `/command` or `@path` suggestion shown while typing |
 | ↑ in the empty message box | Bring back the last message you sent |
 | Ctrl+B (⌘B on a Mac) | Show or hide the history sidebar |
-| Ctrl+Shift+G (⌘⇧G on a Mac) | Show or hide the **Perubahan** (changes) panel |
+| Ctrl+Shift+G (⌘⇧G on a Mac) | Show or hide the **Changes** panel |
 | Ctrl+V with an image or file copied | Attach it (anywhere on the page) |
 | Ctrl+Shift+V | Paste a long text inline instead of attaching it as a `.txt` file (pastes of 32 KB or more become files) |
 | 1 / 2 / 3 | Answer the permission question on screen, or pick an option in Claude's question card |
 | ↑ / ↓, then Enter or Space | Move between the options of a permission or question card and pick one |
-| ↑ / ↓ in the **Aksi** menu, Esc | Move between project actions; Esc closes the menu and returns to the button |
+| ↑ / ↓ in the **Actions** menu, Esc | Move between project actions; Esc closes the menu and returns to the button |
 
 Everything else, such as `!command`, `@file`, `# note`, `/goal`, `/tasks`, `/model` or `/copy 2`, is typed into the
 message box as in the terminal. Conversations from the GUI and the terminal are stored in the same place, so you can
-continue them either way. To stop, choose **⋯ → Keluar**, type `/exit`, or press Ctrl+C in the terminal. Reloading the
+continue them either way. To stop, choose **⋯ → Quit**, type `/exit`, or press Ctrl+C in the terminal. Reloading the
 page or opening a second tab does not interrupt anything.
 
 ### Parallel conversations
 
 The GUI can run several conversations at once, each with its own Claude process. While Claude is working (or a
-background task is running), **+ Baru** asks where to open a new conversation next to it: **Di folder yang sama**
-("in the same folder") or **Di worktree terpisah** ("in a separate worktree", its own folder and `ccm/paralel-…`
-branch, so the two can't overwrite each other's files). Clicking an old conversation in the history opens it next to
+background task is running), **+ New** asks where to open a new conversation next to it: **In the same folder**, or
+**In a separate worktree** (its own folder and `ccm/paralel-…` branch, so the two can't overwrite each other's
+files). Clicking an old conversation in the history opens it next to
 the running one, instead of asking to stop it. When nothing is running, both behave as
 before and simply switch.
 
-The sidebar then shows **Sedang berjalan** ("running") above the history, with each open conversation and its state:
-a blue pulsing dot while Claude works (`sedang bekerja`), amber when it waits for you (`menunggu jawabanmu`), grey
-when it is ready (`siap`), plus background tasks and cost. Click one to switch; ✕ closes it (its Claude process
+The sidebar then shows **Running** above the history, with each open conversation and its state: a blue pulsing dot
+while Claude works (`working`), amber when it waits for you (`waiting for your answer`), grey when it is ready
+(`ready`), plus background tasks and cost. Click one to switch; ✕ closes it (its Claude process
 stops, the conversation stays in the history). The sidebar button shows how many are open and turns amber when
 another conversation waits for you, and a toast (plus a notification when 🔔 is on) tells you when another
 conversation finishes or asks for permission. Each conversation keeps its own model, mode, effort and unsent text.
 
-Up to 8 conversations can be open. `--budget` caps the **total** of all of them (closed ones included): the bottom
-bar shows `this conversation · semua $…` ("all"), and once the total is used up, running turns stop and new messages
-are refused. `/exit`, **⋯ → Keluar** or Ctrl+C in the terminal closes all of them, and the terminal prints how to continue
-each one.
-In the terminal, `/paralel <task>` runs another task at the same time as a background `claude-code-mini -p` run
-(add `--worktree` for its own folder and branch). The toolbar shows `⧉ 1 paralel` while it runs and tells you when it
+Up to 8 conversations can be open. `--budget` caps the **total** of all of them (closed ones included): the bottom bar
+shows `$… · all $…` (this conversation, then all of them), and once the total is used up, running turns stop and new
+messages are refused. `/exit`, **⋯ → Quit** or Ctrl+C in the terminal closes all of them, and the terminal prints how
+to continue each one.
+In the terminal, `/paralel <task>` (or `/parallel`) runs another task at the same time as a background
+`claude-code-mini -p` run (add `--worktree` for its own folder and branch). The toolbar shows `⧉ 1 parallel` while it runs and tells you when it
 is done; `/paralel` lists the runs, `/paralel 2` shows a result and the `--resume` command to continue that
 conversation interactively, and `/paralel stop 2` stops one. Nobody can answer permission prompts in the
 background, so it runs in `acceptEdits` (file edits allowed; commands only if your rules allow them). Its cost shows
@@ -663,7 +682,7 @@ computer, and open the printed address in your browser.
 - `--host 192.168.1.5` (this computer's LAN address) or `--host 0.0.0.0` (every network): reachable on the local
   network, over plain HTTP, so only on a network you trust.
 
-The terminal then prints an address for other devices (`Dari HP / komputer lain`), still with the token: open it on
+The terminal then prints an address for other devices (`From a phone / another computer:`), still with the token: open it on
 the phone. Anyone with that address can drive Claude on this computer, including running commands, so don't share
 it, and don't combine it with `--yolo`. Requests whose host name isn't this computer's (DNS rebinding) are refused;
 add a Tailscale MagicDNS name with `--allow-host name.tailnet.ts.net` if you want to use it.
@@ -687,13 +706,17 @@ Anthropic console.
 | `claude-code-mini ~/projects/my-app` | Start in another folder |
 | `claude-code-mini --model sonnet` | Pick a model: `opus` (the default), `sonnet`, `haiku`, `fable`, or a full model ID |
 | `claude-code-mini --budget 5` | Stop once the session has cost $5 |
-| `claude-code-mini --on-limit otomatis` | On an API limit, wait for the reset and continue automatically (`manual`, `tanya` = ask, the default) |
-| `claude-code-mini --mode plan` | Plan first; Claude changes nothing until you approve the plan |
+| `claude-code-mini --on-limit auto` | On an API limit, wait for the reset and continue automatically (`manual`; `ask` is the default) |
+| `claude-code-mini --effort high` | How hard Claude thinks: `low`, `medium`, `high`, `xhigh` or `max` (default: the model's own) |
+| `claude-code-mini --mode plan` | Plan first; Claude changes nothing until you approve the plan (see [Permission modes](#permission-modes)) |
 | `claude-code-mini -c` | Continue the last conversation in this folder |
 | `claude-code-mini -r` | Pick an older conversation to continue |
 | `claude-code-mini -p "explain this repo"` | One-shot: answer, then exit (for scripts and CI) |
 | `claude-code-mini -p "/goal all tests pass (pytest -q exits 0), at most 20 turns"` | Keep working until the condition is met |
 | `claude-code-mini --gui` | The same, in your browser |
+| `claude-code-mini --lang id` | Indonesian interface for this run (see [Language](#language)) |
+| `claude-code-mini --user-settings` | Also load your `~/.claude` skills, agents, commands, hooks, MCP servers and `CLAUDE.md` (same as `CCMINI_USER_SETTINGS=1`) |
+| `claude-code-mini --buffer-mb 128` | Allow larger tool output from the engine (default 64 MB) |
 | `claude-code-mini --worktree my-feature` | Work in a separate git worktree on branch `ccm/my-feature` (the same name later continues it) |
 | `claude-code-mini --help` | All options |
 
@@ -704,8 +727,8 @@ Anthropic console.
 | `?` or `/help` | Show help |
 | `!git status` | Run a shell command; its output goes to Claude with your next message |
 | `@src/app.py` | Attach a file or folder (Tab completes paths); an image or PDF is handed to Claude to read |
-| Ctrl+V (Alt+V in Windows Terminal) | Paste the image on your clipboard as an attachment, shown as `[Gambar #1]` in your message. Without an image it pastes the clipboard text |
-| Drag an image or PDF into the terminal | Attach it (delete the `[Gambar #1]` text to drop it again) |
+| Ctrl+V (Alt+V in Windows Terminal) | Paste the image on your clipboard as an attachment, shown as `[Image #1]` in your message. Without an image it pastes the clipboard text |
+| Drag an image or PDF into the terminal | Attach it (delete the `[Image #1]` text to drop it again) |
 | `# always use pytest` | Save a note to `CLAUDE.md` (project memory) |
 | Shift+Tab | Cycle the permission mode: default → acceptEdits → plan |
 | Enter while Claude works | Send a follow-up message mid-turn; Claude reads it after the current step. Commands wait until the turn ends |
@@ -721,28 +744,30 @@ Anthropic console.
 | `/diff`, `/diff turn`, `/diff branch`, `/diff stat` | Show changes: not yet committed, made by the last turn, the whole branch, or only the file list (add file names to narrow it) |
 | `/edit` | Pick an earlier message: the conversation (and, if you want, the files) goes back to before it, and the message is put back to edit and resend. The original stays in the history |
 | `/pr watch`, `/pr watch 12`, `/pr watch stop` | Watch the CI of this branch's (or PR 12's) pull request; on a failure Claude gets the log and fixes it (up to 3 times) |
-| `/paralel <task>`, `/paralel --worktree <task>`, `/paralel`, `/paralel 2` | Run another task in the background at the same time (optionally in its own worktree), list the runs, show a result |
+| `/paralel <task>`, `/paralel --worktree <task>`, `/paralel`, `/paralel 2` | Run another task in the background at the same time (optionally in its own worktree), list the runs, show a result (`/parallel` works too) |
 | `/commit`, `/commit <message>` | Commit all changes; without a message Claude (Haiku) writes one from the diff for you to approve or edit |
 | `/pr` | Commit what is left, push, and open a GitHub pull request with a title and description Claude writes (needs `gh`) |
 | `/run`, `/run test` | List or run the project actions from `.claude-code-mini.json` / `t3.json`; the output goes to Claude |
-| `/limit`, `/limit otomatis`, `/limit manual`, `/limit tanya`, `/limit batal`, `/limit sekarang` | What happens on an API limit: continue automatically at reset, continue yourself, or ask each time (remembered); stop waiting; or try again now |
+| `/limit`, `/limit auto`, `/limit manual`, `/limit ask`, `/limit cancel`, `/limit now` | What happens on an API limit: continue automatically at reset, continue yourself, or ask each time (remembered); stop waiting; or try again now |
 | `/worktree`, `/worktree remove <name>`, `/worktree prune` | List the repo's worktrees, remove one (its branch is kept), or clean up records of deleted folders |
 | `/resume`, `/clear` | Switch to an older conversation (`/resume ID` goes straight to one), or start a fresh one |
 | `/model`, `/mode`, `/status`, `/cost`, `/context` | Model (with a list of models and prices), permission mode, session info, cost (this session, today, 7 and 30 days), context usage |
+| `/language`, `/language id`, `/language en` | Show or switch the interface language, remembered for next time (also `/bahasa`, `/lang`) |
 | `/mcp` | The MCP servers of this project (from `.mcp.json`) and their status |
-| `/permissions`, `/permissions hapus 2` | The saved permission rules, numbered; revoke rule 2 ("hapus" = remove) and Claude is asked again |
+| `/permissions`, `/permissions remove 2` | The saved permission rules, numbered; revoke rule 2 and Claude is asked again |
+| `/allow`, `/allow reset` | The tools allowed in this session; clear the session's permissions (saved rules stay) |
 | `/add-dir ../shared-lib` | Let Claude work in another folder too, until claude-code-mini is closed |
 | `/rename Fix login` | Rename this conversation (the name shown by `/resume` and in the GUI sidebar) |
 | `/memory`, `/memory edit`, `/memory add <note>` | The memory files (`CLAUDE.md`) Claude reads; open one in your editor; add a note |
 | `/statusline <command>`, `/statusline off` | Your own status line under the prompt: the first line of a command's output, which gets the session info as JSON on stdin |
 | `/vim`, `/vim off` | Vim keys in the message field (`-- INSERT --` / `-- NORMAL --` in the toolbar) |
-| Ctrl+D, `/exit` (or Ctrl+C twice) | Quit |
+| Ctrl+D, `/exit` or `/quit` (or Ctrl+C twice) | Quit |
 
 Other Claude Code commands, such as `/compact` and `/init`, and your own `.claude/commands/*.md` are passed through
 to Claude Code.
 
 **When Claude asks you something.** Sometimes Claude needs a decision only you can make, such as which database to
-use. It then shows a question with numbered options (`❓ Claude bertanya`, "Claude asks"). Move the `❯` marker with
+use. It then shows a question with numbered options (`❓ Claude asks`). Move the `❯` marker with
 ↑/↓ and press Enter; when the question allows more than one answer, Space ticks options (`[x]`) and Enter sends
 them. Typing works too: a number, several numbers like `1,3`, or your own answer. Esc or Ctrl+C cancels. Set
 `CCMINI_NO_ARROWS=1` for the plain typed prompt. In `-p` mode, with nobody to ask, Claude is told to choose itself and say what it assumed.
@@ -752,7 +777,7 @@ finishes or asks a question, in case you switched to another window. Set `CCMINI
 
 **Pasting images.** Take a screenshot to the clipboard (macOS: Ctrl+⌘+Shift+4; Windows: Win+Shift+S), then press
 Ctrl+V at the prompt (Alt+V in Windows Terminal, where Ctrl+V belongs to the terminal). The image is saved as an
-attachment and `[Gambar #1]` ("image #1") appears in your message; type your question around it and press Enter.
+attachment and `[Image #1]` appears in your message; type your question around it and press Enter.
 Dragging an image file into the terminal does the same. Over SSH the server cannot see your computer's clipboard:
 use `@path` for a file on the server, or the GUI through an SSH tunnel. On Linux this needs `wl-paste` or `xclip`.
 
@@ -763,7 +788,7 @@ temporary index, so your staging area and history are never touched; files in `.
 turn it compares. When something changed you see a line like:
 
 ```
-📝 2 file berubah +6 −1 · kalkulator.py, test_kalkulator.py · /diff turn untuk detail · /commit untuk commit
+📝 2 file(s) changed +6 −1 · calculator.py, test_calculator.py · /diff turn for details · /commit to commit
 ```
 
 - `/diff turn` shows the diff of that turn only, even if the folder already had other uncommitted edits.
@@ -777,10 +802,11 @@ turn it compares. When something changed you see a line like:
   `main` is then reset to `origin/main` (its commits moved to the new branch), and when the branch already has an open
   pull request, `/pr` just pushes the new commits to it.
 
-In the GUI, the ⎇ button in the top bar (Ctrl+Shift+G) opens the **Changes** panel with the three views, a diff per
-file, and Commit, Buat PR and "Review oleh Claude" buttons. Click a line number in a diff to put a reference such as
+In the GUI, the ⎇ button in the top bar (Ctrl+Shift+G) opens the **Changes** panel with the three views (**Last
+turn**, **Uncommitted**, **Branch**), a diff per file, and **Commit**, **Create PR** and **Review with Claude**
+buttons. Click a line number in a diff to put a reference such as
 `` `src/app.py:42` `` in your message, then tell Claude what to do with that line. Each turn that changed files also
-gets a card with **Lihat perubahan** and **Commit**.
+gets a card with **View changes** and **Commit**.
 
 If a snapshot takes more than 3 seconds (a huge folder that is not in `.gitignore`), the per-turn summary turns itself
 off for that session; `/diff` keeps working. Set `CCMINI_NO_TURN_DIFF=1` to turn it off entirely.
@@ -805,7 +831,7 @@ when it has uncommitted changes; the branch is kept), and `/worktree prune` clea
 ```
 
 `/run` lists them and `/run test` (or `/run 2`) runs one; like `!command`, the output goes to Claude with your next
-message. In the GUI they are in the ▶ Aksi menu. Actions with `"runOnWorktreeCreate": true` run once when
+message. In the GUI they are in the ▶ **Actions** menu. Actions with `"runOnWorktreeCreate": true` run once when
 `--worktree` creates a new worktree. A `t3.json` from T3 Code uses the same format and is read when there is no
 `.claude-code-mini.json`.
 
@@ -831,13 +857,15 @@ message box.
 
 | Mode | Toolbar | What Claude may do without asking |
 |---|---|---|
-| `default` | `? tanya dulu sebelum edit & command` ("ask before edits and commands") | Only read |
-| `acceptEdits` (the starting mode) | `⏵⏵ auto-terima edit` ("accept edits automatically") | Read, and edit files in the project |
-| `plan` | `⏸ plan mode` | Only read and plan. You then approve the plan with `1` (start, accepting edits), `2` (start, asking before each edit) or `3` (keep planning) |
-| `bypassPermissions` (`--yolo`) | `⚠ YOLO: tanpa izin` ("no permission") | Everything. Use it only in a disposable sandbox |
+| `default` | `? ask before edits & commands` | Only read |
+| `acceptEdits` (the starting mode) | `⏵⏵ auto-accept edits` | Read, and edit files in the project |
+| `plan` | `⏸ plan mode` | Only read and plan. You then approve the plan (`📋 Claude's plan`) with `1` (Yes, start and auto-accept edits), `2` (Yes, but ask before each edit) or `3` (No, keep planning) |
+| `auto` | `⏵ auto mode` | Permission decisions go to Claude Code's automatic checker (depends on the Claude Code engine's version) |
+| `dontAsk` | `dontAsk` | Only what is already allowed; anything else is denied without asking |
+| `bypassPermissions` (`--yolo`) | `⚠ YOLO: no permission checks` | Everything. Use it only in a disposable sandbox |
 
-Shift+Tab cycles through the first three; `--mode` picks the starting mode. Commands you allowed with `2` are
-remembered per project in `.claude/settings.local.json`.
+Shift+Tab cycles through the first three; `--mode` picks the starting mode and `/mode <name>` switches to any of them.
+Commands you allowed with `2` are remembered per project in `.claude/settings.local.json`.
 
 ### Scripts and CI
 
@@ -864,60 +892,26 @@ Exit codes:
 If Claude starts background tasks, `-p` waits for them (and for Claude's follow-up) before it exits, for at most
 30 minutes; set `CCMINI_BG_TIMEOUT` (seconds, `0` = no limit) to change that. An empty `-p ""` is an error.
 
-## What the Indonesian labels mean
+## Language
 
-| On screen | Meaning |
-|---|---|
-| `Terhubung` · `terhubung` | Connected |
-| `Claude minta izin` | Claude asks for permission |
-| `Ya` · `Tidak` | Yes · No |
-| `jangan tanya lagi untuk …` | Don't ask again for … |
-| `beri tahu Claude harus bagaimana` | Tell Claude what to do instead |
-| `Pilih [1/2/3, Enter=1]` | Choose (Enter = 1) |
-| `Aturan ditambahkan` | Rule added |
-| `Membaca 16 baris` | Read 16 lines |
-| `Ditambah 1 baris, dihapus 1 baris` | 1 line added, 1 removed |
-| `Tersimpan` | Saved |
-| `… +13 baris` | 13 more lines (hidden on screen; Claude gets them) |
-| `Berpikir…`, `Menyusun…`, `Menimbang…` | Claude is working ("thinking", "composing", "weighing"; the word changes) |
-| `esc untuk berhenti` | Esc to stop |
-| `ketik pesan susulan…` | Type a follow-up message… |
-| `dibaca Claude setelah langkah ini` | Claude reads it after this step |
-| `setelah giliran selesai` | After the turn ends |
-| `Dihentikan oleh user` | Stopped by you |
-| `Kena limit` · `reset 14:05` · `lanjut otomatis` | Hit an API limit · resets at 14:05 · continues automatically |
-| `Selesai · 5 langkah · 6.7 detik · ↓ 493 token · biaya · total sesi` | Done · 5 steps · 6.7 seconds · 493 output tokens · cost of this turn · session total |
-| `auto-terima edit` | Accept edits automatically |
-| `konteks 2%` | 2% of the context window used |
-| `? untuk bantuan` | ? for help |
-| `Total biaya · Lanjutkan nanti dengan:` | Total cost · Continue later with: |
-| `Percakapan baru` · `Bantuan` · `Keluar` · `Kirim` | New conversation · Help · Quit · Send (GUI buttons) |
-| `Apa yang mau dikerjakan?` | What do you want to work on? (GUI start page) |
-| `Hari ini` · `Kemarin` · `7 hari terakhir` · `Lebih lama` | Today · Yesterday · Last 7 days · Older (history groups) |
-| `Tema: gelap` · `terang` · `ikuti sistem` | Theme: dark · light · follow the system |
-| `📝 2 file berubah` · `/diff turn untuk detail` | 2 files changed · details with /diff turn |
-| `Perubahan` · `Giliran terakhir` · `Belum masuk commit` · `Branch` | Changes · Last turn · Not committed yet · Whole branch (GUI panel) |
-| `Lihat perubahan` · `Buat PR` · `Review oleh Claude` | View changes · Create PR · Review by Claude |
-| `Pesan commit` · `Ubah teksnya…` · `Batal` | Commit message · Edit the text… · Cancel |
-| `▶ Aksi` · `Aksi proyek` | Actions · Project actions (`/run`) |
-| `Sedang berjalan` · `sedang bekerja` · `menunggu jawabanmu` · `siap` | Running · working · waiting for you · ready (parallel conversations) |
-| `↑↓ pindah · Enter pilih` · `spasi centang` | ↑↓ move · Enter picks · Space ticks |
-| `Langsung ke kolom pesan` | Skip to the message box (keyboard link) |
-| `tempelan-1.txt` · `[Lampiran #1]` | Pasted text saved as a file · attachment #1 |
-| `[Gambar #1]` · `ditempel dari clipboard` | [Image #1] · pasted from the clipboard |
-| `Semua beres.` · `masalah perlu diperbaiki` | All good. · problems to fix (`--doctor`) |
-| `Lihat output lengkap` | Show full output |
-| `Salin kode` · `Salin jawaban` · `Salin command` · `Disalin` | Copy code · Copy answer · Copy command · Copied (GUI) |
-| `Riwayat obrolan` · `Cari percakapan…` · `Tidak ada percakapan yang cocok` | Chat history (GUI sidebar) · Search conversations… · No matching conversation |
-| `Ganti nama` · `Hapus` | Rename · Delete (GUI sidebar) |
-| `Lampirkan file` · `Lampiran dari user (baca dengan tool Read)` | Attach a file · Attachments from the user (read them with the Read tool) |
-| `Claude selesai` · `Claude minta izin` | Claude is done · Claude asks for permission (GUI notifications) |
-| `❓ Claude bertanya` · `Jawab` · `Lainnya` | Claude asks · Answer · Other (your own answer) |
-| `Kirim jawaban` · `Biarkan Claude memutuskan` | Send answer · Let Claude decide (GUI) |
-| `Effort diganti ke high` · `bawaan model` | Effort changed to high · the model's default |
-| `Percakapan disimpan ke …` | The conversation was saved to … (`/export`) |
-| `Versi baru claude-code-mini tersedia. Update dengan: claude-code-mini --update` | A new version is out; update with `claude-code-mini --update` |
-| `clipboard tidak tersedia di sini, blok teks di bawah ini dengan mouse` | No clipboard here; select the text below with the mouse |
+The interface is in English by default. Everything can switch to Bahasa Indonesia: the terminal, the GUI, `--setup`,
+`--set-key`, `--doctor` and the installers.
+
+| Where | How | Lasts |
+|---|---|---|
+| In a session | `/language id` or `/language en` (also `/bahasa`, `/lang`); `/language` alone shows the current one | Switches at once and is remembered |
+| In the GUI | The **Language / Bahasa** selector in the settings panel (the chip at the bottom that opens Mode, Model and Effort) | Switches every open conversation at once and is remembered |
+| On the command line | `claude-code-mini --lang id` (or `en`) | This run only |
+| Environment variable | `CCMINI_LANG=id` | While it is set |
+| Installer | `… \| CCMINI_LANG=id bash`, or `$env:CCMINI_LANG = "id"` first in PowerShell ([install](#install-in-one-command)) | Installer messages, and saved as the app's language |
+
+A remembered choice is saved in `~/.config/claude-code-mini/config.json` as `{"language": "id"}` (on Windows
+`%USERPROFILE%\.config\claude-code-mini\config.json`). When several are set, `--lang` wins over `CCMINI_LANG`, which
+wins over `config.json`; with none of them the language is English. Besides `en` and `id`, the names `english`,
+`inggris`, `indonesia`, `indonesian` and `bahasa` are accepted.
+
+The text the app adds to your messages for Claude, such as the header of an attachment list, follows the language
+too. Claude itself answers in whatever language you write in, whichever interface language you use.
 
 ## Changing your API key
 
@@ -929,21 +923,21 @@ claude-code-mini --set-key
 ```
 
 ```text
-API key sekarang: sk-ant-…a1b2 (~/.config/claude-code-mini/api_key)
-Buat key baru di https://platform.claude.com/settings/keys (awalnya sk-ant-…).
-Tempel API key baru (tidak tampil di layar; Enter kosong = batal):
-→ Mengecek key ke Anthropic …
-✓ Key diterima Anthropic
-✓ API key baru disimpan: sk-ant-…c3d4 (~/.config/claude-code-mini/api_key)
-  claude-code-mini langsung memakai key baru, juga di terminal yang sudah terbuka.
-  claude-code-mini (atau GUI) yang sedang jalan masih memakai key lama sampai ditutup dan dibuka lagi.
-  Sudah dicoba dan jalan? Hapus key lama (sk-ant-…a1b2) di https://platform.claude.com/settings/keys
+Current API key: sk-ant-…a1b2 (~/.config/claude-code-mini/api_key)
+Create a new key at https://platform.claude.com/settings/keys (it starts with sk-ant-…).
+Paste the new API key (hidden; empty Enter = cancel):
+→ Checking the key with Anthropic …
+✓ Key accepted by Anthropic
+✓ New API key saved: sk-ant-…c3d4 (~/.config/claude-code-mini/api_key)
+  claude-code-mini uses the new key right away, also in terminals that are already open.
+  A claude-code-mini (or GUI) that is already running keeps the old key until you close and reopen it.
+  Tried it and it works? Delete the old key (sk-ant-…a1b2) at https://platform.claude.com/settings/keys
 ```
 
 Keys are only ever shown masked: the `sk-ant-` prefix and the last 4 characters, enough to recognize them on the API
 keys page. What happens:
 
-1. The new key is checked with Anthropic first. A key that Anthropic rejects (`Key ditolak Anthropic (401)`) is not
+1. The new key is checked with Anthropic first. A key that Anthropic rejects (`Key rejected by Anthropic (401)`) is not
    saved, and the old one stays in use. An empty Enter cancels.
 2. The new key replaces the old one where the installer saved it: `~/.config/claude-code-mini/api_key` on macOS
    and Linux, the user environment variable `ANTHROPIC_API_KEY` on Windows.
@@ -971,8 +965,8 @@ claude-code-mini --update
 It downloads the latest `claude-code-mini.py` from GitHub into the install folder, then updates the libraries
 (including the Claude Code engine) as `--setup` does. On Windows, close the other claude-code-mini windows first.
 You don't have to remember to check: about twice a day the app looks at GitHub in the background, and when a newer
-version is out it says so when it starts (`⬆ Versi baru claude-code-mini tersedia. Update dengan:  claude-code-mini
---update`) and in a strip at the top of the GUI, with a button that copies the command. Set
+version is out it says so when it starts (`⬆ A new version of claude-code-mini is available. Update with:
+claude-code-mini --update`) and in a strip at the top of the GUI, with a button that copies the command. Set
 `CCMINI_NO_UPDATE_CHECK=1` to turn the check off.
 
 Running the [installer command](#install-in-one-command) again works too.
@@ -1027,15 +1021,16 @@ claude-code-mini --doctor
 
 ```text
 ⚛ claude-code-mini --doctor
-✓ Versi      5d6dbc3 (~/.local/share/claude-code-mini/claude-code-mini.py) · sama dengan GitHub
-✓ Sistem     Darwin 25.6.0 · arm64 · Python 3.13.5 (…/venv/bin/python)
-✓ Library    claude-agent-sdk 0.2.189 · rich 15.0.0 · prompt_toolkit 3.0.53
-✓ Mesin      Claude Code 2.1.332 (bawaan claude-agent-sdk)
-✓ Perintah   ~/.local/bin/claude-code-mini (ada di PATH)
-✓ API key    sk-ant-…a1b2 (tersimpan) · diterima Anthropic
-✓ Git        terpasang
+✓ Version    5d6dbc3 (~/.local/share/claude-code-mini/claude-code-mini.py) · same as GitHub
+✓ System     Darwin 25.6.0 · arm64 · Python 3.13.5 (…/venv/bin/python)
+✓ Libraries  claude-agent-sdk 0.2.189 · rich 15.0.0 · prompt_toolkit 3.0.53
+✓ Engine     Claude Code 2.1.332 (bundled with claude-agent-sdk)
+✓ Command    ~/.local/bin/claude-code-mini (on PATH)
+✓ API key    sk-ant-…a1b2 (saved) · accepted by Anthropic
+✓ Git        installed
+✓ Log        ~/.local/share/claude-code-mini/logs/claude-code-mini.log · 12 KB · attach to bug reports: claude-code-mini --doctor --bundle
 
-✓ Semua beres.
+✓ All good.
 ```
 
 `✓` is fine, `!` is a warning, `✗` needs fixing; the line after `→` is the command to run. When you ask someone for
@@ -1048,19 +1043,19 @@ For a bug report, `claude-code-mini --doctor --bundle` also saves that output, t
 | Symptom | Cause and fix |
 |---|---|
 | `claude-code-mini: command not found`, or on Windows `The term 'claude-code-mini' is not recognized…` | The terminal was opened before the installation: open a new one, or run `source ~/.zshrc` (or `~/.bashrc`). After a manual install, `~/.local/bin` may not be on your PATH yet ([step 5](#step-5-put-the-command-on-your-path)). |
-| Installer: `Key ditolak Anthropic (401)` ("Anthropic rejected the key") | The key is mistyped, was deleted, or belongs to another workspace. Create a new one ([step 3](#step-3-create-an-anthropic-api-key)) and paste it again. |
-| Installer: `Key belum bisa dicek` ("the key couldn't be checked yet") | The installer couldn't reach `api.anthropic.com` (no internet, a proxy or a firewall). The key is saved anyway; check your connection before starting. |
-| `Jalankan installer ini dengan bash` ("run this installer with bash") | The script was piped into `sh`. Use `… \| bash`, exactly as shown. |
+| Installer: `Key rejected by Anthropic (401)` | The key is mistyped, was deleted, or belongs to another workspace. Create a new one ([step 3](#step-3-create-an-anthropic-api-key)) and paste it again. |
+| Installer: `Could not check the key (no connection to …)` | The installer couldn't reach `api.anthropic.com` (no internet, a proxy or a firewall). The key is saved anyway; check your connection before starting. |
+| `Run this installer with bash` | The script was piped into `sh`. Use `… \| bash`, exactly as shown. |
 | Windows: `running scripts is disabled on this system` | That happens when you run the downloaded `install.ps1` file directly. Use the `irm … \| iex` line, or `powershell -ExecutionPolicy Bypass -File install.ps1`. |
-| `ANTHROPIC_API_KEY belum di-set.` ("not set") | No key is saved yet. Save one with `claude-code-mini --set-key` ([step 6](#step-6-save-your-api-key)). |
+| `ANTHROPIC_API_KEY is not set.` | No key is saved yet. Save one with `claude-code-mini --set-key` ([step 6](#step-6-save-your-api-key)). |
 | An error about an invalid API key | The key is mistyped or was deleted. Create a new one ([step 3](#step-3-create-an-anthropic-api-key)) and save it with `claude-code-mini --set-key`. |
 | An error saying your credit balance is too low | Add credit in the Claude Console's billing settings. |
-| `✗ Dihentikan: Claude memakai auth '…', bukan ANTHROPIC_API_KEY.` ("stopped: Claude uses auth '…', not ANTHROPIC_API_KEY") | The engine is logged in another way, so claude-code-mini stops on purpose to keep your subscription out of it. Make sure `ANTHROPIC_API_KEY` is set in this terminal. |
-| `✗ Butuh Python 3.10 atau lebih baru` ("needs Python 3.10 or newer") | Install a newer Python ([step 2](#step-2-install-python-and-git)) and run `--setup` with it. |
-| `✗ Gagal membuat virtualenv` ("failed to create the virtualenv"), or an error about `ensurepip` | Ubuntu/Debian: `sudo apt install -y python3-venv`, then run `--setup` again. |
-| `✗ pip install gagal` ("pip install failed") | Check your internet or proxy access to PyPI, then run `--setup` again. On Windows with `Access is denied`: close other claude-code-mini windows first. |
-| `✗ Mesin Claude Code gagal start` ("the Claude Code engine failed to start") | Check access to `api.anthropic.com` and that the key is valid, then update with `--setup`. The engine's own message is printed above. |
-| `⚠ Rate limit: …` | Your account's API rate limit was reached. Wait a moment, or check your limits in the Claude Console. |
+| `✗ Stopped: Claude is using auth '…', not ANTHROPIC_API_KEY.` | The engine is logged in another way, so claude-code-mini stops on purpose to keep your subscription out of it. Make sure `ANTHROPIC_API_KEY` is set in this terminal. |
+| `✗ Requires Python 3.10 or newer` | Install a newer Python ([step 2](#step-2-install-python-and-git)) and run `--setup` with it. |
+| `✗ Couldn't create the virtualenv`, or an error about `ensurepip` | Ubuntu/Debian: `sudo apt install -y python3-venv`, then run `--setup` again. |
+| `✗ pip install failed` | Check your internet or proxy access to PyPI, then run `--setup` again. On Windows with `Access is denied`: close other claude-code-mini windows first. |
+| `✗ The Claude Code engine failed to start` | Check access to `api.anthropic.com` and that the key is valid, then update with `--setup`. The engine's own message is printed above. |
+| `API limit reached. How should we continue?`, or `⚠ Approaching the 5-hour limit` | Your account's API rate or usage limit was (nearly) reached. Choose to continue automatically when it resets, or later yourself (`/limit`, see [Features](#features)), and check your limits in the Claude Console. |
 | `python` opens the Microsoft Store (Windows) | Use `py`, and install Python if needed ([step 2](#step-2-install-python-and-git)). |
 | Codes like `←[32m`, or a broken-looking prompt (Windows) | Run it in Windows Terminal, not in the local terminal of MobaXterm or the separate Git Bash (mintty) window. |
 | Windows: `irm: command not found` and `iex: command not found` | The Windows line was typed into a bash terminal (MobaXterm, Git Bash, Cygwin). Open PowerShell (Windows key, type `PowerShell`) and run it there. The macOS/Linux line, run in such a terminal, says the same. |
@@ -1108,12 +1103,12 @@ python tools/build.py --check   # what CI runs: fails when claude-code-mini.py a
 
 | Part | Contents |
 |---|---|
-| `00_bootstrap.py` | installing dependencies, `--setup`, `--update`, `--set-key`, `--doctor` |
+| `00_bootstrap.py` | the language layer (`T("English", "Indonesian")`, `config.json`), installing dependencies, `--setup`, `--update`, `--set-key`, `--doctor` |
 | `10_core.py`, `20_input.py` | imports and constants, update check, copying, `/goal`, background tasks; arrow-key menus and the prompt |
 | `24_ui_view.py`, `26_ui_goal.py`, `27_ui_perms.py`, `28_ui_input.py`, `30_ui.py` | the terminal UI: `class UI` in `30_ui.py` (rendering SDK messages, toolbar, typing while Claude works) built from mixins for tool views, `/goal`, permissions and questions, and input features |
 | `32_settings.py` | `--user-settings`, the memory files for `/memory`, the custom status line, vim mode |
 | `40_sessions.py`, `45_turns.py`, `60_session.py` | saved conversations, turns and costs, the session loop |
-| `50_git.py`, `55_commands.py`, `56_commands_more.py` | git, `/pr`, `/paralel`, `/edit`, worktrees, project actions; the slash command registry (one `@command` handler per command) and engine options; `/memory`, `/statusline`, `/vim` |
+| `50_git.py`, `55_commands.py`, `56_commands_more.py` | git, `/pr`, `/paralel`, `/edit`, worktrees, project actions; the slash command registry (one `@command` handler per command) and engine options; `/language`, `/memory`, `/statusline`, `/vim` |
 | `70_gui_head.py`, `71_gui_fonts.py`, `gui/` | the GUI's fonts, page, styles and script |
 | `80_gui_render.py`, `81_gui_web.py`, `82_gui_server.py` | the GUI in Python: HTML rendering, attachments and clipboard; `WebUI` and the event stream; the HTTP server, parallel conversations and `run_gui` |
 | `90_main.py` | command-line options and `main()` |
@@ -1150,27 +1145,35 @@ On Windows, install `pyte pywinpty` instead, and use `.venv\Scripts\python` and
 `test-out/`, so your prompt history and conversations are left alone. On Windows, `tests/install.py` only runs in CI
 (or with `--force`), because the installer writes to your user environment variables.
 
+The interface defaults to English, but most existing checks read Indonesian text, so `tests/unit.py`, `tests/e2e.py`,
+`tests/gui.py` and `tests/install.py` pin `CCMINI_LANG=id`. Dedicated checks cover English: the default language and
+the precedence of `--lang`, `CCMINI_LANG` and `config.json`, `/language` and its aliases, and text from either
+language being recognized (unit L1–L6, plus Y16b for the merged model list with fallback prices), English banner,
+permission panel and done line, `/language id` mid-session and the saved choice (e2e EN1–EN4), and the GUI's English
+default and its language selector (gui GE1–GE4).
+
 The GUI screenshots in this README are generated, not taken by hand: `.venv/bin/python tests/screenshots.py` runs a
-scripted demo session against the fake API (no API key) and photographs it with headless Chrome in both themes.
+scripted demo session in English against the fake API (no API key) and photographs it with headless Chrome in both
+themes.
 
 ## Notes
 
 - API usage is billed to the Anthropic account that owns the key. Use `--budget` to cap a session.
 - `--yolo` lets Claude run any command without asking. Use it only in a disposable sandbox.
-- The terminal screenshots in this README come from a real session with Claude Sonnet, recorded with
-  `tests/terminal_screenshots.py --real` (it costs a few cents); only the project folder's path was replaced with a
-  generic one. The GUI screenshots show a scripted demo session (`tests/screenshots.py`, no API key).
+- The terminal screenshots in this README come from a real session with Claude Sonnet, recorded with `tests/terminal_screenshots.py --real` (it costs a few cents); only the project folder's
+  path was replaced with a generic one. The GUI screenshots show a scripted demo session in English
+  (`tests/screenshots.py`, no API key).
 - Use of Claude is subject to [Anthropic's terms](https://www.anthropic.com/legal/commercial-terms).
 - The logo is an atom drawn for this project: three orbits, one nucleus and three electrons in a 120° rotational
   symmetry, flat and two-tone like the rest of the GUI. It is the app icon ([`docs/images/logo.svg`](docs/images/logo.svg)),
   the mark in the GUI's top bar and start page, and `⚛` in the terminal banner (`✻` still marks what Claude itself
-  is doing, such as `✻ Berpikir…`).
+  is doing, such as `✻ Thinking…`).
 - The GUI was audited against [UI/UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill)'s
   priority rules: text contrast of at least 4.5:1 in both themes, a screen-reader status region that announces when
   Claude finishes or asks for permission, the conversation as a `log`, `/command` and `@file` suggestions as a
   listbox, focus that moves into and back out of menus and the image preview, IME-safe Enter (Japanese, Korean and
   Chinese input), errors that stay until you close them, SVG icons instead of emoji, readable line length, tabular
-  numbers, every Claude turn labelled "Claude" with an **Ulangi** ("retry") button, and a layout without sideways
+  numbers, every Claude turn labelled "Claude" with a **Retry** button, and a layout without sideways
   scrolling at 390 px.
 - The GUI follows the visual rules (Part B) of
   [ai-design-skills](https://github.com/imransetiadi/ai-design-skills). It embeds the

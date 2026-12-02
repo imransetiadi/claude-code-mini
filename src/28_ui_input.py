@@ -31,34 +31,36 @@ class UIInputMixin:
                         raise
             code = proc.returncode
             if self.shell_stopped:
-                err = (err + "\n" if err else "") + "dihentikan user"
+                err = (err + "\n" if err else "") + T("stopped by user", "dihentikan user")
         except KeyboardInterrupt:
             if proc is not None:
                 kill_tree(proc)
-            console.print("[yellow]  ⎿ dibatalkan[/]")
+            console.print(T("[yellow]  ⎿ cancelled[/]", "[yellow]  ⎿ dibatalkan[/]"))
             return
         except subprocess.TimeoutExpired:
             kill_tree(proc)
-            out, err, code = "", "timeout setelah 600 detik", -1
+            out, err, code = "", T("timed out after 600 seconds", "timeout setelah 600 detik"), -1
         except (OSError, ValueError) as e:
-            console.print(f"[red]  ⎿ Command tidak bisa dijalankan: {rich_escape(str(e))}[/]")
+            console.print(T(f"[red]  ⎿ Couldn't run the command: {rich_escape(str(e))}[/]",
+                            f"[red]  ⎿ Command tidak bisa dijalankan: {rich_escape(str(e))}[/]"))
             return
         finally:
             self.shell_proc = None
         combined = (out + ("\n" if out and err else "") + err).rstrip("\n")
-        lines = combined.splitlines() or ["(tidak ada output)"]
+        lines = combined.splitlines() or [T("(no output)", "(tidak ada output)")]
         shown = "\n    ".join(clip(x, 200) for x in lines[:30])
         if len(lines) > 30:
-            shown += f"\n    … +{len(lines) - 30} baris"
+            shown += T(f"\n    … +{len(lines) - 30} lines", f"\n    … +{len(lines) - 30} baris")
         console.print(Text(f"  ⎿ {shown}", style="red" if code else "dim"))
         if code:
             console.print(f"[dim]  exit code {code}[/]")
         if len(combined) > MAX_SHELL_CONTEXT:
-            combined = "…(dipotong)…\n" + combined[-MAX_SHELL_CONTEXT:]
+            combined = T("…(truncated)…\n", "…(dipotong)…\n") + combined[-MAX_SHELL_CONTEXT:]
         self.pending_context.append(
             f"<bash-input>{cmd}</bash-input>\n<bash-output exit_code=\"{code}\">\n{combined}\n</bash-output>"
         )
-        console.print("[dim]  (output akan ikut dikirim ke Claude bersama pesan berikutnya)[/]")
+        console.print(T("[dim]  (the output will be sent to Claude with your next message)[/]",
+                        "[dim]  (output akan ikut dikirim ke Claude bersama pesan berikutnya)[/]"))
 
     def add_memory(self, note: str) -> None:
         """'# catatan': tambahkan ke CLAUDE.md di repo, seperti shortcut # di Claude Code."""
@@ -72,19 +74,23 @@ class UIInputMixin:
                     f.write("\n")
                 f.write(f"- {note}\n")
         except (OSError, ValueError) as e:
-            console.print(f"[red]✗ Gagal menulis CLAUDE.md: {rich_escape(str(e))}[/]")
+            console.print(T(f"[red]✗ Couldn't write CLAUDE.md: {rich_escape(str(e))}[/]",
+                            f"[red]✗ Gagal menulis CLAUDE.md: {rich_escape(str(e))}[/]"))
             return
-        console.print("[green]✓ Disimpan ke memori proyek[/] [dim](CLAUDE.md)[/]")
-        self.pending_context.append(f"(User menambahkan catatan ke CLAUDE.md, ikuti mulai sekarang: {note})")
+        console.print(T("[green]✓ Saved to project memory[/] [dim](CLAUDE.md)[/]",
+                        "[green]✓ Disimpan ke memori proyek[/] [dim](CLAUDE.md)[/]"))
+        self.pending_context.append(T(f"(The user added a note to CLAUDE.md; follow it from now on: {note})",
+                                      f"(User menambahkan catatan ke CLAUDE.md, ikuti mulai sekarang: {note})"))
 
     # ---------- lampiran: gambar ditempel (Ctrl+V) atau file diseret ke terminal ----------
-    ATT_TOKEN_RE = re.compile(r"\[(?:Gambar|Lampiran) #(\d+)\]")
+    ATT_TOKEN_RE = re.compile(r"\[(?:Gambar|Lampiran|Image|File) #(\d+)\]")  # both languages
 
     def add_attachment(self, path: Path) -> str:
         """Daftarkan file lampiran; mengembalikan token yang ditaruh di ketikan user, mis. "[Gambar #1]"."""
         self.att_seq += 1
         self.attachments[self.att_seq] = path
-        return f"[{'Gambar' if path.suffix.lower() in IMAGE_TYPES else 'Lampiran'} #{self.att_seq}]"
+        img = path.suffix.lower() in IMAGE_TYPES
+        return T(f"[{'Image' if img else 'File'} #{self.att_seq}]", f"[{'Gambar' if img else 'Lampiran'} #{self.att_seq}]")
 
     def paste_image(self) -> str | None:
         """Gambar di clipboard -> token lampiran (None kalau clipboard tidak berisi gambar)."""
@@ -92,8 +98,11 @@ class UIInputMixin:
         if path is None:
             return None
         tok = self.add_attachment(path)
-        self.note(f"[dim]📎 {tok} ditempel dari clipboard ({fmt_size(path.stat().st_size)}) · hapus teksnya dari pesan "
-                  "untuk membatalkan[/]")
+        size = fmt_size(path.stat().st_size)
+        self.note(T(f"[dim]📎 {tok} pasted from the clipboard ({size}) · delete it from your message "
+                    "to cancel[/]",
+                    f"[dim]📎 {tok} ditempel dari clipboard ({size}) · hapus teksnya dari pesan "
+                    "untuk membatalkan[/]"))
         return tok
 
     def paste_big_text(self, data: str) -> str | None:
@@ -102,13 +111,16 @@ class UIInputMixin:
         if len(data.encode("utf-8", "replace")) < BIG_PASTE_BYTES:
             return None
         try:
-            path = upload_folder() / f"tempelan-{self.att_seq + 1}.txt"
+            path = upload_folder() / T(f"paste-{self.att_seq + 1}.txt", f"tempelan-{self.att_seq + 1}.txt")
             path.write_text(data, encoding="utf-8", errors="replace")
         except OSError:
             return None
         tok = self.add_attachment(path)
-        self.note(f"[dim]📎 {tok}: teks panjang ({fmt_size(len(data.encode('utf-8', 'replace')))}, "
-                  f"{data.count(chr(10)) + 1} baris) dilampirkan sebagai file · hapus teksnya dari pesan untuk membatalkan[/]")
+        size = fmt_size(len(data.encode('utf-8', 'replace')))
+        self.note(T(f"[dim]📎 {tok}: long text ({size}, "
+                    f"{data.count(chr(10)) + 1} lines) attached as a file · delete it from your message to cancel[/]",
+                    f"[dim]📎 {tok}: teks panjang ({size}, "
+                    f"{data.count(chr(10)) + 1} baris) dilampirkan sebagai file · hapus teksnya dari pesan untuk membatalkan[/]"))
         return tok + " "
 
     def paste_paths(self, data: str) -> str | None:
@@ -137,14 +149,19 @@ class UIInputMixin:
         for f in files:
             stored = store_attachment(f)
             if stored is None:
-                self.note(f"[yellow]📎 {rich_escape(f.name)} tidak bisa dilampirkan (maks "
-                          f"{UPLOAD_MAX // 1024 // 1024} MB).[/]")
+                self.note(T(f"[yellow]📎 {rich_escape(f.name)} can't be attached (max "
+                            f"{UPLOAD_MAX // 1024 // 1024} MB).[/]",
+                            f"[yellow]📎 {rich_escape(f.name)} tidak bisa dilampirkan (maks "
+                            f"{UPLOAD_MAX // 1024 // 1024} MB).[/]"))
                 return None
             toks.append(self.add_attachment(stored))
         if not toks:
             return None
-        self.note(f"[dim]📎 {' '.join(toks)}: {rich_escape(', '.join(f.name for f in files))} dilampirkan · hapus "
-                  "teksnya dari pesan untuk membatalkan[/]")
+        names = rich_escape(', '.join(f.name for f in files))
+        self.note(T(f"[dim]📎 {' '.join(toks)}: {names} attached · delete them from your message "
+                    "to cancel[/]",
+                    f"[dim]📎 {' '.join(toks)}: {names} dilampirkan · hapus "
+                    "teksnya dari pesan untuk membatalkan[/]"))
         return " ".join(toks) + " "
 
     def expand_attachments(self, prompt: str, extra: list[Path] | None = None) -> str:
@@ -158,9 +175,9 @@ class UIInputMixin:
         if not used:
             return prompt
         for f in used:
-            console.print(f"[dim]  ⎿ Melampirkan {rich_escape(f.name)}[/]")
+            console.print(T(f"[dim]  ⎿ Attaching {rich_escape(f.name)}[/]", f"[dim]  ⎿ Melampirkan {rich_escape(f.name)}[/]"))
         return (prompt + "\n\n" + ATT_HEAD + "\n"
-                + "\n".join(f"- {f}" + (" (gambar)" if f.suffix.lower() in IMAGE_TYPES else "") for f in used))
+                + "\n".join(f"- {f}" + (T(" (image)", " (gambar)") if f.suffix.lower() in IMAGE_TYPES else "") for f in used))
 
     MENTION_RE = re.compile(r"(?<![\w`])@((?:\\ |[^\s`'\"])+)")  # "\ " (spasi ber-escape) dicoba dulu
 
@@ -183,22 +200,26 @@ class UIInputMixin:
                     with p.open("rb") as fh:  # file berukuran GB tidak dimuat seluruhnya ke memori
                         data = fh.read(MAX_MENTION_BYTES + 1)
                     if b"\0" in data[:8000]:
-                        console.print(f"[dim]  ⎿ @{raw}: file biner, cuma path-nya yang disebut[/]")
+                        console.print(T(f"[dim]  ⎿ @{raw}: binary file, only its path is mentioned[/]",
+                                        f"[dim]  ⎿ @{raw}: file biner, cuma path-nya yang disebut[/]"))
                         continue
                     text = data[:MAX_MENTION_BYTES].decode("utf-8", "replace")
-                    cut = "\n…(dipotong)…" if len(data) > MAX_MENTION_BYTES else ""
+                    cut = T("\n…(truncated)…", "\n…(dipotong)…") if len(data) > MAX_MENTION_BYTES else ""
                     blocks.append(f'<file path="{raw}">\n{text}{cut}\n</file>')
-                    console.print(f"[dim]  ⎿ Melampirkan @{raw} ({len(text.splitlines())} baris)[/]")
+                    console.print(T(f"[dim]  ⎿ Attaching @{raw} ({len(text.splitlines())} lines)[/]",
+                                    f"[dim]  ⎿ Melampirkan @{raw} ({len(text.splitlines())} baris)[/]"))
                 elif p.is_dir():
                     names = sorted(x.name + ("/" if x.is_dir() else "") for x in p.iterdir()
                                    if x.name not in (".git", "node_modules", "__pycache__"))
                     blocks.append(f'<directory path="{raw}">\n' + "\n".join(names[:300]) + "\n</directory>")
-                    console.print(f"[dim]  ⎿ Melampirkan isi folder @{raw} ({len(names)} item)[/]")
+                    console.print(T(f"[dim]  ⎿ Attaching the listing of @{raw} ({len(names)} items)[/]",
+                                    f"[dim]  ⎿ Melampirkan isi folder @{raw} ({len(names)} item)[/]"))
             except OSError:
                 continue
         if not blocks:
             return prompt
-        return (prompt + "\n\nFile/folder yang disebut user dengan @ (sudah dilampirkan, tidak perlu dibaca ulang):\n"
+        return (prompt + T("\n\nFiles/folders the user mentioned with @ (already attached, no need to read them again):\n",
+                           "\n\nFile/folder yang disebut user dengan @ (sudah dilampirkan, tidak perlu dibaca ulang):\n")
                 + "\n".join(blocks))
 
 

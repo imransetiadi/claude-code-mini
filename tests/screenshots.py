@@ -1,7 +1,7 @@
 """Buat ulang screenshot GUI di docs/images/ dari sesi demo terskrip.
 
 Tidak butuh API key: mesin Claude Code yang asli dijalankan terhadap tests/fakeapi.py dalam mode skrip
-(FAKEAPI_SCRIPT), di proyek contoh "kalkulator". Event yang dikirim GUI direkam di tiga momen (izin ditanya,
+(FAKEAPI_SCRIPT), di proyek contoh "calculator", dengan tampilan berbahasa Inggris (bawaan). Event yang dikirim GUI direkam di tiga momen (izin ditanya,
 Claude sedang bekerja dengan pesan susulan menunggu, akhir sesi), lalu diputar ulang di salinan halaman GUI
 (EventSource dan fetch diganti rekaman) dan difoto Chrome headless, masing-masing untuk tema gelap dan terang.
 
@@ -26,86 +26,86 @@ from e2e import APP, OUT, env  # noqa: E402
 from gui import URL_RE, Gui  # noqa: E402
 
 ROOT = HERE.parent
-DEMO = OUT / "kalkulator"
-SHOWN_PATH = "/home/dev/proyek/kalkulator"  # path yang tampil di screenshot (bukan folder sementara)
-ASK1 = "Tambahkan test untuk fungsi bagi() di test_kalkulator.py, lalu jalankan test-nya"
-ASK2 = "Sekarang tangani pembagian dengan nol di bagi(), lengkap dengan test-nya"
-FOLLOW = "pakai assertRaises ya"
+DEMO = OUT / "calculator"
+SHOWN_PATH = "/home/dev/projects/calculator"  # path yang tampil di screenshot (bukan folder sementara)
+ASK1 = "Add a test for divide() in test_calculator.py, then run the tests"
+ASK2 = "Now handle division by zero in divide(), with a test for it"
+FOLLOW = "use assertRaises please"
 
-KALKULATOR = '''"""Kalkulator sederhana."""
+CALCULATOR = '''"""A simple calculator."""
 
 
-def tambah(a, b):
+def add(a, b):
     return a + b
 
 
-def kurang(a, b):
+def subtract(a, b):
     return a - b
 
 
-def bagi(a, b):
+def divide(a, b):
     return a / b
 '''
 TESTS = '''import unittest
 
-from kalkulator import bagi, kurang, tambah
+from calculator import add, divide, subtract
 
 
-class TesKalkulator(unittest.TestCase):
-    def test_tambah(self):
-        self.assertEqual(tambah(2, 3), 5)
+class TestCalculator(unittest.TestCase):
+    def test_add(self):
+        self.assertEqual(add(2, 3), 5)
 
-    def test_kurang(self):
-        self.assertEqual(kurang(5, 3), 2)
+    def test_subtract(self):
+        self.assertEqual(subtract(5, 3), 2)
 
 
 if __name__ == "__main__":
     unittest.main()
 '''
-OLD_TAIL = '''    def test_kurang(self):
-        self.assertEqual(kurang(5, 3), 2)
+OLD_TAIL = '''    def test_subtract(self):
+        self.assertEqual(subtract(5, 3), 2)
 '''
-NEW_BAGI = OLD_TAIL + '''
-    def test_bagi(self):
-        self.assertEqual(bagi(10, 4), 2.5)
+NEW_DIVIDE = OLD_TAIL + '''
+    def test_divide(self):
+        self.assertEqual(divide(10, 4), 2.5)
 '''
-OLD_BAGI_FN = '''def bagi(a, b):
+OLD_DIVIDE_FN = '''def divide(a, b):
     return a / b
 '''
-NEW_BAGI_FN = '''def bagi(a, b):
+NEW_DIVIDE_FN = '''def divide(a, b):
     if b == 0:
-        raise ValueError("tidak bisa membagi dengan nol")
+        raise ValueError("cannot divide by zero")
     return a / b
 '''
-OLD_TEST_BAGI = '''    def test_bagi(self):
-        self.assertEqual(bagi(10, 4), 2.5)
+OLD_TEST_DIVIDE = '''    def test_divide(self):
+        self.assertEqual(divide(10, 4), 2.5)
 '''
-NEW_TEST_NOL = OLD_TEST_BAGI + '''
-    def test_bagi_dengan_nol(self):
+NEW_TEST_ZERO = OLD_TEST_DIVIDE + '''
+    def test_divide_by_zero(self):
         with self.assertRaises(ValueError):
-            bagi(1, 0)
+            divide(1, 0)
 '''
 
 
 def script(py):
-    run_tests = {"tool": "Bash", "input": {"command": f"{py} -m unittest -v", "description": "Jalankan semua test"}}
+    run_tests = {"tool": "Bash", "input": {"command": f"{py} -m unittest -v", "description": "Run all tests"}}
     return [
         {"match": ASK1, "steps": [
-            {"tool": "Read", "input": {"file_path": str(DEMO / "test_kalkulator.py")}},
-            {"tool": "Edit", "input": {"file_path": str(DEMO / "test_kalkulator.py"), "old_string": OLD_TAIL, "new_string": NEW_BAGI}},
+            {"tool": "Read", "input": {"file_path": str(DEMO / "test_calculator.py")}},
+            {"tool": "Edit", "input": {"file_path": str(DEMO / "test_calculator.py"), "old_string": OLD_TAIL, "new_string": NEW_DIVIDE}},
             run_tests,
-            {"text": "Sudah saya tambahkan `test_bagi` di `test_kalkulator.py`, dan **ketiga test lulus**:\n\n"
-                     "- `test_tambah`\n- `test_kurang`\n- `test_bagi` (baru): `bagi(10, 4)` harus `2.5`\n\n"
-                     "Jalankan lagi kapan saja dengan:\n\n```bash\npython3 -m unittest -v\n```\n\n"
-                     "Catatan: `bagi()` belum menangani pembagian dengan nol."},
+            {"text": "I added `test_divide` to `test_calculator.py`, and **all three tests pass**:\n\n"
+                     "- `test_add`\n- `test_subtract`\n- `test_divide` (new): `divide(10, 4)` must be `2.5`\n\n"
+                     "Run them again any time with:\n\n```bash\npython3 -m unittest -v\n```\n\n"
+                     "Note: `divide()` doesn't handle division by zero yet."},
         ]},
         {"match": ASK2, "steps": [
-            {"tool": "Read", "input": {"file_path": str(DEMO / "kalkulator.py")}},
-            {"tool": "Edit", "delay": 14, "input": {"file_path": str(DEMO / "kalkulator.py"), "old_string": OLD_BAGI_FN, "new_string": NEW_BAGI_FN}},
-            {"tool": "Edit", "input": {"file_path": str(DEMO / "test_kalkulator.py"), "old_string": OLD_TEST_BAGI, "new_string": NEW_TEST_NOL}},
+            {"tool": "Read", "input": {"file_path": str(DEMO / "calculator.py")}},
+            {"tool": "Edit", "delay": 14, "input": {"file_path": str(DEMO / "calculator.py"), "old_string": OLD_DIVIDE_FN, "new_string": NEW_DIVIDE_FN}},
+            {"tool": "Edit", "input": {"file_path": str(DEMO / "test_calculator.py"), "old_string": OLD_TEST_DIVIDE, "new_string": NEW_TEST_ZERO}},
             run_tests,
-            {"text": "`bagi()` sekarang melempar `ValueError` kalau pembaginya nol, dan test barunya memakai "
-                     "`assertRaises` seperti yang kamu minta. **Keempat test lulus.**"},
+            {"text": "`divide()` now raises `ValueError` when the divisor is zero, and the new test uses "
+                     "`assertRaises` as you asked. **All four tests pass.**"},
         ]},
     ]
 
@@ -115,7 +115,7 @@ class DemoGui(Gui):
 
     def __init__(self):
         self.proc = subprocess.Popen(APP + [str(DEMO), "--model", "sonnet", "--gui", "--no-browser", "--port", "0"],
-                                     env=env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                                     env=env(CCMINI_LANG="en"), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.out, self.events = [], []
         threading.Thread(target=self._pump, daemon=True).start()
         end, m = time.time() + 60, None
@@ -190,8 +190,8 @@ def main():
     shutil.rmtree(DEMO, ignore_errors=True)  # folder milik skrip ini sendiri
     shutil.rmtree(e2e.APP_HOME / ".claude" / "projects", ignore_errors=True)  # riwayat demo sebelumnya (HOME tes)
     DEMO.mkdir(parents=True)
-    (DEMO / "kalkulator.py").write_text(KALKULATOR, encoding="utf-8")
-    (DEMO / "test_kalkulator.py").write_text(TESTS, encoding="utf-8")
+    (DEMO / "calculator.py").write_text(CALCULATOR, encoding="utf-8")
+    (DEMO / "test_calculator.py").write_text(TESTS, encoding="utf-8")
     (DEMO / ".gitignore").write_text("__pycache__/\n", encoding="utf-8")  # seperti proyek sungguhan: .pyc tidak dihitung berubah
     if shutil.which("git"):  # repo sendiri: sidebar menampilkan branch "main", bukan branch repo claude-code-mini
         subprocess.run(["git", "init", "-q", "-b", "main"], cwd=DEMO, check=False, capture_output=True)

@@ -64,26 +64,27 @@ class UIViewMixin:
             body.append(f"{ln:>{width}} {sign} ", style="dim" if sign == " " else style)
             body.append(clip(line, 150) + "\n", style=style)
         if len(rows) > max_lines:
-            body.append(f"… +{len(rows) - max_lines} baris diff lagi\n", style="dim")
+            body.append(T(f"… +{len(rows) - max_lines} more diff lines\n", f"… +{len(rows) - max_lines} baris diff lagi\n"),
+                        style="dim")
         body.rstrip()
         parts = []
         if adds:
-            parts.append(f"ditambah {adds} baris")
+            parts.append(T(f"added {adds} line{'s' if adds != 1 else ''}", f"ditambah {adds} baris"))
         if dels:
-            parts.append(f"dihapus {dels} baris")
-        summary = Text(", ".join(parts).capitalize() or "Tanpa perubahan", style="dim")
+            parts.append(T(f"removed {dels} line{'s' if dels != 1 else ''}", f"dihapus {dels} baris"))
+        summary = Text(", ".join(parts).capitalize() or T("No changes", "Tanpa perubahan"), style="dim")
         return Group(summary, body)
 
     @staticmethod
     def write_view(content: str, max_lines: int = 6) -> Text:
         lines = content.splitlines()
         width = len(str(min(len(lines), max_lines))) if lines else 1
-        t = Text(f"Menulis {len(lines)} baris\n", style="dim")
+        t = Text(T(f"Writing {len(lines)} lines\n", f"Menulis {len(lines)} baris\n"), style="dim")
         for i, line in enumerate(lines[:max_lines], 1):
             t.append(f"{i:>{width}}  ", style="dim")
             t.append(clip(line, 150) + "\n")
         if len(lines) > max_lines:
-            t.append(f"… +{len(lines) - max_lines} baris\n", style="dim")
+            t.append(T(f"… +{len(lines) - max_lines} lines\n", f"… +{len(lines) - max_lines} baris\n"), style="dim")
         t.rstrip()
         return t
 
@@ -107,7 +108,7 @@ class UIViewMixin:
         if name == "Read":
             s = self.rel(inp.get("file_path", ""))
             if inp.get("offset") or inp.get("limit"):
-                s += f", baris {inp.get('offset', 1)}" + (f"+{inp['limit']}" if inp.get("limit") else "")
+                s += T(f", lines {inp.get('offset', 1)}", f", baris {inp.get('offset', 1)}") + (f"+{inp['limit']}" if inp.get("limit") else "")
             return s, None
         if name == "Write":
             return self.rel(inp.get("file_path", "")), self.write_view(inp.get("content", ""), 20 if full else 6)
@@ -123,8 +124,9 @@ class UIViewMixin:
                 for e in edits[:3]
             ]
             if len(edits) > 3:
-                views.append(Text(f"… +{len(edits) - 3} edit lagi", style="dim"))
-            return f"{self.rel(path)}, {len(edits)} edit", Group(*views)
+                views.append(Text(T(f"… +{len(edits) - 3} more edits", f"… +{len(edits) - 3} edit lagi"), style="dim"))
+            return T(f"{self.rel(path)}, {len(edits)} edit{'s' if len(edits) != 1 else ''}",
+                     f"{self.rel(path)}, {len(edits)} edit"), Group(*views)
         if name == "NotebookEdit":
             return self.rel(inp.get("notebook_path", "")), None
         if name in ("Bash", "PowerShell"):  # PowerShell: tool shell Claude Code di Windows tanpa Git Bash
@@ -132,12 +134,12 @@ class UIViewMixin:
             cmd = inp.get("command", "")
             if full:
                 return "", Group(Text(cmd, style="bold"), *([Text(desc, style="dim")] if desc else []))
-            extra = " (latar belakang)" if inp.get("run_in_background") else ""
+            extra = T(" (background)", " (latar belakang)") if inp.get("run_in_background") else ""
             return clip(cmd, 300) + extra, (Text(desc, style="dim") if desc else None)
         if name in ("Glob", "Grep"):
             s = f'"{inp.get("pattern", "")}"'
             if inp.get("path"):
-                s += f" di {self.rel(inp['path'])}"
+                s += T(f" in {self.rel(inp['path'])}", f" di {self.rel(inp['path'])}")
             if inp.get("glob"):
                 s += f" ({inp['glob']})"
             return s, None
@@ -157,7 +159,8 @@ class UIViewMixin:
         if name == "SendMessage":
             return f"→ {inp.get('to', '')}: {clip(oneline(str(inp.get('summary') or inp.get('message') or '')), 100)}", None
         if name == "ScheduleWakeup":
-            return f"{inp.get('delaySeconds', '?')} detik · {clip(str(inp.get('reason', '')), 100)}", None
+            return T(f"{inp.get('delaySeconds', '?')}s · {clip(str(inp.get('reason', '')), 100)}",
+                     f"{inp.get('delaySeconds', '?')} detik · {clip(str(inp.get('reason', '')), 100)}"), None
         if name == "TodoWrite":
             return "", self.todo_view(inp.get("todos", []))
         if name == "Skill":
@@ -168,7 +171,7 @@ class UIViewMixin:
             return "", None  # rencananya ditampilkan di panel persetujuan
         if name == "AskUserQuestion":  # pertanyaannya tampil di panel pertanyaan
             qs = [q for q in inp.get("questions") or [] if isinstance(q, dict)]
-            return clip(oneline(str(qs[0].get("question") or "")), 120) if len(qs) == 1 else f"{len(qs)} pertanyaan", None
+            return clip(oneline(str(qs[0].get("question") or "")), 120) if len(qs) == 1 else T(f"{len(qs)} questions", f"{len(qs)} pertanyaan"), None
         return clip(json.dumps(inp, ensure_ascii=False), 400 if full else 160), None
 
     def on_stream(self, msg: Any) -> None:
@@ -176,6 +179,11 @@ class UIViewMixin:
 
     def models_changed(self) -> None:
         """Daftar model dari mesin Claude Code sudah dimuat. GUI: daftar pilihan model diperbarui."""
+
+    def language_changed(self) -> None:
+        """/language switched the interface language: refresh texts this UI copied earlier (command help, Tab)."""
+        for name, desc in LOCAL_COMMANDS.items():
+            self.prompt.commands[name] = desc
 
     def new_view(self, kind: str, session_id: str | None) -> None:
         """Percakapan berganti ("clear" = baru, "resume" = lanjutkan). Terminal: cuplikan riwayat di bawah yang lama.
@@ -207,8 +215,8 @@ class UIViewMixin:
 
     def show_thinking(self, text: str) -> None:
         lines = text.splitlines()
-        body = "\n".join(lines[:6]) + (f"\n… +{len(lines) - 6} baris" if len(lines) > 6 else "")
-        console.print(Text("✻ Berpikir…", style="dim italic"))
+        body = "\n".join(lines[:6]) + (T(f"\n… +{len(lines) - 6} lines", f"\n… +{len(lines) - 6} baris") if len(lines) > 6 else "")
+        console.print(Text(T("✻ Thinking…", "✻ Berpikir…"), style="dim italic"))
         console.print(Padding(Text(body, style="dim italic"), (0, 0, 0, 2)))
 
     def show_user(self, text: str, gap: bool = True) -> None:
@@ -240,7 +248,7 @@ class UIViewMixin:
             if isinstance(item, dict) and item.get("type") == "text":
                 parts.append(item.get("text", ""))
             elif isinstance(item, dict) and item.get("type") == "image":
-                parts.append("[gambar]")
+                parts.append(T("[image]", "[gambar]"))
         return "\n".join(parts)
 
     def print_tool_result(self, block: ToolResultBlock, nested: bool) -> None:
@@ -255,26 +263,27 @@ class UIViewMixin:
             return None
         text = self.result_text(block).strip("\n")
         if block.is_error:
-            return "Error: " + clip(text.splitlines()[0] if text else "gagal", 300)
+            return "Error: " + clip(text.splitlines()[0] if text else T("failed", "gagal"), 300)
         if name == "TodoWrite":
             return None
         task = self.task_by_tool.get(block.tool_use_id)
         if name == "Read":
-            msg = f"Membaca {len(text.splitlines())} baris"
+            msg = T(f"Read {len(text.splitlines())} lines", f"Membaca {len(text.splitlines())} baris")
         elif name in ("Edit", "MultiEdit", "Write", "NotebookEdit"):
-            msg = "Tersimpan"
+            msg = T("Saved", "Tersimpan")
         elif name in ("Task", "Agent"):
             msg = self.agent_result(text, task)
         elif task is not None and task.background:  # Bash / Monitor yang dijalankan di background
             m = re.search(r"written to: (\S+)", text)
             if m and not task.output_file:
                 task.output_file = m.group(1).rstrip(".")
-            msg = f"Berjalan di background sebagai #{task.num} · progres tampil live, detail: /tasks {task.num}"
+            msg = T(f"Running in the background as #{task.num} · live progress shown, details: /tasks {task.num}",
+                    f"Berjalan di background sebagai #{task.num} · progres tampil live, detail: /tasks {task.num}")
         else:
-            lines = text.splitlines() or ["(tidak ada output)"]
+            lines = text.splitlines() or [T("(no output)", "(tidak ada output)")]
             shown = [clip(x, 180) for x in lines[:4]]
             if len(lines) > 4:
-                shown.append(f"… +{len(lines) - 4} baris")
+                shown.append(T(f"… +{len(lines) - 4} lines", f"… +{len(lines) - 4} baris"))
             msg = "\n   ".join(shown)
         return msg
 
@@ -282,8 +291,9 @@ class UIViewMixin:
     def agent_result(text: str, task: BgTask | None) -> str:
         """Hasil tool Agent: 'Selesai (3 tool · 12.3k token · 8s)' + awal laporannya (tanpa metadata internal)."""
         if text.startswith("Async agent launched"):
-            num = f" sebagai #{task.num}" if task else ""
-            return f"Berjalan di background{num} · progres tampil live di bawah prompt, detail: /tasks"
+            num = T(f" as #{task.num}", f" sebagai #{task.num}") if task else ""
+            return T(f"Running in the background{num} · live progress below the prompt, details: /tasks",
+                     f"Berjalan di background{num} · progres tampil live di bawah prompt, detail: /tasks")
         usage: dict[str, int] = {}
         m = re.search(r"<usage>(.*?)</usage>", text, re.S)
         if m:
@@ -295,8 +305,9 @@ class UIViewMixin:
         report = re.split(r"\nagentId: ", report)[0]
         report = re.sub(r"<(tools-used-before-summary|usage)>.*?</\1>", "", report, flags=re.S)
         lines = [ln.strip() for ln in report.strip().splitlines() if ln.strip()]
-        head = f"Selesai ({tools} tool · {fmt_tokens(tokens)} token · {fmt_dur(dur)})"
-        shown = [clip(x, 180) for x in lines[:3]] + ([f"… +{len(lines) - 3} baris"] if len(lines) > 3 else [])
+        head = T(f"Done ({tools} tool uses · {fmt_tokens(tokens)} tokens · {fmt_dur(dur)})",
+                 f"Selesai ({tools} tool · {fmt_tokens(tokens)} token · {fmt_dur(dur)})")
+        shown = [clip(x, 180) for x in lines[:3]] + ([T(f"… +{len(lines) - 3} lines", f"… +{len(lines) - 3} baris")] if len(lines) > 3 else [])
         return "\n   ".join([head, *shown])
 
     # ---------- event tugas background ----------
@@ -312,10 +323,11 @@ class UIViewMixin:
             if t is None:
                 self.task_seq += 1
                 t = self.tasks[msg.task_id] = BgTask(id=msg.task_id, num=self.task_seq,
-                                                      kind=TASK_KIND.get(ttype, ttype or "tugas"),
+                                                      kind=TASK_KIND.get(ttype, ttype or T("task", "tugas")),
                                                       desc=msg.description or "")
                 if parent:
-                    parent.note(f"▸ memulai #{t.num} {t.label.lower()}: {clip(t.desc, 80)}")
+                    parent.note(T(f"▸ started #{t.num} {t.label.lower()}: {clip(t.desc, 80)}",
+                                      f"▸ memulai #{t.num} {t.label.lower()}: {clip(t.desc, 80)}"))
             # (daftar background dari CLI kadang datang duluan -> lengkapi datanya di sini)
             t.desc = msg.description or t.desc
             t.agent_type = str(d.get("subagent_type") or t.agent_type)
@@ -364,7 +376,7 @@ class UIViewMixin:
             if tid not in self.tasks:  # biasanya datang sebelum task_started
                 self.task_seq += 1
                 ttype = str(info.get("task_type") or "")
-                self.tasks[tid] = BgTask(id=tid, num=self.task_seq, kind=TASK_KIND.get(ttype, ttype or "tugas"),
+                self.tasks[tid] = BgTask(id=tid, num=self.task_seq, kind=TASK_KIND.get(ttype, ttype or T("task", "tugas")),
                                          desc=str(info.get("description") or ""),
                                          agent_type=str(info.get("subagent_type") or ""))
             self.tasks[tid].background = self.tasks[tid].detached = True
@@ -387,7 +399,7 @@ class UIViewMixin:
         self.bg_finished = True
         icon, style, word = STATUS_VIEW.get(t.status, ("•", "dim", t.status))
         self.spin_stop()
-        line = Text.assemble((f"{icon} ", style), (f"#{t.num} ", "bold"), (f"{t.label} background {word}: ", style),
+        line = Text.assemble((f"{icon} ", style), (f"#{t.num} ", "bold"), (T(f"Background {t.label.lower()} {word}: ", f"{t.label} background {word}: "), style),
                              (clip(oneline(t.desc), 80), "bold"), (" · " + " · ".join(t.stats()), "dim"))
         console.print(line)
         summary = t.summary if t.summary and t.summary != t.desc else ""
@@ -412,7 +424,7 @@ class UIViewMixin:
         elif isinstance(msg, UserMessage) and isinstance(msg.content, list):
             for b in msg.content:
                 if isinstance(b, ToolResultBlock) and b.is_error:
-                    first = (self.result_text(b).strip().splitlines() or ["gagal"])[0]
+                    first = (self.result_text(b).strip().splitlines() or [T("failed", "gagal")])[0]
                     task.note("✗ " + clip(first, 200))
                     if self.bg_log:
                         self.print_bg(task, "✗ " + first, "red")

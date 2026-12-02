@@ -1,26 +1,28 @@
-# claude-code-mini: installer sekali jalan untuk Windows 11 (PowerShell).
+# claude-code-mini: one-shot installer for Windows 11 (PowerShell).
 #
 #     irm https://raw.githubusercontent.com/imransetiadi/claude-code-mini/main/install.ps1 | iex
 #
-# Yang dikerjakan:
-#   1. Mencari Python 3.10+ (py / python). Kalau belum ada, memasangnya lewat winget (Python.Python.3.13).
-#   2. Menawarkan Git for Windows lewat winget kalau belum ada: Claude Code menjalankan command lewat Git Bash.
-#   3. Mengunduh claude-code-mini.py ke %USERPROFILE%\.local\share\claude-code-mini\ lalu menjalankan --setup:
-#      virtualenv, library, dan perintah %USERPROFILE%\.local\bin\claude-code-mini.exe.
-#   4. Menambahkan %USERPROFILE%\.local\bin ke PATH user.
-#   5. Meminta API key (tidak tampil di layar), mengeceknya ke Anthropic (GET /v1/models, gratis), lalu
-#      menyimpannya sebagai environment variable user ANTHROPIC_API_KEY.
-# Lewat `irm ... | iex`, claude-code-mini langsung bisa dipakai di jendela yang sama. Menjalankan installer ini lagi
-# = update ke versi terbaru; API key yang sudah tersimpan tidak ditanya lagi.
+# What it does:
+#   1. Looks for Python 3.10+ (py / python). If there is none, installs it with winget (Python.Python.3.13).
+#   2. Offers Git for Windows via winget if it is missing: Claude Code runs commands through Git Bash.
+#   3. Downloads claude-code-mini.py to %USERPROFILE%\.local\share\claude-code-mini\ and runs --setup:
+#      virtualenv, libraries, and the command %USERPROFILE%\.local\bin\claude-code-mini.exe.
+#   4. Adds %USERPROFILE%\.local\bin to the user PATH.
+#   5. Asks for your API key (hidden while typing), checks it with Anthropic (GET /v1/models, free), then
+#      saves it as the user environment variable ANTHROPIC_API_KEY.
+# Via `irm ... | iex`, claude-code-mini works right away in the same window. Running this installer again
+# = update to the latest version; an API key that is already saved is not asked again.
 #
-# Variabel opsional: $env:CCMINI_NEW_KEY = "1" (minta API key baru), $env:CCMINI_PYTHON (python.exe yang dipakai),
-# $env:CCMINI_REF (branch/tag/commit, bawaan main), $env:CCMINI_REPO (bawaan imransetiadi/claude-code-mini),
-# $env:CCMINI_SOURCE (file claude-code-mini.py lokal; dipakai otomatis kalau installer dijalankan dari clone repo).
-# Tanpa konsol (input dialihkan, mis. CI) installer tidak bertanya: Python dipasang kalau perlu, Git dan API key
-# dilewati.
+# Optional variables: $env:CCMINI_LANG = "id" (Indonesian messages, default English; also remembered for
+# claude-code-mini itself in %USERPROFILE%\.config\claude-code-mini\config.json), $env:CCMINI_NEW_KEY = "1"
+# (ask for a new API key), $env:CCMINI_PYTHON (python.exe to use), $env:CCMINI_REF (branch/tag/commit, default
+# main), $env:CCMINI_REPO (default imransetiadi/claude-code-mini), $env:CCMINI_SOURCE (a local claude-code-mini.py;
+# used automatically when the installer runs from a repo clone).
+# Without a console (redirected input, e.g. CI) the installer asks nothing: Python is installed if needed, Git and
+# the API key are skipped.
 #
-# Catatan: file ini sengaja hanya berisi karakter ASCII (Windows PowerShell 5.1 membaca .ps1 tanpa BOM sebagai
-# ANSI) dan tidak memakai `exit` (lewat iex, exit akan menutup jendela PowerShell pengguna).
+# Note: this file deliberately contains only ASCII characters (Windows PowerShell 5.1 reads a .ps1 without a BOM
+# as ANSI) and never uses `exit` when run via iex (there, exit would close the user's PowerShell window).
 
 & {
     $ProgressPreference = 'SilentlyContinue'  # progress bar membuat Invoke-WebRequest di PowerShell 5.1 sangat lambat
@@ -43,6 +45,11 @@
     $Arrow = [string][char]0x2192
     $Cross = [string][char]0x2717
     $Dots = [string][char]0x2026
+    # Bahasa pesan installer: Inggris, kecuali CCMINI_LANG=id (sama dengan aplikasinya).
+    $LangId = ([string]$env:CCMINI_LANG).Trim().ToLower() -in @('id', 'in', 'indonesia', 'indonesian', 'bahasa')
+
+    # T 'English' 'Indonesian' -> teks dalam bahasa installer
+    function T($en, $ind) { if ($LangId) { $ind } else { $en } }
 
     function Say-Step($t) { Write-Host "$Arrow $t" }
     function Say-Ok($t) { Write-Host $Tick -ForegroundColor Green -NoNewline; Write-Host " $t" }
@@ -112,7 +119,7 @@
 
     function Install-Winget($id) {
         if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
-            Say-Warn 'winget tidak ditemukan (pasang "App Installer" dari Microsoft Store).'
+            Say-Warn (T 'winget not found (install "App Installer" from the Microsoft Store).' 'winget tidak ditemukan (pasang "App Installer" dari Microsoft Store).')
             return $false
         }
         Say-Step "winget install -e --id $id $Dots"
@@ -168,30 +175,44 @@
 
     function Read-Key {
         Write-Host ''
-        Write-Host "API key dari https://platform.claude.com/settings/keys (awalnya sk-ant-$Dots)."
+        Write-Host (T "API key from https://platform.claude.com/settings/keys (starts with sk-ant-$Dots)." "API key dari https://platform.claude.com/settings/keys (awalnya sk-ant-$Dots).")
         for ($i = 1; $i -le 3; $i++) {
-            $s = Read-Host 'Tempel API key (tidak tampil di layar; Enter kosong = lewati)' -AsSecureString
+            $s = Read-Host (T 'Paste your API key (hidden; empty Enter = skip)' 'Tempel API key (tidak tampil di layar; Enter kosong = lewati)') -AsSecureString
             $k = ([Net.NetworkCredential]::new('', $s).Password -replace '\s', '')
             if (-not $k) { return $null }
-            if ($k -cnotmatch $KeyRe) { Say-Warn 'Itu bukan API key Anthropic (harus diawali sk-ant-). Coba lagi.'; continue }
-            Say-Step "Mengecek key ke Anthropic $Dots"
+            if ($k -cnotmatch $KeyRe) { Say-Warn (T 'That is not an Anthropic API key (it must start with sk-ant-). Try again.' 'Itu bukan API key Anthropic (harus diawali sk-ant-). Coba lagi.'); continue }
+            Say-Step (T "Checking the key with Anthropic $Dots" "Mengecek key ke Anthropic $Dots")
             $code = Test-Key $k
-            if ($code -eq 200) { Say-Ok 'Key diterima Anthropic'; return $k }
+            if ($code -eq 200) { Say-Ok (T 'Key accepted by Anthropic' 'Key diterima Anthropic'); return $k }
             if ($code -eq 401 -or $code -eq 403) {
-                Say-Warn "Key ditolak Anthropic ($code): salah ketik, sudah dihapus, atau dari workspace lain. Coba lagi."
+                Say-Warn (T "Key rejected by Anthropic ($code): a typo, deleted, or from another workspace. Try again." "Key ditolak Anthropic ($code): salah ketik, sudah dihapus, atau dari workspace lain. Coba lagi.")
                 continue
             }
-            Say-Warn "Key belum bisa dicek (tidak tersambung ke $Api, kode $code). Key tetap disimpan."
+            Say-Warn (T "Could not check the key (no connection to $Api, code $code). Saving it anyway." "Key belum bisa dicek (tidak tersambung ke $Api, kode $code). Key tetap disimpan.")
             return $k
         }
-        Say-Warn 'Tiga kali gagal.'
+        Say-Warn (T 'Failed three times.' 'Tiga kali gagal.')
         return $null
     }
 
     function Save-Key($k) {
         [Environment]::SetEnvironmentVariable('ANTHROPIC_API_KEY', $k, 'User')
         $env:ANTHROPIC_API_KEY = $k
-        Say-Ok 'API key disimpan (environment variable user ANTHROPIC_API_KEY)'
+        Say-Ok (T 'API key saved (user environment variable ANTHROPIC_API_KEY)' 'API key disimpan (environment variable user ANTHROPIC_API_KEY)')
+    }
+
+    # Installer dijalankan dengan CCMINI_LANG=id: ingat pilihan bahasa itu untuk aplikasinya juga, dengan menggabungkan
+    # {"language": "id"} ke config.json (key lain dipertahankan). Gagal = dilewati diam-diam; bahasa Inggris tidak ditulis.
+    function Save-Lang($py) {
+        if (-not $LangId) { return }
+        try {
+            $confDir = Join-Path $UserHome '.config\claude-code-mini'
+            New-Item -ItemType Directory -Force -Path $confDir -ErrorAction Stop | Out-Null
+            $conf = Join-Path $confDir 'config.json'
+            # tanpa tanda kutip ganda: Windows PowerShell 5.1 membuangnya dari argumen untuk program lain
+            & $py -c 'import json, os, sys; p = sys.argv[1]; d = json.load(open(p, encoding=''utf-8'')) if os.path.exists(p) else {}; assert isinstance(d, dict); d[''language''] = ''id''; f = open(p + ''.new'', ''w'', encoding=''utf-8''); f.write(json.dumps(d, indent=2) + chr(10)); f.close(); os.replace(p + ''.new'', p)' $conf 2>$null | Out-Null
+            Remove-Item -LiteralPath "$conf.new" -Force -ErrorAction SilentlyContinue
+        } catch { }
     }
 
     try {
@@ -200,13 +221,13 @@
         # 1. Python
         $py = Find-Python
         if (-not $py) {
-            Say-Warn 'Python 3.10 atau yang lebih baru belum ada.'
-            if (Ask 'Pasang Python 3.13 lewat winget?') {
+            Say-Warn (T 'Python 3.10 or newer is not installed.' 'Python 3.10 atau yang lebih baru belum ada.')
+            if (Ask (T 'Install Python 3.13 with winget?' 'Pasang Python 3.13 lewat winget?')) {
                 [void](Install-Winget 'Python.Python.3.13')
                 $py = Find-Python
             }
             if (-not $py) {
-                Stop-Install 'Butuh Python 3.10+. Pasang dari https://www.python.org/downloads/windows/ lalu jalankan installer ini lagi di jendela PowerShell baru.'
+                Stop-Install (T 'Python 3.10+ is required. Install it from https://www.python.org/downloads/windows/ then run this installer again in a new PowerShell window.' 'Butuh Python 3.10+. Pasang dari https://www.python.org/downloads/windows/ lalu jalankan installer ini lagi di jendela PowerShell baru.')
             }
         }
         $ver = (& $py -c 'import platform; print(platform.python_version())' 2>$null)
@@ -216,12 +237,12 @@
         $bash = Find-GitBash
         if ($bash) {
             Say-Ok "Git Bash: $bash"
-        } elseif ($Interactive -and (Ask 'Git for Windows belum ada (Claude Code paling lancar lewat Git Bash). Pasang lewat winget?')) {
+        } elseif ($Interactive -and (Ask (T 'Git for Windows is not installed (Claude Code works best through Git Bash). Install it with winget?' 'Git for Windows belum ada (Claude Code paling lancar lewat Git Bash). Pasang lewat winget?'))) {
             [void](Install-Winget 'Git.Git')
             $bash = Find-GitBash
-            if ($bash) { Say-Ok "Git Bash: $bash" } else { Say-Warn 'Git belum terpasang: Claude akan menjalankan command lewat PowerShell.' }
+            if ($bash) { Say-Ok "Git Bash: $bash" } else { Say-Warn (T 'Git is not installed: Claude will run commands through PowerShell.' 'Git belum terpasang: Claude akan menjalankan command lewat PowerShell.') }
         } else {
-            Say-Warn 'Git for Windows belum ada: Claude akan menjalankan command lewat PowerShell (bisa dipasang nanti: winget install -e --id Git.Git).'
+            Say-Warn (T 'Git for Windows is not installed: Claude will run commands through PowerShell (you can install it later: winget install -e --id Git.Git).' 'Git for Windows belum ada: Claude akan menjalankan command lewat PowerShell (bisa dipasang nanti: winget install -e --id Git.Git).')
         }
 
         # 3. claude-code-mini.py
@@ -232,19 +253,19 @@
             $src = Join-Path $PSScriptRoot 'claude-code-mini.py'
         }
         if ($src) {
-            Say-Step "Memakai $src"
+            Say-Step (T "Using $src" "Memakai $src")
             Copy-Item -LiteralPath $src -Destination $new -Force -ErrorAction Stop
         } else {
             $url = "https://raw.githubusercontent.com/$Repo/$Ref/claude-code-mini.py"
-            Say-Step "Mengunduh claude-code-mini.py ($Ref) $Dots"
+            Say-Step (T "Downloading claude-code-mini.py ($Ref) $Dots" "Mengunduh claude-code-mini.py ($Ref) $Dots")
             try { Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $new -ErrorAction Stop }
-            catch { Stop-Install "Gagal mengunduh ${url}: $($_.Exception.Message)" }
+            catch { Stop-Install (T "Could not download ${url}: $($_.Exception.Message)" "Gagal mengunduh ${url}: $($_.Exception.Message)") }
         }
         # unduhan yang terpotong atau halaman error tidak boleh menggantikan versi yang sudah terpasang
         & $py -c 'import ast, sys; ast.parse(open(sys.argv[1], encoding=''utf-8'').read())' $new 2>$null | Out-Null
         if ($LASTEXITCODE -ne 0 -or -not (Select-String -LiteralPath $new -Pattern 'def bootstrap' -SimpleMatch -Quiet)) {
             Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue
-            Stop-Install 'File claude-code-mini.py yang didapat tidak utuh. Coba jalankan installer ini lagi.'
+            Stop-Install (T 'The downloaded claude-code-mini.py is incomplete. Try running this installer again.' 'File claude-code-mini.py yang didapat tidak utuh. Coba jalankan installer ini lagi.')
         }
         Move-Item -LiteralPath $new -Destination $Script -Force -ErrorAction Stop
 
@@ -257,10 +278,10 @@
                     ($_.CommandLine -and $_.CommandLine.IndexOf($DataDir, [StringComparison]::OrdinalIgnoreCase) -ge 0))
             })
         if ($running.Count -gt 0) {
-            Say-Warn "claude-code-mini masih jalan ($($running.Count) proses). Tutup dulu jendelanya: Windows tidak bisa memperbarui library yang sedang dipakai."
-            if ($Interactive -and -not (Ask 'Sudah ditutup, lanjutkan?')) { Stop-Install 'Dibatalkan.' }
+            Say-Warn (T "claude-code-mini is still running ($($running.Count) processes). Close its windows first: Windows cannot update libraries that are in use." "claude-code-mini masih jalan ($($running.Count) proses). Tutup dulu jendelanya: Windows tidak bisa memperbarui library yang sedang dipakai.")
+            if ($Interactive -and -not (Ask (T 'Closed them, continue?' 'Sudah ditutup, lanjutkan?'))) { Stop-Install (T 'Cancelled.' 'Dibatalkan.') }
         }
-        Say-Step "Menjalankan claude-code-mini --setup $Dots"
+        Say-Step (T "Running claude-code-mini --setup $Dots" "Menjalankan claude-code-mini --setup $Dots")
         $env:CCMINI_INSTALLER = '1'
         try {
             & $py $Script --setup
@@ -268,43 +289,44 @@
         } finally {
             Remove-Item Env:CCMINI_INSTALLER -ErrorAction SilentlyContinue
         }
-        if ($code -ne 0) { Stop-Install '--setup gagal (lihat pesan di atas). Perbaiki penyebabnya lalu jalankan installer ini lagi.' }
+        if ($code -ne 0) { Stop-Install (T '--setup failed (see the messages above). Fix the cause, then run this installer again.' '--setup gagal (lihat pesan di atas). Perbaiki penyebabnya lalu jalankan installer ini lagi.') }
+        Save-Lang $py
 
         # 5. PATH
-        if (Add-UserPath $BinDir) { Say-Ok "$BinDir ditambahkan ke PATH user" } else { Say-Ok "$BinDir sudah ada di PATH user" }
+        if (Add-UserPath $BinDir) { Say-Ok (T "$BinDir added to the user PATH" "$BinDir ditambahkan ke PATH user") } else { Say-Ok (T "$BinDir is already on the user PATH" "$BinDir sudah ada di PATH user") }
         if (-not (@($env:Path -split ';') | Where-Object { $_.TrimEnd('\') -eq $BinDir.TrimEnd('\') })) { $env:Path = "$env:Path;$BinDir" }
 
         # 6. API key
         $keyState = 'missing'
         $userKey = [Environment]::GetEnvironmentVariable('ANTHROPIC_API_KEY', 'User')
         if ($userKey -and -not $env:CCMINI_NEW_KEY) {
-            Say-Ok 'API key sudah tersimpan (environment variable user ANTHROPIC_API_KEY); ganti dengan: claude-code-mini --set-key'
+            Say-Ok (T 'API key already saved (user environment variable ANTHROPIC_API_KEY); replace it with: claude-code-mini --set-key' 'API key sudah tersimpan (environment variable user ANTHROPIC_API_KEY); ganti dengan: claude-code-mini --set-key')
             if (-not $env:ANTHROPIC_API_KEY) { $env:ANTHROPIC_API_KEY = $userKey }
             $keyState = 'saved'
         } elseif ($env:ANTHROPIC_API_KEY -and -not $env:CCMINI_NEW_KEY) {
-            Say-Ok 'ANTHROPIC_API_KEY sudah di-set di jendela ini'
+            Say-Ok (T 'ANTHROPIC_API_KEY is already set in this window' 'ANTHROPIC_API_KEY sudah di-set di jendela ini')
             $keyState = 'env'
-            if ($Interactive -and (Ask 'Simpan juga supaya jendela baru langsung memakainya?')) { Save-Key $env:ANTHROPIC_API_KEY }
+            if ($Interactive -and (Ask (T 'Save it too, so new windows use it right away?' 'Simpan juga supaya jendela baru langsung memakainya?'))) { Save-Key $env:ANTHROPIC_API_KEY }
         } elseif (-not $Interactive) {
-            Say-Warn 'API key belum disimpan: jalankan installer ini lagi di jendela PowerShell untuk memasukkannya.'
+            Say-Warn (T 'API key not saved: run this installer again in a PowerShell window to enter it.' 'API key belum disimpan: jalankan installer ini lagi di jendela PowerShell untuk memasukkannya.')
         } else {
             $k = Read-Key
             if ($k) { Save-Key $k; $keyState = 'saved' }
-            else { Say-Warn 'API key dilewati. Jalankan installer ini lagi kapan saja untuk memasukkannya.' }
+            else { Say-Warn (T 'API key skipped. Run this installer again any time to enter it.' 'API key dilewati. Jalankan installer ini lagi kapan saja untuk memasukkannya.') }
         }
 
         Write-Host ''
-        Write-Host "$Tick claude-code-mini siap dipakai." -ForegroundColor Green
-        if ($FromFile) { Write-Host '  Buka jendela PowerShell baru, masuk ke folder proyekmu, lalu ketik:' }
-        else { Write-Host '  Di jendela ini (atau jendela baru), masuk ke folder proyekmu, lalu ketik:' }
-        Write-Host '    claude-code-mini           (di terminal)'
-        Write-Host '    claude-code-mini --gui     (di browser)'
-        if ($keyState -eq 'missing') { Write-Host '  Belum ada API key: jalankan installer ini lagi untuk memasukkannya.' }
-        Write-Host "  Update ke versi terbaru: claude-code-mini --update (atau jalankan lagi  $InstallCmd )"
-        Write-Host '  Ganti API key (rotate): claude-code-mini --set-key'
+        Write-Host (T "$Tick claude-code-mini is ready." "$Tick claude-code-mini siap dipakai.") -ForegroundColor Green
+        if ($FromFile) { Write-Host (T '  Open a new PowerShell window, go to your project folder, then type:' '  Buka jendela PowerShell baru, masuk ke folder proyekmu, lalu ketik:') }
+        else { Write-Host (T '  In this window (or a new one), go to your project folder, then type:' '  Di jendela ini (atau jendela baru), masuk ke folder proyekmu, lalu ketik:') }
+        Write-Host (T '    claude-code-mini           (in the terminal)' '    claude-code-mini           (di terminal)')
+        Write-Host (T '    claude-code-mini --gui     (in the browser)' '    claude-code-mini --gui     (di browser)')
+        if ($keyState -eq 'missing') { Write-Host (T '  No API key yet: run this installer again to enter it.' '  Belum ada API key: jalankan installer ini lagi untuk memasukkannya.') }
+        Write-Host (T "  Update to the latest version: claude-code-mini --update (or run again  $InstallCmd )" "  Update ke versi terbaru: claude-code-mini --update (atau jalankan lagi  $InstallCmd )")
+        Write-Host (T '  Change the API key (rotate): claude-code-mini --set-key' '  Ganti API key (rotate): claude-code-mini --set-key')
     } catch {
         if ("$_" -ne 'ccmini-stop') {
-            Write-Host "$Cross Installer berhenti: $_" -ForegroundColor Red
+            Write-Host (T "$Cross Installer stopped: $_" "$Cross Installer berhenti: $_") -ForegroundColor Red
         }
         if ($FromFile) { exit 1 }  # dijalankan sebagai file (-File): exit code untuk skrip/CI. Lewat iex: jangan exit.
     }
