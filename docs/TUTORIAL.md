@@ -512,7 +512,7 @@ dan status kerjanya tampil di toolbar, tepat di bawah prompt:
 ```text
 › ketik pesan susulan… Enter = kirim (dibaca Claude setelah langkah ini) · Esc = hentikan
   ⏵⏵ auto-terima edit (shift+tab)  ·  sonnet-5-5 · konteks 12% · $0.0379
-  ⠋ Mengulik… Bash (12s · ↓ 1.2k token · esc untuk berhenti)
+  ─╱╲╱─ Mengulik… Bash (12s · ↓ 1.2k token · esc untuk berhenti)
 ```
 
 Baris pertama adalah prompt dengan petunjuk redup (hilang begitu kamu mengetik). Baris ketiga adalah spinnernya:

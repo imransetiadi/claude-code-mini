@@ -530,7 +530,7 @@ above it, and the working status is shown in the toolbar, right under the prompt
 ```text
 › ketik pesan susulan… Enter = kirim (dibaca Claude setelah langkah ini) · Esc = hentikan
   ⏵⏵ auto-terima edit (shift+tab)  ·  sonnet-5-5 · konteks 12% · $0.0379
-  ⠋ Mengulik… Bash (12s · ↓ 1.2k token · esc untuk berhenti)
+  ─╱╲╱─ Mengulik… Bash (12s · ↓ 1.2k token · esc untuk berhenti)
 ```
 
 The first line is the prompt with a dim hint ("type a follow-up message… Enter = send (Claude reads it after this
