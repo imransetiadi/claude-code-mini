@@ -1204,9 +1204,10 @@ LOCAL_COMMANDS = {
     "/goal": "kerja terus sampai kondisi terpenuhi (/goal = status, clear = batal)",
     "/resume": "lanjutkan percakapan lama di folder ini ( /resume ID = langsung ke percakapan itu )",
     "/rewind": "kembalikan file ke kondisi sebelum prompt tertentu",
+    "/edit": "edit pesan lama: percakapan (dan file) kembali ke sebelum pesan itu, lalu ubah dan kirim lagi",
     "/diff": "lihat perubahan: /diff (belum masuk commit) · /diff turn (giliran terakhir) · /diff branch · /diff stat",
     "/commit": "commit semua perubahan; tanpa pesan = Claude yang menulis pesannya ( /commit <pesan> )",
-    "/pr": "push branch + buat pull request GitHub (judul & deskripsi ditulis Claude, butuh gh)",
+    "/pr": "push branch + buat pull request GitHub (judul & deskripsi ditulis Claude, butuh gh) · /pr watch = pantau CI",
     "/run": "aksi proyek dari .claude-code-mini.json / t3.json ( /run = daftar, /run test = jalankan )",
     "/worktree": "daftar worktree · /worktree remove <nama> · /worktree prune (baru: claude-code-mini --worktree nama)",
     "/clear": "mulai percakapan baru (konteks lama dibuang)",
@@ -2414,6 +2415,7 @@ class UI:
         self.git_badge_busy = False
         # sesi ini jalan di worktree (--worktree): {"name", "branch", "base", "top"}
         self.worktree: dict[str, str] | None = getattr(args, "worktree_info", None)
+        self.ci_status = ""  # /pr watch: "#12 jalan" / "#12 gagal" / "#12 hijau"
         self.begin_turn(None)
         self.reset()
         self.attach(None)
@@ -2617,6 +2619,8 @@ class UI:
             t.append(" (/tasks)", style="dim")
         elif not g:
             t.append(" · ? untuk bantuan", style="dim")
+        if self.ci_status:
+            t.append(f"  ·  CI {self.ci_status}", style="red" if "gagal" in self.ci_status else "cyan")
         badge = self.git_badge()
         if badge:
             t.append(f"  ·  {badge}", style="green" if "±" not in badge else "yellow")
@@ -3393,11 +3397,20 @@ class UI:
                     self.checkpoint_label = label
                     self.spin_start(self.current_tool)
                 if msg.uuid and self.checkpoint_label is not None:
-                    # Gema dari prompt user sendiri (bukan notifikasi otomatis) -> titik untuk /rewind
+                    # Gema dari prompt user sendiri (bukan notifikasi otomatis) -> titik untuk /rewind dan /edit
                     self.checkpoints.append((msg.uuid, self.checkpoint_label))
+                    self.on_checkpoint(msg.uuid, self.checkpoint_label)
                     self.checkpoint_label = None
         elif isinstance(msg, ResultMessage):
             self.on_result(msg)
+
+    def on_checkpoint(self, uuid: str, label: str) -> None:
+        """Prompt user tercatat (uuid-nya diketahui). GUI: tombol "Edit dari sini" di gelembungnya."""
+
+    def notify_done(self, text: str) -> None:
+        """Kejadian di latar (mis. CI selesai): terminal berbunyi sekali (GUI: notifikasi browser)."""
+        if not (os.environ.get("CCMINI_NO_BELL") or self.args.print or not is_terminal(sys.stdout)):
+            console.bell()
 
     def print_auto_header(self) -> None:
         self.auto_header = False
@@ -4834,6 +4847,42 @@ def cost_history(now: float | None = None) -> dict[str, Any]:
     return out
 
 
+def usage_stats(days: int = 30, now: float | None = None) -> dict[str, Any]:
+    """Data dashboard biaya (GUI): biaya & giliran per hari (lokal), per model, dan per folder proyek."""
+    now = now or time.time()
+    start = datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp() - (days - 1) * 86400
+    per_day: dict[str, list[float]] = {}
+    for i in range(days):
+        per_day[datetime.fromtimestamp(start + i * 86400 + 3600).strftime("%Y-%m-%d")] = [0.0, 0]
+    models: dict[str, float] = {}
+    repos: dict[str, float] = {}
+    try:
+        lines = COST_LOG.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        try:
+            row = json.loads(line)
+            t, cost = float(row["t"]), float(row["cost"])
+        except (ValueError, KeyError, TypeError):
+            continue
+        if t < start or t > now + 60:
+            continue
+        day = datetime.fromtimestamp(t).strftime("%Y-%m-%d")
+        if day in per_day:
+            per_day[day][0] += cost
+            per_day[day][1] += 1
+        m = str(row.get("model") or "?")
+        models[m] = models.get(m, 0.0) + cost
+        r = str(row.get("repo") or "(tanpa nama)")
+        repos[r] = repos.get(r, 0.0) + cost
+    h = cost_history(now)
+    top = lambda d: [{"name": k, "cost": round(v, 4)} for k, v in sorted(d.items(), key=lambda kv: -kv[1])[:8]]
+    return {"days": [{"date": d, "cost": round(v[0], 4), "turns": v[1]} for d, v in per_day.items()],
+            "models": top(models), "repos": top(repos), "today": round(h["today"], 4), "week": round(h["week"], 4),
+            "month": round(h["month"], 4), "turns": h["turns"]}
+
+
 def show_cost_history() -> None:
     h = cost_history()
     if not h["turns"]:
@@ -5325,6 +5374,193 @@ def gh_open_pr(repo: Path, branch: str) -> str:
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
+# --- pantau CI pull request: kalau gagal, Claude diminta memperbaiki (seperti "watch / babysit PR" di T3 Code) ---
+PR_WATCH_POLL = 30  # detik antar cek status
+PR_WATCH_MAX_FIXES = 3  # perbaikan otomatis maksimal per PR
+PR_WATCH_MAX_MIN = 120  # berhenti memantau setelah sekian menit tanpa hasil akhir
+
+
+def gh_json(repo: Path, *args: str, timeout: float = 60) -> Any:
+    try:
+        r = subprocess.run(["gh", *args], cwd=repo, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           stdin=subprocess.DEVNULL, timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode not in (0, 8):  # 8 = gh pr checks: ada check yang masih jalan
+        return None
+    with contextlib.suppress(ValueError):
+        return json.loads(r.stdout or "null")
+    return None
+
+
+def failed_logs(repo: Path, checks: list[dict[str, Any]], limit: int = 12_000) -> str:
+    """Potongan log dari check yang gagal (gh run view --log-failed), untuk Claude."""
+    out, seen = [], set()
+    for c in checks:
+        m = re.search(r"/actions/runs/(\d+)", str(c.get("link") or ""))
+        if not m or m.group(1) in seen:
+            continue
+        seen.add(m.group(1))
+        try:
+            r = subprocess.run(["gh", "run", "view", m.group(1), "--log-failed"], cwd=repo, capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=120)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        lines = [ln for ln in (r.stdout or "").splitlines() if ln.strip()]
+        out.append(f"### {c.get('name')}\n" + "\n".join(lines[-120:]))
+    text = "\n\n".join(out)
+    return text[-limit:] if len(text) > limit else text
+
+
+async def pr_watch_command(ui: UI, arg: str) -> None:
+    """/pr watch [nomor|url] · /pr watch stop"""
+    task = getattr(ui, "pr_watch_task", None)
+    if arg in ("stop", "berhenti", "off"):
+        if task is not None and not task.done():
+            task.cancel()
+            console.print("[dim]Pemantauan CI dihentikan.[/]")
+        else:
+            console.print("[dim]Tidak ada CI yang sedang dipantau.[/]")
+        return
+    if not shutil.which("gh"):
+        console.print("[yellow]Butuh GitHub CLI (gh) yang sudah login.[/]")
+        return
+    target = arg
+    if not target:
+        branch = (await asyncio.to_thread(git_status_info, ui.repo)).get("branch", "")
+        target = await asyncio.to_thread(gh_open_pr, ui.repo, branch) if branch else ""
+        if not target:
+            console.print("[yellow]Branch ini belum punya pull request terbuka.[/] Buat dulu dengan /pr, atau sebutkan nomornya: "
+                          "/pr watch 12")
+            return
+    if task is not None and not task.done():
+        task.cancel()
+    ui.pr_watch_task = asyncio.ensure_future(pr_watch_loop(ui, target))  # type: ignore[attr-defined]
+    console.print(f"[cyan]👀 Memantau CI {rich_escape(target)}[/] [dim](cek tiap {PR_WATCH_POLL} detik; kalau gagal, Claude diminta "
+                  f"memperbaikinya, maksimal {PR_WATCH_MAX_FIXES}x · /pr watch stop untuk berhenti)[/]")
+
+
+async def pr_watch_loop(ui: UI, target: str) -> None:
+    repo, fixes, handled, start = ui.repo, 0, set(), time.monotonic()
+    ui.ci_status = "menunggu"  # type: ignore[attr-defined]
+    try:
+        while time.monotonic() - start < PR_WATCH_MAX_MIN * 60:
+            pr = await asyncio.to_thread(gh_json, repo, "pr", "view", target, "--json", "number,url,state,headRefOid")
+            if not pr:
+                await asyncio.sleep(PR_WATCH_POLL)
+                continue
+            num, sha = pr.get("number"), str(pr.get("headRefOid") or "")
+            if pr.get("state") != "OPEN":
+                await ui.say(f"[dim]👀 PR #{num} sudah {str(pr.get('state', '')).lower()}; pemantauan CI selesai.[/]")
+                return
+            checks = await asyncio.to_thread(gh_json, repo, "pr", "checks", target, "--json", "name,bucket,link") or []
+            buckets = {c.get("bucket") for c in checks}
+            if not checks or "pending" in buckets:
+                ui.ci_status = f"#{num} jalan"  # type: ignore[attr-defined]
+                await asyncio.sleep(PR_WATCH_POLL)
+                continue
+            failed = [c for c in checks if c.get("bucket") in ("fail", "cancel")]
+            if not failed:
+                ui.ci_status = f"#{num} hijau"  # type: ignore[attr-defined]
+                await ui.say(f"[green]✓ CI PR #{num} hijau semua[/] [dim]({len(checks)} check) · {rich_escape(str(pr.get('url', '')))}[/]")
+                ui.notify_done(f"CI PR #{num} hijau")
+                return
+            ui.ci_status = f"#{num} gagal"  # type: ignore[attr-defined]
+            if sha in handled:  # Claude sedang memperbaiki commit ini; tunggu commit baru
+                await asyncio.sleep(PR_WATCH_POLL)
+                continue
+            if fixes >= PR_WATCH_MAX_FIXES:
+                await ui.say(f"[yellow]⚠ CI PR #{num} masih gagal setelah {fixes} perbaikan otomatis; pemantauan berhenti. "
+                             "Lihat detailnya: gh pr checks[/]")
+                ui.notify_done(f"CI PR #{num} masih gagal")
+                return
+            handled.add(sha)
+            fixes += 1
+            names = ", ".join(str(c.get("name")) for c in failed)
+            logs = await asyncio.to_thread(failed_logs, repo, failed)
+            await ui.say(f"[red]✗ CI PR #{num} gagal:[/] {rich_escape(names)} [dim]· Claude diminta memperbaikinya "
+                         f"({fixes}/{PR_WATCH_MAX_FIXES})[/]")
+            ui.prompt.queue.append(
+                f"CI di pull request #{num} ({pr.get('url')}) gagal di commit {sha[:8]}: {names}.\n"
+                "Cari penyebabnya dari log di bawah, perbaiki, jalankan tes yang relevan di lokal, lalu commit dan push ke "
+                "branch yang sama (git push). Jangan membuat PR baru.\n\n```\n" + (logs or "(log tidak bisa diambil)") + "\n```")
+            ui.prompt.drain()
+            await asyncio.sleep(PR_WATCH_POLL)
+        await ui.say("[yellow]⚠ Pemantauan CI berhenti: tidak ada hasil akhir dalam "
+                     f"{PR_WATCH_MAX_MIN} menit.[/]")
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        await ui.say(f"[yellow]⚠ Pemantauan CI berhenti karena error: {rich_escape(clip(str(e), 200))}[/]")
+    finally:
+        ui.ci_status = ""  # type: ignore[attr-defined]
+
+
+# --- edit dari sini: percakapan (dan file) kembali ke sebelum sebuah pesan, lalu pesan itu bisa diubah ---
+async def edit_command(client: Any, ui: UI, arg: str) -> Any:
+    sid = ui.session_id
+    if not sid or get_session_messages is None:
+        console.print("[dim]Belum ada percakapan yang bisa diedit.[/]")
+        return None
+    msgs = await asyncio.to_thread(lambda: list(get_session_messages(sid, directory=str(ui.repo))))
+    users = [(m.uuid, visible_user_text(text)) for m in msgs if m.type == "user" and not m.parent_tool_use_id
+             for text in [_message_text(m)] if text and not internal_user_text(text) and visible_user_text(text)]
+    target = arg.strip()
+    if not target:
+        recent = users[-10:]
+        if not recent:
+            console.print("[dim]Belum ada pesan yang bisa diedit.[/]")
+            return None
+        labels = [clip(oneline(t), 90) for _, t in reversed(recent)]
+        if getattr(ui, "gui", False):
+            pick = await ui.choose("Edit pesan yang mana?", labels)
+        else:
+            console.print("[bold]Edit pesan yang mana?[/]")
+            ans = choose_menu([f"[bold]{i}[/] {rich_escape(lab)}" for i, lab in enumerate(labels, 1)],
+                              "[yellow]Pilih[/] [dim]\\[nomor, Enter=1 · Esc batal][/] › ").strip()
+            pick = int(ans) - 1 if ans.isdigit() and 1 <= int(ans) <= len(labels) else (0 if ans == "" else None)
+        if pick is None:
+            return None
+        target = list(reversed(recent))[pick][0]
+    idx = next((i for i, m in enumerate(msgs) if m.uuid == target), None)
+    text = next((t for u, t in users if u == target), None)
+    if idx is None or text is None:
+        console.print("[yellow]Pesan itu tidak ada di percakapan ini.[/]")
+        return None
+    can_files = any(u == target for u, _ in ui.checkpoints)
+    options = ([("files", "Kembalikan file juga", "file kembali ke kondisi sebelum pesan itu")] if can_files else []) + \
+        [("keep", "Percakapan saja", "file tetap seperti sekarang"), ("cancel", "Batal")]
+    if getattr(ui, "gui", False):
+        value, _ = await ui.ask_web("choice", "Edit dari sini: percakapan kembali ke sebelum pesan ini",
+                                    htmllib.escape(clip(text, 400)), options)
+    else:
+        console.print(Panel(Text(clip(text, 400)), title="Edit dari sini", title_align="left", border_style="cyan"))
+        ans = choose_menu([f"[bold]{i}[/] {o[1]}" + (f" [dim]({o[2]})[/]" if len(o) > 2 else "") for i, o in enumerate(options, 1)],
+                          "[yellow]Pilih[/] [dim]\\[Enter=1 · Esc batal][/] › ").strip()
+        value = options[int(ans) - 1][0] if ans.isdigit() and 1 <= int(ans) <= len(options) else (options[0][0] if ans == "" else None)
+    if value not in ("files", "keep"):
+        return None
+    if value == "files":
+        try:
+            await client.rewind_files(target)
+            console.print("[green]✓ File dikembalikan ke kondisi sebelum pesan itu.[/]")
+        except Exception as e:
+            console.print(f"[yellow]⚠ File tidak bisa dikembalikan ({rich_escape(clip(str(e), 160))}); percakapannya saja yang "
+                          "dikembalikan.[/]")
+    ui.next_prefill = text  # type: ignore[attr-defined]
+    if idx == 0:  # pesan pertama: sama dengan percakapan baru
+        return "clear"
+    ui.fork_at = (msgs[idx - 1].uuid, target)  # type: ignore[attr-defined]
+    return ("fork", sid)
+
+
+def _message_text(m: Any) -> str:
+    content = m.message.get("content") if isinstance(m.message, dict) else None
+    if isinstance(content, str):
+        return content
+    return "".join(b.get("text", "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text")
+
+
 # --- worktree: tiap sesi boleh punya salinan kerja + branch sendiri (T3 Code: "thread in its own worktree") ---
 def worktree_path(top: Path, name: str) -> Path:
     tag = hashlib_short(str(top))
@@ -5626,6 +5862,8 @@ async def handle_command(cmd: str, client: ClaudeSDKClient, ui: UI) -> Any:
         else:
             copy_command(ui, arg)
     elif name == "/cost":
+        if getattr(ui, "gui", False):
+            ui.hub.emit("open_usage", {})  # GUI: dashboard biaya dengan grafik
         console.print(f"Total biaya sesi ini: [bold]${ui.cost_total:.4f}[/]"
                       + (f" [dim](budget ${args.budget})[/]" if args.budget else ""))
         show_cost_history()
@@ -5723,7 +5961,12 @@ async def handle_command(cmd: str, client: ClaudeSDKClient, ui: UI) -> Any:
     elif name == "/commit":
         await commit_command(ui, arg)
     elif name == "/pr":
-        await pr_command(ui, arg)
+        if arg.split()[:1] in (["watch"], ["pantau"]):
+            await pr_watch_command(ui, arg.partition(" ")[2].strip())
+        else:
+            await pr_command(ui, arg)
+    elif name == "/edit":
+        return await edit_command(client, ui, arg)
     elif name == "/run":
         await run_action_command(ui, arg)
     elif name == "/worktree":
@@ -5840,7 +6083,12 @@ def build_options(ui: UI, resume_id: str | None = None, continue_last: bool = Fa
         kwargs["effort"] = a.effort
     if a.budget:
         kwargs["max_budget_usd"] = a.budget
-    if resume_id:
+    fork = getattr(ui, "fork_at", None)
+    if resume_id and fork:  # /edit: cabang baru dari titik sebelum pesan yang diedit (percakapan aslinya utuh)
+        kwargs["resume"], kwargs["fork_session"] = resume_id, True
+        kwargs["resume_session_at"], kwargs["resume_drops_turn"] = fork
+        ui.fork_at, ui.fork_used = None, True  # type: ignore[attr-defined]
+    elif resume_id:
         kwargs["resume"] = resume_id  # lanjutkan percakapan yang sama (auto-recovery / --resume)
     elif continue_last:
         kwargs["continue_conversation"] = True
@@ -5885,7 +6133,13 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
         except (CLINotFoundError, WrongAuthSource):
             raise
         except Exception as e:
+            if getattr(ui, "fork_used", False) and resume_id:  # /edit ditolak mesin: lanjutkan percakapannya biasa
+                ui.fork_used = False  # type: ignore[attr-defined]
+                console.print(f"[yellow]⚠ Percakapan tidak bisa dikembalikan ke titik itu ({rich_escape(clip(str(e), 160))}); "
+                              "dilanjutkan seperti biasa.[/]")
+                return ("resume", resume_id)
             raise StartFailed(str(e) or type(e).__name__) from e
+        ui.fork_used = False  # type: ignore[attr-defined]
         ui.attach(client)
         reader = asyncio.ensure_future(pump(client, ui))
         await load_commands(client, ui)
@@ -5942,7 +6196,11 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
                 ui.exit_code = 1  # tanggapan otomatis gagal / tugas background tidak selesai: bukan sukses
             return "exit"
 
-        prefill = ""
+        prefill = getattr(ui, "next_prefill", "") or ""  # /edit: teks pesan yang diedit siap diubah
+        ui.next_prefill = ""  # type: ignore[attr-defined]
+        if prefill and getattr(ui, "gui", False):
+            ui.hub.emit("prefill", {"text": prefill})
+            prefill = ""
         while True:
             try:
                 prompt = await ui.prompt.read(prefill)
@@ -6576,6 +6834,12 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
 /* target klik minimal 24x24 CSS px (WCAG 2.2 AA) */
 .chip button { min-width: 24px; min-height: 24px; display: inline-flex; align-items: center; justify-content: center; }
 /* label pembicara: jawaban AI selalu ditandai "Claude" */
+.uacts { align-self: flex-end; display: flex; gap: 4px; margin-top: -8px; opacity: 0; transition: opacity var(--t-ui); }
+.user:hover + .uacts, .uacts:hover, .uacts:focus-within { opacity: 1; }
+@media (hover: none) { .uacts { opacity: 1; } }
+.uacts .cpy { width: 24px; height: 24px; border-color: transparent; background: none; }
+.uacts .cpy::after { right: 0; }
+#ci.fail { color: var(--err); border-color: var(--err); }
 .speaker { display: flex; align-items: center; gap: 8px; font: 500 14px/20px var(--sans); color: var(--muted); margin-top: 8px; }
 .speaker .logo { width: 20px; height: 20px; }
 .reply .acts .retry { width: auto; padding: 0 8px; gap: 4px; font: 500 12px/16px var(--sans); }
@@ -6588,6 +6852,42 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
 #errtoast { pointer-events: auto; border-color: var(--err); bottom: 216px; padding-right: 4px; max-width: min(640px, 92vw); white-space: normal; }
 #errtoast .ic { color: var(--err); }
 #errtoast .iconbtn { width: 32px; height: 32px; }
+/* dashboard biaya: angka utama, kolom harian (satu seri, tanpa legenda), rincian model & proyek, tabel */
+#usage { border: 1px solid var(--border2); border-radius: 16px; background: var(--panel); color: var(--text); padding: 24px;
+  width: min(760px, 94vw); max-height: 88vh; overflow: auto; box-shadow: var(--shadow); }
+#usage::backdrop { background: rgba(0,0,0,.6); }
+#usage[open] { animation: pop var(--t-move) both; }
+#usage .uhead { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+#usage h2 { margin: 0; font: 600 18px/28px var(--sans); }
+#usage h3 { margin: 24px 0 8px; font: 500 14px/20px var(--sans); color: var(--muted); }
+.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.kpi { border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; background: var(--raised); }
+.kpi .l { font: 400 12px/16px var(--sans); color: var(--muted); }
+.kpi .v { font: 600 24px/32px var(--sans); font-variant-numeric: tabular-nums; }
+.ucol { position: relative; }
+.ucol svg { display: block; width: 100%; height: auto; overflow: visible; }
+.ucol .grid { stroke: var(--border2); stroke-width: 1; shape-rendering: crispEdges; }
+.ucol .axis { fill: var(--muted); font: 400 12px var(--sans); font-variant-numeric: tabular-nums; }
+.ucol .bar { fill: var(--accent); }
+.ucol .hit { fill: transparent; cursor: default; outline: none; }
+.ucol .hit:hover + .bar, .ucol .hit:focus + .bar { fill: var(--text); }
+.ucol .hit:focus-visible { stroke: var(--accent); stroke-width: 2; }
+.ucol .vlab { fill: var(--text); font: 600 12px var(--sans); font-variant-numeric: tabular-nums; }
+.utip { position: absolute; pointer-events: none; background: var(--panel); border: 1px solid var(--border2); border-radius: 8px;
+  padding: 4px 8px; font: 400 12px/16px var(--sans); box-shadow: var(--shadow); white-space: nowrap; transform: translate(-50%, -100%); }
+.utip b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.hbars { display: flex; flex-direction: column; gap: 8px; }
+.hbar { display: grid; grid-template-columns: minmax(0, 200px) 1fr 72px; gap: 12px; align-items: center; font: 400 14px/20px var(--sans); }
+.hbar .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hbar .track { height: 12px; }
+.hbar .fill { height: 12px; min-width: 2px; border-radius: 0 4px 4px 0; background: var(--accent); }
+.hbar .c { text-align: right; font-variant-numeric: tabular-nums; }
+#usage details { margin-top: 24px; } #usage summary { cursor: pointer; color: var(--accent); font: 500 14px/20px var(--sans); }
+#usage table { width: 100%; border-collapse: collapse; margin-top: 8px; font: 400 14px/20px var(--sans); font-variant-numeric: tabular-nums; }
+#usage th, #usage td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--border); } #usage td.r, #usage th.r { text-align: right; }
+#usage .empty-u { color: var(--muted); font: 400 14px/20px var(--sans); }
+#cost { cursor: pointer; }
+@media (max-width: 640px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .hbar { grid-template-columns: minmax(0, 120px) 1fr 64px; } }
 #choice { border: 1px solid var(--border2); border-radius: 16px; background: var(--panel); color: var(--text); padding: 24px; width: min(480px, 92vw); box-shadow: var(--shadow); }
 #choice::backdrop { background: rgba(0,0,0,.6); }
 #choice[open] { animation: pop var(--t-move) both; }
@@ -6632,6 +6932,9 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
 <div id="notice" class="notice" hidden><span id="noticeText"></span><span id="noticeCopy"></span>
   <button id="noticeClose" class="iconbtn" title="Tutup" aria-label="Tutup">×</button></div>
 <div id="drop"><div>Lepaskan untuk melampirkan</div></div>
+<dialog id="usage" aria-labelledby="usagetitle"><div class="uhead"><h2 id="usagetitle">Biaya 30 hari terakhir</h2>
+<form method="dialog"><button class="iconbtn" value="close" aria-label="Tutup dashboard biaya" title="Tutup (Esc)"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg></button></form></div>
+<div id="usagebody" aria-live="polite"><div class="chg-loading"><div></div><div></div><div></div></div></div></dialog>
 <dialog id="choice" aria-labelledby="choicetitle"><form method="dialog"><h2 id="choicetitle"></h2><p id="choicebody"></p><div class="opts" id="choiceopts"></div></form></dialog>
 <div id="lightbox" role="dialog" aria-modal="true" aria-label="Pratinjau gambar (Esc atau klik untuk menutup)" tabindex="-1"><img alt=""></div>
 <div id="body">
@@ -6665,7 +6968,7 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
     <label><span>Mode</span><select id="mode" title="Mode izin (Shift+Tab untuk ganti)" aria-label="Mode izin"></select></label>
     <label><span>Model</span><select id="model" title="Model Claude" aria-label="Model"></select></label>
     <label title="Seberapa keras Claude berpikir: makin tinggi makin teliti, tapi lebih lambat dan lebih mahal"><span>Effort</span><select id="effort" aria-label="Effort"></select></label>
-    <span class="fstat"><span id="goal" class="pill"></span><span id="ctx" class="pill"></span><span id="cost" class="pill"></span>
+    <span class="fstat"><span id="ci" class="pill" title="Status CI pull request yang dipantau (/pr watch)"></span><span id="goal" class="pill"></span><span id="ctx" class="pill"></span><button id="cost" class="pill" type="button" title="Biaya · klik untuk dashboard biaya (/cost)" aria-haspopup="dialog"></button>
       <button id="actbtn" type="button" title="Aksi proyek (.claude-code-mini.json / t3.json): setup, dev, test…" aria-haspopup="menu" aria-expanded="false" aria-controls="actmenu" hidden><svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M232.4,114.49,88.32,26.35a16,16,0,0,0-16.2-.3A15.86,15.86,0,0,0,64,39.87V216.13A15.94,15.94,0,0,0,80,232a16.07,16.07,0,0,0,8.36-2.35L232.4,141.51a15.81,15.81,0,0,0,0-27ZM80,215.94V40l143.83,88Z"/></svg><span>Aksi</span></button>
       <button id="notifybtn" class="iconbtn" type="button"></button>
       <span id="conn">menyambung…</span></span>
@@ -6866,6 +7169,8 @@ const ICON_EDIT = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="t
 const LOGO_S = document.querySelector(".brand .logo").outerHTML.replace('class="logo"', 'class="logo" aria-hidden="true"');
 const LOGO = '<svg class="logo" viewBox="0 0 256 256" aria-hidden="true"><mask id="lgm" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256"><rect width="256" height="256" fill="#fff"/><g fill="#000"><circle cx="219.8" cy="108" r="20"/><circle cx="99.4" cy="217.5" r="20"/><circle cx="64.8" cy="58.5" r="20"/></g></mask><g class="lo" stroke-width="14" mask="url(#lgm)"><ellipse cx="128" cy="128" rx="106" ry="40"/><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(60 128 128)"/><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(120 128 128)"/></g><g class="la"><circle cx="128" cy="128" r="21"/><circle cx="219.8" cy="108" r="12.5"/><circle cx="99.4" cy="217.5" r="12.5"/><circle cx="64.8" cy="58.5" r="12.5"/></g></svg>';  // logo atom (layar kosong)
 const ICONS = {"folder-simple": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M216,72H130.67L102.93,51.2a16.12,16.12,0,0,0-9.6-3.2H40A16,16,0,0,0,24,64V200a16,16,0,0,0,16,16H216.89A15.13,15.13,0,0,0,232,200.89V88A16,16,0,0,0,216,72Zm0,128H40V64H93.33L123.2,86.4A8,8,0,0,0,128,88h88Z\"/></svg>", "lock-simple": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M208,80H176V56a48,48,0,0,0-96,0V80H48A16,16,0,0,0,32,96V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V96A16,16,0,0,0,208,80ZM96,56a32,32,0,0,1,64,0V80H96ZM208,208H48V96H208V208Z\"/></svg>", "question": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M140,180a12,12,0,1,1-12-12A12,12,0,0,1,140,180ZM128,72c-22.06,0-40,16.15-40,36v4a8,8,0,0,0,16,0v-4c0-11,10.77-20,24-20s24,9,24,20-10.77,20-24,20a8,8,0,0,0-8,8v8a8,8,0,0,0,16,0v-.72c18.24-3.35,32-17.9,32-35.28C168,88.15,150.06,72,128,72Zm104,56A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z\"/></svg>", "list-checks": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M224,128a8,8,0,0,1-8,8H128a8,8,0,0,1,0-16h88A8,8,0,0,1,224,128ZM128,72h88a8,8,0,0,0,0-16H128a8,8,0,0,0,0,16Zm88,112H128a8,8,0,0,0,0,16h88a8,8,0,0,0,0-16ZM82.34,42.34,56,68.69,45.66,58.34A8,8,0,0,0,34.34,69.66l16,16a8,8,0,0,0,11.32,0l32-32A8,8,0,0,0,82.34,42.34Zm0,64L56,132.69,45.66,122.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32,0l32-32a8,8,0,0,0-11.32-11.32Zm0,64L56,196.69,45.66,186.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32,0l32-32a8,8,0,0,0-11.32-11.32Z\"/></svg>", "file-text": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M213.66,82.34l-56-56A8,8,0,0,0,152,24H56A16,16,0,0,0,40,40V216a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V88A8,8,0,0,0,213.66,82.34ZM160,51.31,188.69,80H160ZM200,216H56V40h88V88a8,8,0,0,0,8,8h48V216Zm-32-80a8,8,0,0,1-8,8H96a8,8,0,0,1,0-16h64A8,8,0,0,1,168,136Zm0,32a8,8,0,0,1-8,8H96a8,8,0,0,1,0-16h64A8,8,0,0,1,168,168Z\"/></svg>", "image": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40Zm0,16V158.75l-26.07-26.06a16,16,0,0,0-22.63,0l-20,20-44-44a16,16,0,0,0-22.62,0L40,149.37V56ZM40,172l52-52,80,80H40Zm176,28H194.63l-36-36,20-20L216,181.38V200ZM144,100a12,12,0,1,1,12,12A12,12,0,0,1,144,100Z\"/></svg>", "play": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M232.4,114.49,88.32,26.35a16,16,0,0,0-16.2-.3A15.86,15.86,0,0,0,64,39.87V216.13A15.94,15.94,0,0,0,80,232a16.07,16.07,0,0,0,8.36-2.35L232.4,141.51a15.81,15.81,0,0,0,0-27ZM80,215.94V40l143.83,88Z\"/></svg>", "check": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M229.66,77.66l-128,128a8,8,0,0,1-11.32,0l-56-56a8,8,0,0,1,11.32-11.32L96,188.69,218.34,66.34a8,8,0,0,1,11.32,11.32Z\"/></svg>", "git-pull-request": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M104,64A32,32,0,1,0,64,95v66a32,32,0,1,0,16,0V95A32.06,32.06,0,0,0,104,64ZM56,64A16,16,0,1,1,72,80,16,16,0,0,1,56,64ZM88,192a16,16,0,1,1-16-16A16,16,0,0,1,88,192Zm120-31V110.63a23.85,23.85,0,0,0-7-17L163.31,56H192a8,8,0,0,0,0-16H144a8,8,0,0,0-8,8V96a8,8,0,0,0,16,0V67.31L189.66,105a8,8,0,0,1,2.34,5.66V161a32,32,0,1,0,16,0Zm-8,47a16,16,0,1,1,16-16A16,16,0,0,1,200,208Z\"/></svg>", "magnifying-glass": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z\"/></svg>", "stop": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M200,40H56A16,16,0,0,0,40,56V200a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V56A16,16,0,0,0,200,40Zm0,160H56V56H200V200Z\"/></svg>", "target": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M221.87,83.16A104.1,104.1,0,1,1,195.67,49l22.67-22.68a8,8,0,0,1,11.32,11.32l-96,96a8,8,0,0,1-11.32-11.32l27.72-27.72a40,40,0,1,0,17.87,31.09,8,8,0,1,1,16-.9,56,56,0,1,1-22.38-41.65L184.3,60.39a87.88,87.88,0,1,0,23.13,29.67,8,8,0,0,1,14.44-6.9Z\"/></svg>", "arrow-counter-clockwise": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M224,128a96,96,0,0,1-94.71,96H128A95.38,95.38,0,0,1,62.1,197.8a8,8,0,0,1,11-11.63A80,80,0,1,0,71.43,71.39a3.07,3.07,0,0,1-.26.25L44.59,96H72a8,8,0,0,1,0,16H24a8,8,0,0,1-8-8V56a8,8,0,0,1,16,0V85.8L60.25,60A96,96,0,0,1,224,128Z\"/></svg>", "warning-circle": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm-8-80V80a8,8,0,0,1,16,0v56a8,8,0,0,1-16,0Zm20,36a12,12,0,1,1-12-12A12,12,0,0,1,140,172Z\"/></svg>", "check-circle": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z\"/></svg>", "paperclip": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M209.66,122.34a8,8,0,0,1,0,11.32l-82.05,82a56,56,0,0,1-79.2-79.21L147.67,35.73a40,40,0,1,1,56.61,56.55L105,193A24,24,0,1,1,71,159L154.3,74.38A8,8,0,1,1,165.7,85.6L82.39,170.31a8,8,0,1,0,11.27,11.36L192.93,81A24,24,0,1,0,159,47L59.76,147.68a40,40,0,1,0,56.53,56.62l82.06-82A8,8,0,0,1,209.66,122.34Z\"/></svg>", "map-pin": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M128,64a40,40,0,1,0,40,40A40,40,0,0,0,128,64Zm0,64a24,24,0,1,1,24-24A24,24,0,0,1,128,128Zm0-112a88.1,88.1,0,0,0-88,88c0,31.4,14.51,64.68,42,96.25a254.19,254.19,0,0,0,41.45,38.3,8,8,0,0,0,9.18,0A254.19,254.19,0,0,0,174,200.25c27.45-31.57,42-64.85,42-96.25A88.1,88.1,0,0,0,128,16Zm0,206c-16.53-13-72-60.75-72-118a72,72,0,0,1,144,0C200,161.23,144.53,209,128,222Z\"/></svg>", "git-diff": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M112,152a8,8,0,0,0-8,8v28.69L66.34,151A8,8,0,0,1,64,145.37V95a32,32,0,1,0-16,0v50.38a23.85,23.85,0,0,0,7,17L92.69,200H64a8,8,0,0,0,0,16h48a8,8,0,0,0,8-8V160A8,8,0,0,0,112,152ZM40,64A16,16,0,1,1,56,80,16,16,0,0,1,40,64Zm168,97V110.63a23.85,23.85,0,0,0-7-17L163.31,56H192a8,8,0,0,0,0-16H144a8,8,0,0,0-8,8V96a8,8,0,0,0,16,0V67.31L189.66,105a8,8,0,0,1,2.34,5.66V161a32,32,0,1,0,16,0Zm-8,47a16,16,0,1,1,16-16A16,16,0,0,1,200,208Z\"/></svg>", "info": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm16-40a8,8,0,0,1-8,8,16,16,0,0,1-16-16V128a8,8,0,0,1,0-16,16,16,0,0,1,16,16v40A8,8,0,0,1,144,176ZM112,84a12,12,0,1,1,12,12A12,12,0,0,1,112,84Z\"/></svg>", "x": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z\"/></svg>"};
+ICONS["pencil-simple"] = '<svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M227.31,73.37,182.63,28.68a16,16,0,0,0-22.63,0L36.69,152A15.86,15.86,0,0,0,32,163.31V208a16,16,0,0,0,16,16H92.69A15.86,15.86,0,0,0,104,219.31L227.31,96a16,16,0,0,0,0-22.63ZM92.69,208H48V163.31l88-88L180.69,120ZM192,108.68,147.31,64l24-24L216,84.68Z"/></svg>';
+ICONS["eye"] = '<svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M247.31,124.76c-.35-.79-8.82-19.58-27.65-38.41C194.57,61.26,162.88,48,128,48S61.43,61.26,36.34,86.35C17.51,105.18,9,124,8.69,124.76a8,8,0,0,0,0,6.5c.35.79,8.82,19.57,27.65,38.4C61.43,194.74,93.12,208,128,208s66.57-13.26,91.66-38.34c18.83-18.83,27.3-37.61,27.65-38.4A8,8,0,0,0,247.31,124.76ZM128,192c-30.78,0-57.67-11.19-79.93-33.25A133.47,133.47,0,0,1,25,128,133.33,133.33,0,0,1,48.07,97.25C70.33,75.19,97.22,64,128,64s57.67,11.19,79.93,33.25A133.46,133.46,0,0,1,231.05,128C223.84,141.46,192.43,192,128,192Zm0-112a48,48,0,1,0,48,48A48.05,48.05,0,0,0,128,80Zm0,80a32,32,0,1,1,32-32A32,32,0,0,1,128,160Z"/></svg>';
 const icon = (name) => ICONS[name] || "";
 const EMOJI_LEAD = /^[\p{Extended_Pictographic}\u2190-\u21FF\u2300-\u23FF\u25A0-\u25FF\u2700-\u27BF\uFE0F\u200D]+\s*/u;  // emoji di awal teks dari server -> diganti ikon SVG
 const ICON_X = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg>';
@@ -7113,6 +7418,15 @@ function showImage(src, name) {
 $("lightbox").onclick = closeLightbox;
 
 // ---------- streaming: jawaban yang sedang ditulis ----------
+function attachEdit(bubble, uuid) {  // "Edit dari sini": percakapan (dan file) kembali ke sebelum pesan ini
+  if (!bubble || bubble.dataset.uuid) return;
+  bubble.dataset.uuid = uuid;
+  const row = mk("div", "uacts");
+  const b = mk("button", "cpy edit"); b.type = "button"; b.dataset.tip = "Edit dari sini";
+  b.setAttribute("aria-label", "Edit dari sini: kembalikan percakapan ke sebelum pesan ini, lalu ubah pesannya");
+  b.innerHTML = icon("pencil-simple"); b.onclick = () => post("send", { text: "/edit " + uuid });
+  row.appendChild(b); bubble.after(row);
+}
 function speaker() {  // jawaban AI selalu ditandai: label "Claude" di awal tiap giliran Claude
   if (lastSpeaker === "claude") return;
   lastSpeaker = "claude";
@@ -7142,6 +7456,7 @@ function showUpdate(text) {
 const H = {
   user(ev) {  // lampiran tampil sebagai label kecil, bukan daftar path
     lastSpeaker = "user"; lastUserText = ev.text || "";
+    setTimeout(() => { if (ev.uuid) attachEdit(chat.querySelector(".user:last-of-type"), ev.uuid); }, 0);
     chat.querySelectorAll(".retry, .retryrow").forEach(x => x.remove());  // giliran baru: tombol ulangi lama tidak relevan
     const d = mk("div", "user"), text = ev.text || "";
     const i = text.startsWith(ATT_HEAD) ? 0 : text.indexOf("\n\n" + ATT_HEAD);
@@ -7176,6 +7491,13 @@ const H = {
     toBottom(stick);
   },
   update(ev) { showUpdate(ev.text); },
+  checkpoint(ev) {  // uuid prompt yang baru tercatat -> gelembung terakhir yang cocok dapat tombol Edit
+    const bubbles = [...chat.querySelectorAll(".user:not([data-uuid])")];
+    const b = bubbles.reverse().find(x => (x.textContent || "").startsWith((ev.text || "").slice(0, 40))) || bubbles[0];
+    attachEdit(b, ev.uuid);
+  },
+  prefill(ev) { input.value = ev.text || ""; autosize(); input.focus(); toast("Ubah pesannya lalu kirim", "pencil-simple"); },
+  notice(ev) { if (!replaying) { toast(ev.text, "info"); notify(ev.text, st.name || "claude-code-mini"); announce(ev.text); } },
   models(ev) { st.models = ev.models || {}; st.modelInfo = ev.model_info || {}; selects(); },
   reset(ev) {  // percakapan berganti: lembar baru, bukan lanjut di bawah percakapan sebelumnya
     switching(false);
@@ -7339,6 +7661,8 @@ const H = {
     $("ctx").style.setProperty("--pct", s.ctx == null ? 0 : Math.min(100, s.ctx));
     $("ctx").classList.toggle("high", s.ctx != null && s.ctx >= 80);
     st.isGit = !!s.is_git;
+    $("ci").innerHTML = s.ci ? icon("eye") : ""; if (s.ci) $("ci").appendChild(document.createTextNode("CI " + s.ci));
+    $("ci").classList.toggle("fail", !!s.ci && s.ci.includes("gagal"));
     $("cost").textContent = (s.cost || "") + (s.cost_all ? " · semua " + s.cost_all : "");
     $("cost").title = s.cost_all ? "Biaya percakapan ini · total semua percakapan yang terbuka (--budget berlaku untuk totalnya)" : "Biaya percakapan ini";
     $("goal").innerHTML = s.goal ? icon("target") : ""; if (s.goal) $("goal").appendChild(document.createTextNode(s.goal.replace(EMOJI_LEAD, "")));
@@ -7892,6 +8216,85 @@ H.open_changes = (ev) => { if (!replaying) setChanges(true, ev.view || "uncommit
     }
   };
 }
+// ---------- dashboard biaya (/cost): data dari catatan lokal usage.jsonl ----------
+const fmtUsd = (v) => v > 0 && v < 0.01 ? "<$0.01" : "$" + (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2));
+const fmtDay = (d) => { const [y, m, dd] = d.split("-").map(Number); return dd + " " + ["Jan","Feb","Mar","Apr","Mei","Jun","Jul","Agu","Sep","Okt","Nov","Des"][m - 1]; };
+function niceMax(v) { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))); for (const k of [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (k * p >= v) return k * p; return 10 * p; }
+const fmtTick = (v, max) => "$" + (max >= 10 ? Math.round(v) : max >= 1 ? v.toFixed(1) : v.toFixed(2));  // satu gaya per sumbu
+const SVGNS = "http://www.w3.org/2000/svg";
+const sv = (tag, attrs, text) => { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; return e; };
+function dailyChart(days) {
+  const W = 640, H = 200, L = 48, R = 8, T = 20, B = 28, ih = H - T - B, n = days.length, band = (W - L - R) / n;
+  const bw = Math.min(24, band - 2), max = niceMax(Math.max(...days.map(d => d.cost)));
+  const box = mk("div", "ucol"), tip = mk("div", "utip"); tip.hidden = true;
+  const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Biaya per hari, 30 hari terakhir" });
+  [0, 0.5, 1].forEach(f => {  // garis bantu tipis + angka sumbu yang bulat
+    const y = T + ih - f * ih;
+    svg.appendChild(sv("line", { class: "grid", x1: L, x2: W - R, y1: y, y2: y }));
+    svg.appendChild(sv("text", { class: "axis", x: L - 8, y: y + 4, "text-anchor": "end" }, fmtTick(max * f, max)));
+  });
+  const peak = days.reduce((a, d, i) => d.cost > days[a].cost ? i : a, 0);
+  days.forEach((d, i) => {
+    const x = L + i * band + (band - bw) / 2, h = d.cost > 0 ? Math.max(2, d.cost / max * ih) : 0, y = T + ih - h, r = Math.min(4, h);
+    const hit = sv("rect", { class: "hit", x: L + i * band, y: T, width: band, height: ih, tabindex: 0,
+      "aria-label": fmtDay(d.date) + ": " + fmtUsd(d.cost) + ", " + d.turns + " giliran" });
+    const show = () => { tip.textContent = ""; const b = mk("b", null, fmtUsd(d.cost)); tip.append(b, document.createTextNode(" · " + fmtDay(d.date) + " · " + d.turns + " giliran"));
+      const fx = (x + bw / 2) / W; tip.style.left = (fx * 100) + "%"; tip.style.top = ((Math.min(y, T + ih - 8) - 8) / H * 100) + "%";
+      tip.style.transform = fx > 0.75 ? "translate(-100%, -100%)" : fx < 0.25 ? "translate(0, -100%)" : "translate(-50%, -100%)";  // tetap di dalam kartu
+      tip.hidden = false; };
+    hit.addEventListener("pointerenter", show); hit.addEventListener("focus", show);
+    hit.addEventListener("pointerleave", () => { tip.hidden = true; }); hit.addEventListener("blur", () => { tip.hidden = true; });
+    svg.appendChild(hit);
+    // ujung data membulat 4px, dasar persegi
+    if (h > 0) svg.appendChild(sv("path", { class: "bar", d: `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + bw - r}Q${x + bw},${y} ${x + bw},${y + r}V${y + h}Z` }));
+    else svg.appendChild(sv("g", {}));
+    if (i === peak && d.cost > 0) svg.appendChild(sv("text", { class: "vlab", x: x + bw / 2, y: y - 6, "text-anchor": "middle" }, fmtUsd(d.cost)));
+    if (i === 0 || i === n - 1 || i === Math.floor(n / 2)) svg.appendChild(sv("text", { class: "axis", x: x + bw / 2, y: H - 8, "text-anchor": "middle" }, fmtDay(d.date)));
+  });
+  box.append(svg, tip);
+  return box;
+}
+function hbars(items, total) {
+  const box = mk("div", "hbars"), max = Math.max(...items.map(i => i.cost), 1e-9);
+  items.forEach(it => {
+    const row = mk("div", "hbar"), tr = mk("div", "track"), f = mk("div", "fill");
+    f.style.width = Math.max(0.5, it.cost / max * 100) + "%"; tr.appendChild(f);
+    const n = mk("span", "n", it.name); n.title = it.name;
+    row.append(n, tr, mk("span", "c", fmtUsd(it.cost)));
+    row.setAttribute("aria-label", it.name + ": " + fmtUsd(it.cost) + (total ? " (" + Math.round(it.cost / total * 100) + "%)" : ""));
+    box.appendChild(row);
+  });
+  return box;
+}
+async function openUsage() {
+  const dlg = $("usage"), body = $("usagebody");
+  if (!dlg.open) dlg.showModal();
+  const r = await post("usage", {});
+  body.textContent = "";
+  if (!r || !r.days) { body.appendChild(mk("p", "empty-u", "Data biaya tidak bisa dibaca.")); return; }
+  const kp = mk("div", "kpis");
+  [["Hari ini", r.today], ["7 hari", r.week], ["30 hari", r.month], ["Giliran (30 hari)", r.turns]].forEach(([l, v]) => {
+    const k = mk("div", "kpi"); k.append(mk("div", "l", l), mk("div", "v", typeof v === "number" && l.startsWith("Giliran") ? String(v) : fmtUsd(v))); kp.appendChild(k);
+  });
+  body.appendChild(kp);
+  if (!r.turns) { body.appendChild(mk("p", "empty-u", "Belum ada biaya tercatat 30 hari terakhir. Angkanya muncul di sini setelah giliran pertama.")); return; }
+  body.appendChild(mk("h3", null, "Per hari"));
+  body.appendChild(dailyChart(r.days));
+  body.appendChild(mk("h3", null, "Per model"));
+  body.appendChild(hbars(r.models, r.month));
+  body.appendChild(mk("h3", null, "Per folder proyek"));
+  body.appendChild(hbars(r.repos, r.month));
+  const det = mk("details"); det.appendChild(mk("summary", null, "Lihat sebagai tabel"));
+  const tb = mk("table"), hd = mk("tr");
+  [["Tanggal", ""], ["Biaya", "r"], ["Giliran", "r"]].forEach(([h, c]) => { const th = mk("th", c || null, h); th.scope = "col"; hd.appendChild(th); });
+  tb.appendChild(hd);
+  r.days.slice().reverse().filter(d => d.turns).forEach(d => { const tr = mk("tr"); tr.append(mk("td", null, fmtDay(d.date) + " " + d.date.slice(0, 4)), mk("td", "r", "$" + d.cost.toFixed(4)), mk("td", "r", String(d.turns))); tb.appendChild(tr); });
+  det.appendChild(tb); body.appendChild(det);
+  body.appendChild(mk("p", "empty-u", "Dari catatan lokal di komputer ini (usage.jsonl), semua percakapan dan folder. Tagihan resmi ada di console Anthropic."));
+}
+$("cost").onclick = openUsage;
+H.open_usage = () => { if (!replaying) openUsage(); };
+
 // ---------- percakapan paralel: beberapa percakapan jalan bersamaan, pindah tanpa menghentikan ----------
 const drafts = {}, slotPrev = {};
 function switchSlot(id) {
@@ -8520,7 +8923,13 @@ class WebUI(UI):
         if get_session_messages is None:
             return
         msgs = [m for m in get_session_messages(session_id, directory=str(self.repo))
-                if not m.parent_tool_use_id and m.type in ("user", "assistant")][-limit:]
+                if not m.parent_tool_use_id and m.type in ("user", "assistant")]
+        until = getattr(self, "view_until", None)
+        if until:  # cabang /edit: tampilkan hanya sampai titik fork
+            cut = next((i for i, m in enumerate(msgs) if m.uuid == until), None)
+            if cut is not None:
+                msgs = msgs[:cut + 1]
+        msgs = msgs[-limit:]
         for m in msgs:
             content = m.message.get("content") if isinstance(m.message, dict) else None
             blocks = [{"type": "text", "text": content}] if isinstance(content, str) else (content or [])
@@ -8538,7 +8947,7 @@ class WebUI(UI):
                     elif not internal_user_text(text):  # obrolan internal (/goal, hook) tidak ditampilkan
                         shown = visible_user_text(text)  # tanpa isi file @mention / konteks yang disisipkan
                         if shown:
-                            self.hub.emit("user", {"text": shown})
+                            self.hub.emit("user", {"text": shown, "uuid": m.uuid or ""})
                 elif kind == "tool_use" and m.type == "assistant":
                     name, inp = b.get("name") or "", b.get("input") or {}
                     self.tool_names[b.get("id", "")] = name
@@ -8728,13 +9137,19 @@ class WebUI(UI):
             "session": self.session_id or "",
             "git": self.git_badge(), "is_git": self.git_top not in (None, False),
             "cost_all": (f"${self.app.total_cost():.4f}" if getattr(self, "app", None) is not None and len(self.app.slots) > 1 else ""),
-            "worktree": (self.worktree or {}).get("name", ""),
+            "worktree": (self.worktree or {}).get("name", ""), "ci": self.ci_status,
         }
 
     async def show_turn_changes(self, files: list[dict[str, Any]]) -> None:
         """GUI: kartu "N file berubah" dengan tombol ke panel Perubahan dan Commit."""
         self.hub.emit("changes", {"files": [{"path": f["path"], "status": f["status"]} for f in files[:200]],
                                   "add": sum(f["add"] for f in files), "del": sum(f["del"] for f in files)})
+
+    def on_checkpoint(self, uuid: str, label: str) -> None:
+        self.hub.emit("checkpoint", {"uuid": uuid, "text": label})
+
+    def notify_done(self, text: str) -> None:
+        self.hub.emit("notice", {"text": text})
 
     def hello(self) -> dict[str, Any]:
         return {"slot": getattr(self, "slot_id", ""), "repo": str(self.repo), "name": self.repo.name or str(self.repo), "modes": MODE_LABEL,
@@ -8822,6 +9237,8 @@ class WebUI(UI):
             data = await asyncio.to_thread(collect_changes, self, view if view in DIFF_VIEWS else "uncommitted")
             data.setdefault("files", [])
             return data
+        elif action == "usage":  # dashboard biaya (30 hari, dari catatan lokal)
+            return {"ok": True, **(await asyncio.to_thread(usage_stats))}
         elif action == "actions":  # menu Aksi: script proyek dari .claude-code-mini.json / t3.json
             acts, src = await asyncio.to_thread(load_actions, self.repo)
             return {"items": [{"name": str(a["name"])[:80], "command": clip(str(a["command"]), 160), "source": src}
@@ -8838,7 +9255,8 @@ class WebUI(UI):
         return {"ok": True}
 
 
-def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | None = None) -> Any:
+def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | None = None,
+                  extra_hosts: set[str] | None = None, any_ip: bool = False) -> Any:
     from starlette.applications import Starlette
     from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
     from starlette.routing import Route
@@ -8852,13 +9270,27 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
                                     "form-action 'none'"),
     }
 
+    allowed = loopback | {h.lower() for h in (extra_hosts or set())}
+
+    def name_ok(name: str) -> bool:
+        """Tolak DNS rebinding: nama host harus loopback / host --host / --allow-host. Alamat IP langsung aman
+        (rebinding butuh nama domain), jadi dengan --host 0.0.0.0 semua IP diterima."""
+        if name in allowed:
+            return True
+        if any_ip:
+            import ipaddress
+            with contextlib.suppress(ValueError):
+                ipaddress.ip_address(name)
+                return True
+        return False
+
     def host_ok(request: Any) -> bool:
         host = (request.headers.get("host") or "").lower()
         name = host[1:host.find("]")] if host.startswith("[") else host.rsplit(":", 1)[0]
-        if name not in loopback:  # tolak DNS rebinding: nama host harus loopback
+        if not name_ok(name):
             return False
         origin = request.headers.get("origin")
-        if origin and (urllib.parse.urlsplit(origin).hostname or "") not in loopback:
+        if origin and not name_ok((urllib.parse.urlsplit(origin).hostname or "").lower()):
             return False
         return True
 
@@ -8960,8 +9392,8 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
                              Route("/api/{action}", api, methods=["POST"])])
 
 
-async def start_web_server(make_app: Any, port: int) -> tuple[Any, asyncio.Task, int]:
-    """Jalankan uvicorn di event loop ini, di 127.0.0.1. Kalau port terpakai, coba port berikutnya.
+async def start_web_server(make_app: Any, port: int, host: str = "127.0.0.1") -> tuple[Any, asyncio.Task, int]:
+    """Jalankan uvicorn di event loop ini, di host (bawaan 127.0.0.1). Kalau port terpakai, coba port berikutnya.
     make_app(port) membuat aplikasinya setelah port-nya pasti."""
     import socket
 
@@ -8981,7 +9413,7 @@ async def start_web_server(make_app: Any, port: int) -> tuple[Any, asyncio.Task,
         if not WINDOWS:  # di Windows SO_REUSEADDR malah membolehkan dua proses memakai port yang sama
             s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
-            s.bind(("127.0.0.1", cand))
+            s.bind((host, cand))
         except OSError:
             s.close()
             continue
@@ -9236,6 +9668,54 @@ class GuiApp:
             _CONSOLE_VAR.reset(token)
 
 
+def local_ips() -> list[str]:
+    """IPv4 komputer ini yang bisa dihubungi perangkat lain (bukan loopback)."""
+    import socket
+    ips: list[str] = []
+    with contextlib.suppress(OSError):  # IP keluar utama (tidak ada paket yang benar-benar dikirim)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("10.255.255.255", 1))
+            ips.append(s.getsockname()[0])
+    with contextlib.suppress(OSError):
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ips.append(str(info[4][0]))
+    ts = tailscale_ip()
+    if ts:
+        ips.append(ts)
+    return [ip for ip in dict.fromkeys(ips) if ip and not ip.startswith("127.")]
+
+
+def tailscale_ip() -> str:
+    exe = shutil.which("tailscale") or ("/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+                                        if Path("/Applications/Tailscale.app/Contents/MacOS/Tailscale").exists() else "")
+    if not exe:
+        return ""
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        r = subprocess.run([exe, "ip", "-4"], capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL)
+        if r.returncode == 0 and r.stdout.strip():
+            return r.stdout.split()[0]
+    return ""
+
+
+def gui_bind(args: argparse.Namespace) -> tuple[str, set[str], bool, list[str]]:
+    """--host -> (alamat bind, nama host yang diterima, semua IP diterima?, URL IP untuk perangkat lain)."""
+    import socket
+    host = (getattr(args, "host", None) or "127.0.0.1").strip()
+    extra = {h.strip().lower() for h in (getattr(args, "allow_host", None) or []) if h.strip()}
+    if host in ("127.0.0.1", "localhost", "::1"):
+        return "127.0.0.1", extra, False, []
+    if host.lower() == "tailscale":
+        host = tailscale_ip()
+        if not host:
+            raise SystemExit("--host tailscale: IP Tailscale tidak ditemukan. Pastikan Tailscale terpasang dan tersambung "
+                             "(tailscale ip -4).")
+    name = socket.gethostname().lower()
+    extra |= {host.lower(), name, name.split(".")[0], name.split(".")[0] + ".local"}
+    if host == "0.0.0.0":
+        return host, extra, True, local_ips()
+    return host, extra, False, [host]
+
+
 def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continue_last: bool) -> WebUI:
     """Mode --gui: server web lokal + percakapan Claude (bisa beberapa sekaligus) di event loop yang sama, sampai
     /exit atau Ctrl+C di terminal."""
@@ -9254,8 +9734,9 @@ def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continu
             result.append(first.ui)
             # cookie per port: dua GUI di port berbeda tidak saling menimpa
             launch = [secrets.token_urlsafe(18)]
+            bind, extra, any_ip, lan_ips = gui_bind(args)
             server, task, port = await start_web_server(
-                lambda p: build_web_app(app, token, f"ccmini_{p}", launch), args.port)
+                lambda p: build_web_app(app, token, f"ccmini_{p}", launch, extra, any_ip), args.port, bind)
             url = f"http://127.0.0.1:{port}/?t={token}"
             # Browser dibuka dengan kode sekali pakai: baris perintah proses browser bisa dilihat proses lain (ps),
             # token permanennya tidak ikut di sana. URL ber-token hanya dicetak di terminal ini.
@@ -9264,9 +9745,21 @@ def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continu
             term.print(f"  {url}", soft_wrap=True, highlight=False)
             term.print("[dim]  " + ("Browser sudah dibuka. " if opened else "Buka URL di atas di browser. ")
                        + "Biarkan terminal ini terbuka; Ctrl+C (atau /exit di GUI) untuk berhenti.[/]")
-            if not opened:
+            if not opened and not lan_ips:
                 term.print(f"[dim]  Di server: jalankan di komputermu  ssh -L {port}:127.0.0.1:{port} user@server  "
                            "lalu buka URL itu di browser.[/]", soft_wrap=True)
+            if lan_ips:
+                term.print("[bold]  Dari HP / komputer lain:[/]")
+                for ip in lan_ips:
+                    term.print(f"    http://{ip}:{port}/?t={token}", soft_wrap=True, highlight=False)
+                tailnet = any(ip.startswith("100.") for ip in lan_ips)
+                term.print("[yellow]  ⚠ Siapa pun yang memegang URL ber-token ini bisa mengendalikan Claude di komputer ini "
+                           "(termasuk menjalankan command). Jangan dibagikan." + ("" if tailnet else
+                           " Koneksinya HTTP tanpa enkripsi: pakai hanya di jaringan tepercaya, atau lebih aman lewat "
+                           "Tailscale (--host tailscale).") + "[/]", soft_wrap=True)
+                if args.mode == "bypassPermissions":
+                    term.print("[bold red]  ⚠ Mode YOLO + akses dari jaringan: command dijalankan tanpa bertanya. "
+                               "Sangat tidak disarankan.[/]", soft_wrap=True)
             stopping = False
 
             def request_stop() -> None:  # Ctrl+C pertama: tutup semua percakapan dengan rapi; kedua: paksa
@@ -9343,6 +9836,18 @@ def after_session(ui: UI, action: Any, repo: Path) -> tuple[bool, str | None]:
                           + (f' · goal "{rich_escape(clip(oneline(had_goal.condition), 60))}" ikut dibatalkan'
                              if had_goal else "") + ")[/]")
         return False, None
+    if isinstance(action, tuple) and action[0] == "fork":  # /edit: cabang baru sampai sebelum pesan yang diedit
+        cost = ui.cost_total
+        fork = getattr(ui, "fork_at", None)
+        ui.reset()
+        ui.cost_base = cost
+        ui.pending_context.clear()
+        ui.view_until = fork[0] if fork else None  # type: ignore[attr-defined]
+        ui.new_view("resume", action[1])
+        ui.view_until = None  # type: ignore[attr-defined]
+        console.print("[dim]✎ Percakapan dikembalikan ke sebelum pesan itu (cabang baru; percakapan aslinya tetap ada di "
+                      "riwayat). Ubah pesannya lalu kirim.[/]")
+        return False, action[1]
     if isinstance(action, tuple) and action[0] == "resume":
         cost, had_goal = ui.cost_total, ui.goal
         ui.reset()
@@ -9406,6 +9911,11 @@ def main() -> None:
                    help=f"port GUI (default: {GUI_PORT}; kalau terpakai, dipilih port lain)")
     p.add_argument("--no-browser", action="store_true",
                    help="GUI: jangan buka browser otomatis (mis. di server; buka URL-nya lewat SSH tunnel)")
+    p.add_argument("--host", metavar="ALAMAT",
+                   help="GUI: buka akses dari HP / komputer lain: tailscale (disarankan, terenkripsi), IP tertentu, atau "
+                        "0.0.0.0 (semua jaringan). Bawaan: hanya komputer ini (127.0.0.1)")
+    p.add_argument("--allow-host", action="append", metavar="NAMA",
+                   help="GUI dengan --host: nama host tambahan yang diterima, mis. nama MagicDNS Tailscale")
     p.add_argument("-w", "--worktree", nargs="?", const="", metavar="NAMA",
                    help="kerjakan di git worktree terpisah (branch ccm/NAMA, folder kerja utama tidak tersentuh); "
                         "nama yang sudah ada = lanjutkan worktree itu")
@@ -9416,6 +9926,8 @@ def main() -> None:
         p.error("-p butuh isi prompt, mis. -p \"jalankan test\"")
     if args.gui and args.print:
         p.error("--gui tidak bisa digabung dengan -p")
+    if (args.host or args.allow_host) and not args.gui:
+        p.error("--host dan --allow-host hanya untuk --gui")
     if args.yolo:
         args.mode = "bypassPermissions"
     args.model_alias = args.model.lower() if args.model.lower() in MODEL_ALIASES else None

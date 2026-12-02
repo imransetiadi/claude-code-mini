@@ -296,6 +296,36 @@ def test_flow(g):
               and "tes-paralel" in hello.get("repo", "") and hello.get("repo") != str(REPO), json.dumps([sp, wt_slot, hello.get("repo")])[:500])
         g.api("close", {"id": sp.get("slot", "")})
 
+    # Edit dari sini: percakapan kembali ke sebelum pesan kedua (cabang baru), teksnya kembali ke kolom ketik
+    m = g.mark()
+    g.api("send", {"text": "[[say:edit-satu]]"}); g.turn_done(m)
+    m = g.mark()
+    g.api("send", {"text": "[[say:edit-dua]]"}); g.turn_done(m)
+    cp = g.wait(lambda e: e["type"] == "checkpoint" and "edit-dua" in e.get("text", ""), 30, m)
+    sid_before = g.wait(lambda e: e["type"] == "status" and e.get("session"), 10)["session"]
+    m = g.mark()
+    g.api("send", {"text": "/edit " + cp["uuid"]})
+    ask = g.wait(lambda e: e["type"] == "ask" and "Edit dari sini" in e.get("title", ""), 30, m)
+    g.api("answer", {"id": ask["id"], "value": "keep"})
+    pre = g.wait(lambda e: e["type"] == "prefill", 60, m)
+    reset = g.wait(lambda e: e["type"] == "reset" and e.get("kind") == "resume", 60, m)
+    replay = g.replay()
+    shown = " ".join(e.get("text", "") + e.get("html", "") for e in replay if e["type"] in ("user", "assistant"))
+    m2 = g.mark()
+    g.api("send", {"text": "[[say:sesudah-edit]]"})
+    after = g.wait(lambda e: e["type"] == "assistant" and "sesudah-edit" in e.get("html", ""), 90, m2)
+    g.turn_done(m2)
+    sid_after = g.wait(lambda e: e["type"] == "status" and e.get("session") and e["session"] != sid_before, 20, m2)
+    ids = [x["id"] for x in g.api("sessions", {}).get("items", [])]
+    check("G32 Edit dari sini: teks kembali ke kolom ketik, riwayat terpotong sebelum pesan itu, cabang baru jalan, aslinya tetap ada",
+          pre.get("text") == "[[say:edit-dua]]" and reset and "edit-satu" in shown and "edit-dua" not in shown and after
+          and sid_after and sid_before in ids and sid_after["session"] in ids,
+          json.dumps([pre, shown[:200], sid_before, ids[:4]])[:600])
+    us = g.api("usage", {})
+    check("G33 dashboard biaya: 30 hari, total & giliran dari catatan lokal, rincian per model",
+          us.get("ok") and len(us.get("days", [])) == 30 and us.get("turns", 0) >= 1 and us.get("month", 0) > 0
+          and us.get("models") and us["models"][0]["cost"] > 0, json.dumps(us)[:400])
+
     # plan mode -> persetujuan rencana (isi rencana dari file rencana)
     g.api("mode", {"mode": "plan"})
     g.wait(lambda e: e["type"] == "status" and e.get("mode") == "plan", 10)

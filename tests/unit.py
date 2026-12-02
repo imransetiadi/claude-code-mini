@@ -13,6 +13,8 @@ ng = importlib.util.module_from_spec(_spec); sys.modules["ccm"] = ng; _spec.load
 from claude_agent_sdk._internal.message_parser import parse_message
 from rich.console import Console
 ng.console = ng.Console(file=open(os.devnull, "w"), force_terminal=False, width=200, highlight=False)  # dummy; replaced per check
+import tempfile as _tf
+ng.COST_LOG = Path(_tf.mkdtemp()) / "usage.jsonl"  # tes tidak boleh menulis ke catatan biaya asli user (/cost)
 fails = []
 def check(name, cond, info=""):
     print(("ok   " if cond else "FAIL ") + name + (f"  [{info}]" if info and not cond else ""))
@@ -657,6 +659,19 @@ check("Y14 kode peluncuran browser berlaku sekali (lalu 403); URL ber-token dari
 st_big, _, _ = run(asgi(app, "POST", "/api/upload", "", {**H, "x-ccmini-token": "tok-rahasia",
                                                         "content-length": str(60 * 1024 * 1024)}))
 check("Y15 upload raksasa ditolak dari ukuran header-nya (413), sebelum dibaca", st_big == 413, str(st_big))
+lan = ng.build_web_app(None, "tok-rahasia", "ccmini_test", None, {"budi-mac", "budi-mac.local"}, True)
+codes = {h: run(asgi(lan, "GET", "/", "t=tok-rahasia", {"host": h}))[0]
+         for h in ("192.168.1.5:8765", "100.101.102.103:8765", "budi-mac.local:8765", "evil.example:8765", "127.0.0.1:8765")}
+no_tok = run(asgi(lan, "GET", "/", "", {"host": "192.168.1.5:8765"}))[0]
+bad_origin = run(asgi(lan, "POST", "/api/slots", "", {"host": "192.168.1.5:8765", "x-ccmini-token": "tok-rahasia", "origin": "http://evil.example"}))[0]
+plain = run(asgi(app, "GET", "/", "t=tok-rahasia", {"host": "192.168.1.5:8765"}))[0]
+check("Y16b --host: IP & nama komputer ini diterima, domain asing (DNS rebinding) & origin asing ditolak, token tetap wajib; tanpa --host IP ditolak",
+      codes == {"192.168.1.5:8765": 200, "100.101.102.103:8765": 200, "budi-mac.local:8765": 200, "evil.example:8765": 403, "127.0.0.1:8765": 200}
+      and no_tok == 403 and bad_origin == 403 and plain == 403, repr((codes, no_tok, bad_origin, plain)))
+b = ng.gui_bind(argparse.Namespace(host="192.168.1.5", allow_host=["kantor.tailnet.ts.net"]))
+check("Y16c gui_bind: IP tertentu -> bind ke IP itu, URL untuk perangkat lain, nama tambahan diterima",
+      b[0] == "192.168.1.5" and "kantor.tailnet.ts.net" in b[1] and b[2] is False and b[3] == ["192.168.1.5"]
+      and ng.gui_bind(argparse.Namespace(host=None, allow_host=None)) == ("127.0.0.1", set(), False, []), repr(b))
 
 # --- model dari mesin Claude Code
 class ModelClient:
@@ -825,6 +840,27 @@ check("Z22 --budget di GUI berlaku untuk total semua percakapan (termasuk yang s
 app.budget_hit = True
 res = run(app.handle_api("send", {"slot": "s1", "text": "halo"}))
 check("Z23 budget habis: pesan baru ditolak dengan alasan jelas", res.get("ok") is False and "Budget $1.0" in res.get("error", ""), repr(res))
+# --- /pr watch: pantau CI, minta Claude memperbaiki sekali per commit yang gagal, berhenti saat hijau
+seq = [("A", "pending"), ("A", "fail"), ("A", "fail"), ("B", "pending"), ("B", "pass")]
+state = {"i": 0}
+def fake_gh(repo, *args, timeout=60):
+    sha, bucket = seq[min(state["i"], len(seq) - 1)]
+    if args[:2] == ("pr", "view"):
+        return {"number": 7, "url": "https://x/pull/7", "state": "OPEN", "headRefOid": sha * 8}
+    state["i"] += 1
+    return [{"name": "tests", "bucket": bucket, "link": "https://github.com/o/r/actions/runs/1/job/2"}]
+saved = (ng.gh_json, ng.failed_logs, ng.PR_WATCH_POLL)
+ng.gh_json, ng.failed_logs, ng.PR_WATCH_POLL = fake_gh, (lambda repo, checks, limit=12000: "AssertionError: 1 != 2"), 0
+ui = mkui(); rang = []
+ui.notify_done = lambda text: rang.append(text)
+try:
+    out = capture(lambda: run(ng.pr_watch_loop(ui, "7")))
+finally:
+    ng.gh_json, ng.failed_logs, ng.PR_WATCH_POLL = saved
+queued = list(ui.prompt.queue)
+check("Z24 /pr watch: CI gagal -> Claude diminta memperbaiki (sekali per commit, dengan log), lalu selesai saat hijau",
+      len(queued) == 1 and "AssertionError: 1 != 2" in queued[0] and "AAAAAAAA" in queued[0] and "git push" in queued[0]
+      and "gagal" in out and "hijau" in out and rang == ["CI PR #7 hijau"] and ui.ci_status == "", repr((queued, out[-300:], rang)))
 print("\nFAILS (git/T3 additions):", fails[nfails:] or "none")
 
 sys.exit(1 if fails else 0)
