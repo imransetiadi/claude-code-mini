@@ -70,6 +70,15 @@ the tests again. Every part of the screen is explained in [Your first session](#
   ("running") list shows them all with their state (working, waiting for you, ready), the History button shows how
   many are open, and you get a notification when one finishes or needs permission. Up to 8 at once. Two
   conversations in the same folder can edit the same files, so give them separate tasks or use `--worktree`.
+- **Edit an earlier message**: `/edit` (or ✎ under your message in the GUI) takes the conversation, and optionally
+  the files, back to before that message and puts it in the message box to change and resend; the original
+  conversation stays in the history as it was.
+- **Watch a pull request's CI**: `/pr watch` checks the PR every 30 seconds; when a check fails, Claude gets the
+  failure log and is asked to fix it and push (up to 3 times), and you get a notification when it is green.
+- **Cost dashboard** in the GUI: click the cost in the bottom bar (or type `/cost`) for today / 7 / 30 days, a daily
+  chart, and the split per model and per project folder.
+- **Use the GUI from your phone**: `--gui --host tailscale` (or a LAN address) makes it reachable from other
+  devices, still behind the random token.
 - **Worktrees**: `claude-code-mini --worktree my-feature` works on its own branch in a separate git worktree, so your
   main checkout stays untouched.
 - **Project actions**: put setup, dev and test commands in `.claude-code-mini.json` (T3 Code's `t3.json` is read
@@ -618,13 +627,34 @@ are refused. `/exit`, **Keluar** or Ctrl+C in the terminal closes all of them, a
 each one.
 The terminal version runs one conversation at a time.
 
-> **Security.** The GUI server only accepts connections from the same computer, and every request must carry the
-> random token printed in the terminal (the `?t=…` part of the address), so other web pages cannot drive it. Don't
-> share the full address.
+> **Security.** By default the GUI server only accepts connections from the same computer, and every request must
+> carry the random token printed in the terminal (the `?t=…` part of the address), so other web pages cannot drive
+> it. Don't share the full address.
 
 Use `--port 9000` for another port (the default is 8765; if it is taken, the next free one is used). On a server,
 run `claude-code-mini --gui --no-browser`, connect with `ssh -L 8765:127.0.0.1:8765 user@server` from your own
 computer, and open the printed address in your browser.
+
+**From your phone or another computer.** Add `--host`:
+
+- `--host tailscale`: reachable over [Tailscale](https://tailscale.com) (encrypted, only your own devices). The
+  recommended way.
+- `--host 192.168.1.5` (this computer's LAN address) or `--host 0.0.0.0` (every network): reachable on the local
+  network, over plain HTTP, so only on a network you trust.
+
+The terminal then prints an address for other devices (`Dari HP / komputer lain`), still with the token: open it on
+the phone. Anyone with that address can drive Claude on this computer, including running commands, so don't share
+it, and don't combine it with `--yolo`. Requests whose host name isn't this computer's (DNS rebinding) are refused;
+add a Tailscale MagicDNS name with `--allow-host name.tailnet.ts.net` if you want to use it.
+
+**Editing an earlier message.** Point at one of your messages and click ✎ (or type `/edit`). Choose whether the
+files go back too; the conversation then continues from just before that message, which is back in the message
+box to change and send. The original conversation stays in the history as it was (this is a new branch of it).
+
+**Cost dashboard.** Click the cost in the bottom bar (or type `/cost`): today, 7 and 30 days and the number of
+turns, a daily chart (point at or Tab to a day for its cost and turns), and the split per model and per project
+folder, with a table view. It reads the local cost log on this computer, so the official bill is still the
+Anthropic console.
 
 ## Everyday use
 
@@ -667,6 +697,8 @@ computer, and open the printed address in your browser.
 | `/effort high` | Change how hard Claude thinks from the next request on: `low`, `medium`, `high`, `xhigh`, `max`, or `auto` (the model's default) |
 | `/rewind` | Restore files to how they were before an earlier prompt |
 | `/diff`, `/diff turn`, `/diff branch`, `/diff stat` | Show changes: not yet committed, made by the last turn, the whole branch, or only the file list (add file names to narrow it) |
+| `/edit` | Pick an earlier message: the conversation (and, if you want, the files) goes back to before it, and the message is put back to edit and resend. The original stays in the history |
+| `/pr watch`, `/pr watch 12`, `/pr watch stop` | Watch the CI of this branch's (or PR 12's) pull request; on a failure Claude gets the log and fixes it (up to 3 times) |
 | `/commit`, `/commit <message>` | Commit all changes; without a message Claude (Haiku) writes one from the diff for you to approve or edit |
 | `/pr` | Commit what is left, push, and open a GitHub pull request with a title and description Claude writes (needs `gh`) |
 | `/run`, `/run test` | List or run the project actions from `.claude-code-mini.json` / `t3.json`; the output goes to Claude |

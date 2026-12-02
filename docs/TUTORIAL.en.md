@@ -501,7 +501,7 @@ continue them either way (`--resume`, `-c`, or the Riwayat button).
 To stop, click **Keluar**, type `/exit`, or press **Ctrl+C** in its terminal. Reloading the page or opening another
 tab does not interrupt anything: the running conversation shows up again right away.
 
-> **Security.** The GUI server only accepts connections from the same computer, and every request must carry the
+> **Security.** By default the GUI server only accepts connections from the same computer (see section 16.2 for phones), and every request must carry the
 > random token printed in the terminal (the `?t=…` part of the address). Other web pages you open cannot send
 > commands to Claude through it. Don't share the full address.
 
@@ -913,6 +913,11 @@ Pilih nomor (Enter untuk batal) ›
 When a conversation is continued, its last few messages are shown as a reminder. Claude Code's auto-compact stays
 on: when the context is nearly full, the conversation is summarized automatically.
 
+**Edit an earlier message (`/edit`).** Pick one of your messages (in the GUI: point at it and click ✎). Choose
+whether the files go back too; the conversation then continues from just before that message, which is back in
+the message box to change and send again. The original conversation stays in the history as it was (this is a new
+branch of it).
+
 ## 10. Models, effort, and cost
 
 | Alias | Model |
@@ -947,6 +952,10 @@ Saving money:
 - `/clear` when you switch topics, `/compact` when a conversation gets long.
 - Attach only the files you need.
 - Always set `--budget` for long or unattended jobs.
+
+**Cost dashboard (GUI).** Click the cost in the bottom bar (or type `/cost`): today, 7 and 30 days and the number of
+turns, a daily chart (point at or Tab to a day for its numbers), and the split per model and per project folder, with
+a table view. It reads the local `usage.jsonl`; the official bill is still the Anthropic console.
 
 ## 11. Background agents and commands
 
@@ -1182,6 +1191,18 @@ If the server uses another port (it is part of the printed address), replace bot
 still only listens on the server's `127.0.0.1`, so it is not exposed to the internet; you reach it only through your
 SSH tunnel.
 
+### 16.2 The GUI from your phone or another computer (`--host`)
+
+- `--host tailscale`: reachable over [Tailscale](https://tailscale.com) (encrypted, only your own devices). The
+  recommended way.
+- `--host 192.168.1.5` (this computer's LAN address) or `--host 0.0.0.0` (every network): reachable on the local
+  network over plain HTTP, so only on a network you trust.
+
+The terminal then prints an address for other devices (`Dari HP / komputer lain`), still with the token: open it on
+the phone. Anyone with that address can drive Claude on this computer, including running commands, so don't share
+it, and don't combine it with `--yolo`. Host names other than this computer's are refused (DNS rebinding protection);
+add a Tailscale MagicDNS name with `--allow-host name.tailnet.ts.net` to use it.
+
 ## 17. Updating and uninstalling
 
 Updating to the newest version takes one command:
@@ -1388,6 +1409,11 @@ After `/pr` creates a branch from main, **local main is reset to `origin/main`**
 branch), so your next `git pull` stays clean. When the branch **already has an open pull request**, `/pr` just pushes
 the new commits to it.
 
+**Watch CI (`/pr watch`).** Checks this branch's pull request (or `/pr watch 12` for PR 12) every 30 seconds. When a
+check fails, Claude gets the failure log and is asked to fix it and push to the same branch (up to 3 times, once per
+commit). When everything is green you get a notification. The CI state shows in the toolbar; `/pr watch stop` stops
+watching.
+
 **Worktrees.** `claude-code-mini --worktree login-fix` creates a separate working copy under
 `~/.local/share/claude-code-mini/worktrees/` on branch `ccm/login-fix` and starts the session there; your main checkout
 is not touched. Running the same command again continues that worktree.
@@ -1468,6 +1494,8 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `--gui` | open the GUI in your browser (section 4.1) |
 | `--port PORT` | GUI port (default: 8765; if it is taken, the next free one is used) |
 | `--no-browser` | GUI: don't open a browser (e.g. on a server, section 16.1) |
+| `--host ADDRESS` | GUI: reachable from a phone/other computer: `tailscale`, an IP, or `0.0.0.0` (section 16.2) |
+| `--allow-host NAME` | GUI with `--host`: an extra accepted host name |
 | `-w`, `--worktree [NAME]` | work in a separate git worktree on branch `ccm/NAME` (section 20) |
 
 ### B. In-session commands
@@ -1490,6 +1518,8 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `/copy` / `/copy N` | copy Claude's last answer / code block N (section 7.5) |
 | `/resume` / `/resume ID` | continue an older conversation in this folder / go straight to conversation ID |
 | `/rewind` | restore files to how they were before an earlier prompt |
+| `/edit` | edit an earlier message: the conversation (and files) go back to before it (section 9) |
+| `/pr watch [number\|stop]` | watch a pull request's CI; on failure Claude fixes it (section 20) |
 | `/diff [turn\|branch\|stat] [file]` | show changes (section 20) |
 | `/commit [message]` | commit all changes; without a message Claude writes it |
 | `/pr` | push + GitHub pull request (needs `gh`) |

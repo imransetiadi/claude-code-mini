@@ -483,7 +483,7 @@ dilanjutkan dari mana saja (`--resume`, `-c`, atau tombol Riwayat).
 Untuk berhenti, klik **Keluar**, ketik `/exit`, atau tekan **Ctrl+C** di terminalnya. Me-reload atau membuka tab
 baru tidak memutus apa pun: percakapan yang sedang berjalan langsung tampil lagi.
 
-> **Keamanan.** Server GUI hanya menerima koneksi dari komputer itu sendiri, dan setiap permintaan harus membawa
+> **Keamanan.** Bawaannya, server GUI hanya menerima koneksi dari komputer itu sendiri (lihat bagian 16.2 untuk HP), dan setiap permintaan harus membawa
 > token acak yang dicetak di terminal (bagian `?t=…` di alamatnya). Halaman web lain yang kamu buka tidak bisa
 > mengirim perintah ke Claude lewat GUI ini. Jangan bagikan alamat lengkapnya.
 
@@ -872,6 +872,10 @@ Pilih nomor (Enter untuk batal) ›
 Saat percakapan dilanjutkan, beberapa pesan terakhirnya ditampilkan sebagai pengingat. Auto-compact Claude Code
 tetap aktif: kalau konteks hampir penuh, percakapan diringkas otomatis.
 
+**Edit pesan lama (`/edit`).** Pilih salah satu pesanmu (di GUI: arahkan kursor ke pesannya lalu klik ✎). Pilih
+apakah file ikut dikembalikan; percakapan lalu lanjut dari tepat sebelum pesan itu, dan pesannya kembali ke kolom
+ketik untuk diubah lalu dikirim lagi. Percakapan aslinya tetap ada di riwayat seperti semula (ini cabang baru).
+
 ## 10. Model, effort, dan biaya
 
 | Alias | Model |
@@ -906,6 +910,11 @@ Tips hemat:
 - `/clear` saat ganti topik, `/compact` kalau percakapan sudah panjang.
 - Lampirkan file seperlunya saja.
 - Selalu pasang `--budget` untuk pekerjaan panjang atau otomatis.
+
+**Dashboard biaya (GUI).** Klik angka biaya di bar bawah (atau ketik `/cost`): biaya hari ini, 7 hari, 30 hari, dan
+jumlah giliran, grafik per hari (arahkan kursor atau Tab ke harinya untuk melihat angkanya), plus rincian per model
+dan per folder proyek, dengan tampilan tabel. Datanya dari catatan lokal `usage.jsonl`; tagihan resminya tetap di
+console Anthropic.
 
 ## 11. Agent dan command di background
 
@@ -1137,6 +1146,18 @@ ssh -i kunci.pem -L 8765:127.0.0.1:8765 ubuntu@ALAMAT-SERVER
 Kalau server memakai port lain (tercetak di alamatnya), ganti kedua angka `8765` dengan port itu. Server GUI tetap
 hanya mendengarkan di `127.0.0.1` server, jadi tidak terbuka ke internet; aksesnya cuma lewat tunnel SSH-mu.
 
+### 16.2 GUI dari HP atau komputer lain (`--host`)
+
+- `--host tailscale`: bisa dibuka lewat [Tailscale](https://tailscale.com) (terenkripsi, hanya perangkatmu sendiri).
+  Cara yang disarankan.
+- `--host 192.168.1.5` (alamat LAN komputer ini) atau `--host 0.0.0.0` (semua jaringan): bisa dibuka di jaringan
+  lokal, lewat HTTP tanpa enkripsi, jadi hanya di jaringan yang kamu percaya.
+
+Terminal lalu mencetak alamat untuk perangkat lain (`Dari HP / komputer lain`), tetap dengan token; buka alamat itu
+di HP. Siapa pun yang memegang alamat itu bisa mengendalikan Claude di komputer ini (termasuk menjalankan command):
+jangan dibagikan, dan jangan dipakai bersama `--yolo`. Nama host selain milik komputer ini ditolak (perlindungan DNS
+rebinding); tambahkan nama MagicDNS Tailscale dengan `--allow-host nama.tailnet.ts.net` kalau mau memakainya.
+
 ## 17. Update dan uninstall
 
 Update ke versi terbaru cukup dengan satu perintah:
@@ -1340,6 +1361,11 @@ Setelah `/pr` membuat branch baru dari main, **main lokal dikembalikan ke `origi
 branch baru), jadi `git pull` berikutnya tetap bersih. Kalau branch itu **sudah punya pull request terbuka**, `/pr`
 cukup mem-push commit baru ke PR tersebut.
 
+**Pantau CI (`/pr watch`).** Memantau check pull request branch ini (atau `/pr watch 12` untuk PR nomor 12) setiap 30
+detik. Kalau ada yang gagal, log kegagalannya dikirim ke Claude dengan permintaan untuk memperbaiki lalu push ke branch
+yang sama (maksimal 3 kali, sekali per commit). Kalau semuanya hijau, kamu dapat notifikasi. Status CI tampil di
+toolbar; `/pr watch stop` menghentikannya.
+
 **Worktree.** `claude-code-mini --worktree fitur-login` membuat salinan kerja terpisah di
 `~/.local/share/claude-code-mini/worktrees/` dengan branch `ccm/fitur-login`, lalu memulai sesi di sana; folder kerja
 utama tidak tersentuh. Perintah yang sama sekali lagi melanjutkan worktree itu.
@@ -1420,6 +1446,8 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `--gui` | buka tampilan GUI di browser (bagian 4.1) |
 | `--port PORT` | port GUI (bawaan: 8765; kalau terpakai, dipilih port berikutnya) |
 | `--no-browser` | GUI: jangan buka browser otomatis (mis. di server, bagian 16.1) |
+| `--host ALAMAT` | GUI: bisa dibuka dari HP/komputer lain: `tailscale`, IP, atau `0.0.0.0` (bagian 16.2) |
+| `--allow-host NAMA` | GUI dengan `--host`: nama host tambahan yang diterima |
 | `-w`, `--worktree [NAMA]` | kerjakan di git worktree terpisah, branch `ccm/NAMA` (bagian 20) |
 
 ### B. Perintah di dalam sesi
@@ -1442,6 +1470,8 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `/copy` / `/copy N` | salin jawaban terakhir Claude / blok kode nomor N (bagian 7.5) |
 | `/resume` / `/resume ID` | lanjutkan percakapan lama di folder ini / langsung ke percakapan ID itu |
 | `/rewind` | kembalikan file ke kondisi sebelum prompt tertentu |
+| `/edit` | edit pesan lama: percakapan (dan file) kembali ke sebelum pesan itu (bagian 9) |
+| `/pr watch [nomor\|stop]` | pantau CI pull request; kalau gagal, Claude memperbaikinya (bagian 20) |
 | `/diff [turn\|branch\|stat] [file]` | lihat perubahan (bagian 20) |
 | `/commit [pesan]` | commit semua perubahan; tanpa pesan = ditulis Claude |
 | `/pr` | push + pull request GitHub (butuh `gh`) |
