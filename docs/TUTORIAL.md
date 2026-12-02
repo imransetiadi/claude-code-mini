@@ -30,7 +30,7 @@ lihat bagian 2.3 dan 3.5.
 18. [Troubleshooting](#18-troubleshooting)
 19. [FAQ](#19-faq)
 20. [Git: perubahan, commit, pull request, worktree](#20-git-perubahan-commit-pull-request-worktree)
-21. [Percakapan paralel di GUI](#21-percakapan-paralel-di-gui)
+21. [Percakapan paralel (GUI dan terminal)](#21-percakapan-paralel-gui-dan-terminal)
 22. [Lampiran](#22-lampiran)
 
 ---
@@ -1392,7 +1392,7 @@ dibaca):
 `runOnWorktreeCreate` jalan sekali saat worktree baru dibuat. Di GUI, aksinya ada di menu **▶ Aksi**, dan perubahannya
 ada di panel **Perubahan** (tombol branch di bar atas, atau Ctrl+Shift+G).
 
-## 21. Percakapan paralel di GUI
+## 21. Percakapan paralel (GUI dan terminal)
 
 Di GUI, beberapa percakapan bisa jalan bersamaan, masing-masing dengan proses Claude sendiri. Saat Claude sedang
 bekerja, **+ Baru** tidak menghentikannya, tapi menanyakan di mana percakapan baru dibuka:
@@ -1406,6 +1406,13 @@ Mengklik percakapan lama di riwayat saat Claude bekerja juga membukanya berdampi
 sidebar menampilkan semua percakapan yang terbuka beserta statusnya (sedang bekerja, menunggu jawabanmu, siap, plus nama
 worktree-nya), dan angka di tombol **Riwayat** menunjukkan jumlahnya. ✕ menutup percakapan (prosesnya berhenti,
 percakapannya tetap di riwayat). Maksimal 8 percakapan.
+
+**Di terminal:** `/paralel <tugas>` menjalankan tugas lain bersamaan sebagai `claude-code-mini -p` di latar (tambahkan
+`--worktree` untuk folder & branch sendiri). Toolbar menampilkan `⧉ 1 paralel` selama berjalan dan memberi tahu saat
+selesai; `/paralel` menampilkan daftarnya, `/paralel 2` hasilnya plus perintah `--resume` untuk melanjutkan percakapan
+itu secara interaktif, `/paralel stop 2` menghentikannya. Di latar tidak ada yang bisa menjawab izin, jadi tugasnya
+jalan di mode `acceptEdits` (edit file boleh; command hanya kalau aturan izinmu membolehkan). Biayanya tercatat di
+dashboard biaya dan `/cost`, tidak di total sesi pada toolbar.
 
 **Budget berlaku untuk semuanya.** `--budget 5` di GUI adalah batas *total* semua percakapan, termasuk yang sudah
 ditutup. Bar bawah menampilkan `biaya percakapan ini · semua $…`. Begitu totalnya habis, giliran yang sedang jalan
@@ -1477,6 +1484,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `/pr` | push + pull request GitHub (butuh `gh`) |
 | `/run [nama\|nomor]` | daftar / jalankan aksi proyek |
 | `/worktree [remove <nama>\|prune]` | daftar / hapus / bersihkan worktree |
+| `/paralel <tugas>` / `/paralel` / `/paralel 2` | tugas lain di latar / daftar / hasil (bagian 21) |
 | `/clear` | mulai percakapan baru |
 | `/exit` (atau `/quit`) | keluar |
 
