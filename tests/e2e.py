@@ -513,6 +513,51 @@ def test_paste_and_tools():
           r.returncode != 0 and "tidak ada di folder ini" in out, out[-400:])
 
 
+def test_arrow_keys():
+    """Menu panah sungguhan (Windows: ConPTY -> msvcrt \\xe0 + H/P; macOS/Linux: termios): ↓↓↑ lalu Enter memilih
+    pilihan 2 di panel izin; ↓ + Enter memilih jawaban kedua di pertanyaan Claude; banner bertanda ⚛."""
+    t = Term(APP + [str(REPO), "--model", "haiku", "--mode", "default"], env=env(), log=str(OUT / "tui-arrows.raw"))
+    try:
+        t.wait(r"shift\+tab", timeout=90)
+        time.sleep(1.0)
+        check("AR0 banner aplikasi bertanda ⚛", t.has("⚛ claude-code-mini"), t.screen_text()[:300])
+        n = t.count(r"✓ Selesai")
+        t.type(f'[[sh:{PY} -c "print(24680)"]]')
+        t.key("Enter")
+        t.wait(r"Claude minta izin", timeout=90)
+        t.wait(r"pilih · Enter kirim", timeout=30)
+        time.sleep(0.5)
+        for k in ("Down", "Down", "Up"):
+            t.key(k)
+            time.sleep(0.2)
+        screen = t.screen_text()
+        t.key("Enter")
+        t.wait(r"✓ Selesai", after=n, timeout=90)
+        hist = t.history()
+        check("AR1 panel izin dengan panah: ↓↓↑ menyorot pilihan 2, Enter memilihnya (izin disimpan), command jalan",
+              re.search(r"❯ 2 Ya, dan jangan tanya lagi", screen) is not None and "› 2" in hist
+              and ("Aturan ditambahkan" in hist or "tanpa tanya sampai keluar" in hist) and hist.count("24680") >= 2,
+              screen[-700:])
+        n = t.count(r"✓ Selesai")
+        t.type("[[ask:Pakai database apa?|Postgres|SQLite]]")
+        t.key("Enter")
+        t.wait(r"Pakai database apa\?", timeout=90)
+        t.wait(r"pilih · Enter kirim", timeout=30)
+        time.sleep(0.5)
+        t.key("Down")
+        time.sleep(0.2)
+        t.key("Enter")
+        t.wait(r"✓ Selesai", after=n, timeout=90)
+        hist = t.history()
+        check("AR2 pertanyaan Claude dengan panah: ↓ + Enter -> jawaban kedua sampai ke Claude",
+              "→ SQLite" in hist and re.search(r"JAWABAN:.*SQLite", hist) is not None, hist[-700:])
+        t.key("C-d")
+        t.wait_exit(20)
+    finally:
+        if t.alive():
+            t.kill()
+
+
 def test_parallel():
     """/paralel: tugas lain jalan bersamaan sebagai proses -p di latar; status di toolbar, hasil + cara melanjutkan."""
     t = Term(APP + [str(REPO), "--model", "haiku"], env=env(), log=str(OUT / "tui-paralel.raw"))
@@ -558,6 +603,7 @@ def main():
             test_questions()
             test_paste_and_tools()
             test_parallel()
+            test_arrow_keys()
     finally:
         fake.terminate()
     (OUT / "results.txt").write_text("\n".join(results) + f"\nFAILS: {fails or 'none'}\n", encoding="utf-8")
