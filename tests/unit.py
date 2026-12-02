@@ -947,4 +947,20 @@ finally:
         ng.PREFS_FILE.unlink()
 print("\nFAILS (git/T3 additions):", fails[nfails:] or "none")
 
+# ---------------------------------------------------------------- registry perintah, /memory, status line, vim, log
+nfails = len(fails)
+check("K1 tiap perintah di LOCAL_COMMANDS punya handler, dan sebaliknya",
+      set(ng.COMMANDS) == set(ng.LOCAL_COMMANDS), repr(set(ng.COMMANDS) ^ set(ng.LOCAL_COMMANDS)))
+check("K2 alias menunjuk ke perintah yang ada", all(t in ng.COMMANDS for t in ng.COMMAND_ALIASES.values()))
+ui = mkui()
+out = capture(lambda: run(ng.handle_command("/help", None, ui)))
+check("K3 /help menampilkan alias", "(juga /quit)" in out and "(juga /parallel)" in out, out[:400])
+ui.tasks = {}
+res = run(ng.handle_command("/quit", None, ui))
+check("K4 alias /quit = /exit", res == "exit", repr(res))
+out = capture(lambda: globals().__setitem__("_r", run(ng.handle_command("/tidakada", None, ui))))
+check("K5 perintah tak dikenal", _r is None and "Perintah tidak dikenal" in out, out)
+check("K6 path di awal pesan dikirim sebagai pesan biasa", run(ng.handle_command("/Users/x/gambar.png", None, ui)) == "prompt")
+print("\nFAILS (improvements):", fails[nfails:] or "none")
+
 sys.exit(1 if fails else 0)
