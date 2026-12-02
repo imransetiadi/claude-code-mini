@@ -1082,6 +1082,10 @@ finally:
             h.close(); ng.LOG.removeHandler(h)
     ng.LOG_DIR, ng.LOG_FILE = saved_log
     _sh.rmtree(logdir, ignore_errors=True)
+check("M27 perm_reason: alasan generik disembunyikan, yang dikenal diterjemahkan, sisanya utuh",
+      ng.perm_reason("This command requires approval") == "" and ng.perm_reason(None) == ""
+      and ng.perm_reason("This command contains multiple operations.") == "command ini berisi beberapa operasi"
+      and ng.perm_reason("Matched rule Bash(rm:*)") == "Matched rule Bash(rm:*)")
 print("\nFAILS (improvements):", fails[nfails:] or "none")
 
 sys.exit(1 if fails else 0)

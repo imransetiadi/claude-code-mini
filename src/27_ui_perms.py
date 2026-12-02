@@ -1,3 +1,19 @@
+# Alasan izin dari Claude Code yang hanya mengulang "perlu persetujuan" (tidak menambah informasi): disembunyikan.
+GENERIC_PERM_REASON = re.compile(r"^(this )?(command|tool|operation|action)?\s*(requires?|needs?) (user )?(approval|permission|confirmation)\.?$", re.I)
+PERM_REASON_ID = {
+    "this command contains multiple operations": "command ini berisi beberapa operasi",
+    "path is outside allowed working directories": "path di luar folder yang diizinkan",
+}
+
+
+def perm_reason(reason: Any) -> str:
+    """Alasan izin yang layak ditampilkan (bahasa Indonesia bila dikenal), atau "" kalau generik/kosong."""
+    text = str(reason or "").strip()
+    if not text or GENERIC_PERM_REASON.match(text):
+        return ""
+    return PERM_REASON_ID.get(text.rstrip(".").lower(), text)
+
+
 class UIPermissionMixin:
     """Bagian UI: izin tool (can_use_tool), AskUserQuestion, dan persetujuan rencana (mode plan)."""
 
@@ -106,8 +122,9 @@ class UIPermissionMixin:
         if summary:
             head.append(f"({summary})")
         body: list[Any] = [head] + ([detail] if detail is not None else [])
-        if getattr(ctx, "decision_reason", None):
-            body.append(Text(f"Alasan: {ctx.decision_reason}", style="dim"))
+        reason = perm_reason(getattr(ctx, "decision_reason", None))
+        if reason:
+            body.append(Text(f"Alasan: {reason}", style="dim"))
         if getattr(ctx, "blocked_path", None):
             body.append(Text(f"Di luar folder yang diizinkan: {ctx.blocked_path}", style="dim"))
         title = getattr(ctx, "title", None) or "Claude minta izin"

@@ -30,6 +30,7 @@ function jump() { const sb = main.style.scrollBehavior; main.style.scrollBehavio
 function toBottom(stick) { if (stick) jump(); else if (!nearBottom()) { $("tobottom").hidden = false; $("tobottom").classList.add("new"); } }
 function add(node, isLog) {
   const stick = nearBottom();
+  sealSteps();
   const empty = chat.querySelector(".empty");
   if (empty) empty.remove();
   chat.appendChild(node);
@@ -110,16 +111,18 @@ async function copyText(text) {
     return ok;
   }
 }
-function copyBtn(tip, getText) {
-  const b = mk("button", "cpy"); b.type = "button"; b.innerHTML = ICON_COPY;
+function copyBtn(tip, getText, label) {  // label: teks di samping ikon (mis. "Salin" di bawah jawaban)
+  const b = mk("button", "cpy" + (label ? " wide" : "")); b.type = "button";
+  const paint = (svg, text) => { b.innerHTML = svg; if (label) b.appendChild(document.createTextNode(text)); };
+  paint(ICON_COPY, label);
   b.dataset.tip = tip; b.setAttribute("aria-label", tip);
   b.onclick = async (e) => {
     e.stopPropagation();
     const ok = await copyText(getText());
-    b.innerHTML = ok ? ICON_OK : ICON_COPY; b.classList.toggle("ok", ok); b.classList.toggle("fail", !ok);
+    paint(ok ? ICON_OK : ICON_COPY, ok ? "Disalin" : label); b.classList.toggle("ok", ok); b.classList.toggle("fail", !ok);
     b.dataset.tip = ok ? "Disalin" : "Gagal menyalin";
     clearTimeout(b._t);
-    b._t = setTimeout(() => { b.innerHTML = ICON_COPY; b.classList.remove("ok", "fail"); b.dataset.tip = tip; }, 1600);
+    b._t = setTimeout(() => { paint(ICON_COPY, label); b.classList.remove("ok", "fail"); b.dataset.tip = tip; }, 1600);
   };
   return b;
 }
@@ -156,7 +159,7 @@ const sideOpen = () => document.body.classList.contains("side-open");
 const SIDE_KEY = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘B" : "Ctrl+B";
 function setSide(open, remember) {
   document.body.classList.toggle("side-open", open);
-  ["histbtn", "sidetoggle"].forEach(id => $(id).setAttribute("aria-pressed", open ? "true" : "false"));
+  $("sidetoggle").setAttribute("aria-pressed", open ? "true" : "false");
   const tip = (open ? "Sembunyikan" : "Tampilkan") + " riwayat obrolan (" + SIDE_KEY + ")";
   ["sidetoggle", "sidehide"].forEach(id => { $(id).title = tip; $(id).setAttribute("aria-label", tip); });
   $("side").inert = !open;  // tersembunyi: isinya tidak bisa difokus lewat Tab
@@ -451,6 +454,48 @@ function showUpdate(text) {
   $("notice").hidden = false;
 }
 
+// ---------- kelompok langkah: kartu tool berturut-turut; yang sudah sukses diciutkan jadi satu baris ----------
+let steps = null;  // kelompok yang masih menerima kartu (selama belum ada elemen lain sesudahnya)
+const ICON_CARET = '<svg class="ic caret" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M181.66,133.66l-80,80a8,8,0,0,1-11.32-11.32L164.69,128,90.34,53.66a8,8,0,0,1,11.32-11.32l80,80A8,8,0,0,1,181.66,133.66Z"/></svg>';
+function stepsGroup() {
+  if (steps && steps.el === chat.lastElementChild) return steps;
+  const el = mk("div", "steps open"), head = mk("button", "steps-head"), body = mk("div", "steps-body");
+  head.type = "button"; head.setAttribute("aria-expanded", "true");
+  head.innerHTML = ICON_CARET; head.appendChild(mk("span", "steps-sum"));
+  head.onclick = () => { const o = !el.classList.contains("open"); el.classList.toggle("open", o); head.setAttribute("aria-expanded", o ? "true" : "false"); el.dataset.user = "1"; };
+  el.append(head, body);
+  const stick = nearBottom();
+  chat.appendChild(el); lastLog = null;
+  toBottom(stick);
+  steps = { el, head, body, cards: [] };
+  return steps;
+}
+function stepsSummary(g) {  // "3 langkah · Update ×2 · Bash" (+ "1 gagal" / "berjalan…")
+  const counts = new Map();
+  g.cards.forEach(c => counts.set(c.dataset.name, (counts.get(c.dataset.name) || 0) + 1));
+  const names = [...counts].map(([n, k]) => n + (k > 1 ? " ×" + k : "")).join(" · ");
+  const err = g.cards.filter(c => c.classList.contains("err")).length, run = g.cards.some(c => c.classList.contains("run"));
+  let t = (g.cards.length === 1 ? names + (g.cards[0].dataset.sum ? " · " + g.cards[0].dataset.sum : "") : g.cards.length + " langkah · " + names);
+  if (err) t += " · " + err + " gagal";
+  g.head.querySelector(".steps-sum").textContent = t;
+  g.el.classList.toggle("err", !!err); g.el.classList.toggle("run", run);
+  g.head.title = run ? "Sedang berjalan" : "Klik untuk " + (g.el.classList.contains("open") ? "menyembunyikan" : "melihat") + " rincian langkah";
+}
+function sealSteps() {  // ada elemen lain sesudah kelompok: ciutkan kalau semua langkahnya sukses
+  const g = steps;
+  if (!g) return;
+  steps = null;
+  stepsSummary(g);
+  if (g.el.dataset.user) return;  // dibuka/ditutup sendiri oleh user: jangan diubah
+  const ok = g.cards.every(c => !c.classList.contains("run") && !c.classList.contains("err"));
+  g.el.classList.toggle("open", !ok); g.head.setAttribute("aria-expanded", ok ? "false" : "true");
+}
+function addTool(card) {
+  const g = stepsGroup(), stick = nearBottom();
+  g.body.appendChild(card); g.cards.push(card); stepsSummary(g);
+  toBottom(stick);
+}
+
 // ---------- event dari claude-code-mini ----------
 const H = {
   user(ev) {  // lampiran tampil sebagai label kecil, bukan daftar path
@@ -500,7 +545,7 @@ const H = {
   models(ev) { st.models = ev.models || {}; st.modelInfo = ev.model_info || {}; selects(); },
   reset(ev) {  // percakapan berganti: lembar baru, bukan lanjut di bawah percakapan sebelumnya
     switching(false);
-    chat.textContent = ""; tools.clear(); asks.clear(); lastLog = null; answers.length = 0; lastSpeaker = ""; lastUserText = "";
+    chat.textContent = ""; tools.clear(); asks.clear(); lastLog = null; steps = null; answers.length = 0; lastSpeaker = ""; lastUserText = "";
     if (ev.kind === "resume") {
       const t = mk("div", "convtitle"); t.appendChild(mk("span", null, ev.title || "Percakapan sebelumnya")); chat.appendChild(t);
     } else chat.appendChild(emptyState());
@@ -523,7 +568,7 @@ const H = {
     if (ev.text) {
       answers.push(ev.text);
       const acts = mk("div", "acts");
-      acts.appendChild(copyBtn("Salin jawaban · /copy", () => ev.text));
+      acts.appendChild(copyBtn("Salin jawaban · /copy", () => ev.text, "Salin"));
       if (lastUserText && !lastUserText.startsWith("/")) acts.appendChild(retryBtn(lastUserText));
       box.appendChild(acts);
     }
@@ -540,19 +585,26 @@ const H = {
   tool(ev) {
     if (!ev.nested) speaker();
     const card = mk("div", "tool run" + (ev.nested ? " nested" : ""));
+    card.dataset.name = ev.name || ""; card.dataset.sum = (ev.summary || "").slice(0, 80);
     const head = mk("div", "head");
     head.appendChild(mk("span", "dot", "●"));
     head.appendChild(mk("span", "name", ev.name));
     if (ev.summary) head.appendChild(mk("span", "sum", ev.summary));
     if (ev.copy) head.appendChild(copyBtn("Salin command", () => ev.copy));
     card.appendChild(head);
-    if (ev.detail) { const pre = mk("pre", "detail"); pre.innerHTML = ev.detail; card.appendChild(pre); }
+    if (ev.detail) {  // satu baris (mis. keterangan command) = teks biasa; beberapa baris (diff, kode) = monospace
+      const pre = mk("pre", "detail"); pre.innerHTML = ev.detail;
+      if (!pre.textContent.trim().includes("\n")) pre.classList.add("prose");
+      card.appendChild(pre);
+    }
     tools.set(ev.id, card);
-    add(card);
+    addTool(card);
   },
   tool_result(ev) {
     const box = mk("div", "result" + (ev.error ? " err" : ""));
-    box.appendChild(mk("pre", null, "⎿  " + ev.summary));
+    const out = mk("pre", null, ev.summary || "");
+    if (!(ev.summary || "").includes("\n") && !ev.full) out.classList.add("prose");
+    box.appendChild(out);
     if (ev.full) {
       const d = mk("details");
       d.appendChild(mk("summary", null, "Lihat output lengkap"));
@@ -565,9 +617,37 @@ const H = {
     card.classList.remove("run");
     if (ev.error) card.classList.add("err");
     card.appendChild(box);
+    const g = card.closest(".steps");
+    if (g) {
+      if (steps && steps.el === g) stepsSummary(steps);
+      else {  // kelompok sudah ditutup (hasil datang belakangan): perbarui ringkasannya
+        const cards = [...g.querySelectorAll(":scope > .steps-body > .tool")];
+        stepsSummary({ el: g, head: g.querySelector(".steps-head"), cards });
+        if (ev.error && !g.dataset.user) { g.classList.add("open"); g.querySelector(".steps-head").setAttribute("aria-expanded", "true"); }
+      }
+    }
     toBottom(stick);
   },
   log(ev) {
+    // akhir giliran: "✓ Selesai" lalu "  ·  4 langkah · … · biaya: $x · total sesi: $y" (bisa datang sebagai dua event)
+    const tmp = mk("div"); tmp.innerHTML = ev.html;
+    const txt = tmp.textContent.trim();
+    const head = /^(✓ (?:Selesai|Respons otomatis selesai))(?:\s+·\s+(.+))?$/s.exec(txt);
+    const tail = !head && lastLog && lastLog.classList.contains("donestat") && !lastLog.dataset.full
+      && lastLog === chat.lastElementChild && /^·\s+(.+)$/s.exec(txt);
+    if (head || tail) {
+      const row = head ? mk("div", "donestat") : lastLog;
+      if (head) { row.appendChild(mk("span", "ok", head[1])); row.title = head[1]; add(row, true); }
+      const stats = head ? head[2] : tail[1];
+      if (stats) {
+        const parts = stats.split(" · ").map(x => x.trim());
+        const dur = parts.find(x => / detik$/.test(x)), cost = (parts.find(x => /^biaya: /.test(x)) || "").replace(/^biaya: /, "");
+        [dur, cost.replace(/^\$(\d+\.\d{2})\d*$/, "$$$1")].filter(Boolean).forEach(x => row.appendChild(mk("span", null, x)));
+        row.title = row.title + " · " + parts.join(" · ");
+        row.dataset.full = "1";
+      }
+      return;
+    }
     if (lastLog && lastLog === chat.lastElementChild) {
       const stick = nearBottom();
       lastLog.insertAdjacentHTML("beforeend", ev.html);
@@ -666,10 +746,8 @@ const H = {
     $("cost").textContent = (s.cost || "") + (s.cost_all ? " · semua " + s.cost_all : "");
     $("cost").title = s.cost_all ? "Biaya percakapan ini · total semua percakapan yang terbuka (--budget berlaku untuk totalnya)" : "Biaya percakapan ini";
     $("goal").innerHTML = s.goal ? icon("target") : ""; if (s.goal) $("goal").appendChild(document.createTextNode(s.goal.replace(EMOJI_LEAD, "")));
-    const narrow = (input.clientWidth || window.innerWidth) < 600;  // lebar kolom pesan (panel samping ikut dihitung)
-    input.placeholder = s.busy
-      ? (narrow ? "Pesan susulan… (Esc = hentikan)" : "Ketik pesan susulan… Enter = kirim (dibaca Claude setelah langkah ini) · Esc = hentikan")
-      : (narrow ? "Ketik pesan…" : "Ketik pesan… Enter kirim · Shift+Enter baris baru · / perintah · @ file · ! command");
+    input.placeholder = s.busy ? "Pesan susulan (dibaca Claude setelah langkah ini)…" : "Ketik pesan…";
+    keyHint();
     title();
   },
   fatal(ev) { banner(ev.text, "err"); },
@@ -855,6 +933,10 @@ function guard(cmd) {
     return confirm("Claude masih bekerja atau ada tugas background; " + word + " akan menghentikannya. Lanjut?");
   return true;
 }
+// baris petunjuk tombol di bawah kolom pesan: tampil untuk pengguna baru, hilang setelah beberapa pesan terkirim
+const HINT_SENDS = 5;
+function hintCount() { try { return Number(localStorage.getItem("ccmini.hintsends") || 0); } catch (e) { return HINT_SENDS; } }
+function keyHint() { $("keyhint").hidden = st.busy || hintCount() >= HINT_SENDS || !!input.value; }
 function send() {
   let text = input.value.trim();
   if (pending.some(a => a.state === "busy")) { toast("Tunggu sebentar, lampiran masih diunggah…"); return; }
@@ -881,14 +963,20 @@ function send() {
   });
   sent.push(text); histIdx = -1;
   input.value = ""; autosize(); hideSugg();
+  try { localStorage.setItem("ccmini.hintsends", String(hintCount() + 1)); } catch (e) { /* tanpa storage */ }
+  keyHint();
 }
-document.querySelectorAll("[data-cmd]").forEach(b => b.onclick = () => {
-  const cmd = b.dataset.cmd;
-  if (cmd === "/exit" && !confirm("Tutup claude-code-mini? Percakapan tetap tersimpan dan bisa dilanjutkan nanti.")) return;
+function runCmd(cmd) {
+  if (cmd === "/exit") {
+    const busy = st.busy || st.asking || st.tasks.length;
+    if (!confirm(busy ? "Claude masih bekerja. Tutup claude-code-mini dan hentikan pekerjaannya?\n\nPercakapan tetap tersimpan dan bisa dilanjutkan nanti."
+                      : "Tutup claude-code-mini? Percakapan tetap tersimpan dan bisa dilanjutkan nanti.")) return;
+    post("send", { text: cmd }); return;
+  }
   if (cmd === "/clear") { goConversation(cmd); return; }
   if (!guard(cmd)) return;
   post("send", { text: cmd });
-});
+}
 $("send").onclick = send;
 $("stop").onclick = () => post("stop");
 function pickSetting(action, body) {
@@ -930,6 +1018,7 @@ function selects() {
     ef.dataset.sig = levels.join();
   }
   ef.value = st.effort;
+  settingsChip();
 }
 
 // saran /perintah dan @path
@@ -971,7 +1060,7 @@ function applySugg(it) {
   if (it.value.endsWith("/") || it.value.endsWith("\\")) scheduleSugg();  // folder: lanjut ke isinya
 }
 
-input.addEventListener("input", () => { if (histIdx >= 0 && input.value !== sent[histIdx]) histIdx = -1; autosize(); scheduleSugg(); });
+input.addEventListener("input", () => { if (histIdx >= 0 && input.value !== sent[histIdx]) histIdx = -1; autosize(); scheduleSugg(); keyHint(); });
 input.addEventListener("blur", () => setTimeout(hideSugg, 150));
 input.addEventListener("keydown", (e) => {
   if (!sugg.hidden && suggItems.length) {
@@ -1015,7 +1104,6 @@ document.addEventListener("keydown", (e) => {
   if (e.key.length === 1 && e.key !== " " && t.tagName !== "BUTTON") input.focus();  // mengetik di mana saja -> kolom pesan
 });
 
-$("histbtn").onclick = () => setSide(!sideOpen(), true);
 $("sidetoggle").onclick = () => setSide(!sideOpen(), true);
 $("sidehide").onclick = () => setSide(false, true);
 document.addEventListener("keydown", (e) => {  // Ctrl+B / ⌘B: tampilkan/sembunyikan sidebar (juga saat mengetik)
@@ -1025,7 +1113,7 @@ document.addEventListener("keydown", (e) => {  // Ctrl+B / ⌘B: tampilkan/sembu
 });
 $("sidenew").onclick = () => goConversation("/clear");
 document.addEventListener("click", (e) => {  // layar sempit: sidebar menutupi halaman, klik di luarnya = tutup
-  if (sideOpen() && !sideWide() && !$("side").contains(e.target) && !e.target.closest("#histbtn, #sidetoggle")) setSide(false, false);
+  if (sideOpen() && !sideWide() && !$("side").contains(e.target) && !e.target.closest("#sidetoggle")) setSide(false, false);
 });
 {
   const savedOpen = () => { try { return localStorage.getItem("ccmini.side") !== "0"; } catch (e) { return true; } };
@@ -1210,8 +1298,12 @@ H.open_changes = (ev) => { if (!replaying) setChanges(true, ev.view || "uncommit
     $("gitbtn").hidden = !s.is_git;
     if (g !== chg.git) {
       chg.git = g;
-      $("gittext").textContent = g.replace(/^⎇\s*/, "") || "Perubahan";  // ikon cabang sudah ada di tombol
-      $("gitbtn").classList.toggle("dirty", g.includes("±"));
+      const m = /^⎇?\s*(.*?)\s*(?:±(\d+))?$/.exec(g) || [], br = m[1] || "", n = m[2] ? Number(m[2]) : 0;
+      $("gittext").textContent = br || "Perubahan";  // ikon cabang sudah ada di tombol
+      const cnt = $("gitcount"); cnt.hidden = !n; cnt.textContent = n ? n + " berubah" : "";
+      $("gitbtn").classList.toggle("dirty", !!n);
+      $("gitbtn").title = (br ? "Branch " + br + " · " : "") + (n ? n + " file berubah, belum di-commit" : "tidak ada perubahan yang belum di-commit")
+        + " · klik untuk melihat diff, commit, atau buat PR (Ctrl+Shift+G)";
       if (chgOpen() && !st.busy) loadChanges();
     }
   };
@@ -1431,6 +1523,68 @@ $("actmenu").addEventListener("keydown", (e) => {
   } else if (e.key === "Tab") closeActMenu(false);
 });
 document.addEventListener("click", (e) => { if (!$("actmenu").hidden && !$("actmenu").contains(e.target)) closeActMenu(false); });
+
+// ---------- menu ⋯ (percakapan baru, rewind, bantuan, keluar) & panel Mode/Model/Effort ----------
+function popup(menu, btn, below) {  // menu melayang di dekat tombolnya: Esc / klik di luar = tutup, panah = pindah
+  document.body.appendChild(menu);
+  const items = () => [...menu.querySelectorAll("button, select")];
+  const close = (focusBtn) => {
+    if (menu.hidden) return;
+    menu.hidden = true; btn.setAttribute("aria-expanded", "false");
+    if (focusBtn) btn.focus();
+  };
+  const open = () => {
+    menu.hidden = false; btn.setAttribute("aria-expanded", "true");
+    const r = btn.getBoundingClientRect();
+    menu.style.left = Math.max(8, Math.min(below ? r.right - menu.offsetWidth : r.left, innerWidth - menu.offsetWidth - 8)) + "px";
+    menu.style.top = (below ? r.bottom + 8 : Math.max(8, r.top - menu.offsetHeight - 8)) + "px";
+    const first = items()[0]; if (first) first.focus();
+  };
+  btn.addEventListener("click", (e) => { e.stopPropagation(); if (menu.hidden) open(); else close(false); });
+  menu.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(true); return; }
+    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && e.target.tagName === "BUTTON") {
+      const list = items(), i = list.indexOf(document.activeElement);
+      e.preventDefault(); e.stopPropagation();
+      list[(i + (e.key === "ArrowDown" ? 1 : -1) + list.length) % list.length].focus();
+    }
+  });
+  document.addEventListener("click", (e) => { if (!menu.hidden && !menu.contains(e.target)) close(false); });
+  return { open, close };
+}
+const ICON_PLUS = '<svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg>';
+const ICON_REWIND = '<svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M232,144a64.07,64.07,0,0,1-64,64H80a8,8,0,0,1,0-16h88a48,48,0,0,0,0-96H51.31l34.35,34.34a8,8,0,0,1-11.32,11.32l-48-48a8,8,0,0,1,0-11.32l48-48A8,8,0,0,1,85.66,45.66L51.31,80H168A64.07,64.07,0,0,1,232,144Z"/></svg>';
+const ICON_EXIT = '<svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M120,216a8,8,0,0,1-8,8H48a8,8,0,0,1-8-8V40a8,8,0,0,1,8-8h64a8,8,0,0,1,0,16H56V208h56A8,8,0,0,1,120,216Zm109.66-93.66-40-40a8,8,0,0,0-11.32,11.32L204.69,120H112a8,8,0,0,0,0,16h92.69l-26.35,26.34a8,8,0,0,0,11.32,11.32l40-40A8,8,0,0,0,229.66,122.34Z"/></svg>';
+const MORE = [
+  ["/clear", ICON_PLUS, "Percakapan baru", "Konteks lama dibuang (tetap ada di riwayat)"],
+  ["/rewind", ICON_REWIND, "Rewind", "Kembalikan file ke sebelum prompt tertentu"],
+  ["/help", icon("question"), "Bantuan", "Perintah dan pintasan"],
+  null,
+  ["/exit", ICON_EXIT, "Keluar", "Tutup claude-code-mini; percakapan tetap tersimpan"],
+];
+const moreMenu = popup($("moremenu"), $("morebtn"), true);
+MORE.forEach(it => {
+  if (!it) { $("moremenu").appendChild(mk("div", "menu-sep")); return; }
+  const [cmd, svg, label, sub] = it, b = mk("button", cmd === "/exit" ? "danger" : null);
+  b.type = "button"; b.setAttribute("role", "menuitem");
+  const nm = mk("span"); nm.innerHTML = svg; nm.appendChild(document.createTextNode(label));
+  b.append(nm, mk("small", null, sub));
+  b.onclick = () => { moreMenu.close(false); runCmd(cmd); };
+  $("moremenu").appendChild(b);
+});
+popup($("setpanel"), $("setbtn"), false);
+["mode", "model", "effort"].forEach(id => $(id).addEventListener("change", settingsChip));
+function settingsChip() {  // ringkasan di footer: "Sonnet 5.5 · auto-terima edit · effort tinggi"
+  const label = (sel) => { const o = sel.options[sel.selectedIndex]; return o ? o.textContent : ""; };
+  const model = (((st.modelInfo || {})[st.model] || {}).label || label($("model")) || st.model || "").split(" · ")[0];
+  const mode = (label($("mode")) || "").replace(/^[^\p{L}\p{N}]+/u, "");
+  const bits = [model, mode];
+  if (st.effort) bits.push("effort " + (st.efforts[st.effort] || st.effort));
+  $("settext").textContent = bits.filter(Boolean).join(" · ");
+  const b = $("setbtn");
+  b.classList.toggle("yolo", st.mode === "bypassPermissions");
+  b.title = "Mode izin, model, dan effort (klik untuk ganti) · Shift+Tab = ganti mode";
+}
 
 applyTheme();
 chat.appendChild(emptyState());

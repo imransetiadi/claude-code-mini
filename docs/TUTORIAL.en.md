@@ -479,10 +479,14 @@ terminal; only the presentation differs:
   (section 6.7).
 - **New version.** When a newer version is on GitHub, a strip at the top of the page says so, with a button that
   copies the `claude-code-mini --update` command (section 17).
-- **Bottom bar.** Permission mode, model and effort selectors (section 10), context usage, cost, goal, and
+- **Bottom bar.** One button summarizing the model and permission mode (e.g. `Sonnet 5.5 · auto-terima edit`); click
+  it to change the permission mode, model and effort (section 10). Next to it: context usage, cost, goal, and
   background tasks.
-- **Top bar.** **Baru** ("new", `/clear`), **Riwayat** ("history": show or hide the history sidebar), **Rewind**,
-  **Bantuan** ("help"), the theme button and **Keluar** ("quit").
+- **Top bar.** The sidebar button (show or hide the history), the project folder, the git branch
+  (`main · 3 berubah`, "3 changed"), the theme button, and the **⋯** menu with **Percakapan baru** ("new
+  conversation", `/clear`), **Rewind**, **Bantuan** ("help") and **Keluar** ("quit").
+- **Claude's steps.** Finished tool cards collapse into one line (`3 langkah · Update ×2 · Bash`); click it to see
+  the details. Failed or running steps stay open.
 - **`!command`.** A command started with `!` shows as running above the message box and can be stopped with
   **■ Stop** or Esc.
 
@@ -499,9 +503,9 @@ terminal; only the presentation differs:
 
 All other commands and shortcuts (`!command`, `@file`, `# note`, `/goal`, `/tasks`, `/model`, …) are typed into the
 message box, as in the terminal. Conversations from the GUI and the terminal are stored in the same place, so you can
-continue them either way (`--resume`, `-c`, or the Riwayat button).
+continue them either way (`--resume`, `-c`, or the history sidebar).
 
-To stop, click **Keluar**, type `/exit`, or press **Ctrl+C** in its terminal. Reloading the page or opening another
+To stop, choose **⋯ → Keluar**, type `/exit`, or press **Ctrl+C** in its terminal. Reloading the page or opening another
 tab does not interrupt anything: the running conversation shows up again right away.
 
 > **Security.** By default the GUI server only accepts connections from the same computer (see section 16.2 for phones), and every request must carry the
@@ -1573,7 +1577,7 @@ The GUI can run several conversations at once, each with its own Claude process.
 
 Clicking an old conversation in the history while Claude works also opens it alongside. The **Sedang berjalan**
 ("running") list in the sidebar shows every open conversation and its state (working, waiting for you, ready, plus its
-worktree name), and the number on the **Riwayat** button counts them. ✕ closes one (its process stops, the conversation
+worktree name), and the number on the sidebar button counts them. ✕ closes one (its process stops, the conversation
 stays in the history). Up to 8 at once.
 
 **In the terminal:** `/paralel <task>` runs another task at the same time as a background `claude-code-mini -p` run

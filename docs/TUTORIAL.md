@@ -461,9 +461,12 @@ Isinya sama dengan versi terminal, hanya tampilannya berbeda:
   **Biarkan Claude memutuskan** menyerahkan pilihannya ke Claude (bagian 6.7).
 - **Versi baru.** Kalau ada versi baru di GitHub, strip di atas halaman memberi tahu, dengan tombol untuk menyalin
   perintah `claude-code-mini --update` (bagian 17).
-- **Bawah.** Pilihan mode izin, model, dan effort (bagian 10), pemakaian konteks, biaya, goal, dan tugas background.
-- **Atas.** Tombol **Baru** (`/clear`), **Riwayat** (tampilkan/sembunyikan sidebar riwayat), **Rewind**,
-  **Bantuan**, tombol tema, dan **Keluar**.
+- **Bawah.** Satu tombol ringkasan model & mode izin (mis. `Sonnet 5.5 · auto-terima edit`); klik untuk mengganti
+  mode izin, model, dan effort (bagian 10). Di sebelahnya pemakaian konteks, biaya, goal, dan tugas background.
+- **Atas.** Tombol sidebar (tampilkan/sembunyikan riwayat), folder proyek, branch git (`main · 3 berubah`), tombol
+  tema, dan menu **⋯** berisi **Percakapan baru** (`/clear`), **Rewind**, **Bantuan**, dan **Keluar**.
+- **Langkah Claude.** Kartu tool yang sudah selesai diciutkan jadi satu baris (`3 langkah · Update ×2 · Bash`);
+  klik untuk melihat rinciannya. Langkah yang gagal atau masih berjalan tetap terbuka.
 - **`!command`.** Command yang dijalankan dengan `!` terlihat sedang berjalan di atas kolom pesan dan bisa
   dihentikan dengan **■ Stop** atau Esc.
 
@@ -480,9 +483,9 @@ Isinya sama dengan versi terminal, hanya tampilannya berbeda:
 
 Semua perintah dan shortcut lain (`!command`, `@file`, `# catatan`, `/goal`, `/tasks`, `/model`, …) diketik di
 kolom pesan, sama seperti di terminal. Percakapan dari GUI dan terminal tersimpan di tempat yang sama, jadi bisa
-dilanjutkan dari mana saja (`--resume`, `-c`, atau tombol Riwayat).
+dilanjutkan dari mana saja (`--resume`, `-c`, atau sidebar riwayat).
 
-Untuk berhenti, klik **Keluar**, ketik `/exit`, atau tekan **Ctrl+C** di terminalnya. Me-reload atau membuka tab
+Untuk berhenti, pilih **⋯ → Keluar**, ketik `/exit`, atau tekan **Ctrl+C** di terminalnya. Me-reload atau membuka tab
 baru tidak memutus apa pun: percakapan yang sedang berjalan langsung tampil lagi.
 
 > **Keamanan.** Bawaannya, server GUI hanya menerima koneksi dari komputer itu sendiri (lihat bagian 16.2 untuk HP), dan setiap permintaan harus membawa
@@ -1518,7 +1521,7 @@ bekerja, **+ Baru** tidak menghentikannya, tapi menanyakan di mana percakapan ba
 
 Mengklik percakapan lama di riwayat saat Claude bekerja juga membukanya berdampingan. Daftar **Sedang berjalan** di
 sidebar menampilkan semua percakapan yang terbuka beserta statusnya (sedang bekerja, menunggu jawabanmu, siap, plus nama
-worktree-nya), dan angka di tombol **Riwayat** menunjukkan jumlahnya. ✕ menutup percakapan (prosesnya berhenti,
+worktree-nya), dan angka di tombol sidebar menunjukkan jumlahnya. ✕ menutup percakapan (prosesnya berhenti,
 percakapannya tetap di riwayat). Maksimal 8 percakapan.
 
 **Di terminal:** `/paralel <tugas>` menjalankan tugas lain bersamaan sebagai `claude-code-mini -p` di latar (tambahkan
