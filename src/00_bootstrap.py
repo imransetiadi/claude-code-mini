@@ -1025,7 +1025,7 @@ def update_self() -> None:
                     "claude-code-mini diperbarui ke versi terbaru."), "green")
     with contextlib.suppress(OSError):
         UPDATE_FILE.write_text(json.dumps({"checked": time.time(), "remote": new_sha}), encoding="utf-8")
-    sys.exit(subprocess.call([sys.executable, str(dst), "--setup"]))
+    sys.exit(subprocess.call([sys.executable, str(dst), "--setup"], env={**os.environ, "CCMINI_LANG": LANG}))
 
 
 def install_facts() -> dict[str, str]:

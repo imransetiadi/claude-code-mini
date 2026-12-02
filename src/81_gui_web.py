@@ -318,9 +318,11 @@ class WebUI(UI):
         return bool(pending)
 
     def models_payload(self) -> dict[str, Any]:
-        return {"models": dict(MODEL_ALIASES),
-                "model_info": {v: {"label": model_label(v), "efforts": MODEL_INFO.get(v, {}).get("efforts") or []}
-                               for v in MODEL_ALIASES.values()}}
+        ids = [*MODEL_ALIASES.values(), *([self.args.model] if getattr(self.args, "model", None) else [])]
+        return {"models": dict(model_choices()),
+                "model_info": {v: {"label": model_label(v),
+                                   "efforts": (MODEL_INFO.get(v) or MODEL_INFO.get(model_base(v)) or {}).get("efforts") or []}
+                               for v in ids}}
 
     def models_changed(self) -> None:
         self.hub.emit("models", self.models_payload())

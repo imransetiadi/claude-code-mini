@@ -693,6 +693,20 @@ check("Y16 alias model mengikuti mesin; sesi yang memakai alias ikut pindah ke m
       and ng.model_label("claude-fable-5-2") == "Fable 5.2 · $8/$40 per Mtok"
       and ng.MODEL_INFO["claude-fable-5-2"]["efforts"] == ["low", "medium", "high"] and "default" not in ng.MODEL_ALIASES, out)
 ng.MODEL_ALIASES.clear(); ng.MODEL_ALIASES.update(old_aliases); ng.MODEL_INFO.clear(); ng.MODEL_INFO.update(old_info)
+# Mesin bisa memberi entri tambahan untuk model yang sama (mis. 'claude-fable-5-2[1m]' karena pengaturan Claude Code user)
+# dan keterangan tanpa harga: daftar pilihan harus satu baris per model, dan harga tetap tampil.
+ng.MODEL_INFO.clear()
+run(ng.load_models(ModelClient(), mkui(), [
+    {"value": "claude-fable-5-2[1m]", "resolvedModel": "claude-fable-5-2", "description": "Fable 5.2 · Most capable"},
+    {"value": "opus", "resolvedModel": "claude-opus-5-5", "description": "Opus 5.5 · Best for everyday · $4/$20 per Mtok"}]))
+choices = ng.model_choices()
+check("Y16b model yang sama dari dua alias tampil sekali (alias pendek), harga dari tabel cadangan kalau mesin tidak memberi",
+      [v for _, v in choices].count("claude-fable-5-2") == 1 and ("fable", "claude-fable-5-2") in choices
+      and ng.model_label("claude-fable-5-2") == "Fable 5.2 · $8/$40 per Mtok"
+      and ng.model_label("claude-fable-5-2[1m]") == "Fable 5.2 · $8/$40 per Mtok"
+      and ng.model_label("claude-opus-5-5") == "Opus 5.5 · $4/$20 per Mtok"
+      and ng.model_label("claude-haiku-4-5") == "Haiku 4.5" and ng.model_label("custom-model") == "", repr(choices))
+ng.MODEL_ALIASES.clear(); ng.MODEL_ALIASES.update(old_aliases); ng.MODEL_INFO.clear(); ng.MODEL_INFO.update(old_info)
 
 # --- riwayat biaya
 ng.COST_LOG = tmpd / "usage.jsonl"
@@ -1087,6 +1101,51 @@ check("M27 perm_reason: alasan generik disembunyikan, yang dikenal diterjemahkan
       ng.perm_reason("This command requires approval") == "" and ng.perm_reason(None) == ""
       and ng.perm_reason("This command contains multiple operations.") == "command ini berisi beberapa operasi"
       and ng.perm_reason("Matched rule Bash(rm:*)") == "Matched rule Bash(rm:*)")
+
+# ============ L) bahasa: Inggris bawaan, Indonesia pilihan (/language, --lang, CCMINI_LANG, config.json) ============
+saved_cfg, saved_argv, saved_env = ng.CONFIG_FILE, sys.argv[:], os.environ.get("CCMINI_LANG")
+cfgdir = Path(_tf.mkdtemp())
+ng.CONFIG_FILE = cfgdir / "config.json"
+try:
+    os.environ.pop("CCMINI_LANG", None); sys.argv = ["claude-code-mini"]
+    check("L1 tanpa pengaturan apa pun bahasanya Inggris", ng.detect_lang() == "en", ng.detect_lang())
+    ng.CONFIG_FILE.write_text('{"language": "id", "other": 1}', encoding="utf-8")
+    a = ng.detect_lang()
+    os.environ["CCMINI_LANG"] = "english"; b = ng.detect_lang()
+    sys.argv = ["claude-code-mini", "--lang", "indonesia"]; c = ng.detect_lang()
+    sys.argv = ["claude-code-mini", "--lang=en"]; d = ng.detect_lang()
+    check("L2 urutan: --lang > CCMINI_LANG > config.json > Inggris; nama bahasa (english/indonesia) dikenali",
+          (a, b, c, d) == ("id", "en", "id", "en"), repr((a, b, c, d)))
+    sys.argv = ["claude-code-mini"]
+    ng.set_lang("en")
+    en_mode, en_cmd, en_t = ng.MODE_LABEL.get("plan"), dict(ng.LOCAL_COMMANDS).get("/language"), ng.T("Done", "Selesai")
+    cfg = json.loads(ng.CONFIG_FILE.read_text(encoding="utf-8"))
+    check("L3 set_lang('en'): teks modul ikut Inggris, disimpan ke config.json tanpa menghapus isian lain",
+          en_t == "Done" and en_mode and "rencana" not in en_mode.lower() and cfg == {"language": "en", "other": 1},
+          repr((en_mode, en_cmd, cfg)))
+    ui = mkui(); changed = []
+    ui.language_changed = lambda: changed.append(ng.LANG)
+    out = capture(lambda: run(ng.cmd_language(None, ui, "id")))
+    out2 = capture(lambda: run(ng.cmd_language(None, ui, "klingon")))
+    out3 = capture(lambda: run(ng.cmd_language(None, ui, "")))
+    check("L4 /language id: ganti ke Indonesia, UI diberi tahu, bahasa tak dikenal ditolak, tanpa argumen = status",
+          ng.LANG == "id" and changed == ["id"] and "Bahasa Indonesia" in out and "tidak dikenal" in out2
+          and "Bahasa:" in out3 and json.loads(ng.CONFIG_FILE.read_text(encoding="utf-8"))["language"] == "id",
+          repr((out, out2, out3)))
+    check("L5 /bahasa dan /lang adalah alias /language", ng.COMMAND_ALIASES.get("/bahasa") == "/language"
+          and ng.COMMAND_ALIASES.get("/lang") == "/language" and "/language" in dict(ng.LOCAL_COMMANDS))
+    ng.set_lang("en", save=False)
+    tok = mkui().add_attachment(Path("a.png")) if hasattr(ng.UI, "add_attachment") else "[Image #1]"
+    heads = [ng.find_att_head("x\n\n" + h + "\n- /tmp/a.png") for h in ng.ATT_HEADS]
+    check("L6 teks dari sesi Inggris dan Indonesia sama-sama dikenali (token lampiran, kepala lampiran)",
+          tok.startswith("[Image #") and all(i > 0 for i in heads)
+          and ng.UI.ATT_TOKEN_RE.findall("[Image #1] [File #2] [Gambar #3] [Lampiran #4]") == ["1", "2", "3", "4"],
+          repr((tok, heads)))
+finally:
+    ng.set_lang("id", save=False)
+    ng.CONFIG_FILE, sys.argv = saved_cfg, saved_argv
+    if saved_env is None: os.environ.pop("CCMINI_LANG", None)
+    else: os.environ["CCMINI_LANG"] = saved_env
 print("\nFAILS (improvements):", fails[nfails:] or "none")
 
 sys.exit(1 if fails else 0)

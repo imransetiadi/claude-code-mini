@@ -43,7 +43,8 @@ lihat bagian 2.3 dan 3.5.
 - **Selalu memakai API key** (`ANTHROPIC_API_KEY`), jadi biayanya dibayar per pemakaian lewat Claude Console. Kalau
   ternyata mesin Claude memakai sumber login lain (mis. langganan Claude Pro/Max), claude-code-mini langsung
   berhenti supaya tagihan tidak nyasar ke kuota langganan.
-- **Tampilan berbahasa Indonesia.**
+- **Tampilan dua bahasa.** Bawaannya bahasa Inggris; ganti ke bahasa Indonesia dengan `/language id`
+  (sekali saja, diingat untuk berikutnya). Lihat [bagian 3.6](#36-memilih-bahasa-tampilan).
 - **Satu file Python.** Library-nya dipasang ke virtualenv sendiri, tanpa sudo dan tanpa pip global.
 
 Di dalamnya Claude bisa melakukan hal yang sama seperti di Claude Code: membaca dan mengedit file (dengan diff
@@ -148,7 +149,18 @@ irm https://raw.githubusercontent.com/imransetiadi/claude-code-mini/main/install
 > terminal lokal MobaXterm atau jendela Git Bash terpisah. Di WSL, pakai baris macOS/Linux: versi Linux-nya
 > dipasang di dalam WSL.
 
-Saat muncul `Tempel API key`, tempel key-nya lalu tekan Enter. Key tidak tampil di layar. Installer mengecek key ke
+Installer berbahasa Inggris. Supaya pesan installer (dan tampilan claude-code-mini sesudahnya) berbahasa
+Indonesia, jalankan dengan `CCMINI_LANG=id`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/imransetiadi/claude-code-mini/main/install.sh | CCMINI_LANG=id bash
+```
+
+```powershell
+$env:CCMINI_LANG = "id"; irm https://raw.githubusercontent.com/imransetiadi/claude-code-mini/main/install.ps1 | iex
+```
+
+Saat muncul `Tempel API key` (dalam bahasa Inggris: `Paste your API key`), tempel key-nya lalu tekan Enter. Key tidak tampil di layar. Installer mengecek key ke
 Anthropic lewat permintaan gratis; key yang ditolak (`Key ditolak Anthropic (401)`) diminta lagi, maksimal tiga kali,
 dan Enter kosong melewati langkah ini. Setelah muncul `claude-code-mini siap dipakai`, buka terminal baru (di Windows
 cukup jendela yang sama), masuk ke folder proyek, lalu jalankan `claude-code-mini`. Lanjut ke
@@ -315,6 +327,26 @@ Selebihnya sama dengan di macOS dan Linux. Beberapa hal yang berbeda di Windows:
 | Baris baru | Alt+Enter dipakai Windows Terminal untuk layar penuh. Akhiri baris dengan `\` lalu Enter. |
 | Folder proyek | `claude-code-mini C:\proyek\app`, atau `claude-code-mini .` dari dalam foldernya. |
 | Tidur | Selama claude-code-mini berjalan, Windows dicegah sleep (layar tetap boleh mati), seperti di macOS (bagian 8.3). |
+
+### 3.6 Memilih bahasa tampilan
+
+Tampilan claude-code-mini berbahasa Inggris secara bawaan. Semua teks di terminal dan GUI tersedia juga dalam
+bahasa Indonesia; tutorial ini memakai tampilan bahasa Indonesia. Cara memilihnya:
+
+| Cara | Contoh | Berlaku |
+|---|---|---|
+| Di dalam sesi | `/language id` atau `/bahasa id` (kembali: `/language en`) | langsung, dan diingat untuk berikutnya |
+| GUI | menu **Language / Bahasa** di panel pengaturan bawah (tombol model dan mode) | semua tab percakapan sekaligus, diingat |
+| Opsi baris perintah | `claude-code-mini --lang id` | hanya untuk jalan itu |
+| Environment variable | `export CCMINI_LANG=id` | selama variabel itu ada |
+| Installer | `CCMINI_LANG=id` di depan perintah installer (bagian 3.0) | pesan installer + disimpan sebagai pilihan |
+
+`/language` tanpa argumen menampilkan bahasa sekarang. Nama yang diterima: `en`, `english`, `inggris`, `id`,
+`indonesia`, `indonesian`, `bahasa`. Pilihan disimpan di `~/.config/claude-code-mini/config.json`
+(`{"language": "id"}`; Windows: `%USERPROFILE%\.config\claude-code-mini\config.json`). Urutan yang menang:
+`--lang`, lalu `CCMINI_LANG`, lalu `config.json`, lalu bahasa Inggris.
+
+Bahasa tampilan tidak mengubah bahasa Claude: Claude menjawab dalam bahasa yang kamu pakai saat mengetik.
 
 ## 4. Sesi pertama
 
@@ -1444,7 +1476,7 @@ berhenti.
 Ada: `claude-code-mini --gui` membuka tampilan di browser, dengan fitur yang sama seperti di terminal (bagian 4.1).
 
 **Apa bedanya dengan Claude Code resmi?**
-Mesinnya sama. claude-code-mini menambahkan tampilan berbahasa Indonesia, info biaya dan token yang live,
+Mesinnya sama. claude-code-mini menambahkan tampilan berbahasa Inggris atau Indonesia, info biaya dan token yang live,
 pemantauan tugas background di toolbar, dan pengaman API key. Sebaliknya, beberapa hal tidak tersedia: integrasi
 IDE, login langganan, dan pengaturan tingkat user.
 
@@ -1573,6 +1605,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `--doctor` | periksa instalasi dari ujung ke ujung dan tunjukkan cara memperbaikinya (bagian 18) |
 | `--doctor --bundle` | sama, lalu simpan hasilnya + log ke file zip untuk laporan bug (bagian 18) |
 | `--user-settings` | muat juga setelan user dari `~/.claude` (skill, agent, perintah, hook, MCP, `CLAUDE.md`; bagian 15) |
+| `--lang en\|id` | bahasa tampilan untuk jalan ini (bagian 3.6) |
 | `--version` | versi claude-code-mini, SDK, dan Claude Code |
 | `--gui` | buka tampilan GUI di browser (bagian 4.1) |
 | `--port PORT` | port GUI (bawaan: 8765; kalau terpakai, dipilih port berikutnya) |
@@ -1598,6 +1631,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `/permissions` / `/permissions hapus N` | aturan izin tersimpan, bernomor / cabut aturan nomor N (bagian 6.6) |
 | `/add-dir [folder]` | izinkan Claude bekerja di folder lain juga, sampai sesi ditutup (bagian 6.6) |
 | `/rename [judul]` | lihat atau ganti nama percakapan ini |
+| `/language [en\|id]` (alias `/bahasa`, `/lang`) | lihat atau ganti bahasa tampilan, diingat (bagian 3.6) |
 | `/memory` / `/memory edit [N]` / `/memory add <catatan>` | file memori yang dibaca Claude / buka di editor / tambah catatan (bagian 7.3) |
 | `/statusline [command\|off]` | baris status buatanmu di bawah prompt (bagian 5.3) |
 | `/vim [on\|off]` | mode vim di kolom ketik (bagian 5.3) |
@@ -1646,6 +1680,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `~/.local/share/claude-code-mini/update-check.json` | hasil pengecekan versi terakhir |
 | `~/.local/share/claude-code-mini/usage.jsonl` | catatan biaya per giliran untuk `/cost` (waktu, biaya, model, nama folder) |
 | `~/.local/share/claude-code-mini/logs/` | log kejadian (tanpa isi pesan; API key disensor) untuk melacak masalah (bagian 18) |
+| `~/.config/claude-code-mini/config.json` | bahasa tampilan pilihanmu (bagian 3.6) |
 | `~/.config/claude-code-mini/prefs.json` | pilihan yang diingat: `/limit`, `/statusline`, `/vim` |
 | `~/.local/share/claude-code-mini/worktrees/` | worktree dari `--worktree` dan percakapan paralel (bagian 20) |
 | `<proyek>/.claude-code-mini.json` | aksi proyek untuk `/run` (bagian 20) |
@@ -1663,6 +1698,7 @@ Kalau `XDG_DATA_HOME` di-set, folder data pindah ke `$XDG_DATA_HOME/claude-code-
 | Variabel | Fungsi |
 |---|---|
 | `ANTHROPIC_API_KEY` | API key (wajib) |
+| `CCMINI_LANG=id` | bahasa tampilan (`en` atau `id`); juga dipakai installer (bagian 3.6) |
 | `CCMINI_NO_CAFFEINATE=1` | macOS/Windows: jangan cegah komputer tidur |
 | `CCMINI_NO_BELL=1` | jangan bunyikan bel terminal saat Claude selesai / bertanya (bagian 8.4) |
 | `CCMINI_ON_LIMIT=otomatis` | pilihan bawaan saat kena limit API: `otomatis`, `manual`, atau `tanya` (bagian 8.5) |

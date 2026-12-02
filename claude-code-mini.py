@@ -1025,7 +1025,7 @@ def update_self() -> None:
                     "claude-code-mini diperbarui ke versi terbaru."), "green")
     with contextlib.suppress(OSError):
         UPDATE_FILE.write_text(json.dumps({"checked": time.time(), "remote": new_sha}), encoding="utf-8")
-    sys.exit(subprocess.call([sys.executable, str(dst), "--setup"]))
+    sys.exit(subprocess.call([sys.executable, str(dst), "--setup"], env={**os.environ, "CCMINI_LANG": LANG}))
 
 
 def install_facts() -> dict[str, str]:
@@ -1413,13 +1413,73 @@ MODEL_ALIASES = {
 MODEL_INFO: dict[str, dict[str, Any]] = {}  # id model -> {"alias", "desc", "efforts"}
 
 
+# Harga cadangan per Mtok (input/output), dipakai kalau keterangan dari mesin tidak memuat harga.
+MODEL_PRICES = {
+    "claude-fable-5-2": "$8/$40 per Mtok",
+    "claude-opus-5-5": "$4/$20 per Mtok",
+    "claude-sonnet-5-5": "$2/$10 per Mtok",
+    "claude-haiku-5-5": "$0.10/$0.50 per Mtok",
+}
+
+
+def model_base(model: str) -> str:
+    """Id model tanpa akhiran varian: 'claude-fable-5-2[1m]' -> 'claude-fable-5-2'."""
+    return str(model or "").split("[")[0].strip().lower()
+
+
+def _model_desc(model: str) -> list[str]:
+    info = MODEL_INFO.get(model) or MODEL_INFO.get(model_base(model)) or {}
+    return [x.strip() for x in str(info.get("desc") or "").split("·") if x.strip()]
+
+
+def _desc_price(parts: list[str]) -> str:
+    return parts[-1].split(" (")[0] if len(parts) > 1 and "$" in parts[-1] else ""  # tanpa catatan dalam kurung
+
+
+def model_name(model: str) -> str:
+    """Nama model untuk manusia: dari keterangan mesin, atau dari id-nya ('claude-opus-5-5' -> 'Opus 5.5')."""
+    parts = _model_desc(model)
+    if parts:
+        return parts[0]
+    m = re.fullmatch(r"claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?", model_base(model))
+    return (f"{m[1].capitalize()} {m[2]}" + (f".{m[3]}" if m[3] else "")) if m else ""
+
+
+def model_price(model: str) -> str:
+    """Harga model: dari keterangan mesin, dari entri lain untuk model yang sama, atau dari tabel cadangan."""
+    price = _desc_price(_model_desc(model))
+    if price:
+        return price
+    name, base = model_name(model), model_base(model)
+    for other in list(MODEL_INFO):
+        parts = _model_desc(other)
+        if parts and _desc_price(parts) and (model_base(other) == base or (name and parts[0] == name)):
+            return _desc_price(parts)
+    return next((p for k, p in MODEL_PRICES.items() if base == k or base.startswith(k + "-20")), "")
+
+
 def model_label(model: str) -> str:
     """Keterangan singkat sebuah model untuk daftar pilihan: 'Sonnet 5.5 · $2/$10 per Mtok'."""
-    parts = [x.strip() for x in str(MODEL_INFO.get(model, {}).get("desc") or "").split("·") if x.strip()]
-    if not parts:
+    name = model_name(model)
+    if not name:
         return ""
-    price = parts[-1].split(" (")[0] if len(parts) > 1 and "$" in parts[-1] else ""  # tanpa catatan dalam kurung
-    return parts[0] + (f" · {price}" if price else "")
+    price = model_price(model)
+    return name + (f" · {price}" if price else "")
+
+
+def model_choices() -> list[tuple[str, str]]:
+    """(alias, id) untuk daftar pilihan, satu baris per model: alias yang menunjuk model yang sama digabung
+    (mis. 'fable' dan 'claude-fable-5-2[1m]'), alias pendek seperti 'fable' yang ditampilkan."""
+    best: dict[str, tuple[str, str]] = {}
+    for alias, rid in MODEL_ALIASES.items():
+        key = model_base(rid)
+        cur = best.get(key)
+        if cur is None:
+            best[key] = (alias, rid)
+        else:
+            best[key] = (alias if alias.isalpha() and not cur[0].isalpha() else cur[0],
+                         rid if "[" in cur[1] and "[" not in rid else cur[1])
+    return list(best.values())
 # Batas ukuran satu pesan dari mesin Claude ke script. Bawaan SDK cuma 1 MB, jadi output
 # tool yang besar (file panjang, log, gambar) bikin error "exceeded maximum buffer size".
 DEFAULT_BUFFER_MB = 64
@@ -1591,7 +1651,7 @@ def _texts_commands() -> None:
 [bold]Git:[/] every turn that changes files is summarized (📝 N files changed) · [cyan]/diff turn[/] details · [cyan]/diff[/] uncommitted ·
   [cyan]/diff branch[/] · [cyan]/commit[/] (Claude writes the message) · [cyan]/pr[/] push + pull request · toolbar: ⎇ branch ±files ↑ahead
   session in a separate worktree: [cyan]claude-code-mini --worktree name[/] · [cyan]/run[/] project actions (.claude-code-mini.json / t3.json)
-[bold]Long pastes:[/] pasted text ≥ 32 KB automatically becomes a .txt attachment (\\[Attachment #N])
+[bold]Long pastes:[/] pasted text ≥ 32 KB automatically becomes a .txt attachment (\\[File #N])
 """, """\
 [bold]Shortcut:[/]
   [cyan]![/][dim]command[/]        jalankan command shell langsung (output masuk konteks Claude)
@@ -2070,7 +2130,7 @@ class Goal:
     def stats(self, cost_now: float) -> str:
         end = self.ended_mono or time.monotonic()
         cost = (self.cost_at_end if self.ended_mono else cost_now) - self.cost_at_set
-        return T(f"{self.checks} checks · {fmt_dur(end - self.set_at)} · cost ${max(cost, 0.0):.4f}",
+        return T(f"{self.checks} check{'' if self.checks == 1 else 's'} · {fmt_dur(end - self.set_at)} · cost ${max(cost, 0.0):.4f}",
                  f"{self.checks} cek · {fmt_dur(end - self.set_at)} · biaya ${max(cost, 0.0):.4f}")
 
 
@@ -4262,7 +4322,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         if tokens:
             bits.append(T(f"↓ {fmt_tokens(tokens)} tokens", f"↓ {fmt_tokens(tokens)} token"))
         if self.goal:
-            bits.append(self.goal_note or T(f"🎯 goal · {self.goal.checks} checks", f"🎯 goal · {self.goal.checks} cek"))
+            bits.append(self.goal_note or T(f"🎯 goal · {self.goal.checks} check{'' if self.goal.checks == 1 else 's'}", f"🎯 goal · {self.goal.checks} cek"))
         bits.append(T("esc to interrupt", "esc untuk berhenti"))
         t = Text()
         if self.waiting_bg:
@@ -4363,7 +4423,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         g = self.goal
         if g:
             dur = fmt_dur(time.monotonic() - g.set_at)
-            t.append(T(f"  ·  🎯 goal · {dur} · {g.checks} checks", f"  ·  🎯 goal · {dur} · {g.checks} cek")
+            t.append(T(f"  ·  🎯 goal · {dur} · {g.checks} check{'' if g.checks == 1 else 's'}", f"  ·  🎯 goal · {dur} · {g.checks} cek")
                      + (" ⏸" if g.paused else ""), style="yellow" if g.paused else "cyan")
             t.append(" (/goal)", style="dim")
         runs = [r for r in PARALLEL_RUNS if r.proc.poll() is None]
@@ -4420,7 +4480,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         add = sum(f["add"] for f in files)
         dele = sum(f["del"] for f in files)
         names = ", ".join(Path(f["path"]).name for f in files[:4]) + (T(f", +{len(files) - 4} more", f", +{len(files) - 4} lagi") if len(files) > 4 else "")
-        await self.say(T(f"[cyan]📝 {len(files)} file(s) changed[/] [green]+{add}[/] [red]−{dele}[/] "
+        await self.say(T(f"[cyan]📝 {len(files)} {'file' if len(files) == 1 else 'files'} changed[/] [green]+{add}[/] [red]−{dele}[/] "
                          f"[dim]· {rich_escape(names)} · /diff turn for details · /commit to commit[/]",
                          f"[cyan]📝 {len(files)} file berubah[/] [green]+{add}[/] [red]−{dele}[/] "
                          f"[dim]· {rich_escape(names)} · /diff turn untuk detail · /commit untuk commit[/]"))
@@ -4963,7 +5023,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         usage = msg.usage or {}
         tokens = (T(f" · ↓ {fmt_tokens(usage['output_tokens'])} tokens", f" · ↓ {fmt_tokens(usage['output_tokens'])} token")
                   if usage.get("output_tokens") else "")
-        checks = T(f" · 🎯 {self.turn_checks} checks", f" · 🎯 {self.turn_checks} cek") if self.turn_checks else ""
+        checks = T(f" · 🎯 {self.turn_checks} check{'' if self.turn_checks == 1 else 's'}", f" · 🎯 {self.turn_checks} cek") if self.turn_checks else ""
         stats = T(f"{msg.num_turns} steps · {msg.duration_ms / 1000:.1f}s{tokens}{checks} · "
                   f"cost: ${turn_cost:.4f} · session total: ${self.cost_total:.4f}",
                   f"{msg.num_turns} langkah · {msg.duration_ms / 1000:.1f} detik{tokens}{checks} · "
@@ -4990,7 +5050,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             console.print(f"{head}[dim]  ·  {stats}[/]")
             if g:  # tidak bisa tanya Claude Code dari sini (jalur pembaca pesan) -> simpulkan dari alurnya
                 if self.auto_interrupted or msg.is_error or msg.subtype != "success":
-                    g.paused, g.pause_cause = True, (T("interrupted by user", "dihentikan user") if self.auto_interrupted
+                    g.paused, g.pause_cause = True, (T("stopped by user", "dihentikan user") if self.auto_interrupted
                                                      else "error")
                     if not self.auto_interrupted:
                         self.goal_auto_err = msg.subtype  # Claude Code mungkin menghapus goal-nya -> dicek sebelum prompt berikutnya
@@ -6252,7 +6312,7 @@ def print_changes(data: dict[str, Any], stat_only: bool = False) -> None:
                         f"[dim]Tidak ada perubahan ({rich_escape(data['label'])}){rich_escape(branch)}.[/]"))
         return
     console.print(T(f"[bold]📝 Changes: {rich_escape(data['label'])}[/][dim]{rich_escape(branch)}[/] · "
-                    f"{len(files)} file(s) [green]+{data['add']}[/] [red]−{data['del']}[/]",
+                    f"{len(files)} {'file' if len(files) == 1 else 'files'} [green]+{data['add']}[/] [red]−{data['del']}[/]",
                     f"[bold]📝 Perubahan {rich_escape(data['label'])}[/][dim]{rich_escape(branch)}[/] · "
                     f"{len(files)} file [green]+{data['add']}[/] [red]−{data['del']}[/]"))
     for f in files:
@@ -7454,7 +7514,7 @@ async def cmd_model(client: Any, ui: UI, arg: str) -> Any:
     args = ui.args
     if not arg:
         console.print(T(f"Current model: [bold]{args.model}[/]", f"Model sekarang: [bold]{args.model}[/]"))
-        for k, v in MODEL_ALIASES.items():
+        for k, v in model_choices():
             desc = model_label(v)
             console.print(f"  [cyan]{k:<7}[/] {v}" + (f" [dim]· {rich_escape(desc)}[/]" if desc else ""))
         console.print(T("[dim]Switch with /model <alias or full id>, e.g. /model sonnet[/]",
@@ -11640,9 +11700,11 @@ class WebUI(UI):
         return bool(pending)
 
     def models_payload(self) -> dict[str, Any]:
-        return {"models": dict(MODEL_ALIASES),
-                "model_info": {v: {"label": model_label(v), "efforts": MODEL_INFO.get(v, {}).get("efforts") or []}
-                               for v in MODEL_ALIASES.values()}}
+        ids = [*MODEL_ALIASES.values(), *([self.args.model] if getattr(self.args, "model", None) else [])]
+        return {"models": dict(model_choices()),
+                "model_info": {v: {"label": model_label(v),
+                                   "efforts": (MODEL_INFO.get(v) or MODEL_INFO.get(model_base(v)) or {}).get("efforts") or []}
+                               for v in ids}}
 
     def models_changed(self) -> None:
         self.hub.emit("models", self.models_payload())

@@ -28,9 +28,9 @@ URL_RE = re.compile(r"http://127\.0\.0\.1:(\d+)/\?t=([\w-]+)")
 class Gui:
     """claude-code-mini --gui sebagai proses anak + klien SSE yang mencatat semua event."""
 
-    def __init__(self):
+    def __init__(self, **extra_env):
         self.proc = subprocess.Popen(APP + [str(REPO), "--model", "haiku", "--gui", "--no-browser", "--port", "0"],
-                                     env=env(CCMINI_LIMIT_WAIT="4", CCMINI_ON_LIMIT=None), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                     env=env(CCMINI_LIMIT_WAIT="4", CCMINI_ON_LIMIT=None, **extra_env), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT)
         self.out: list[str] = []
         self.events: list[dict] = []
@@ -117,8 +117,8 @@ class Gui:
         return "".join(e.get("html", "") for e in self.events[after:] if e["type"] == "log")
 
     def turn_done(self, after, timeout=90):
-        return self.wait(lambda e: e["type"] == "log" and ("Selesai" in e["html"] or "Dihentikan" in e["html"]
-                                                          or "Berhenti" in e["html"]), timeout, after)
+        words = ("Selesai", "Dihentikan", "Berhenti", "✓ Done", "Interrupted", "✗ Stopped")  # both languages
+        return self.wait(lambda e: e["type"] == "log" and any(w in e["html"] for w in words), timeout, after)
 
 
 def is_type(etype, **match):
@@ -532,6 +532,48 @@ def test_flow(g):
           and "Traceback" not in out, f"code={code} {out[-500:]}")
 
 
+def test_english():
+    """Bahasa Inggris bawaan di GUI; menu bahasa (API "lang") mengganti semua teks ke Indonesia dan diingat."""
+    cfg = e2e.APP_HOME / ".config" / "claude-code-mini" / "config.json"
+    with contextlib.suppress(OSError):
+        cfg.unlink()
+    g = Gui(CCMINI_LANG=None)
+    try:
+        hello = g.wait(lambda e: e["type"] == "hello", 30)
+        status, page = g.request("GET", "/?t=" + g.token)
+        check("GE1 bawaan bahasa Inggris: hello lang=en, label mode Inggris, halaman lang=\"en\"",
+              hello.get("lang") == "en" and set(hello.get("langs", {})) == {"en", "id"}
+              and "ask before edits" in hello.get("modes", {}).get("default", "") and status == 200 and 'lang="en"' in page,
+              json.dumps({k: hello.get(k) for k in ("lang", "langs", "modes")})[:400])
+        n = g.mark()
+        g.api("send", {"text": "[[say:english-gui]]"})
+        done = g.wait(lambda e: e["type"] == "log" and "Done" in e.get("html", ""), 90, n)
+        check("GE2 baris selesai berbahasa Inggris", "✓ Done" in done.get("html", "") and "english-gui" in json.dumps(g.events[n:], ensure_ascii=False),
+              done.get("html", "")[:300])
+        n = g.mark()
+        r = g.api("lang", {"lang": "id"})
+        ev = g.wait(lambda e: e["type"] == "lang", 20, n)
+        saved = ""
+        with contextlib.suppress(OSError, ValueError):
+            saved = json.loads(cfg.read_text(encoding="utf-8")).get("language", "")
+        bad = g.api("lang", {"lang": "klingon"})
+        check("GE3 menu bahasa: semua teks dari server ikut Indonesia, pilihan disimpan, bahasa tak dikenal ditolak",
+              r.get("ok") and ev.get("lang") == "id" and "tanya dulu" in ev.get("modes", {}).get("default", "")
+              and ev.get("model_info") and saved == "id" and not bad.get("ok"), json.dumps([r, ev, saved, bad], ensure_ascii=False)[:600])
+        n = g.mark()
+        g.api("send", {"text": "[[say:sudah-indonesia]]"})
+        done = g.turn_done(n)
+        check("GE4 setelah ganti bahasa, giliran berikutnya berbahasa Indonesia", "✓ Selesai" in done.get("html", ""),
+              done.get("html", "")[:300])
+    except Exception as e:
+        check("GE (exception)", False, str(e)[-1500:])
+    finally:
+        if g.proc.poll() is None:
+            g.proc.kill()
+        with contextlib.suppress(OSError):
+            cfg.unlink()
+
+
 def test_ctrl_c():
     """Ctrl+C di terminal: GUI ditutup rapi (tanpa traceback), exit 0."""
     t = Term(APP + [str(REPO), "--model", "haiku", "--gui", "--no-browser", "--port", "0"], env=env(),
@@ -568,6 +610,7 @@ def main():
             if g.proc.poll() is None:
                 g.proc.kill()
     try:
+        test_english()
         test_ctrl_c()
     finally:
         fake.terminate()

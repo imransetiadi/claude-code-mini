@@ -329,7 +329,7 @@ async def cmd_model(client: Any, ui: UI, arg: str) -> Any:
     args = ui.args
     if not arg:
         console.print(T(f"Current model: [bold]{args.model}[/]", f"Model sekarang: [bold]{args.model}[/]"))
-        for k, v in MODEL_ALIASES.items():
+        for k, v in model_choices():
             desc = model_label(v)
             console.print(f"  [cyan]{k:<7}[/] {v}" + (f" [dim]· {rich_escape(desc)}[/]" if desc else ""))
         console.print(T("[dim]Switch with /model <alias or full id>, e.g. /model sonnet[/]",

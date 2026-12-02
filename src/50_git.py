@@ -250,7 +250,7 @@ def print_changes(data: dict[str, Any], stat_only: bool = False) -> None:
                         f"[dim]Tidak ada perubahan ({rich_escape(data['label'])}){rich_escape(branch)}.[/]"))
         return
     console.print(T(f"[bold]📝 Changes: {rich_escape(data['label'])}[/][dim]{rich_escape(branch)}[/] · "
-                    f"{len(files)} file(s) [green]+{data['add']}[/] [red]−{data['del']}[/]",
+                    f"{len(files)} {'file' if len(files) == 1 else 'files'} [green]+{data['add']}[/] [red]−{data['del']}[/]",
                     f"[bold]📝 Perubahan {rich_escape(data['label'])}[/][dim]{rich_escape(branch)}[/] · "
                     f"{len(files)} file [green]+{data['add']}[/] [red]−{data['del']}[/]"))
     for f in files:

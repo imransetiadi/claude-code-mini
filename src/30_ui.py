@@ -154,7 +154,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         if tokens:
             bits.append(T(f"↓ {fmt_tokens(tokens)} tokens", f"↓ {fmt_tokens(tokens)} token"))
         if self.goal:
-            bits.append(self.goal_note or T(f"🎯 goal · {self.goal.checks} checks", f"🎯 goal · {self.goal.checks} cek"))
+            bits.append(self.goal_note or T(f"🎯 goal · {self.goal.checks} check{'' if self.goal.checks == 1 else 's'}", f"🎯 goal · {self.goal.checks} cek"))
         bits.append(T("esc to interrupt", "esc untuk berhenti"))
         t = Text()
         if self.waiting_bg:
@@ -255,7 +255,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         g = self.goal
         if g:
             dur = fmt_dur(time.monotonic() - g.set_at)
-            t.append(T(f"  ·  🎯 goal · {dur} · {g.checks} checks", f"  ·  🎯 goal · {dur} · {g.checks} cek")
+            t.append(T(f"  ·  🎯 goal · {dur} · {g.checks} check{'' if g.checks == 1 else 's'}", f"  ·  🎯 goal · {dur} · {g.checks} cek")
                      + (" ⏸" if g.paused else ""), style="yellow" if g.paused else "cyan")
             t.append(" (/goal)", style="dim")
         runs = [r for r in PARALLEL_RUNS if r.proc.poll() is None]
@@ -312,7 +312,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         add = sum(f["add"] for f in files)
         dele = sum(f["del"] for f in files)
         names = ", ".join(Path(f["path"]).name for f in files[:4]) + (T(f", +{len(files) - 4} more", f", +{len(files) - 4} lagi") if len(files) > 4 else "")
-        await self.say(T(f"[cyan]📝 {len(files)} file(s) changed[/] [green]+{add}[/] [red]−{dele}[/] "
+        await self.say(T(f"[cyan]📝 {len(files)} {'file' if len(files) == 1 else 'files'} changed[/] [green]+{add}[/] [red]−{dele}[/] "
                          f"[dim]· {rich_escape(names)} · /diff turn for details · /commit to commit[/]",
                          f"[cyan]📝 {len(files)} file berubah[/] [green]+{add}[/] [red]−{dele}[/] "
                          f"[dim]· {rich_escape(names)} · /diff turn untuk detail · /commit untuk commit[/]"))
@@ -855,7 +855,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         usage = msg.usage or {}
         tokens = (T(f" · ↓ {fmt_tokens(usage['output_tokens'])} tokens", f" · ↓ {fmt_tokens(usage['output_tokens'])} token")
                   if usage.get("output_tokens") else "")
-        checks = T(f" · 🎯 {self.turn_checks} checks", f" · 🎯 {self.turn_checks} cek") if self.turn_checks else ""
+        checks = T(f" · 🎯 {self.turn_checks} check{'' if self.turn_checks == 1 else 's'}", f" · 🎯 {self.turn_checks} cek") if self.turn_checks else ""
         stats = T(f"{msg.num_turns} steps · {msg.duration_ms / 1000:.1f}s{tokens}{checks} · "
                   f"cost: ${turn_cost:.4f} · session total: ${self.cost_total:.4f}",
                   f"{msg.num_turns} langkah · {msg.duration_ms / 1000:.1f} detik{tokens}{checks} · "
@@ -882,7 +882,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             console.print(f"{head}[dim]  ·  {stats}[/]")
             if g:  # tidak bisa tanya Claude Code dari sini (jalur pembaca pesan) -> simpulkan dari alurnya
                 if self.auto_interrupted or msg.is_error or msg.subtype != "success":
-                    g.paused, g.pause_cause = True, (T("interrupted by user", "dihentikan user") if self.auto_interrupted
+                    g.paused, g.pause_cause = True, (T("stopped by user", "dihentikan user") if self.auto_interrupted
                                                      else "error")
                     if not self.auto_interrupted:
                         self.goal_auto_err = msg.subtype  # Claude Code mungkin menghapus goal-nya -> dicek sebelum prompt berikutnya

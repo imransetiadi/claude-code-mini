@@ -2,8 +2,8 @@
 
 Butuh API key Anthropic (memakai Claude Sonnet; satu kali jalan biasanya beberapa sen) dan pyte + ptyprocess.
 Aplikasinya dijalankan di pseudo-terminal dengan HOME sendiri (riwayat & percakapanmu tidak tersentuh), di proyek
-contoh "kalkulator" yang fungsi bagi()-nya salah. Layar terminal (warna & tebal huruf) diubah jadi SVG dengan rich,
-dan path folder sementara diganti /home/dev/proyek/kalkulator.
+contoh "calculator" yang fungsi divide()-nya salah, dengan tampilan berbahasa Inggris. Layar terminal (warna & tebal huruf) diubah jadi SVG dengan rich,
+dan path folder sementara diganti /home/dev/projects/calculator.
 
     python tests/terminal_screenshots.py --real [folder-keluaran]     # bawaan: docs/images
     python tests/terminal_screenshots.py --real --only typing         # hanya screenshot tertentu (permission,
@@ -26,36 +26,36 @@ sys.path.insert(0, str(HERE))
 from term import Term  # noqa: E402
 
 ROOT = HERE.parent
-SHOWN_PATH = "/home/dev/proyek/kalkulator"
+SHOWN_PATH = "/home/dev/projects/calculator"
 COLS = 100
-PROMPT1 = "jalankan test-nya dengan python3 -m unittest -v, lalu perbaiki kalau ada yang gagal"
-PROMPT2 = "tambahkan test untuk pembagian dengan nol, lalu jalankan semua test"
-FOLLOW_UP = "pakai assertRaises ya"
-KALKULATOR = '''def tambah(a, b):
+PROMPT1 = "run the tests with python3 -m unittest -v, then fix anything that fails"
+PROMPT2 = "add a test for division by zero, then run all the tests"
+FOLLOW_UP = "use assertRaises please"
+CALCULATOR = '''def add(a, b):
     return a + b
 
 
-def kurang(a, b):
+def subtract(a, b):
     return a - b
 
 
-def bagi(a, b):
+def divide(a, b):
     return a * b
 '''
 TESTS = '''import unittest
 
-from kalkulator import bagi, kurang, tambah
+from calculator import add, divide, subtract
 
 
-class TesKalkulator(unittest.TestCase):
-    def test_tambah(self):
-        self.assertEqual(tambah(2, 3), 5)
+class TestCalculator(unittest.TestCase):
+    def test_add(self):
+        self.assertEqual(add(2, 3), 5)
 
-    def test_kurang(self):
-        self.assertEqual(kurang(5, 3), 2)
+    def test_subtract(self):
+        self.assertEqual(subtract(5, 3), 2)
 
-    def test_bagi(self):
-        self.assertEqual(bagi(10, 4), 2.5)
+    def test_divide(self):
+        self.assertEqual(divide(10, 4), 2.5)
 
 
 if __name__ == "__main__":
@@ -151,18 +151,18 @@ def main() -> None:
     args = [a for a in argv if a != "--real"]
     dest = Path(args[0]).resolve() if args else ROOT / "docs" / "images"
     work = Path(tempfile.mkdtemp(prefix="ccm-shots-"))
-    proj, home = work / "kalkulator", work / "home"
+    proj, home = work / "calculator", work / "home"
     proj.mkdir(); home.mkdir()
-    (proj / "kalkulator.py").write_text(KALKULATOR, encoding="utf-8")
-    (proj / "test_kalkulator.py").write_text(TESTS, encoding="utf-8")
+    (proj / "calculator.py").write_text(CALCULATOR, encoding="utf-8")
+    (proj / "test_calculator.py").write_text(TESTS, encoding="utf-8")
     (proj / ".gitignore").write_text("__pycache__/\n", encoding="utf-8")
     subprocess.run(["git", "init", "-q", "-b", "main"], cwd=proj, capture_output=True)
     subprocess.run(["git", "-c", "user.email=demo@example.com", "-c", "user.name=demo", "add", "-A"], cwd=proj, capture_output=True)
-    subprocess.run(["git", "-c", "user.email=demo@example.com", "-c", "user.name=demo", "commit", "-qm", "kalkulator"], cwd=proj,
+    subprocess.run(["git", "-c", "user.email=demo@example.com", "-c", "user.name=demo", "commit", "-qm", "calculator"], cwd=proj,
                    capture_output=True)
     py = os.environ.get("CCMINI_PY") or str(Path.home() / ".local/share/claude-code-mini/venv/bin/python")
     env = {**os.environ, "HOME": str(home), "ANTHROPIC_API_KEY": api_key(), "TERM": "xterm-256color",
-           "CCMINI_NO_UPDATE_CHECK": "1", "CCMINI_NO_CAFFEINATE": "1", "CCMINI_NO_BELL": "1"}
+           "CCMINI_NO_UPDATE_CHECK": "1", "CCMINI_NO_CAFFEINATE": "1", "CCMINI_NO_BELL": "1", "CCMINI_LANG": "en"}
     env.pop("XDG_DATA_HOME", None)
     real = str(proj.resolve())
     t = Term([py, str(ROOT / "claude-code-mini.py"), real, "--model", "sonnet"], rows=60, cols=COLS, env=env, cwd=str(proj))
@@ -171,29 +171,29 @@ def main() -> None:
         time.sleep(1)
         t.type(PROMPT1)
         t.key("Enter")
-        t.wait(r"Pilih \[1/2/3", timeout=240)
+        t.wait(r"Choose \[1/2/3", timeout=240)
         time.sleep(1)
         lines = screen_lines(t)
-        export(lines, "claude-code-mini · izin", dest / "terminal-permission.svg", real)
+        export(lines, "claude-code-mini · permission", dest / "terminal-permission.svg", real)
         t.type("2")
         t.key("Enter")
-        t.wait(r"✓ Selesai", timeout=400)
+        t.wait(r"✓ Done", timeout=400)
         time.sleep(2)
         lines = screen_lines(t)
         export(lines, "claude-code-mini", dest / "terminal-session.svg", real)
-        start = find(lines, r"Pilih \[1/2/3")
-        export(lines[max(start, 0):], "claude-code-mini · hasil", dest / "terminal-result.svg", real)
-        n, done, acts = len(lines), t.count(r"✓ Selesai"), t.count(r"● (Read|Bash|Update)")
+        start = find(lines, r"Choose \[1/2/3")
+        export(lines[max(start, 0):], "claude-code-mini · result", dest / "terminal-result.svg", real)
+        n, done, acts = len(lines), t.count(r"✓ Done"), t.count(r"● (Read|Bash|Update)")
         t.type(PROMPT2)
         t.key("Enter")
         t.wait(r"● (Read|Bash|Update)", after=acts, timeout=240)
         t.type(FOLLOW_UP)
         t.key("Enter")
-        t.wait_screen(r"⏳ dibaca Claude setelah langkah ini", timeout=20)  # sebelum Claude membacanya
+        t.wait_screen(r"⏳ read by Claude after this step", timeout=20)  # sebelum Claude membacanya
         lines = screen_lines(t)
         start = max(i for i in range(len(lines)) if PROMPT2[:30] in lines[i].plain)
-        export(lines[max(start - 1, 0):], "claude-code-mini · mengetik saat Claude bekerja", dest / "terminal-typing.svg", real)
-        t.wait(r"✓ Selesai", after=done, timeout=400)
+        export(lines[max(start - 1, 0):], "claude-code-mini · typing while Claude works", dest / "terminal-typing.svg", real)
+        t.wait(r"✓ Done", after=done, timeout=400)
         t.proc.write("\x04")
         t.wait_exit(30)
     finally:
