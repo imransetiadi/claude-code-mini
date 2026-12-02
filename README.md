@@ -58,6 +58,11 @@ the tests again. Every part of the screen is explained in [Your first session](#
   Claude writes from the diff (you approve or edit it), and `/pr` pushes and opens a GitHub pull request. The GUI has
   a **Changes** panel with per-file diffs (click a line number to reference it in your message), Commit and PR
   buttons, and the branch shown in the top bar; the terminal toolbar shows `⎇ branch ±files ↑ahead`.
+- **Parallel conversations in the GUI**: start a new chat, or open an old one, while Claude is still working on
+  another; nothing is stopped. Each conversation runs its own Claude process. The sidebar's **Sedang berjalan**
+  ("running") list shows them all with their state (working, waiting for you, ready), the History button shows how
+  many are open, and you get a notification when one finishes or needs permission. Up to 8 at once. Two
+  conversations in the same folder can edit the same files, so give them separate tasks or use `--worktree`.
 - **Worktrees**: `claude-code-mini --worktree my-feature` works on its own branch in a separate git worktree, so your
   main checkout stays untouched.
 - **Project actions**: put setup, dev and test commands in `.claude-code-mini.json` (T3 Code's `t3.json` is read

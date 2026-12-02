@@ -633,7 +633,7 @@ async def asgi(app, method, path, query="", headers=None):
 up = ng.save_upload("shot.png", base64.b64encode(shot.read_bytes()).decode())
 html_up = ng.save_upload("jahat.html", base64.b64encode(b"<script>alert(1)</script>").decode())
 launch = ["kode-sekali-pakai"]
-app = ng.build_web_app(None, ng.WebHub(), "tok-rahasia", "ccmini_test", launch)
+app = ng.build_web_app(None, "tok-rahasia", "ccmini_test", launch)  # aplikasi GUI (GuiApp) tidak dipakai rute ini
 H = {"host": "127.0.0.1:8765"}
 C = {**H, "cookie": "ccmini_test=tok-rahasia"}
 run = loop.run_until_complete
