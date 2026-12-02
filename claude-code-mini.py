@@ -5456,7 +5456,7 @@ async def worktree_command(ui: UI, arg: str) -> None:
         console.print(f"  [cyan]{rich_escape(label):<18}[/] {rich_escape(it.get('branch', '')):<28} "
                       f"{('±' + str(dirty)) if dirty else 'bersih':<8} [dim]{rich_escape(it['path'])}[/]{here}", soft_wrap=True)
     console.print("[dim]Baru: " + f"{self_command()} {quote_arg(str(top))} --worktree nama" + " · di GUI: + Baru saat Claude bekerja → "
-                  "Worktree terpisah · hapus: /worktree remove <nama> · bersihkan catatan: /worktree prune[/]")
+                  "Worktree terpisah · hapus: /worktree remove <nama> · bersihkan catatan: /worktree prune[/]", soft_wrap=True)
 
 
 # --- aksi proyek: script setup/dev/test dari .claude-code-mini.json (atau t3.json milik T3 Code) ---
