@@ -1177,6 +1177,7 @@ LEGACY_HISTORY_FILE = Path.home() / ".ngoding_history_v2"  # sudah format prompt
 OLD_HISTORY_FILES = (Path.home() / ".ngoding_history", Path.home() / ".ngoding_history_libedit")  # format readline
 MAX_MENTION_BYTES = 200_000  # batas isi satu file yang dilampirkan lewat @mention
 MAX_SHELL_CONTEXT = 30_000  # batas output "!command" yang dikirim ke Claude
+BIG_PASTE_BYTES = 32 * 1024  # tempelan teks sebesar ini jadi lampiran .txt (sama dengan GUI)
 SPINNER_VERBS = ["Berpikir", "Mengulik", "Meracik", "Menimbang", "Ngoding", "Merenung", "Menelusuri", "Menyusun"]
 TOOL_LABEL = {"TodoWrite": "Update Todos", "Edit": "Update", "MultiEdit": "Update", "AskUserQuestion": "Pertanyaan"}
 MAX_TASK_LINES = 4  # baris tugas background yang tampil live di bawah prompt / spinner
@@ -1201,6 +1202,11 @@ LOCAL_COMMANDS = {
     "/goal": "kerja terus sampai kondisi terpenuhi (/goal = status, clear = batal)",
     "/resume": "lanjutkan percakapan lama di folder ini ( /resume ID = langsung ke percakapan itu )",
     "/rewind": "kembalikan file ke kondisi sebelum prompt tertentu",
+    "/diff": "lihat perubahan: /diff (belum di-commit) · /diff turn (giliran terakhir) · /diff branch · /diff stat",
+    "/commit": "commit semua perubahan; tanpa pesan = Claude yang menulis pesannya ( /commit <pesan> )",
+    "/pr": "push branch + buat pull request GitHub (judul & deskripsi ditulis Claude, butuh gh)",
+    "/run": "aksi proyek dari .claude-code-mini.json / t3.json ( /run = daftar, /run test = jalankan )",
+    "/worktree": "info worktree sesi ini (mulai di worktree baru: claude-code-mini --worktree nama)",
     "/clear": "mulai percakapan baru (konteks lama dibuang)",
     "/exit": "keluar",
 }
@@ -1229,6 +1235,10 @@ SHORTCUTS_TEXT = """\
   tulis kondisi yang bisa dibuktikan dari output Claude (mis. "`pytest` exit 0 dan `git status` bersih") dan batasi,
   mis. "atau berhenti setelah 20 giliran" · Esc = jeda (goal tetap aktif, kirim pesan untuk lanjut) · tiap cek = 1
   panggilan API kecil · command yang belum diizinkan tetap ditanya: jawab 2 (jangan tanya lagi) atau pakai --yolo
+[bold]Git:[/] tiap giliran yang mengubah file diringkas (📝 N file berubah) · [cyan]/diff turn[/] detailnya · [cyan]/diff[/] belum di-commit ·
+  [cyan]/diff branch[/] · [cyan]/commit[/] (pesan ditulis Claude) · [cyan]/pr[/] push + pull request · toolbar: ⎇ branch ±file ↑ahead
+  sesi di worktree terpisah: [cyan]claude-code-mini --worktree nama[/] · [cyan]/run[/] aksi proyek (.claude-code-mini.json / t3.json)
+[bold]Tempelan panjang:[/] teks ≥ 32 KB yang ditempel otomatis jadi lampiran .txt (\\[Lampiran #N])
 """
 
 if WINDOWS:  # Alt+Enter dipakai Windows Terminal untuk layar penuh: tawarkan \ saja
@@ -2074,7 +2084,7 @@ class PromptInput:
         @kb.add(Keys.BracketedPaste)
         def _bracketed(event: Any) -> None:  # file gambar yang diseret ke terminal (path-nya ditempel) -> lampiran
             data = event.data.replace("\r\n", "\n").replace("\r", "\n")
-            event.current_buffer.insert_text(ui.paste_paths(data) or data)
+            event.current_buffer.insert_text(ui.paste_paths(data) or ui.paste_big_text(data) or data)
 
         @kb.add("up", filter=Condition(lambda: bool(self.queue) and buffer_empty()))
         def _unqueue(event: Any) -> None:  # ↑ di kolom kosong: ambil kembali ketikan terakhir yang masih antre
@@ -2218,6 +2228,15 @@ class UI:
         # untuk /copy: jawaban Claude terakhir dan semua blok kodenya (nomor urut sesi, tetap sama walau /clear)
         self.answers: list[str] = []
         self.code_blocks: list[str] = []
+        # Git (diadopsi dari T3 Code): perubahan giliran terakhir (/diff turn) + lencana branch di toolbar
+        self.git_top: Path | None | bool = False  # False = belum dicek; None = bukan repo git
+        self.last_turn: tuple[str, str, str] | None = None  # (tree sebelum, tree sesudah, label prompt)
+        self.git_badge_text = ""
+        self.git_badge_info: dict[str, Any] = {}
+        self.git_badge_at = 0.0
+        self.git_badge_busy = False
+        # sesi ini jalan di worktree (--worktree): {"name", "branch", "base", "top"}
+        self.worktree: dict[str, str] | None = getattr(args, "worktree_info", None)
         self.begin_turn(None)
         self.reset()
         self.attach(None)
@@ -2421,7 +2440,47 @@ class UI:
             t.append(" (/tasks)", style="dim")
         elif not g:
             t.append(" · ? untuk bantuan", style="dim")
+        badge = self.git_badge()
+        if badge:
+            t.append(f"  ·  {badge}", style="green" if "±" not in badge else "yellow")
         return t
+
+    # ---------- git: lencana branch (⎇ main ±3 ↑1) ----------
+    def git_root(self) -> Path | None:
+        if self.git_top is False:
+            self.git_top = git_toplevel(self.repo)
+        return self.git_top  # type: ignore[return-value]
+
+    def git_badge(self, force: bool = False) -> str:
+        """Teks lencana git dari cache; disegarkan di thread latar (toolbar tidak boleh menunggu git)."""
+        if self.git_top is None:
+            return ""
+        now = time.monotonic()
+        if (force or now - self.git_badge_at > 8) and not self.git_badge_busy:
+            self.git_badge_busy, self.git_badge_at = True, now
+            threading.Thread(target=self._refresh_git_badge, daemon=True).start()
+        return self.git_badge_text
+
+    def _refresh_git_badge(self) -> None:
+        try:
+            if self.git_root() is None:
+                self.git_badge_text, self.git_badge_info = "", {}
+                return
+            info = git_status_info(self.repo)
+            self.git_badge_info = info
+            self.git_badge_text = git_badge_text(info) if info else ""
+        except Exception:
+            pass
+        finally:
+            self.git_badge_busy = False
+
+    async def show_turn_changes(self, files: list[dict[str, Any]]) -> None:
+        """Ringkasan file yang diubah giliran ini (seperti "Turn changes" T3 Code)."""
+        add = sum(f["add"] for f in files)
+        dele = sum(f["del"] for f in files)
+        names = ", ".join(Path(f["path"]).name for f in files[:4]) + (f", +{len(files) - 4} lagi" if len(files) > 4 else "")
+        await self.say(f"[cyan]📝 {len(files)} file berubah[/] [green]+{add}[/] [red]−{dele}[/] "
+                       f"[dim]· {rich_escape(names)} · /diff turn untuk detail · /commit untuk commit[/]")
 
     def queue_rows(self) -> list[Text]:
         """Pesan susulan yang belum dibaca Claude + ketikan yang antre sampai giliran selesai (toolbar)."""
@@ -3917,6 +3976,21 @@ class UI:
                   "untuk membatalkan[/]")
         return tok
 
+    def paste_big_text(self, data: str) -> str | None:
+        """Tempelan teks raksasa (log, dump) -> lampiran .txt, supaya kolom ketik dan riwayat input tetap ringan
+        (T3 Code melakukan hal yang sama mulai 32 KB). None kalau tempelannya biasa saja."""
+        if len(data.encode("utf-8", "replace")) < BIG_PASTE_BYTES:
+            return None
+        try:
+            path = upload_folder() / f"tempelan-{self.att_seq + 1}.txt"
+            path.write_text(data, encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+        tok = self.add_attachment(path)
+        self.note(f"[dim]📎 {tok}: teks panjang ({fmt_size(len(data.encode('utf-8', 'replace')))}, "
+                  f"{data.count(chr(10)) + 1} baris) dilampirkan sebagai file · hapus teksnya dari pesan untuk membatalkan[/]")
+        return tok + " "
+
     def paste_paths(self, data: str) -> str | None:
         """Tempelan yang isinya hanya path file gambar/PDF (file diseret ke terminal, atau path disalin) -> token
         lampiran. None kalau bukan itu: tempelannya diperlakukan sebagai teks biasa."""
@@ -4249,6 +4323,18 @@ async def run_turn(client: ClaudeSDKClient, ui: UI, prompt: str, label: str | No
     tui = ui.turn_task is not None or getattr(ui, "gui", False)  # GUI: Esc/Stop di browser, Ctrl+C menutup GUI
     release_ctrl_c = None if tui else on_ctrl_c(loop, ui.interrupt_turn)
 
+    # Snapshot pohon kerja git sebelum giliran (tanpa menyentuh index/commit user) -> "/diff turn" sesudahnya.
+    track = (not quiet and not ui.args.print and not getattr(ui, "turn_diff_off", False)
+             and not prompt.lstrip().startswith("/") and turn_diff_enabled() and ui.git_root() is not None)
+    before = None
+    if track:
+        t0 = time.monotonic()
+        before = await asyncio.to_thread(git_snapshot, ui.repo)
+        if time.monotonic() - t0 > SNAPSHOT_SLOW:  # repo raksasa / folder besar yang tidak di-.gitignore
+            ui.turn_diff_off, before = True, None
+            await ui.say(f"[dim]📝 Ringkasan perubahan per giliran dimatikan untuk sesi ini: membaca isi folder lewat git "
+                         f"butuh >{SNAPSHOT_SLOW:.0f} detik (cek .gitignore). /diff tetap bisa dipakai.[/]")
+
     ui.begin_turn(label)
     ui.quiet_turn, ui.turn_prompt, ui.tui_turn = quiet, prompt, tui
     if quiet:
@@ -4269,6 +4355,8 @@ async def run_turn(client: ClaudeSDKClient, ui: UI, prompt: str, label: str | No
         ui.keys.stop()
         if release_ctrl_c is not None:
             release_ctrl_c()
+    if before:
+        await record_turn_changes(ui, before, label or prompt)
     if not quiet:
         await ui.refresh_context(client)
 
@@ -4581,6 +4669,584 @@ def show_cost_history() -> None:
                       + "[/]")
 
 
+# ---------- Git: perubahan per giliran, /diff, /commit, /pr, worktree, aksi proyek ----------
+# Diadopsi dari alur T3 Code (github.com/pingdotgg/t3code): tiap giliran punya diff sendiri, perubahan bisa
+# di-review lalu di-commit / dibuatkan PR dengan pesan yang ditulis Claude, sesi bisa jalan di worktree terpisah,
+# dan script proyek (setup/dev/test) bisa dijalankan dari chat.
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # hash pohon kosong git (repo tanpa commit)
+DIFF_MAX_BYTES = 400_000  # teks diff yang diambil sekali jalan (terminal & GUI)
+DIFF_SHOW_LINES = 400  # baris diff yang dicetak di terminal per /diff
+SNAPSHOT_SLOW = 3.0  # detik: snapshot sebelum giliran selambat ini -> pelacakan per giliran dimatikan untuk sesi itu
+DIFF_VIEWS = {"turn": "giliran terakhir", "uncommitted": "belum di-commit", "branch": "seluruh branch"}
+DIFF_VIEW_WORDS = {"turn": "turn", "giliran": "turn", "last": "turn", "terakhir": "turn",
+                   "uncommitted": "uncommitted", "kerja": "uncommitted", "wip": "uncommitted",
+                   "branch": "branch", "cabang": "branch", "pr": "branch"}
+ACTION_FILES = (".claude-code-mini.json", "t3.json")  # t3.json: format "scripts" T3 Code juga dibaca
+WORKTREE_DIR = DATA_DIR / "worktrees"
+COMMIT_SYSTEM = ("You write git commit messages. Reply with ONLY the commit message, no code fences and no commentary: "
+                 "a subject line of at most 72 characters in the imperative mood, then (only if useful) a blank line "
+                 "and a short body. Follow the language and conventions of the recent commits you are shown.")
+PR_SYSTEM = ("You write GitHub pull request descriptions. Reply with ONLY: the PR title on the first line (at most 70 "
+             "characters, no prefix like 'Title:'), a blank line, then a concise Markdown body with a '## Summary' "
+             "section of bullet points and, when tests are visible, a '## Testing' section. Follow the language of "
+             "the commit messages you are shown.")
+
+
+def turn_diff_enabled() -> bool:
+    return not os.environ.get("CCMINI_NO_TURN_DIFF") and shutil.which("git") is not None
+
+
+def git_run(repo: Path, *args: str, env: dict[str, str] | None = None, timeout: float = 30,
+            stdin: str | None = None) -> subprocess.CompletedProcess:
+    full_env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C", **(env or {})}
+    return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", env=full_env, timeout=timeout, input=stdin,
+                          stdin=None if stdin is not None else subprocess.DEVNULL)
+
+
+def git_out(repo: Path, *args: str, **kw: Any) -> str | None:
+    """stdout git kalau berhasil, None kalau gagal / git tidak ada / kelamaan."""
+    try:
+        r = git_run(repo, *args, **kw)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
+def git_toplevel(repo: Path) -> Path | None:
+    if not shutil.which("git"):
+        return None
+    out = git_out(repo, "rev-parse", "--show-toplevel", timeout=10)
+    return Path(out.strip()) if out and out.strip() else None
+
+
+def git_head(repo: Path) -> str | None:
+    out = git_out(repo, "rev-parse", "--verify", "-q", "HEAD^{commit}", timeout=10)
+    return out.strip() if out and out.strip() else None
+
+
+def git_snapshot(repo: Path) -> str | None:
+    """Hash pohon (tree) dari isi folder kerja sekarang, termasuk file baru yang belum di-add (mengikuti .gitignore).
+    Memakai salinan index sementara: index, staging, dan riwayat commit user tidak disentuh."""
+    try:
+        gdir = git_out(repo, "rev-parse", "--absolute-git-dir", timeout=10)
+        top = git_toplevel(repo)
+        if not gdir or top is None:
+            return None
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix="ccmini-idx-") as td:
+            tmp = Path(td) / "index"
+            real = Path(gdir.strip()) / "index"
+            if real.is_file():
+                shutil.copyfile(real, tmp)  # info stat ikut tersalin -> file yang tidak berubah tidak di-hash ulang
+            env = {"GIT_INDEX_FILE": str(tmp)}
+            if git_out(top, "add", "-A", "--ignore-errors", env=env, timeout=30) is None:
+                return None
+            out = git_out(top, "write-tree", env=env, timeout=30)
+            return out.strip() if out and out.strip() else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def git_numstat(repo: Path, a: str, b: str, paths: list[str] | tuple[str, ...] = ()) -> list[dict[str, Any]]:
+    """File yang berbeda antara dua pohon/commit: [{"path", "status", "add", "del"}] (biner: add/del = 0)."""
+    top = git_toplevel(repo) or repo
+    spec = ["--", *paths] if paths else []
+    num = git_out(top, "diff", "--numstat", "-z", "--no-renames", "--no-ext-diff", a, b, *spec)
+    st = git_out(top, "diff", "--name-status", "-z", "--no-renames", "--no-ext-diff", a, b, *spec)
+    if num is None or st is None:
+        return []
+    status: dict[str, str] = {}
+    parts = st.split("\0")
+    for i in range(0, len(parts) - 1, 2):
+        status[parts[i + 1]] = parts[i][:1]
+    files = []
+    for rec in num.split("\0"):
+        bits = rec.split("\t", 2)
+        if len(bits) != 3:
+            continue
+        add, dele, path = bits
+        files.append({"path": path, "status": status.get(path, "M"), "add": int(add) if add.isdigit() else 0,
+                      "del": int(dele) if dele.isdigit() else 0, "binary": add == "-"})
+    return files
+
+
+def git_diff_text(repo: Path, a: str, b: str, paths: list[str] | tuple[str, ...] = (),
+                  max_bytes: int = DIFF_MAX_BYTES) -> tuple[str, bool]:
+    """(teks unified diff, dipotong?)"""
+    top = git_toplevel(repo) or repo
+    out = git_out(top, "diff", "--no-color", "--no-ext-diff", "--no-renames", a, b, *(["--", *paths] if paths else []))
+    out = out or ""
+    if len(out) > max_bytes:
+        return out[:max_bytes].rsplit("\n", 1)[0], True
+    return out, False
+
+
+def git_default_base(repo: Path) -> str | None:
+    """Branch dasar untuk perbandingan seluruh branch / PR: origin/HEAD, lalu main/master (remote dulu)."""
+    out = git_out(repo, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD", timeout=10)
+    cands = ([out.strip()] if out and out.strip() else []) + ["origin/main", "origin/master", "main", "master"]
+    for ref in cands:
+        if git_out(repo, "rev-parse", "--verify", "-q", ref + "^{commit}", timeout=10):
+            return ref
+    return None
+
+
+def git_status_info(repo: Path) -> dict[str, Any]:
+    out = git_out(repo, "status", "--porcelain=v1", "--branch", "--untracked-files=normal", timeout=15)
+    if out is None:
+        return {}
+    lines = out.splitlines()
+    head = lines[0][3:] if lines and lines[0].startswith("## ") else ""
+    branch = head.split("...", 1)[0].split(" [", 1)[0]
+    if branch.startswith("No commits yet on "):
+        branch = branch[len("No commits yet on "):]
+    if branch.startswith("HEAD (no branch)"):
+        sha = git_out(repo, "rev-parse", "--short", "HEAD", timeout=10)
+        branch = "HEAD " + (sha.strip() if sha else "?")
+    ahead = re.search(r"ahead (\d+)", head)
+    behind = re.search(r"behind (\d+)", head)
+    return {"branch": branch, "dirty": sum(1 for x in lines[1:] if x.strip()),
+            "ahead": int(ahead.group(1)) if ahead else 0, "behind": int(behind.group(1)) if behind else 0,
+            "upstream": "..." in head}
+
+
+def git_badge_text(info: dict[str, Any]) -> str:
+    if not info.get("branch"):
+        return ""
+    s = f"⎇ {info['branch']}"
+    if info.get("dirty"):
+        s += f" ±{info['dirty']}"
+    if info.get("ahead"):
+        s += f" ↑{info['ahead']}"
+    if info.get("behind"):
+        s += f" ↓{info['behind']}"
+    return s
+
+
+def changes_refs(ui: UI, view: str) -> tuple[str, str, str] | str:
+    """(dari, ke, keterangan) untuk satu tampilan perubahan, atau pesan kenapa tidak bisa."""
+    repo = ui.repo
+    if ui.git_root() is None:
+        return "Folder ini bukan repo git (jalankan `git init` dulu)."
+    if view == "turn":
+        if not ui.last_turn:
+            return ("Belum ada giliran yang mengubah file di sesi ini."
+                    + (" (pelacakan dimatikan: CCMINI_NO_TURN_DIFF)" if not turn_diff_enabled() else ""))
+        a, b, label = ui.last_turn
+        return a, b, f'giliran terakhir · "{clip(oneline(label), 50)}"'
+    now = git_snapshot(repo)
+    if not now:
+        return "Isi folder tidak bisa dibaca git (cek `git status`)."
+    head = git_head(repo)
+    if view == "branch":
+        base = git_default_base(repo)
+        mb = git_out(repo, "merge-base", "HEAD", base, timeout=10) if base and head else None
+        if mb and mb.strip():
+            return mb.strip(), now, f"seluruh branch vs {base}"
+    return head or EMPTY_TREE, now, "belum di-commit" + (" (belum ada commit)" if not head else "")
+
+
+def collect_changes(ui: UI, view: str, paths: list[str] | tuple[str, ...] = (), with_diff: bool = True) -> dict[str, Any]:
+    """Data perubahan untuk terminal (/diff) dan panel Perubahan di GUI."""
+    view = view if view in DIFF_VIEWS else "uncommitted"
+    refs = changes_refs(ui, view)
+    info = git_status_info(ui.repo) if ui.git_root() is not None else {}
+    if isinstance(refs, str):
+        return {"ok": False, "error": refs, "view": view, "branch": info.get("branch", "")}
+    a, b, label = refs
+    files = git_numstat(ui.repo, a, b, paths)
+    data: dict[str, Any] = {"ok": True, "view": view, "label": label, "files": files, "branch": info.get("branch", ""),
+                            "add": sum(f["add"] for f in files), "del": sum(f["del"] for f in files)}
+    if with_diff and files:
+        data["diff"], data["truncated"] = git_diff_text(ui.repo, a, b, paths)
+    return data
+
+
+async def record_turn_changes(ui: UI, before: str, label: str) -> None:
+    try:
+        after = await asyncio.to_thread(git_snapshot, ui.repo)
+        if not after or after == before:
+            return
+        files = await asyncio.to_thread(git_numstat, ui.repo, before, after)
+        if not files:
+            return
+        ui.last_turn = (before, after, label)
+        ui.git_badge(force=True)
+        await ui.show_turn_changes(files)
+    except Exception:
+        pass  # ringkasan perubahan cuma pelengkap: jangan pernah mengganggu giliran
+
+
+def diff_lines(text: str) -> list[Text]:
+    out = []
+    for line in text.splitlines():
+        if line.startswith("diff --git"):
+            out.append(Text(line, style="bold"))
+        elif line.startswith(("+++", "---", "index ", "new file", "deleted file", "similarity", "old mode", "new mode")):
+            out.append(Text(line, style="dim"))
+        elif line.startswith("@@"):
+            out.append(Text(line, style="cyan"))
+        elif line.startswith("+"):
+            out.append(Text(line, style="green"))
+        elif line.startswith("-"):
+            out.append(Text(line, style="red"))
+        else:
+            out.append(Text(line))
+    return out
+
+
+STATUS_MARK = {"A": ("A", "green"), "D": ("D", "red"), "M": ("M", "yellow"), "T": ("T", "yellow")}
+
+
+def print_changes(data: dict[str, Any], stat_only: bool = False) -> None:
+    if not data.get("ok"):
+        console.print(f"[yellow]{rich_escape(data.get('error') or 'Tidak bisa membaca perubahan.')}[/]")
+        return
+    files = data["files"]
+    branch = f" · ⎇ {data['branch']}" if data.get("branch") else ""
+    if not files:
+        console.print(f"[dim]Tidak ada perubahan ({rich_escape(data['label'])}){rich_escape(branch)}.[/]")
+        return
+    console.print(f"[bold]📝 Perubahan {rich_escape(data['label'])}[/][dim]{rich_escape(branch)}[/] · "
+                  f"{len(files)} file [green]+{data['add']}[/] [red]−{data['del']}[/]")
+    for f in files:
+        mark, color = STATUS_MARK.get(f["status"], (f["status"], "white"))
+        nums = "biner" if f.get("binary") else f"[green]+{f['add']}[/] [red]−{f['del']}[/]"
+        console.print(f"  [{color}]{mark}[/] {rich_escape(f['path'])}  {nums}")
+    if stat_only or not data.get("diff"):
+        if not stat_only:
+            console.print("[dim]  (perubahan biner saja)[/]")
+        return
+    lines = diff_lines(data["diff"])
+    for line in lines[:DIFF_SHOW_LINES]:
+        console.print(line, soft_wrap=True, highlight=False)
+    if len(lines) > DIFF_SHOW_LINES or data.get("truncated"):
+        console.print(f"[dim]… diff dipotong ({len(lines)} baris+) · persempit dengan /diff <file>, "
+                      "atau lihat di GUI (panel Perubahan)[/]")
+
+
+def parse_diff_arg(arg: str) -> tuple[str, list[str], bool]:
+    """'/diff [turn|branch|uncommitted] [stat] [file…]' -> (view, paths, stat_only)."""
+    view, paths, stat_only = "uncommitted", [], False
+    for i, w in enumerate(arg.split()):
+        lw = w.lower()
+        if i == 0 and lw in DIFF_VIEW_WORDS:
+            view = DIFF_VIEW_WORDS[lw]
+        elif lw in ("stat", "--stat", "ringkas"):
+            stat_only = True
+        else:
+            paths.append(w)
+    return view, paths, stat_only
+
+
+async def diff_command(ui: UI, arg: str) -> None:
+    view, paths, stat_only = parse_diff_arg(arg)
+    if getattr(ui, "gui", False) and not paths:
+        ui.hub.emit("open_changes", {"view": view})  # GUI: diff lengkapnya di panel Perubahan (lebih enak dibaca)
+        stat_only = True
+    data = await asyncio.to_thread(collect_changes, ui, view, paths, not stat_only)
+    print_changes(data, stat_only)
+
+
+async def quick_text(ui: UI, prompt: str, system: str) -> str | None:
+    """Satu jawaban teks singkat dari model kecil (Haiku), tanpa tool, di luar percakapan utama: untuk pesan commit
+    dan deskripsi PR. Biayanya dicatat ke /cost dan total sesi."""
+    from claude_agent_sdk import query
+    model = MODEL_ALIASES.get("haiku", "claude-haiku-5-5")
+    opts = ClaudeAgentOptions(cwd=str(ui.repo), model=model, system_prompt=system, max_turns=1, tools=[],
+                              setting_sources=[], permission_mode="default", stderr=on_cli_stderr)
+    text, cost = "", 0.0
+    try:
+        async for msg in query(prompt=prompt, options=opts):
+            if isinstance(msg, SystemMessage) and msg.subtype == "init":
+                source = (msg.data or {}).get("apiKeySource", "?")
+                if source != "ANTHROPIC_API_KEY":
+                    raise WrongAuthSource(source)
+            elif isinstance(msg, AssistantMessage):
+                text += "".join(b.text for b in msg.content if isinstance(b, TextBlock))
+            elif isinstance(msg, ResultMessage):
+                cost = msg.total_cost_usd or 0.0
+                if msg.is_error:
+                    text = ""
+    except WrongAuthSource:
+        raise
+    except Exception as e:
+        console.print(f"[yellow]⚠ Claude tidak bisa menulis teksnya: {rich_escape(clip(oneline(str(e)), 200))}[/]")
+        return None
+    if cost:
+        ui.cost_base += cost
+        log_cost(cost, model, ui.repo)
+    text = re.sub(r"^```[a-z]*\n|\n```$", "", text.strip()).strip()
+    return text or None
+
+
+async def confirm_text(ui: UI, title: str, text: str, yes: str, edit_hint: str) -> str | None:
+    """Tampilkan teks (pesan commit / PR) dan minta persetujuan. Return teks final, atau None kalau batal."""
+    if getattr(ui, "gui", False):
+        value, why = await ui.ask_web("choice", title, htmllib.escape(text),
+                                      [("yes", yes), ("no", "Ubah teksnya…"), ("cancel", "Batal")], reason=edit_hint)
+        if value == "yes":
+            return text
+        if value == "no" and why.strip():
+            return why.strip()
+        return None
+    console.print(Panel(Text(text), title=title, title_align="left", border_style="cyan"))
+    ans = ask(f"[bold]{yes}?[/] [dim](Enter/y = ya · e = ubah · n = batal)[/] › ")
+    if ans in ("", "y", "ya", "yes"):
+        return text
+    if ans in ("e", "edit", "ubah"):
+        new = ask(f"{edit_hint} › ", raw=True)
+        return new.strip() if new not in (CANCEL, "") and new.strip() else None
+    return None
+
+
+async def commit_command(ui: UI, arg: str) -> bool:
+    """/commit [pesan]: commit semua perubahan (git add -A). Tanpa pesan: Claude (Haiku) menuliskannya dari diff."""
+    repo = ui.repo
+    if ui.git_root() is None:
+        console.print("[yellow]Folder ini bukan repo git.[/]")
+        return False
+    porcelain = await asyncio.to_thread(git_out, repo, "status", "--porcelain")
+    if not (porcelain or "").strip():
+        console.print("[dim]Tidak ada perubahan untuk di-commit.[/]")
+        return False
+    data = await asyncio.to_thread(collect_changes, ui, "uncommitted", (), True)
+    print_changes(data, stat_only=True)
+    msg = arg.strip()
+    if not msg:
+        await ui.say("[dim]✻ Claude (Haiku) menulis pesan commit…[/]")
+        log = await asyncio.to_thread(git_out, repo, "log", "-12", "--format=%s") or "(belum ada commit)"
+        msg = await quick_text(ui, f"Recent commit subjects:\n{log}\n\nChanged files:\n"
+                               + "\n".join(f"{f['status']} {f['path']} +{f['add']} -{f['del']}" for f in data.get("files", []))
+                               + f"\n\nDiff:\n{clip(data.get('diff') or '', 60_000)}", COMMIT_SYSTEM) or ""
+        if not msg:
+            console.print("[dim]Tulis pesannya sendiri: /commit <pesan>[/]")
+            return False
+        msg = await confirm_text(ui, "Pesan commit", msg, "Commit", "Pesan commit baru") or ""
+        if not msg:
+            console.print("[dim]Commit dibatalkan.[/]")
+            return False
+    top = ui.git_root() or repo
+    add = await asyncio.to_thread(git_run, top, "add", "-A")
+    res = add if add.returncode else await asyncio.to_thread(git_run, top, "commit", "-F", "-", stdin=msg + "\n", timeout=120)
+    ui.git_badge(force=True)
+    if res.returncode:
+        console.print(f"[red]✗ Commit gagal:[/] {rich_escape(clip((res.stderr or res.stdout).strip(), 800))}")
+        return False
+    sha = (await asyncio.to_thread(git_out, repo, "rev-parse", "--short", "HEAD") or "").strip()
+    console.print(f"[green]✓ Commit {sha}[/] {rich_escape(clip(msg.splitlines()[0], 90))}")
+    ui.pending_context.append(f"(Catatan: user meng-commit semua perubahan sebagai {sha}: {clip(msg.splitlines()[0], 120)})")
+    return True
+
+
+def slugify(text: str, limit: int = 40) -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+    return s[:limit].rstrip("-") or time.strftime("%Y%m%d-%H%M")
+
+
+async def pr_command(ui: UI, arg: str) -> None:
+    """/pr: (commit dulu kalau ada perubahan) -> branch baru kalau masih di branch utama -> push -> gh pr create.
+    Semua langkah keluar (push, membuat PR) ditanyakan dulu."""
+    repo = ui.repo
+    if ui.git_root() is None:
+        console.print("[yellow]Folder ini bukan repo git.[/]")
+        return
+    if not shutil.which("gh"):
+        console.print("[yellow]Butuh GitHub CLI (gh) yang sudah login:[/] https://cli.github.com lalu `gh auth login`")
+        return
+    if not (await asyncio.to_thread(git_out, repo, "remote") or "").strip():
+        console.print("[yellow]Repo ini belum punya remote. Buat dulu, mis.:[/] gh repo create --source . --private --push")
+        return
+    if (await asyncio.to_thread(git_out, repo, "status", "--porcelain") or "").strip():
+        console.print("[cyan]Ada perubahan yang belum di-commit; commit dulu.[/]")
+        if not await commit_command(ui, ""):
+            return
+    base = await asyncio.to_thread(git_default_base, repo)
+    if not base:
+        console.print("[yellow]Branch dasar (main/master) tidak ditemukan.[/]")
+        return
+    base_name = base.split("/", 1)[1] if base.startswith("origin/") else base
+    info = await asyncio.to_thread(git_status_info, repo)
+    branch = info.get("branch", "")
+    log = await asyncio.to_thread(git_out, repo, "log", "--format=%s%n%b", f"{base}..HEAD") or ""
+    if not log.strip():
+        console.print(f"[dim]Tidak ada commit baru dibanding {base}; tidak ada yang bisa dijadikan PR.[/]")
+        return
+    stat = await asyncio.to_thread(git_out, repo, "diff", "--stat", f"{base}...HEAD") or ""
+    diff = await asyncio.to_thread(git_out, repo, "diff", "--no-color", f"{base}...HEAD") or ""
+    await ui.say("[dim]✻ Claude (Haiku) menulis judul & deskripsi PR…[/]")
+    text = (await quick_text(ui, f"{('Extra instructions from the user: ' + arg) if arg else ''}\nCommits:\n{clip(log, 8000)}"
+                             f"\n\nDiff stat:\n{clip(stat, 4000)}\n\nDiff:\n{clip(diff, 50_000)}", PR_SYSTEM)) or ""
+    if not text:
+        text = log.strip().splitlines()[0] + "\n\n" + log.strip()
+    text = await confirm_text(ui, f"Pull request ke {base_name}", text, "Push & buat PR",
+                              "Judul (baris pertama) dan deskripsi PR") or ""
+    if not text:
+        console.print("[dim]PR dibatalkan.[/]")
+        return
+    title, _, body = text.partition("\n")
+    title, body = title.strip().lstrip("# ").strip(), body.strip()
+    if branch in (base_name, "") or branch.startswith("HEAD "):
+        new = f"ccm/{slugify(title)}"
+        r = await asyncio.to_thread(git_run, repo, "switch", "-c", new)
+        if r.returncode:
+            console.print(f"[red]✗ Gagal membuat branch {new}:[/] {rich_escape(clip(r.stderr.strip(), 400))}")
+            return
+        console.print(f"[green]✓ Branch baru {new}[/] [dim](commit-nya tetap juga ada di {base_name} lokal)[/]")
+        branch = new
+    await ui.say(f"[dim]⇡ Push {rich_escape(branch)} ke origin…[/]")
+    r = await asyncio.to_thread(git_run, repo, "push", "-u", "origin", branch, timeout=300)
+    if r.returncode:
+        console.print(f"[red]✗ Push gagal:[/] {rich_escape(clip((r.stderr or r.stdout).strip(), 800))}")
+        return
+    r = await asyncio.to_thread(subprocess.run, ["gh", "pr", "create", "--base", base_name, "--head", branch,
+                                                 "--title", title, "--body", body or title],
+                                cwd=repo, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                stdin=subprocess.DEVNULL, timeout=120)
+    ui.git_badge(force=True)
+    if r.returncode:
+        err = (r.stderr or r.stdout).strip()
+        console.print(f"[red]✗ PR gagal dibuat:[/] {rich_escape(clip(err, 800))}")
+        return
+    url = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
+    console.print(f"[green]✓ Pull request dibuat:[/] {rich_escape(url)}")
+    ui.pending_context.append(f"(Catatan: user membuat pull request {url} dari branch {branch} ke {base_name}.)")
+
+
+# --- worktree: tiap sesi boleh punya salinan kerja + branch sendiri (T3 Code: "thread in its own worktree") ---
+def worktree_path(top: Path, name: str) -> Path:
+    tag = hashlib_short(str(top))
+    return WORKTREE_DIR / f"{top.name}-{tag}" / name
+
+
+def hashlib_short(s: str) -> str:
+    import hashlib
+    return hashlib.sha1(s.encode()).hexdigest()[:6]
+
+
+def setup_worktree(repo: Path, name: str) -> tuple[Path, dict[str, str]]:
+    """Buat (atau pakai lagi) worktree <DATA_DIR>/worktrees/<repo>-<hash>/<nama> di branch ccm/<nama>."""
+    top = git_toplevel(repo)
+    if top is None:
+        raise SystemExit(f"--worktree butuh repo git: {repo} bukan repo git.")
+    name = slugify(name) if name else time.strftime("%Y%m%d-%H%M%S")
+    path, branch = worktree_path(top, name), f"ccm/{name}"
+    base = (git_out(top, "branch", "--show-current") or "").strip() or "HEAD"
+    if path.is_dir() and git_toplevel(path):
+        cur = (git_out(path, "branch", "--show-current") or "").strip() or branch
+        return path, {"name": name, "branch": cur, "base": base, "created": "", "top": str(top)}
+    if not git_head(top):
+        raise SystemExit("--worktree butuh minimal satu commit di repo ini.")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    exists = git_out(top, "rev-parse", "--verify", "-q", f"refs/heads/{branch}") is not None
+    args = ["worktree", "add", str(path), branch] if exists else ["worktree", "add", "-b", branch, str(path), "HEAD"]
+    r = git_run(top, *args, timeout=300)
+    if r.returncode:
+        raise SystemExit(f"✗ Worktree gagal dibuat: {(r.stderr or r.stdout).strip()}")
+    sub = path / repo.resolve().relative_to(top) if repo.resolve() != top else path  # mulai di subfolder yang sama
+    return (sub if sub.is_dir() else path), {"name": name, "branch": branch, "base": base, "created": "1", "top": str(top)}
+
+
+def worktree_command(ui: UI, arg: str) -> None:
+    top = ui.git_root()
+    if top is None:
+        console.print("[yellow]Folder ini bukan repo git.[/]")
+        return
+    wt = ui.worktree
+    if wt:
+        console.print(f"🌿 Sesi ini jalan di worktree [bold]{rich_escape(wt['name'])}[/] · branch "
+                      f"[cyan]{rich_escape(wt['branch'])}[/] (dari {rich_escape(wt['base'])})\n  📂 {rich_escape(str(top))}")
+        console.print(f"[dim]  Gabungkan: /pr (push + pull request), atau dari repo utama: git merge {rich_escape(wt['branch'])}\n"
+                      f"  Hapus sesudahnya: git -C {quote_arg(wt['top'])} worktree remove {quote_arg(str(top))}[/]")
+    out = git_out(top, "worktree", "list") or ""
+    rows = [x for x in out.splitlines() if x.strip()]
+    if rows:
+        console.print("[bold]Worktree repo ini:[/]")
+        for x in rows:
+            console.print(f"  {rich_escape(x)}", soft_wrap=True)
+    if not wt:
+        console.print(f"[dim]Mulai sesi di worktree baru (branch sendiri, folder kerja utama tidak tersentuh):\n"
+                      f"  {self_command()} {quote_arg(str(ui.repo))} --worktree nama-fitur[/]")
+
+
+# --- aksi proyek: script setup/dev/test dari .claude-code-mini.json (atau t3.json milik T3 Code) ---
+def load_actions(repo: Path) -> tuple[list[dict[str, Any]], str]:
+    """Daftar aksi proyek dan nama file asalnya. Format sama dengan "scripts" di t3.json:
+    [{"name": "Test", "command": "pytest -q", "runOnWorktreeCreate": false}]"""
+    roots = [repo]
+    top = git_toplevel(repo) if shutil.which("git") else None
+    if top is not None and top != repo:
+        roots.append(top)
+    for root in roots:
+        for fname in ACTION_FILES:
+            f = root / fname
+            if not f.is_file():
+                continue
+            try:
+                data = json.loads(f.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as e:
+                console.print(f"[yellow]⚠ {rich_escape(fname)} tidak bisa dibaca: {rich_escape(clip(str(e), 120))}[/]")
+                continue
+            items = data.get("scripts") if isinstance(data, dict) else None
+            acts = [s for s in (items or []) if isinstance(s, dict) and str(s.get("name") or "").strip()
+                    and str(s.get("command") or "").strip()][:50]
+            if acts:
+                return acts, fname
+    return [], ""
+
+
+def find_action(acts: list[dict[str, Any]], arg: str) -> dict[str, Any] | None:
+    if arg.isdigit() and 1 <= int(arg) <= len(acts):
+        return acts[int(arg) - 1]
+    low = arg.lower()
+    return (next((a for a in acts if str(a["name"]).lower() == low), None)
+            or next((a for a in acts if slugify(str(a["name"])) == slugify(arg)), None))
+
+
+async def run_action_command(ui: UI, arg: str) -> None:
+    acts, src = await asyncio.to_thread(load_actions, ui.repo)
+    if not acts:
+        console.print("[dim]Belum ada aksi proyek. Buat file .claude-code-mini.json di root repo, mis.:[/]")
+        console.print('[dim]  {"scripts": [{"name": "Test", "command": "pytest -q"},\n'
+                      '               {"name": "Setup", "command": "pip install -r requirements.txt", '
+                      '"runOnWorktreeCreate": true}]}[/]\n'
+                      "[dim]  (t3.json milik T3 Code juga dibaca)[/]")
+        return
+    if not arg:
+        console.print(f"[bold]Aksi proyek[/] [dim]({rich_escape(src)})[/]:")
+        for i, a in enumerate(acts, 1):
+            console.print(f"  [bold]{i:>2}[/] [cyan]{rich_escape(str(a['name']))}[/]  [dim]{rich_escape(clip(str(a['command']), 90))}[/]")
+        console.print("[dim]Jalankan dengan /run <nama atau nomor>; output-nya ikut dikirim ke Claude di pesan berikutnya.[/]")
+        return
+    act = find_action(acts, arg)
+    if act is None:
+        console.print(f"[yellow]Aksi {rich_escape(arg)} tidak ada.[/] Ketik /run untuk daftarnya.")
+        return
+    console.print(f"[dim]▶ {rich_escape(str(act['name']))}[/]")
+    if getattr(ui, "gui", False):
+        await asyncio.to_thread(ui.run_shell, str(act["command"]))
+    else:
+        ui.run_shell(str(act["command"]))
+    ui.git_badge(force=True)
+
+
+def run_worktree_setup(path: Path) -> None:
+    """Aksi dengan runOnWorktreeCreate jalan sekali saat worktree baru dibuat (mis. install dependency)."""
+    acts, src = load_actions(path)
+    for a in acts:
+        if not a.get("runOnWorktreeCreate"):
+            continue
+        console.print(f"[cyan]▶ {rich_escape(str(a['name']))}[/] [dim]({rich_escape(src)} · runOnWorktreeCreate)[/]: "
+                      f"{rich_escape(str(a['command']))}")
+        try:
+            r = subprocess.run(shell_command(str(a["command"])), cwd=path, timeout=1800)
+            if r.returncode:
+                console.print(f"[yellow]⚠ {rich_escape(str(a['name']))} selesai dengan exit code {r.returncode}[/]")
+        except (OSError, subprocess.SubprocessError) as e:
+            console.print(f"[yellow]⚠ {rich_escape(str(a['name']))} gagal: {rich_escape(str(e))}[/]")
+
+
 async def show_mcp(client: Any) -> None:
     """/mcp: server MCP yang dimuat mesin Claude Code (dari .mcp.json proyek) dan statusnya."""
     try:
@@ -4763,6 +5429,16 @@ async def handle_command(cmd: str, client: ClaudeSDKClient, ui: UI) -> Any:
             f'(Catatan: user memakai /rewind. Semua perubahan file sejak pesan "{clip(oneline(label), 120)}" '
             "sudah dibatalkan, jadi file kembali ke kondisi sebelum pesan itu.)"
         )
+    elif name == "/diff":
+        await diff_command(ui, arg)
+    elif name == "/commit":
+        await commit_command(ui, arg)
+    elif name == "/pr":
+        await pr_command(ui, arg)
+    elif name == "/run":
+        await run_action_command(ui, arg)
+    elif name == "/worktree":
+        worktree_command(ui, arg)
     elif name == "/goal":
         # Dikerjakan Claude Code sendiri; kita cuma menandai jawaban apa yang ditunggu lalu meneruskannya
         # lewat run_turn biasa (spinner, Esc, label /rewind ikut jalan). Jawabannya diterjemahkan di on_goal_reply.
@@ -5149,6 +5825,10 @@ GUI_SHORTCUTS_TEXT = """\
 [bold]Effort:[/] pilihan Effort di bar bawah (atau [cyan]/effort high[/]) · [cyan]/export[/] simpan percakapan ke file Markdown
 [bold]Tugas background:[/] progres tampil di bawah · [cyan]/tasks[/] detail & log · [cyan]/stop 2[/] hentikan
 [bold]Goal:[/] [cyan]/goal[/] [dim]kondisi[/] kerja terus sampai terpenuhi · [cyan]/goal[/] status · [cyan]/goal clear[/] batal
+[bold]Perubahan (git):[/] tombol ⎇ branch di bar atas atau [cyan]Ctrl+Shift+G[/]: diff giliran terakhir / belum di-commit / branch ·
+  klik nomor baris untuk merujuknya di pesan · tombol Commit (pesan ditulis Claude) dan Buat PR · kartu "N file berubah" tiap giliran
+[bold]Aksi proyek:[/] tombol ▶ Aksi di bar bawah (script dari .claude-code-mini.json / t3.json) atau [cyan]/run[/]
+[bold]Tempelan panjang:[/] teks ≥ 32 KB otomatis jadi lampiran .txt · [cyan]Ctrl+Shift+V[/] = tempel langsung
 """
 
 GUI_HTML = r'''<!doctype html>
@@ -5329,7 +6009,57 @@ body.no-anim #side { transition: none; }
 .sess .t { font-size: 13.5px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sess .w { font-size: 11.5px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sess-empty { color: var(--faint); font-size: 13px; padding: 8px 10px; }
-#histbtn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); }
+#histbtn[aria-pressed="true"], #gitbtn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); }
+/* panel Perubahan (diff per giliran / belum di-commit / branch), diadopsi dari T3 Code */
+#gitbtn span { font-family: var(--mono); font-size: 12px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#gitbtn.dirty { border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
+#changes { display: flex; width: 0; flex: none; min-height: 0; overflow: hidden; background: var(--glass);
+  border-left: 0 solid var(--border); transition: width .22s ease; }
+body.chg-open #changes { width: min(600px, 48vw); border-left-width: 1px; }
+.chg-inner { width: min(600px, 48vw); flex: none; display: flex; flex-direction: column; min-height: 0; }
+.chg-tabs { display: flex; gap: 5px; padding: 0 12px 8px; flex-wrap: wrap; }
+.chg-tabs button { font-size: 12.5px; padding: 3px 11px; }
+.chg-tabs button.on { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); }
+.chg-sum { padding: 0 14px 8px; font-size: 12.5px; color: var(--muted); font-family: var(--mono); }
+.chg-sum .add, .df .add, .changes-card .add { color: var(--ok); }
+.chg-sum .del, .df .del, .changes-card .del { color: var(--err); }
+#chglist { flex: 1; overflow: auto; padding: 0 12px 12px; display: flex; flex-direction: column; gap: 8px; }
+.df { border: 1px solid var(--border); border-radius: 12px; background: var(--panel); overflow: hidden; flex: none; }
+.df > summary { display: flex; gap: 8px; align-items: center; padding: 7px 11px; cursor: pointer; font: 12.5px var(--mono); list-style: none; }
+.df > summary::-webkit-details-marker { display: none; }
+.df > summary:hover { background: var(--hover); }
+.df .st { font-weight: 700; width: 12px; flex: none; }
+.st.A { color: var(--ok); } .st.D { color: var(--err); } .st.M, .st.T { color: var(--warn); }
+.df .p { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dl { font: 12px/1.55 var(--mono); overflow-x: auto; background: var(--code); border-top: 1px solid var(--border); }
+.dl > div { display: flex; white-space: pre; min-width: max-content; }
+.dl .n { width: 46px; flex: none; text-align: right; padding-right: 9px; color: var(--faint); user-select: none; cursor: pointer; }
+.dl .n:hover { color: var(--accent); text-decoration: underline; }
+.dl .c { padding-right: 12px; }
+.dl .a { background: color-mix(in srgb, var(--ok) 13%, transparent); }
+.dl .r { background: color-mix(in srgb, var(--err) 13%, transparent); }
+.dl .h { color: var(--c6); background: var(--accent-soft); }
+.dl .h .n { cursor: default; }
+.chg-empty { color: var(--faint); padding: 10px 14px; font-size: 13px; }
+.chg-hint { color: var(--faint); font-size: 11.5px; padding: 4px 14px 0; }
+.chg-foot { display: flex; gap: 6px; padding: 10px 12px 12px; flex-wrap: wrap; }
+.changes-card { border: 1px solid var(--border); border-left: 3px solid var(--accent3); background: var(--panel); border-radius: 12px;
+  padding: 8px 12px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 13.5px; }
+.changes-card .files { color: var(--muted); font: 12px var(--mono); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.changes-card button { font-size: 12.5px; padding: 3px 10px; }
+.menu { position: fixed; z-index: 50; min-width: 220px; max-width: 420px; max-height: 60vh; overflow: auto; background: var(--panel);
+  border: 1px solid var(--border2); border-radius: 12px; box-shadow: var(--shadow); padding: 5px; display: flex; flex-direction: column; gap: 2px; }
+.menu[hidden] { display: none; }
+.menu button { text-align: left; border-color: transparent; background: none; display: flex; flex-direction: column; gap: 0; padding: 6px 10px; }
+.menu button:hover:not(:disabled) { background: var(--hover); box-shadow: none; }
+.menu button small { color: var(--faint); font: 11.5px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu .menu-note { color: var(--faint); font-size: 12px; padding: 6px 10px; }
+@media (max-width: 859px) {
+  #changes, body.chg-open #changes { position: fixed; z-index: 40; top: 0; bottom: 0; right: 0; width: min(600px, 96vw);
+    transform: translateX(102%); transition: transform .22s ease; border-left-width: 1px; background: var(--panel); }
+  body.chg-open #changes { transform: none; box-shadow: 0 0 40px rgba(0,0,0,.5); }
+  .chg-inner { width: 100%; }
+}
 @media (max-width: 859px) {  /* layar sempit: sidebar menggeser masuk di atas halaman */
   #side, body.side-open #side { position: fixed; z-index: 40; top: 0; bottom: 0; left: 0; width: min(300px, 86vw);
     transform: translateX(-102%); transition: transform .22s ease; border-right-width: 1px; background: var(--panel); }
@@ -5490,6 +6220,7 @@ footer .fstat { display: inline-flex; align-items: center; gap: 6px 8px; flex-wr
   <div class="actions">
     <button data-cmd="/clear" title="Mulai percakapan baru (konteks lama dibuang)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Baru</span></button>
     <button id="histbtn" title="Riwayat obrolan di folder ini (tampilkan/sembunyikan)" aria-controls="side" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 8v4l3 2"/></svg><span>Riwayat</span></button>
+    <button id="gitbtn" hidden title="Perubahan file: diff per giliran, commit, pull request (Ctrl+Shift+G)" aria-controls="changes" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10"/><path d="M18 10c0 4-6 3-11.5 7"/></svg><span id="gittext">Perubahan</span></button>
     <button data-cmd="/rewind" title="Kembalikan file ke kondisi sebelum prompt tertentu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg><span>Rewind</span></button>
     <button data-cmd="/help" title="Bantuan: perintah dan pintasan"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1-1 1.7"/><path d="M12 17h.01"/></svg><span>Bantuan</span></button>
     <button id="themebtn" class="iconbtn" type="button"></button>
@@ -5533,12 +6264,34 @@ footer .fstat { display: inline-flex; align-items: center; gap: 6px 8px; flex-wr
     <label><span>Model</span><select id="model" title="Model Claude" aria-label="Model"></select></label>
     <label title="Seberapa keras Claude berpikir: makin tinggi makin teliti, tapi lebih lambat dan lebih mahal"><span>Effort</span><select id="effort" aria-label="Effort"></select></label>
     <span class="fstat"><span id="goal" class="pill"></span><span id="ctx" class="pill"></span><span id="cost" class="pill"></span>
+      <button id="actbtn" type="button" title="Aksi proyek (.claude-code-mini.json / t3.json): setup, dev, test…" hidden>▶ Aksi</button>
       <button id="notifybtn" class="iconbtn" type="button"></button>
       <span id="conn">menyambung…</span></span>
   </footer>
+  <div id="actmenu" class="menu" role="menu" hidden></div>
 </div></div>
 </div>
 </div>
+<aside id="changes" aria-label="Perubahan file">
+  <div class="chg-inner">
+    <div class="side-head"><span>Perubahan</span><span class="grow"></span>
+      <button id="chgrefresh" class="iconbtn" title="Muat ulang" aria-label="Muat ulang"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg></button>
+      <button id="chgclose" class="iconbtn" title="Tutup (Esc)" aria-label="Tutup">×</button></div>
+    <div class="chg-tabs" role="tablist">
+      <button data-view="turn" title="File yang diubah giliran terakhir Claude">Giliran terakhir</button>
+      <button data-view="uncommitted" title="Semua perubahan yang belum di-commit">Belum di-commit</button>
+      <button data-view="branch" title="Seluruh branch dibanding main/master">Branch</button>
+    </div>
+    <div class="chg-sum" id="chgsum"></div>
+    <div id="chglist"></div>
+    <div class="chg-hint">Klik nomor baris untuk merujuknya di pesan (mis. minta Claude mengubah baris itu).</div>
+    <div class="chg-foot">
+      <button id="chgcommit" class="primary" title="Commit semua perubahan; pesan commit ditulis Claude (/commit)">✓ Commit</button>
+      <button id="chgpr" title="Push branch dan buat pull request GitHub (/pr, butuh gh)">⇡ Buat PR</button>
+      <button id="chgask" title="Minta Claude me-review perubahan ini">🔍 Review oleh Claude</button>
+    </div>
+  </div>
+</aside>
 </div>
 <script>
 (() => {
@@ -5550,6 +6303,8 @@ const st = { busy: false, asking: false, tasks: [], modes: {}, cycle: [], models
 const tools = new Map(), asks = new Map(), sent = [];
 let lastSeq = 0, lastLog = null, es = null, closed = false, histIdx = -1, replaying = true;
 let suggItems = [], suggIdx = 0, suggTimer = null;
+const BIG_PASTE = 32 * 1024;  // tempelan teks sebesar ini jadi lampiran .txt (prompt tetap ringkas), seperti T3 Code
+let pasteSeq = 0, pasteInline = false;
 
 if (location.search) history.replaceState(null, "", location.pathname);  // token tidak terlihat di address bar
 
@@ -6459,6 +7214,12 @@ document.addEventListener("paste", (e) => {
   }
   const t = e.target, typing = t === input || t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT";
   const text = cd ? cd.getData("text/plain") : "";
+  if (text.length >= BIG_PASTE && (t === input || !typing) && !pasteInline) {  // tempelan raksasa: jadi lampiran .txt
+    e.preventDefault(); pasteSeq++;
+    addFiles([new File([text], "tempelan-" + pasteSeq + ".txt", { type: "text/plain" })]); input.focus();
+    toast("📎 Teks panjang (" + Math.round(text.length / 1024) + " KB) dilampirkan sebagai file · Ctrl+Shift+V = tempel langsung");
+    return;
+  }
   if (!typing && text) {  // tempel teks saat fokus di luar kolom pesan: masuk ke kolom pesan
     e.preventDefault(); input.focus();
     input.setRangeText(text, input.selectionStart, input.selectionEnd, "end"); autosize();
@@ -6478,10 +7239,163 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("light
   });
 }
 
+// ---------- panel Perubahan: diff per giliran / belum di-commit / branch + commit & PR (diadopsi dari T3 Code) ----------
+const chg = { view: "turn", open: false, loading: false, hasTurn: false, git: "" };
+function chgOpen() { return document.body.classList.contains("chg-open"); }
+function setChanges(open, view) {
+  if (view) chg.view = view;
+  if (open && innerWidth < 1400 && sideOpen()) setSide(false, false);  // layar sedang: beri ruang untuk chat + diff
+  document.body.classList.toggle("chg-open", open);
+  $("gitbtn").setAttribute("aria-pressed", open ? "true" : "false");
+  $("changes").inert = !open; $("changes").setAttribute("aria-hidden", open ? "false" : "true");
+  if (open) loadChanges();
+}
+function diffBody(path, text) {  // satu file: baris berwarna + nomor baris baru yang bisa diklik
+  const box = mk("div", "dl");
+  let newNo = 0, oldNo = 0;
+  text.replace(/\n$/, "").split("\n").forEach(line => {
+    if (/^(diff --git|index |--- |\+\+\+ |new file|deleted file|old mode|new mode|similarity|Binary files)/.test(line)) {
+      if (line.startsWith("Binary files")) { const d = mk("div", "h"); d.appendChild(mk("span", "n", "")); d.appendChild(mk("span", "c", "(file biner)")); box.appendChild(d); }
+      return;
+    }
+    const row = mk("div"), n = mk("span", "n"), c = mk("span", "c", line || " ");
+    const hm = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
+    if (hm) { oldNo = +hm[1]; newNo = +hm[2]; row.className = "h"; }
+    else if (line.startsWith("+")) { row.className = "a"; n.textContent = newNo; n.dataset.ln = newNo++; }
+    else if (line.startsWith("-")) { row.className = "r"; n.textContent = oldNo++; n.dataset.old = "1"; }
+    else if (line.startsWith("\\")) { /* \ No newline at end of file */ }
+    else { n.textContent = newNo; n.dataset.ln = newNo++; oldNo++; }
+    if (n.dataset.ln) {
+      n.title = "Rujuk " + path + ":" + n.dataset.ln + " di pesan";
+      n.onclick = () => insertRef(path + ":" + n.dataset.ln);
+    }
+    row.appendChild(n); row.appendChild(c); box.appendChild(row);
+  });
+  return box;
+}
+function insertRef(ref) {  // seperti komentar review inline T3 Code: rujukan baris masuk ke kolom pesan
+  const s = input.selectionStart, before = input.value.slice(0, s);
+  const tok = (before && !/\s$/.test(before) ? " " : "") + "`" + ref + "` ";
+  input.setRangeText(tok, s, input.selectionEnd, "end"); autosize(); input.focus();
+  toast("📍 " + ref + " dirujuk di pesan");
+}
+function splitDiff(text, files) {  // urutan diff git = urutan numstat (sama-sama urut path)
+  const parts = (text || "").split(/\n(?=diff --git )/).filter(p => p.trim());
+  const map = new Map();
+  if (parts.length === files.length) files.forEach((f, i) => map.set(f.path, parts[i]));
+  else parts.forEach(p => { const f = files.find(f => p.includes(" b/" + f.path + "\n") || p.includes(" b/" + f.path)); if (f && !map.has(f.path)) map.set(f.path, p); });
+  return map;
+}
+async function loadChanges() {
+  if (!chgOpen() || chg.loading) return;
+  chg.loading = true;
+  document.querySelectorAll(".chg-tabs button").forEach(b => b.classList.toggle("on", b.dataset.view === chg.view));
+  const list = $("chglist"), sum = $("chgsum");
+  sum.textContent = "memuat…";
+  try {
+    const r = await post("changes", { view: chg.view });
+    list.textContent = "";
+    if (!r.ok) { sum.textContent = r.branch ? "⎇ " + r.branch : ""; list.appendChild(mk("div", "chg-empty", r.error || "Tidak bisa membaca perubahan.")); return; }
+    sum.textContent = "";
+    sum.appendChild(document.createTextNode((r.branch ? "⎇ " + r.branch + " · " : "") + r.label + " · " + r.files.length + " file "));
+    sum.appendChild(mk("span", "add", "+" + r.add)); sum.appendChild(document.createTextNode(" "));
+    sum.appendChild(mk("span", "del", "−" + r.del));
+    if (!r.files.length) { list.appendChild(mk("div", "chg-empty", "Tidak ada perubahan.")); return; }
+    const parts = splitDiff(r.diff, r.files);
+    r.files.forEach((f, i) => {
+      const d = mk("details", "df"), s = mk("summary");
+      s.appendChild(mk("span", "st " + f.status, f.status));
+      const p = mk("span", "p", f.path); p.title = f.path; s.appendChild(p);
+      if (f.binary) s.appendChild(mk("span", "del", "biner"));
+      else { s.appendChild(mk("span", "add", "+" + f.add)); s.appendChild(mk("span", "del", "−" + f.del)); }
+      d.appendChild(s);
+      d.open = r.files.length <= 8 || i === 0;
+      let filled = false;
+      const fill = () => { if (filled) return; filled = true; d.appendChild(diffBody(f.path, parts.get(f.path) || "")); };
+      if (d.open) fill();
+      d.addEventListener("toggle", () => { if (d.open) fill(); });
+      list.appendChild(d);
+    });
+    if (r.truncated) list.appendChild(mk("div", "chg-empty", "… diff terlalu besar, sebagian dipotong. Persempit dengan /diff <file>."));
+  } finally { chg.loading = false; }
+}
+document.querySelectorAll(".chg-tabs button").forEach(b => b.onclick = () => { chg.view = b.dataset.view; loadChanges(); });
+$("gitbtn").onclick = () => setChanges(!chgOpen(), chgOpen() ? null : (chg.hasTurn ? "turn" : "uncommitted"));
+$("chgclose").onclick = () => setChanges(false);
+$("chgrefresh").onclick = () => loadChanges();
+$("chgcommit").onclick = () => post("send", { text: "/commit" });
+$("chgpr").onclick = () => { if (confirm("Push branch ini ke GitHub dan buat pull request? (Kamu tetap diminta menyetujui judul & deskripsinya dulu.)")) post("send", { text: "/pr" }); };
+$("chgask").onclick = () => {
+  const what = { turn: "perubahan dari giliran terakhir", uncommitted: "semua perubahan yang belum di-commit", branch: "seluruh perubahan di branch ini dibanding main" }[chg.view];
+  post("send", { text: "Review " + what + " (pakai git diff). Cari bug, edge case, dan hal yang perlu dirapikan; jangan ubah file dulu, laporkan temuannya." });
+};
+document.addEventListener("keydown", (e) => {  // Ctrl+Shift+G: panel Perubahan · Esc: tutup panel
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "g" && !$("gitbtn").hidden) {
+    e.preventDefault(); setChanges(!chgOpen(), chgOpen() ? null : (chg.hasTurn ? "turn" : "uncommitted"));
+  }
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "v") { pasteInline = true; setTimeout(() => { pasteInline = false; }, 400); }
+  if (e.key === "Escape" && chgOpen() && !st.busy && !st.asking && !asks.size) { setChanges(false); }
+});
+H.changes = (ev) => {  // kartu "N file berubah" di bawah jawaban giliran itu
+  chg.hasTurn = true;
+  const card = mk("div", "changes-card");
+  card.appendChild(mk("span", null, "📝 " + ev.files.length + " file berubah"));
+  card.appendChild(mk("span", "add", "+" + ev.add)); card.appendChild(mk("span", "del", "−" + ev.del));
+  const names = mk("span", "files", ev.files.map(f => f.path).join(", ")); names.title = ev.files.map(f => f.status + " " + f.path).join("\n");
+  card.appendChild(names);
+  const b = mk("button", null, "Lihat perubahan"); b.onclick = () => setChanges(true, "turn"); card.appendChild(b);
+  const c = mk("button", null, "Commit"); c.title = "Commit semua perubahan (/commit)"; c.onclick = () => post("send", { text: "/commit" }); card.appendChild(c);
+  add(card);
+  if (!replaying && chgOpen()) loadChanges();
+};
+H.open_changes = (ev) => { if (!replaying) setChanges(true, ev.view || "uncommitted"); };
+{
+  const baseStatus = H.status;
+  H.status = (s) => {
+    baseStatus(s);
+    const g = s.git || "";
+    $("gitbtn").hidden = !s.is_git;
+    if (g !== chg.git) {
+      chg.git = g;
+      $("gittext").textContent = g || "Perubahan";
+      $("gitbtn").classList.toggle("dirty", g.includes("±"));
+      if (chgOpen() && !st.busy) loadChanges();
+    }
+  };
+}
+// ---------- menu Aksi proyek (/run) ----------
+document.body.appendChild($("actmenu"));  // di luar dock: backdrop-filter dock menjadi acuan position:fixed
+let actItems = [];
+async function loadActions() {
+  const r = await post("actions", {});
+  actItems = (r && r.items) || [];
+  $("actbtn").hidden = !actItems.length;
+}
+$("actbtn").onclick = (e) => {
+  e.stopPropagation();
+  const m = $("actmenu");
+  if (!m.hidden) { m.hidden = true; return; }
+  m.textContent = "";
+  actItems.forEach((a, i) => {
+    const b = mk("button"); b.setAttribute("role", "menuitem");
+    b.appendChild(mk("span", null, "▶ " + a.name)); b.appendChild(mk("small", null, a.command));
+    b.onclick = () => { m.hidden = true; post("send", { text: "/run " + (i + 1) }); };
+    m.appendChild(b);
+  });
+  m.appendChild(mk("div", "menu-note", "Dari " + (actItems[0] && actItems[0].source || "file aksi") + " · output ikut dikirim ke Claude"));
+  m.hidden = false;
+  const r = $("actbtn").getBoundingClientRect();
+  m.style.left = Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 8)) + "px";
+  m.style.top = Math.max(8, r.top - m.offsetHeight - 6) + "px";
+};
+document.addEventListener("click", (e) => { if (!$("actmenu").hidden && !$("actmenu").contains(e.target)) $("actmenu").hidden = true; });
+
 applyTheme();
 chat.appendChild(emptyState());
 autosize();
+setChanges(false);
 connect();
+loadActions();
 })();
 </script>
 </body>
@@ -7151,7 +8065,13 @@ class WebUI(UI):
             "pending": [label for _, label in list(self.sent_pending)], "queued": list(self.prompt.queue),
             "tasks": [self.task_line(t, 160).plain.strip() for t in self.running_bg()],
             "session": self.session_id or "",
+            "git": self.git_badge(), "is_git": self.git_top not in (None, False),
         }
+
+    async def show_turn_changes(self, files: list[dict[str, Any]]) -> None:
+        """GUI: kartu "N file berubah" dengan tombol ke panel Perubahan dan Commit."""
+        self.hub.emit("changes", {"files": [{"path": f["path"], "status": f["status"]} for f in files[:200]],
+                                  "add": sum(f["add"] for f in files), "del": sum(f["del"] for f in files)})
 
     def hello(self) -> dict[str, Any]:
         return {"repo": str(self.repo), "name": self.repo.name or str(self.repo), "modes": MODE_LABEL,
@@ -7234,6 +8154,15 @@ class WebUI(UI):
                 await asyncio.to_thread(delete_session, sid, str(self.repo))
             except Exception as e:
                 return {"ok": False, "error": f"Gagal menghapus: {e}"}
+        elif action == "changes":  # panel Perubahan: daftar file + diff (giliran terakhir / belum di-commit / branch)
+            view = str(body.get("view") or "uncommitted")
+            data = await asyncio.to_thread(collect_changes, self, view if view in DIFF_VIEWS else "uncommitted")
+            data.setdefault("files", [])
+            return data
+        elif action == "actions":  # menu Aksi: script proyek dari .claude-code-mini.json / t3.json
+            acts, src = await asyncio.to_thread(load_actions, self.repo)
+            return {"items": [{"name": str(a["name"])[:80], "command": clip(str(a["command"]), 160), "source": src}
+                              for a in acts]}
         elif action == "upload":  # lampiran dari browser -> file di UPLOAD_DIR, dibaca Claude dengan Read
             return await asyncio.to_thread(save_upload, str(body.get("name") or ""), str(body.get("data") or ""))
         elif action == "sessions":  # sidebar riwayat: percakapan di folder ini, terbaru dulu
@@ -7614,6 +8543,9 @@ def main() -> None:
                    help=f"port GUI (default: {GUI_PORT}; kalau terpakai, dipilih port lain)")
     p.add_argument("--no-browser", action="store_true",
                    help="GUI: jangan buka browser otomatis (mis. di server; buka URL-nya lewat SSH tunnel)")
+    p.add_argument("-w", "--worktree", nargs="?", const="", metavar="NAMA",
+                   help="kerjakan di git worktree terpisah (branch ccm/NAMA, folder kerja utama tidak tersentuh); "
+                        "nama yang sudah ada = lanjutkan worktree itu")
     args = p.parse_args()
     if args.update:  # biasanya sudah ditangani bootstrap()
         update_self()
@@ -7629,6 +8561,17 @@ def main() -> None:
     repo = Path(args.repo).expanduser().resolve()
     if not repo.is_dir():
         sys.exit(f"Folder tidak ditemukan: {repo}")
+    args.worktree_info = None
+    if args.worktree is not None:
+        if not shutil.which("git"):
+            sys.exit("--worktree butuh git.")
+        repo, info = setup_worktree(repo, args.worktree)
+        args.worktree_info = info
+        console.print(f"[green]🌿 Worktree {'baru ' if info['created'] else ''}{rich_escape(info['name'])}[/] · branch "
+                      f"[cyan]{rich_escape(info['branch'])}[/] [dim](dari {rich_escape(info['base'])})[/]\n"
+                      f"[dim]   📂 {rich_escape(str(repo))}[/]")
+        if info["created"]:
+            run_worktree_setup(repo)
 
     key_note = resolve_api_key()
     if not os.environ.get("ANTHROPIC_API_KEY"):
@@ -7731,6 +8674,11 @@ def main() -> None:
         console.print(f"  {self_command()} {quote_arg(str(repo))}{gui} --resume {ui.session_id}", soft_wrap=True)
     elif not args.print:
         console.print("[dim]Sampai jumpa 👋[/]")
+    wt = args.worktree_info
+    if wt and not args.print:
+        console.print(f"[dim]🌿 Pekerjaan ada di branch {rich_escape(wt['branch'])} (worktree {rich_escape(wt['name'])}) · "
+                      f"lanjutkan: {self_command()} {quote_arg(wt['top'])} --worktree {wt['name']} · gabungkan: /pr "
+                      f"atau git merge {rich_escape(wt['branch'])}[/]", soft_wrap=True)
     if ui.exit_code:
         sys.exit(ui.exit_code)
 

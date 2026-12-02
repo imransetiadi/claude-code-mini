@@ -52,6 +52,18 @@ the tests again. Every part of the screen is explained in [Your first session](#
 - **Background agents and commands you can watch**: live progress under the prompt, `/tasks` and `/stop`, and
   Claude automatically follows up when they finish.
 - **`/goal`**: Claude keeps working until a condition you define is met (built on Claude Code's own `/goal`).
+- **Review, commit and open PRs from the chat** (ideas adopted from [T3 Code](https://github.com/pingdotgg/t3code)):
+  every turn that changes files ends with `📝 N file berubah +12 −4`; `/diff turn` shows exactly what that turn
+  changed, `/diff` everything not yet committed and `/diff branch` the whole branch. `/commit` commits with a message
+  Claude writes from the diff (you approve or edit it), and `/pr` pushes and opens a GitHub pull request. The GUI has
+  a **Changes** panel with per-file diffs (click a line number to reference it in your message), Commit and PR
+  buttons, and the branch shown in the top bar; the terminal toolbar shows `⎇ branch ±files ↑ahead`.
+- **Worktrees**: `claude-code-mini --worktree my-feature` works on its own branch in a separate git worktree, so your
+  main checkout stays untouched.
+- **Project actions**: put setup, dev and test commands in `.claude-code-mini.json` (T3 Code's `t3.json` is read
+  too) and run them with `/run test` or the GUI's ▶ Aksi menu; setup actions can run automatically for new worktrees.
+- **Big pastes become files**: pasting 32 KB or more of text (a log, a dump) attaches it as a `.txt` file instead of
+  flooding the message box.
 - **Session control**: `/rewind` file changes, continue old conversations with `/resume` or `-c`, automatic
   reconnect after a crash.
 - **Copy answers and commands**: every code block in Claude's answers gets a number (`📋 /copy 2` in the terminal,
@@ -584,6 +596,7 @@ computer, and open the printed address in your browser.
 | `claude-code-mini -p "explain this repo"` | One-shot: answer, then exit (for scripts and CI) |
 | `claude-code-mini -p "/goal all tests pass (pytest -q exits 0), at most 20 turns"` | Keep working until the condition is met |
 | `claude-code-mini --gui` | The same, in your browser |
+| `claude-code-mini --worktree my-feature` | Work in a separate git worktree on branch `ccm/my-feature` (the same name later continues it) |
 | `claude-code-mini --help` | All options |
 
 ### Inside a session
@@ -607,6 +620,11 @@ computer, and open the printed address in your browser.
 | `/export`, `/export notes.md` | Save this conversation as a Markdown file in the project folder |
 | `/effort high` | Change how hard Claude thinks from the next request on: `low`, `medium`, `high`, `xhigh`, `max`, or `auto` (the model's default) |
 | `/rewind` | Restore files to how they were before an earlier prompt |
+| `/diff`, `/diff turn`, `/diff branch`, `/diff stat` | Show changes: not yet committed, made by the last turn, the whole branch, or only the file list (add file names to narrow it) |
+| `/commit`, `/commit <message>` | Commit all changes; without a message Claude (Haiku) writes one from the diff for you to approve or edit |
+| `/pr` | Commit what is left, push, and open a GitHub pull request with a title and description Claude writes (needs `gh`) |
+| `/run`, `/run test` | List or run the project actions from `.claude-code-mini.json` / `t3.json`; the output goes to Claude |
+| `/worktree` | Show the worktree of this session and the repo's other worktrees |
 | `/resume`, `/clear` | Switch to an older conversation (`/resume ID` goes straight to one), or start a fresh one |
 | `/model`, `/mode`, `/status`, `/cost`, `/context` | Model (with a list of models and prices), permission mode, session info, cost (this session, today, 7 and 30 days), context usage |
 | `/mcp` | The MCP servers of this project (from `.mcp.json`) and their status |
@@ -628,6 +646,55 @@ Ctrl+V at the prompt (Alt+V in Windows Terminal, where Ctrl+V belongs to the ter
 attachment and `[Gambar #1]` ("image #1") appears in your message; type your question around it and press Enter.
 Dragging an image file into the terminal does the same. Over SSH the server cannot see your computer's clipboard:
 use `@path` for a file on the server, or the GUI through an SSH tunnel. On Linux this needs `wl-paste` or `xclip`.
+
+### Git: review, commit, pull request
+
+claude-code-mini keeps track of what each turn changed. Before a turn it takes a snapshot of the folder with git (a
+temporary index, so your staging area and history are never touched; files in `.gitignore` are skipped), and after the
+turn it compares. When something changed you see a line like:
+
+```
+📝 2 file berubah +6 −1 · kalkulator.py, test_kalkulator.py · /diff turn untuk detail · /commit untuk commit
+```
+
+- `/diff turn` shows the diff of that turn only, even if the folder already had other uncommitted edits.
+- `/diff` shows everything not committed yet, `/diff branch` everything since the branch left `main`/`master`.
+  Add file names to narrow it (`/diff turn src/app.py`) or `stat` for the file list only.
+- `/commit` stages everything (`git add -A`) and commits. Without a message, a small, cheap model (Haiku) writes one
+  from the diff in the style of your recent commits; you approve it (Enter), edit it (`e`) or cancel (`n`). Its cost
+  shows up in `/cost`.
+- `/pr` commits what is left, creates a branch `ccm/<title>` if you are on `main`, pushes it, and opens a pull request
+  with `gh pr create`. Claude writes the title and description and you approve them before anything is pushed.
+
+In the GUI, the ⎇ button in the top bar (Ctrl+Shift+G) opens the **Changes** panel with the three views, a diff per
+file, and Commit, Buat PR and "Review oleh Claude" buttons. Click a line number in a diff to put a reference such as
+`` `src/app.py:42` `` in your message, then tell Claude what to do with that line. Each turn that changed files also
+gets a card with **Lihat perubahan** and **Commit**.
+
+If a snapshot takes more than 3 seconds (a huge folder that is not in `.gitignore`), the per-turn summary turns itself
+off for that session; `/diff` keeps working. Set `CCMINI_NO_TURN_DIFF=1` to turn it off entirely.
+
+**Worktrees.** `claude-code-mini --worktree my-feature` creates a git worktree under
+`~/.local/share/claude-code-mini/worktrees/` on a new branch `ccm/my-feature` and starts the session there. Your
+main checkout is not touched, so you can run two sessions on the same repo side by side. Running the same command
+again continues that worktree. When you are done, `/pr` opens a pull request from it, or merge the branch yourself.
+
+**Project actions.** Put the commands you run often in `.claude-code-mini.json` at the root of the repo:
+
+```json
+{
+  "scripts": [
+    { "name": "Setup", "command": "pip install -r requirements.txt", "runOnWorktreeCreate": true },
+    { "name": "Test", "command": "pytest -q" },
+    { "name": "Lint", "command": "ruff check ." }
+  ]
+}
+```
+
+`/run` lists them and `/run test` (or `/run 2`) runs one; like `!command`, the output goes to Claude with your next
+message. In the GUI they are in the ▶ Aksi menu. Actions with `"runOnWorktreeCreate": true` run once when
+`--worktree` creates a new worktree. A `t3.json` from T3 Code uses the same format and is read when there is no
+`.claude-code-mini.json`.
 
 ### Copying answers and commands
 
@@ -703,6 +770,12 @@ If Claude starts background tasks, `-p` waits for them (and for Claude's follow-
 | `Apa yang mau dikerjakan?` | What do you want to work on? (GUI start page) |
 | `Hari ini` · `Kemarin` · `7 hari terakhir` · `Lebih lama` | Today · Yesterday · Last 7 days · Older (history groups) |
 | `Tema: neon gelap` · `neon terang` · `ikuti sistem` | Theme: neon dark · neon light · follow the system |
+| `📝 2 file berubah` · `/diff turn untuk detail` | 2 files changed · details with /diff turn |
+| `Perubahan` · `Giliran terakhir` · `Belum di-commit` | Changes · Last turn · Not committed yet (GUI panel) |
+| `Lihat perubahan` · `Buat PR` · `Review oleh Claude` | View changes · Create PR · Review by Claude |
+| `Pesan commit` · `Ubah teksnya…` · `Batal` | Commit message · Edit the text… · Cancel |
+| `▶ Aksi` · `Aksi proyek` | Actions · Project actions (`/run`) |
+| `tempelan-1.txt` · `[Lampiran #1]` | Pasted text saved as a file · attachment #1 |
 | `[Gambar #1]` · `ditempel dari clipboard` | [Image #1] · pasted from the clipboard |
 | `Semua beres.` · `masalah perlu diperbaiki` | All good. · problems to fix (`--doctor`) |
 | `Lihat output lengkap` | Show full output |
