@@ -1209,6 +1209,9 @@ LOCAL_COMMANDS = {
     "/effort": "seberapa keras Claude berpikir: low, medium, high, xhigh, max ( /effort auto = bawaan model )",
     "/mode": "ganti mode izin (atau tekan Shift+Tab)",
     "/allow": "lihat tool yang diizinkan ( /allow reset = hapus izin sesi )",
+    "/permissions": "aturan izin tersimpan, bernomor ( /permissions hapus 2 = cabut aturan nomor 2 )",
+    "/add-dir": "izinkan Claude bekerja di folder lain juga, sampai sesi ditutup ( /add-dir ../lib )",
+    "/rename": "ganti nama percakapan ini ( /rename Perbaikan login )",
     "/paralel": "jalankan tugas lain bersamaan di latar ( /paralel <tugas> · --worktree · /paralel = daftar · /paralel 2 = hasil )",
     "/tasks": "pantau agent/command background ( /tasks 2 = detail & log, /tasks log = on/off log )",
     "/stop": "hentikan tugas background ( /stop 2, /stop all )",
@@ -2482,6 +2485,8 @@ class UI:
         self.live: Live | None = None  # spinner + baris progres tugas background di bawahnya
         self.spinning = False
         self.session_allow: set[str] = set()
+        self.extra_dirs: list[str] = []  # /add-dir: folder tambahan untuk Claude (ikut dipakai saat menyambung ulang)
+        self.flag_settings: dict[str, Any] = {}  # pengaturan sesi yang dikirim lewat apply_flag_settings
         self.keys = KeyWatcher()
         self.prompt = PromptInput(self)
         self.pending_context: list[str] = []
@@ -2526,6 +2531,7 @@ class UI:
     def attach(self, client: ClaudeSDKClient | None) -> None:
         """Proses Claude baru (awal, /clear, /resume, auto-recovery): status giliran & tugas mulai dari nol."""
         self.client = client
+        self.flag_settings = {}  # proses baru: effort & folder tambahan sudah ikut lewat opsi saat menyambung
         self.fg_active = False  # giliran yang kita kirim sedang berjalan (spinner + Esc aktif)
         self.cli_busy = False  # mesin Claude sedang memproses giliran apa pun (punya kita / otomatis)
         self.turn_future: asyncio.Future | None = None
@@ -6197,21 +6203,150 @@ async def show_mcp(client: Any) -> None:
             console.print(f"      [red]{rich_escape(clip(oneline(str(sv['error'])), 300))}[/]")
 
 
-async def set_effort(client: Any, ui: UI, level: str) -> bool:
-    """Ganti effort di tengah sesi lewat control request "apply_flag_settings" (belum ada method-nya di SDK
-    Python). Hanya untuk sesi ini: tidak ada pengaturan yang ditulis ke file. level "" = bawaan model."""
+async def apply_flags(client: Any, ui: UI, **changes: Any) -> None:
+    """Pengaturan sesi lewat control request "apply_flag_settings" (belum ada method-nya di SDK Python): hanya untuk
+    sesi ini, tidak ada yang ditulis ke file. Yang dikirim selalu gabungan semua pengaturan sesi sejauh ini."""
     query = getattr(client, "_query", None)
+    if query is None or not hasattr(query, "_send_control_request"):
+        raise RuntimeError("SDK ini belum mendukung pengaturan di tengah sesi")
+    merged = {**ui.flag_settings, **changes}
+    await asyncio.wait_for(query._send_control_request({"subtype": "apply_flag_settings", "settings": merged}), 10)
+    ui.flag_settings = merged
+
+
+async def set_effort(client: Any, ui: UI, level: str) -> bool:
+    """Ganti effort di tengah sesi (berlaku mulai permintaan berikutnya). level "" = bawaan model."""
     try:
-        if query is None or not hasattr(query, "_send_control_request"):
-            raise RuntimeError("SDK ini belum mendukung ganti effort di tengah sesi; jalankan ulang dengan --effort")
-        await asyncio.wait_for(query._send_control_request(
-            {"subtype": "apply_flag_settings", "settings": {"effortLevel": level or None}}), 10)
+        await apply_flags(client, ui, effortLevel=level or None)
     except Exception as e:
         console.print(f"[red]✗ Gagal mengganti effort: {rich_escape(str(e) or type(e).__name__)}[/]")
         return False
     ui.args.effort = level or None
     console.print(f"[green]✓ Effort diganti ke {level or 'bawaan model'}[/] [dim](mulai permintaan berikutnya)[/]")
     return True
+
+
+SETTINGS_FILES = ((".claude/settings.local.json", "hanya di komputer ini"),
+                  (".claude/settings.json", "ikut di git, dipakai semua orang di proyek ini"))
+
+
+def permission_rules(repo: Path) -> list[dict[str, str]]:
+    """Aturan izin tersimpan di proyek ini, berurutan: [{rule, kind (allow/deny/ask), file, note}]."""
+    out = []
+    for rel, note in SETTINGS_FILES:
+        try:
+            perms = json.loads((repo / rel).read_text(encoding="utf-8")).get("permissions") or {}
+        except (OSError, ValueError, AttributeError):
+            continue
+        for kind in ("allow", "ask", "deny"):
+            rules = perms.get(kind) if isinstance(perms, dict) else None
+            for r in rules if isinstance(rules, list) else []:
+                if isinstance(r, str):
+                    out.append({"rule": r, "kind": kind, "file": rel, "note": note})
+    return out
+
+
+SETTINGS_RELOAD_WAIT = 2.5  # detik: mesin Claude Code membaca ulang file settings sekitar 1,5 detik setelah berubah
+
+
+def remove_permission_rule(repo: Path, item: dict[str, str]) -> None:
+    """Hapus satu aturan dari file settings-nya (isi lain file itu tidak berubah). Mesin Claude Code membaca ulang
+    file ini sendiri, sekitar 1,5 detik kemudian."""
+    path = repo / item["file"]
+    data = json.loads(path.read_text(encoding="utf-8"))
+    rules = data["permissions"][item["kind"]]
+    rules.remove(item["rule"])
+    tmp = path.with_name(f".{path.name}.claude-code-mini.new")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+async def show_permissions(ui: UI, arg: str) -> None:
+    """/permissions: aturan izin tersimpan, bernomor; /permissions hapus N mencabut aturan nomor N."""
+    items = permission_rules(ui.repo)
+    word, _, rest = arg.partition(" ")
+    if word.lower() in ("hapus", "remove", "rm", "delete", "cabut"):
+        if not rest.strip().isdigit() or not 1 <= int(rest) <= len(items):
+            console.print(f"[yellow]Tulis nomornya, mis. /permissions hapus 1[/] [dim](ada {len(items)} aturan)[/]")
+            return
+        item = items[int(rest) - 1]
+        try:
+            remove_permission_rule(ui.repo, item)
+        except (OSError, ValueError, KeyError) as e:
+            console.print(f"[red]✗ Gagal mengubah {rich_escape(item['file'])}: {rich_escape(str(e))}[/]")
+            return
+        if ui.client is not None:  # tunggu mesin membaca ulang file, supaya pesan berikutnya sudah memakai aturan baru
+            console.print("[dim]  menunggu Claude Code memuat ulang aturan izin…[/]")
+            await asyncio.sleep(SETTINGS_RELOAD_WAIT)
+        console.print(f"[green]✓ Aturan dicabut:[/] {rich_escape(item['rule'])} [dim]({item['kind']}, dari "
+                      f"{rich_escape(item['file'])}; Claude akan ditanya lagi mulai sekarang)[/]")
+        return
+    labels = {"allow": "boleh tanpa tanya", "ask": "selalu tanya", "deny": "dilarang"}
+    if items:
+        console.print("[bold]Aturan izin tersimpan di proyek ini:[/]")
+        for i, it in enumerate(items, 1):
+            console.print(f"  [bold]{i:>2}.[/] {rich_escape(it['rule'])}  [dim]{labels[it['kind']]} · {it['file']} "
+                          f"({it['note']})[/]")
+        console.print("[dim]Cabut satu aturan: /permissions hapus <nomor>[/]")
+    else:
+        console.print("Belum ada aturan izin tersimpan di proyek ini.\n[dim]Aturan dibuat saat kamu memilih "
+                      "\"Ya, dan jangan tanya lagi\" di pertanyaan izin.[/]")
+    if ui.session_allow:
+        console.print(f"[bold]Izin sesi ini:[/] {rich_escape(', '.join(sorted(ui.session_allow)))} "
+                      "[dim](hilang saat claude-code-mini ditutup · /allow reset untuk mencabutnya sekarang)[/]")
+
+
+async def add_dir(client: Any, ui: UI, arg: str) -> None:
+    """/add-dir <folder>: Claude boleh membaca dan mengedit di folder itu juga, sampai sesi ditutup."""
+    if not arg:
+        if ui.extra_dirs:
+            console.print("[bold]Folder tambahan sesi ini:[/]\n  " + "\n  ".join(rich_escape(d) for d in ui.extra_dirs))
+        else:
+            console.print("Belum ada folder tambahan. [dim]Contoh: /add-dir ../lib-bersama[/]")
+        return
+    path = ui.abs_path(arg.strip().strip('"').strip("'"))
+    try:
+        path = path.resolve()
+    except OSError:
+        pass
+    if not path.is_dir():
+        console.print(f"[yellow]Folder tidak ditemukan: {rich_escape(str(path))}[/]")
+        return
+    if str(path) in ui.extra_dirs or path == ui.repo.resolve():
+        console.print(f"[dim]{rich_escape(str(path))} sudah bisa dipakai Claude.[/]")
+        return
+    dirs = ui.extra_dirs + [str(path)]
+    try:
+        await apply_flags(client, ui, permissions={"additionalDirectories": [str(UPLOAD_DIR), *dirs]})
+    except Exception as e:
+        console.print(f"[red]✗ Folder tidak bisa ditambahkan: {rich_escape(str(e) or type(e).__name__)}[/]")
+        return
+    ui.extra_dirs = dirs
+    console.print(f"[green]✓ Claude sekarang boleh bekerja di {rich_escape(str(path))} juga[/] [dim](sampai "
+                  "claude-code-mini ditutup; di mode acceptEdits, edit di sana langsung diterapkan)[/]")
+
+
+async def rename_current(ui: UI, arg: str) -> None:
+    """/rename <judul>: ganti nama percakapan ini (nama yang tampil di /resume dan sidebar GUI)."""
+    title = oneline(arg)[:100]
+    sid = ui.session_id
+    if not sid:
+        console.print("[yellow]Belum ada percakapan untuk diberi nama: kirim pesan pertama dulu.[/]")
+        return
+    if not title:
+        now = next((session_title(s) for s in session_infos(ui.repo, 200) if s.session_id == sid), "")
+        console.print(f"Nama percakapan ini: [bold]{rich_escape(now or '(belum ada)')}[/]\n[dim]Ganti dengan: "
+                      "/rename <judul baru>[/]")
+        return
+    if rename_session is None:
+        console.print("[red]SDK ini belum mendukung ganti nama. Update dengan: claude-code-mini --update[/]")
+        return
+    try:
+        await asyncio.to_thread(rename_session, sid, title, str(ui.repo))
+    except Exception as e:
+        console.print(f"[red]✗ Gagal mengganti nama: {rich_escape(str(e))}[/]")
+        return
+    console.print(f"[green]✓ Percakapan ini sekarang bernama:[/] {rich_escape(title)}")
 
 
 async def handle_command(cmd: str, client: ClaudeSDKClient, ui: UI) -> Any:
@@ -6300,6 +6435,12 @@ async def handle_command(cmd: str, client: ClaudeSDKClient, ui: UI) -> Any:
             await client.set_permission_mode(arg)
             args.mode = arg
             console.print(f"[green]✓ Mode izin diganti ke {arg}[/]")
+    elif name == "/permissions":
+        await show_permissions(ui, arg)
+    elif name == "/add-dir":
+        await add_dir(client, ui, arg)
+    elif name == "/rename":
+        await rename_current(ui, arg)
     elif name == "/allow":
         if arg == "reset":
             ui.session_allow.clear()
@@ -6309,6 +6450,8 @@ async def handle_command(cmd: str, client: ClaudeSDKClient, ui: UI) -> Any:
             console.print(f"[bold]Izin sesi:[/] {', '.join(sorted(ui.session_allow)) or '(belum ada)'}")
             rules = settings_rules(ui.repo)
             console.print("[bold]Aturan tersimpan:[/] " + ("\n  " + "\n  ".join(rules) if rules else "(belum ada)"))
+            if rules:
+                console.print("[dim]Mencabut aturan tersimpan: /permissions[/]")
     elif name == "/resume":
         if arg:  # /resume <session id>: dari sidebar riwayat di GUI, atau diketik langsung
             sid = arg
@@ -6477,6 +6620,7 @@ def build_options(ui: UI, resume_id: str | None = None, continue_last: bool = Fa
     with contextlib.suppress(OSError):
         UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
         kwargs["add_dirs"] = [str(UPLOAD_DIR)]  # lampiran (GUI, atau gambar yang ditempel di terminal) boleh dibaca Claude
+    kwargs["add_dirs"] = [*kwargs.get("add_dirs", []), *ui.extra_dirs]  # /add-dir tetap berlaku saat menyambung ulang
     if getattr(ui, "gui", False):
         kwargs["include_partial_messages"] = True  # jawaban mengalir di browser saat ditulis
     if a.effort:
@@ -6618,6 +6762,13 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
                     await handle_command(to_send, client, ui)  # tandai jawaban /goal yang ditunggu + peringatan mode
             else:
                 to_send = compose(ui, raw)
+                piped = getattr(ui.args, "stdin_text", "")
+                if piped:  # `git diff | claude-code-mini -p "review"`: isi pipe ikut dikirim di belakang prompt
+                    cut = len(piped) > STDIN_MAX
+                    piped = piped[:STDIN_MAX] + ("\n…(dipotong)…" if cut else "")
+                    console.print(f"[dim]  ⎿ Input dari pipe dilampirkan ({len(piped.splitlines())} baris"
+                                  + (", dipotong" if cut else "") + ")[/]")
+                    to_send += f"\n\nInput dari pipe (stdin):\n<stdin>\n{piped.rstrip()}\n</stdin>"
             await run_turn(client, ui, to_send, raw)
             await print_limit_retry(client, ui)
             main_result, main_interrupted = ui.last_result, ui.interrupted  # dicek ulang di bawah untuk exit code
@@ -10352,7 +10503,71 @@ def after_session(ui: UI, action: Any, repo: Path) -> tuple[bool, str | None]:
     return False, ui.session_id
 
 
+STDIN_MAX = 1_000_000  # batas isi pipe yang ikut dikirim ke Claude di mode -p (karakter)
+
+
+def read_piped_stdin() -> str:
+    """Isi stdin kalau berupa pipe atau file (`git diff | claude-code-mini -p …`, `… -p "…" < log.txt`).
+    Terminal dan /dev/null (NUL) dilewati, jadi -p biasa tidak pernah menunggu ketikan."""
+    import stat
+
+    if is_terminal(sys.stdin):
+        return ""
+    try:
+        mode = os.fstat(sys.stdin.fileno()).st_mode
+    except (OSError, ValueError, AttributeError):
+        return ""
+    if not (stat.S_ISFIFO(mode) or stat.S_ISREG(mode)):
+        return ""
+    try:
+        data = sys.stdin.buffer.read(STDIN_MAX * 4 + 1)
+    except (OSError, ValueError):
+        return ""
+    return data.decode("utf-8", "replace").replace("\r\n", "\n")
+
+
+def print_json_result(out: Any, ui: Any, code: int, error: str | None, started: float) -> None:
+    """--output-format json: satu objek JSON di stdout (semua tampilan lain ke stderr)."""
+    res = getattr(ui, "last_result", None) if ui is not None else None
+    usage = getattr(res, "usage", None) or {}
+    data = {
+        "type": "result",
+        "is_error": code != 0,
+        "exit_code": code,
+        "result": (getattr(res, "result", None) or "") if res is not None else "",
+        "session_id": (getattr(ui, "session_id", None) or "") if ui is not None else "",
+        "model": getattr(getattr(ui, "args", None), "model", "") if ui is not None else "",
+        "num_turns": getattr(res, "num_turns", 0) if res is not None else 0,
+        "duration_ms": int((time.monotonic() - started) * 1000),
+        "cost_usd": round(getattr(ui, "cost_total", 0.0), 6) if ui is not None else 0.0,
+        "usage": {k: usage.get(k, 0) for k in ("input_tokens", "output_tokens", "cache_read_input_tokens",
+                                               "cache_creation_input_tokens")} if isinstance(usage, dict) else {},
+        "error": error,
+    }
+    out.write(json.dumps(data, ensure_ascii=False) + "\n")
+    out.flush()
+
+
+def json_error_reason(ui: Any, code: int) -> str:
+    """Alasan singkat untuk "error" di output JSON (detailnya tetap di stderr)."""
+    if ui is None:
+        return "claude-code-mini berhenti sebelum Claude mulai bekerja (mis. API key belum di-set); lihat stderr"
+    if code == 3:
+        return "goal belum selesai, ditolak, atau dibatalkan"
+    if code == 130:
+        return "dihentikan dengan Ctrl+C"
+    if getattr(ui, "perm_unanswerable", False):
+        return "ada izin yang tidak bisa ditanyakan tanpa terminal; siapkan aturan izin atau pakai --yolo di sandbox"
+    if getattr(ui, "bg_timed_out", False):
+        return "tugas background belum selesai saat batas waktu (CCMINI_BG_TIMEOUT) habis"
+    res = getattr(ui, "last_result", None)
+    if res is not None and getattr(res, "subtype", "success") != "success":
+        return f"giliran berhenti: {res.subtype}"
+    return "giliran gagal; lihat stderr"
+
+
 def main() -> None:
+    started = time.monotonic()
     if "--setup" in sys.argv[1:]:  # biasanya sudah ditangani bootstrap(); ini cadangan kalau main() dipanggil langsung
         setup()
         return
@@ -10373,6 +10588,9 @@ def main() -> None:
                    help="lanjutkan percakapan lama (tanpa ID = pilih dari daftar)")
     p.add_argument("-p", "--print", metavar="PROMPT",
                    help="jalankan satu prompt lalu keluar (exit code: 0 sukses, 1 error, 3 goal belum selesai)")
+    p.add_argument("--output-format", choices=["text", "json"], default="text",
+                   help="mode -p: text (bawaan) atau json (satu objek JSON di stdout: jawaban, biaya, session id, exit "
+                        "code; tampilan lain ke stderr)")
     p.add_argument("--buffer-mb", type=int, default=DEFAULT_BUFFER_MB,
                    help=f"batas ukuran output tool dalam MB (default: {DEFAULT_BUFFER_MB})")
     p.add_argument("--setup", action="store_true",
@@ -10401,8 +10619,41 @@ def main() -> None:
     args = p.parse_args()
     if args.update:  # biasanya sudah ditangani bootstrap()
         update_self()
+    if args.output_format == "json" and args.print is None:
+        p.error("--output-format json hanya untuk -p")
+    args.stdin_text = ""
+    if args.print is not None:
+        piped = read_piped_stdin()
+        if args.print.strip() in ("", "-"):  # `… | claude-code-mini -p -`: seluruh prompt dari pipe
+            args.print, piped = piped.strip(), ""
+        args.stdin_text = piped if piped.strip() else ""
     if args.print is not None and not args.print.strip():
-        p.error("-p butuh isi prompt, mis. -p \"jalankan test\"")
+        p.error("-p butuh isi prompt, mis. -p \"jalankan test\" (atau -p - untuk membaca prompt dari pipe)")
+    json_out = None
+    if args.output_format == "json":  # stdout hanya untuk JSON; tampilan biasa (rich, peringatan) ke stderr
+        json_out, sys.stdout = sys.stdout, sys.stderr
+    ui_ref: list[Any] = []
+    code, error = 0, None
+    try:
+        _run(args, p, ui_ref)
+    except SystemExit as e:
+        code = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
+        error = e.code if isinstance(e.code, str) else None
+        raise
+    except BaseException as e:
+        code, error = 1, f"{type(e).__name__}: {e}"
+        raise
+    finally:
+        if json_out is not None:
+            ui = ui_ref[0] if ui_ref else None
+            if ui is not None and not code:
+                code = ui.exit_code or 0
+            if error is None and code:
+                error = json_error_reason(ui, code)
+            print_json_result(json_out, ui, code, error, started)
+
+
+def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]) -> None:
     if args.gui and args.print:
         p.error("--gui tidak bisa digabung dengan -p")
     if (args.host or args.allow_host) and not args.gui:
@@ -10486,6 +10737,7 @@ def main() -> None:
             ui = run_gui(repo, args, resume_id, continue_last)
         else:
             ui = UI(repo, args)
+            ui_ref.append(ui)
             if resume_id:
                 show_history(resume_id, repo)
             while True:

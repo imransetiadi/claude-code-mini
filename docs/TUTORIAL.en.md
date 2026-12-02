@@ -662,7 +662,22 @@ there is a shortcut: `IS_SANDBOX=1 claude-code-mini . --yolo`.
 - `/allow` lists the tools allowed automatically, the permissions granted this session, and the rules saved in
   `.claude/settings*.json`.
 - `/allow reset` clears this session's permissions (the rule files are not changed).
-- To revoke a permanent rule, edit the project's `.claude/settings.local.json` (the `permissions.allow` list).
+- `/permissions` lists the saved permission rules, numbered, with the file each comes from. `/permissions hapus 2`
+  ("hapus" = remove) revokes rule 2 from its file; Claude is asked again from the next message on.
+
+```text
+› /permissions
+Aturan izin tersimpan di proyek ini:
+   1. Bash(npm test)  boleh tanpa tanya · .claude/settings.local.json (hanya di komputer ini)
+   2. WebFetch(domain:docs.python.org)  boleh tanpa tanya · .claude/settings.json (ikut di git, …)
+Cabut satu aturan: /permissions hapus <nomor>
+```
+
+(`boleh tanpa tanya` = allowed without asking; `hanya di komputer ini` = only on this computer; `ikut di git` = in
+git, shared with everyone on the project.)
+
+- `/add-dir ../shared-lib` lets Claude work in another folder too, until claude-code-mini is closed. In
+  `acceptEdits` mode, edits there are applied right away, as in the project folder.
 
 ### 6.7 When Claude asks you (multiple choice)
 
@@ -1099,6 +1114,24 @@ claude-code-mini . --budget 3 -p "/goal all tests pass (pytest -q exits 0), at m
 
 - The banner is not shown; Claude's activity and answer are printed as plain text.
 - Prompts that start with `/` are sent as they are, e.g. `-p "/compact"` or `-p "/goal …"`.
+- **Piped input** is sent after the prompt (up to 1 million characters), e.g.
+  `git diff | claude-code-mini . -p "review these changes"` or `claude-code-mini . -p "why did it fail?" < build.log`.
+  Use `-p -` when the whole prompt comes from the pipe: `cat task.txt | claude-code-mini . -p -`.
+- **`--output-format json`** prints one JSON object on stdout, while Claude's activity still shows on stderr. Handy
+  for scripts and CI:
+
+  ```bash
+  claude-code-mini . -p "summarize the README" --output-format json > result.json
+  ```
+
+  ```json
+  {"type": "result", "is_error": false, "exit_code": 0, "result": "…Claude's answer…",
+   "session_id": "9f09…", "model": "claude-sonnet-5-5", "num_turns": 1, "duration_ms": 4210,
+   "cost_usd": 0.0123, "usage": {"input_tokens": 1200, "output_tokens": 310, …}, "error": null}
+  ```
+
+  On failure, `is_error` is `true`, `exit_code` matches the process exit code, and `error` says why (for example a
+  permission question that cannot be asked without a terminal). Get the answer with `jq -r .result result.json`.
 - claude-code-mini waits for background tasks to finish before it exits, for at most 30 minutes (change it with
   `CCMINI_BG_TIMEOUT`, in seconds; `0` = no limit). If the wait runs out, the exit code is 1.
 - If a goal is unfinished, it prints the command to continue: `claude-code-mini <folder> --resume <ID>`. Continue
@@ -1511,10 +1544,12 @@ stopped and new messages are refused.
 usage: claude-code-mini [-h] [--model MODEL]
                         [--mode {default,acceptEdits,plan,auto,bypassPermissions,dontAsk}]
                         [--effort {low,medium,high,xhigh,max}]
-                        [--budget BUDGET] [--yolo] [-c] [-r [SESSION_ID]]
-                        [-p PROMPT] [--buffer-mb BUFFER_MB] [--setup]
-                        [--update] [--set-key] [--doctor] [--version] [--gui]
-                        [--port PORT] [--no-browser] [-w [NAME]]
+                        [--budget BUDGET] [--on-limit {otomatis,manual,tanya}]
+                        [--yolo] [-c] [-r [SESSION_ID]] [-p PROMPT]
+                        [--output-format {text,json}] [--buffer-mb BUFFER_MB]
+                        [--setup] [--update] [--set-key] [--doctor]
+                        [--version] [--gui] [--port PORT] [--no-browser]
+                        [--host ALAMAT] [--allow-host NAMA] [-w [NAME]]
                         [repo]
 ```
 
@@ -1529,7 +1564,8 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `--yolo` | every tool without asking (`bypassPermissions`) |
 | `-c`, `--continue` | continue the last conversation |
 | `-r`, `--resume [ID]` | continue an older conversation (without an ID: pick from a list) |
-| `-p`, `--print PROMPT` | one-shot, then exit (exit codes in section 13) |
+| `-p`, `--print PROMPT` | one-shot, then exit (exit codes in section 13); `-p -` = prompt from the pipe |
+| `--output-format json` | `-p` mode: the result as one JSON object on stdout (section 13) |
 | `--buffer-mb MB` | the tool-output size limit (default: 64) |
 | `--setup` | install/update the libraries and the `claude-code-mini` command |
 | `--update` | download the newest version from GitHub, then update the libraries (section 17) |
@@ -1557,6 +1593,9 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `/export [file]` | save the conversation as a Markdown file (section 9) |
 | `/mode [name]` | show or switch the permission mode |
 | `/allow` / `/allow reset` | show permissions / clear this session's permissions |
+| `/permissions` / `/permissions hapus N` | saved permission rules, numbered / revoke rule N (section 6.6) |
+| `/add-dir [folder]` | let Claude work in another folder too, until the session closes (section 6.6) |
+| `/rename [title]` | show or change this conversation's name |
 | `/tasks` / `/tasks <no>` / `/tasks log` | list background tasks / details / log on-off |
 | `/stop <no>` / `/stop all` | stop background tasks (alias `/kill`) |
 | `/goal [condition]` / `/goal clear` | set a goal or show its status / cancel the goal |

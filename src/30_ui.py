@@ -7,6 +7,8 @@ class UI:
         self.live: Live | None = None  # spinner + baris progres tugas background di bawahnya
         self.spinning = False
         self.session_allow: set[str] = set()
+        self.extra_dirs: list[str] = []  # /add-dir: folder tambahan untuk Claude (ikut dipakai saat menyambung ulang)
+        self.flag_settings: dict[str, Any] = {}  # pengaturan sesi yang dikirim lewat apply_flag_settings
         self.keys = KeyWatcher()
         self.prompt = PromptInput(self)
         self.pending_context: list[str] = []
@@ -51,6 +53,7 @@ class UI:
     def attach(self, client: ClaudeSDKClient | None) -> None:
         """Proses Claude baru (awal, /clear, /resume, auto-recovery): status giliran & tugas mulai dari nol."""
         self.client = client
+        self.flag_settings = {}  # proses baru: effort & folder tambahan sudah ikut lewat opsi saat menyambung
         self.fg_active = False  # giliran yang kita kirim sedang berjalan (spinner + Esc aktif)
         self.cli_busy = False  # mesin Claude sedang memproses giliran apa pun (punya kita / otomatis)
         self.turn_future: asyncio.Future | None = None

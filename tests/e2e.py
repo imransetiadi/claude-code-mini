@@ -617,6 +617,94 @@ def test_limit():
           rc == 0 and "lanjut otomatis (1/" in " ".join(out.split()) and "LANJUT OK" in out, f"rc={rc} {out[-800:]}")
 
 
+def test_scripting():
+    """-p untuk skrip: isi pipe ikut terkirim, -p - membaca prompt dari pipe, --output-format json."""
+    def piped(stdin_text, *args):
+        r = subprocess.run(APP + [str(REPO), "--model", "haiku", *args], env=env(), input=stdin_text.encode(),
+                           capture_output=True, timeout=180)
+        return r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")
+
+    rc, out, err = piped("baris satu\n[[say:isi-pipe-terbaca]]\n", "-p", "ringkas input ini")
+    check("S1 isi pipe ikut dikirim bersama prompt (git diff | claude-code-mini -p ...)",
+          rc == 0 and "isi-pipe-terbaca" in out and "Input dari pipe dilampirkan (2 baris)" in out + err, f"rc={rc} {(out + err)[-500:]}")
+    rc, out, err = piped("[[say:prompt-dari-pipe]]\n", "-p", "-")
+    check("S2 -p -: seluruh prompt dibaca dari pipe", rc == 0 and "prompt-dari-pipe" in out, f"rc={rc} {(out + err)[-500:]}")
+    rc, out, err = piped("", "-p", "[[say:halo json]]", "--output-format", "json")
+    try:
+        data = json.loads(out)
+    except ValueError:
+        data = {}
+    check("S3 --output-format json: stdout hanya satu objek JSON (jawaban, biaya, session id, exit code)",
+          rc == 0 and data.get("result") == "halo json" and data.get("exit_code") == 0 and data.get("is_error") is False
+          and data.get("session_id") and data.get("cost_usd", 0) > 0 and "Selesai" in err, f"rc={rc} out={out[-400:]} err={err[-300:]}")
+    rc, out, err = piped("", "--mode", "default", "-p", f'[[sh:{PY} -c "print(5)"]]', "--output-format", "json")
+    try:
+        data = json.loads(out)
+    except ValueError:
+        data = {}
+    check("S4 json saat gagal: exit 1, is_error, alasan yang jelas",
+          rc == 1 and data.get("is_error") is True and "izin" in (data.get("error") or ""), f"rc={rc} out={out[-400:]}")
+
+
+def test_session_commands():
+    """/rename, /permissions (cabut aturan tersimpan), /add-dir (folder lain di tengah sesi)."""
+    outside = OUT / "folder-luar"
+    outside.mkdir(exist_ok=True)
+    (outside / "catatan.txt").write_text("lama\n", encoding="utf-8")
+    local = REPO / ".claude" / "settings.local.json"
+    local.parent.mkdir(exist_ok=True)
+    rule = f'Bash({PY} -c "print(4242)")'
+    local.write_text(json.dumps({"permissions": {"allow": [rule, "Read(./tidak-ada/**)"]}}, indent=2), encoding="utf-8")
+    t = Term(APP + [str(REPO), "--model", "haiku", "--mode", "acceptEdits"], env=env(), log=str(OUT / "tui-cmds.raw"))
+    try:
+        t.wait(r"shift\+tab", timeout=90)
+        time.sleep(1.0)
+        t.type("[[say:pesan pertama]]")
+        t.key("Enter")
+        t.wait(r"✓ Selesai", timeout=90)
+        t.type("/rename Perbaikan kalkulator")
+        t.key("Enter")
+        t.wait(r"sekarang bernama", timeout=30)
+        t.type("/rename")
+        t.key("Enter")
+        t.wait(r"Nama percakapan ini: Perbaikan kalkulator", timeout=30)
+        check("C1 /rename: nama percakapan diganti dan terbaca lagi", True)
+
+        t.type("/permissions")
+        t.key("Enter")
+        t.wait(r"Cabut satu aturan", timeout=30)
+        time.sleep(0.3)
+        listed = t.history()
+        t.type("/permissions hapus 1")
+        t.key("Enter")
+        t.wait(r"Aturan dicabut", timeout=30)
+        data = json.loads(local.read_text(encoding="utf-8"))
+        n, np_ = t.count(r"✓ Selesai"), t.count(r"Claude minta izin")
+        t.type(f'[[sh:{PY} -c "print(4242)"]]')
+        t.key("Enter")
+        t.wait(r"Claude minta izin", after=np_, timeout=90)
+        time.sleep(0.5)
+        t.key("Enter")
+        t.wait(r"✓ Selesai", after=n, timeout=90)
+        check("C2 /permissions: daftar bernomor; aturan yang dicabut hilang dari file dan Claude ditanya lagi",
+              "1. " + rule in listed and "settings.local.json" in listed and data["permissions"]["allow"] == ["Read(./tidak-ada/**)"],
+              json.dumps(data)[:300])
+
+        n, np_ = t.count(r"✓ Selesai"), t.count(r"Claude minta izin")
+        t.type(f"/add-dir {outside}")
+        t.key("Enter")
+        t.wait(r"boleh bekerja di", timeout=30)
+        t.type(f"[[edit:{outside / 'catatan.txt'}|lama|baru]]")
+        t.key("Enter")
+        t.wait(r"✓ Selesai", after=n, timeout=90)
+        check("C3 /add-dir: edit di folder tambahan langsung diterapkan (mode acceptEdits), tanpa pertanyaan izin",
+              (outside / "catatan.txt").read_text(encoding="utf-8") == "baru\n" and t.count(r"Claude minta izin") == np_,
+              t.history()[-700:])
+    finally:
+        t.kill()
+        local.unlink(missing_ok=True)
+
+
 def test_nogit():
     """Windows tanpa Git Bash (folder Git disingkirkan oleh workflow): Claude Code harus memakai tool PowerShell."""
     rc, out = run_p("[[sh:Write-Output tanpa-git-bash]]", "--yolo")
@@ -637,6 +725,8 @@ def main():
             test_interactive()
             test_questions()
             test_paste_and_tools()
+            test_scripting()
+            test_session_commands()
             test_parallel()
             test_arrow_keys()
             test_limit()

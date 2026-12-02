@@ -51,6 +51,13 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
                     await handle_command(to_send, client, ui)  # tandai jawaban /goal yang ditunggu + peringatan mode
             else:
                 to_send = compose(ui, raw)
+                piped = getattr(ui.args, "stdin_text", "")
+                if piped:  # `git diff | claude-code-mini -p "review"`: isi pipe ikut dikirim di belakang prompt
+                    cut = len(piped) > STDIN_MAX
+                    piped = piped[:STDIN_MAX] + ("\n…(dipotong)…" if cut else "")
+                    console.print(f"[dim]  ⎿ Input dari pipe dilampirkan ({len(piped.splitlines())} baris"
+                                  + (", dipotong" if cut else "") + ")[/]")
+                    to_send += f"\n\nInput dari pipe (stdin):\n<stdin>\n{piped.rstrip()}\n</stdin>"
             await run_turn(client, ui, to_send, raw)
             await print_limit_retry(client, ui)
             main_result, main_interrupted = ui.last_result, ui.interrupted  # dicek ulang di bawah untuk exit code
