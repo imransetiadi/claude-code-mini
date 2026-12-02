@@ -299,6 +299,12 @@ rows = ui.queue_rows(); check("T3c queue_rows: antrean + petunjuk ↑", any("set
 ui.prompt.queue.clear()
 out = capture(lambda: loop.run_until_complete((lambda: (ui.submit_while_busy("/mode plan"), settle())[1])()))
 check("T3d /mode saat sibuk: mode diganti tanpa menunggu", ui.args.mode == "plan" and ui.client.modes == ["plan"] and "Mode izin diganti ke plan" in out, out)
+class RejectingClient(FakeClient):
+    async def set_permission_mode(self, m): raise RuntimeError("Cannot set permission mode to " + m)
+ui = busy_ui(); ui.client = RejectingClient()
+out = capture(lambda: loop.run_until_complete((lambda: (ui.submit_while_busy("/mode bypassPermissions"), settle(10))[1])()))
+check("T3e /mode saat sibuk yang ditolak mesin: '/mode gagal', mode lama tetap, tidak ada pesan 'diganti'",
+      ui.args.mode == "acceptEdits" and "/mode gagal: Cannot set permission mode" in out and "Mode izin diganti" not in out, out)
 # T4: saat cek status goal (quiet) pesan tidak di-steer tapi antre
 ui = busy_ui(); ui.quiet_turn = True
 ui.submit_while_busy("pesan saat cek goal"); check("T4 quiet turn: pesan antre, tidak dikirim", list(ui.prompt.queue) == ["pesan saat cek goal"] and not ui.sent_pending)
