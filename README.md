@@ -13,11 +13,11 @@ macOS, Linux and Windows 11, installs without sudo or admin rights, and its inte
 > Unofficial community project, not affiliated with or endorsed by Anthropic. "Claude" and "Claude Code" are
 > trademarks of Anthropic.
 
-<img src="docs/images/terminal-session.svg" width="100%" alt="Terminal screenshot of a claude-code-mini session: Claude asks permission to run the tests, sees test_bagi fail, fixes kalkulator.py with a line-numbered diff, runs the tests again, and reports 5 steps, 6.9 seconds and a cost of $0.0268.">
+<img src="docs/images/terminal-session.svg" width="100%" alt="Terminal screenshot of a claude-code-mini session: Claude asks permission to run the tests, sees test_bagi fail, fixes kalkulator.py with a line-numbered diff, runs the tests again, and reports 5 steps, 6.7 seconds and a cost of $0.0298, followed by '1 file berubah'.">
 
 *A real session with Claude Sonnet. Asked (in Indonesian) to run the tests and fix whatever fails, Claude asks
-before running the test command, sees `test_bagi` fail, finds that `bagi` ("divide") multiplies, fixes it, and runs
-the tests again. Every part of the screen is explained in [Your first session](#your-first-session).*
+before running the test command (picked with the arrow-key menu), sees `test_bagi` fail, finds that `bagi` ("divide")
+multiplies, fixes it, and runs the tests again. The last line sums up which files the turn changed. Every part of the screen is explained in [Your first session](#your-first-session).*
 
 ## Contents
 
@@ -264,7 +264,7 @@ or newer.
 
 1. Open the [Claude Console](https://platform.claude.com) and sign in, or sign up.
 2. Add credit in the Console's billing settings. The API is pay-as-you-go, billed per token: the first turn in the
-   screenshot above cost $0.0268 with Sonnet.
+   screenshot above cost $0.0298 with Sonnet.
 3. Open the [API keys](https://platform.claude.com/settings/keys) page, create a key (name it, for example,
    `claude-code-mini`) and copy it. It starts with `sk-ant-` and is shown only once, so keep the page open until
    you have saved it in step 6.
@@ -436,20 +436,20 @@ Enter. Any language works; the prompts here are in Indonesian, like the interfac
 
 ### 2. Watch Claude work
 
-<img src="docs/images/terminal-result.svg" width="100%" alt="The rest of the turn: the rule is added, the tests run and test_bagi fails, Claude reads kalkulator.py, an Update with a line-numbered diff replaces 'return a * b' with 'return a / b', the tests pass, Claude explains the fix, the Selesai line shows 5 steps, 6.9 seconds, 413 tokens and $0.0268, and the toolbar shows mode, model, context and cost.">
+<img src="docs/images/terminal-result.svg" width="100%" alt="The rest of the turn: the rule is added, the tests run and test_bagi fails, Claude reads kalkulator.py, an Update with a line-numbered diff replaces 'return a * b' with 'return a / b', the tests pass, Claude explains the fix, the Selesai line shows 5 steps, 6.7 seconds, 493 tokens and $0.0298, the '1 file berubah' line follows, and the toolbar shows mode, model, context, cost and the git branch.">
 
 1. **`Pilih [1/2/3, Enter=1] › 2`**: the answer was `2`, so `✓ Aturan ditambahkan` ("rule added"): from now on
    Claude may run this test command without asking.
-2. **The output of each command** appears under it, after `⎿`. Long output is cut short on screen (`… +12 baris`,
-   "12 more lines"), but Claude receives all of it. Here, `test_bagi` fails.
+2. **The output of each command** appears under it, after `⎿`. Long output is cut short on screen (`… +13 baris`,
+   "13 more lines"), but Claude receives all of it. Here, `test_bagi` fails.
 3. **Edits are shown as diffs.** Claude read `kalkulator.py` and fixed it: `● Update(kalkulator.py)` shows the
    changed lines with their line numbers (`Ditambah 1 baris, dihapus 1 baris`, "1 line added, 1 removed") and
    `Tersimpan` ("saved"). Edits inside the project are applied without asking, because the starting permission
    mode is `acceptEdits`. You still see every change, and `/rewind` undoes them.
 4. **Claude checks its work.** It ran the tests again, without asking this time, and they pass. Then it explains:
-   "One test failed: test_bagi. The bagi function in kalkulator.py used a * b (multiplication) … I changed it to
-   a / b, and both tests now pass."
-5. **`✓ Selesai`** ("done") sums up the turn: 5 steps (`langkah`), 6.9 seconds (`detik`), 413 output tokens, the
+   "One test failed: test_bagi. The cause is that bagi in kalkulator.py:10 uses a * b (multiplication), not
+   division. I changed it to a / b, and now all three tests pass."
+5. **`✓ Selesai`** ("done") sums up the turn: 5 steps (`langkah`), 6.7 seconds (`detik`), 493 output tokens, the
    cost of this turn (`biaya`) and of the whole session so far (`total sesi`).
 6. **The toolbar** under the empty prompt shows the permission mode (`⏵⏵ auto-terima edit`, "accept edits
    automatically", which Shift+Tab changes), the model, how full the context window is (`konteks 2%`), the session
@@ -457,14 +457,14 @@ Enter. Any language works; the prompts here are in Indonesian, like the interfac
 
 ### 3. Type while Claude works
 
-<img src="docs/images/terminal-typing.svg" width="100%" alt="Claude is working on the next request (Read test_kalkulator.py). The prompt is still usable, the spinner line shows 'Berpikir… (1s · ↓ 16 token · esc untuk berhenti)', and a follow-up waits under it: 'dibaca Claude setelah langkah ini: pakai assertRaises ya'.">
+<img src="docs/images/terminal-typing.svg" width="100%" alt="Claude is working on the next request (Read test_kalkulator.py). The prompt is still usable, the spinner line shows 'Menelusuri… (1s · ↓ 16 token · esc untuk berhenti)', and a follow-up waits under it: 'dibaca Claude setelah langkah ini: pakai assertRaises ya'.">
 
 The prompt never locks. In this screenshot Claude is working on the next request, "add a test for division by
 zero, then run all the tests", and a follow-up, "pakai assertRaises ya" ("use assertRaises"), has just been sent:
 
 1. **The prompt stays at the bottom** with the hint `ketik pesan susulan… Enter = kirim (dibaca Claude setelah
    langkah ini) · Esc = hentikan`: "type a follow-up… Enter = send (Claude reads it after this step) · Esc = stop".
-2. **The spinner line** shows that Claude is working (`Berpikir…`, "thinking"), for how long, and the tokens so far.
+2. **The spinner line** shows that Claude is working (`Menelusuri…`, "looking through"; the word changes), for how long, and the tokens so far.
    Esc or Ctrl+C stops the turn; the conversation is kept.
 3. **`⏳ dibaca Claude setelah langkah ini: …`** ("Claude reads it after this step"): a plain message is sent to
    Claude right away and read as soon as the running tool call finishes, so you can correct course without
@@ -625,7 +625,12 @@ Up to 8 conversations can be open. `--budget` caps the **total** of all of them 
 bar shows `this conversation · semua $…` ("all"), and once the total is used up, running turns stop and new messages
 are refused. `/exit`, **Keluar** or Ctrl+C in the terminal closes all of them, and the terminal prints how to continue
 each one.
-The terminal version runs one conversation at a time.
+In the terminal, `/paralel <task>` runs another task at the same time as a background `claude-code-mini -p` run
+(add `--worktree` for its own folder and branch). The toolbar shows `⧉ 1 paralel` while it runs and tells you when it
+is done; `/paralel` lists the runs, `/paralel 2` shows a result and the `--resume` command to continue that
+conversation interactively, and `/paralel stop 2` stops one. Nobody can answer permission prompts in the
+background, so it runs in `acceptEdits` (file edits allowed; commands only if your rules allow them). Its cost shows
+in the cost dashboard and `/cost`, not in the session total in the toolbar.
 
 > **Security.** By default the GUI server only accepts connections from the same computer, and every request must
 > carry the random token printed in the terminal (the `?t=…` part of the address), so other web pages cannot drive
@@ -699,6 +704,7 @@ Anthropic console.
 | `/diff`, `/diff turn`, `/diff branch`, `/diff stat` | Show changes: not yet committed, made by the last turn, the whole branch, or only the file list (add file names to narrow it) |
 | `/edit` | Pick an earlier message: the conversation (and, if you want, the files) goes back to before it, and the message is put back to edit and resend. The original stays in the history |
 | `/pr watch`, `/pr watch 12`, `/pr watch stop` | Watch the CI of this branch's (or PR 12's) pull request; on a failure Claude gets the log and fixes it (up to 3 times) |
+| `/paralel <task>`, `/paralel --worktree <task>`, `/paralel`, `/paralel 2` | Run another task in the background at the same time (optionally in its own worktree), list the runs, show a result |
 | `/commit`, `/commit <message>` | Commit all changes; without a message Claude (Haiku) writes one from the diff for you to approve or edit |
 | `/pr` | Commit what is left, push, and open a GitHub pull request with a title and description Claude writes (needs `gh`) |
 | `/run`, `/run test` | List or run the project actions from `.claude-code-mini.json` / `t3.json`; the output goes to Claude |
@@ -837,14 +843,14 @@ If Claude starts background tasks, `-p` waits for them (and for Claude's follow-
 | `Membaca 16 baris` | Read 16 lines |
 | `Ditambah 1 baris, dihapus 1 baris` | 1 line added, 1 removed |
 | `Tersimpan` | Saved |
-| `… +12 baris` | 12 more lines (hidden on screen; Claude gets them) |
+| `… +13 baris` | 13 more lines (hidden on screen; Claude gets them) |
 | `Berpikir…`, `Menyusun…`, `Menimbang…` | Claude is working ("thinking", "composing", "weighing"; the word changes) |
 | `esc untuk berhenti` | Esc to stop |
 | `ketik pesan susulan…` | Type a follow-up message… |
 | `dibaca Claude setelah langkah ini` | Claude reads it after this step |
 | `setelah giliran selesai` | After the turn ends |
 | `Dihentikan oleh user` | Stopped by you |
-| `Selesai · 5 langkah · 6.9 detik · ↓ 413 token · biaya · total sesi` | Done · 5 steps · 6.9 seconds · 413 output tokens · cost of this turn · session total |
+| `Selesai · 5 langkah · 6.7 detik · ↓ 493 token · biaya · total sesi` | Done · 5 steps · 6.7 seconds · 493 output tokens · cost of this turn · session total |
 | `auto-terima edit` | Accept edits automatically |
 | `konteks 2%` | 2% of the context window used |
 | `? untuk bantuan` | ? for help |
@@ -1087,8 +1093,9 @@ scripted demo session against the fake API (no API key) and photographs it with 
 
 - API usage is billed to the Anthropic account that owns the key. Use `--budget` to cap a session.
 - `--yolo` lets Claude run any command without asking. Use it only in a disposable sandbox.
-- The terminal screenshots in this README come from a real session with Claude Sonnet; only the project folder's
-  path was replaced with a generic one. The GUI screenshots show a scripted demo session.
+- The terminal screenshots in this README come from a real session with Claude Sonnet, recorded with
+  `tests/terminal_screenshots.py --real` (it costs a few cents); only the project folder's path was replaced with a
+  generic one. The GUI screenshots show a scripted demo session (`tests/screenshots.py`, no API key).
 - Use of Claude is subject to [Anthropic's terms](https://www.anthropic.com/legal/commercial-terms).
 - The logo is an atom drawn for this project: three orbits, one nucleus and three electrons in a 120° rotational
   symmetry, flat and two-tone like the rest of the GUI. It is the app icon ([`docs/images/logo.svg`](docs/images/logo.svg)),

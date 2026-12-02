@@ -1199,6 +1199,7 @@ LOCAL_COMMANDS = {
     "/effort": "seberapa keras Claude berpikir: low, medium, high, xhigh, max ( /effort auto = bawaan model )",
     "/mode": "ganti mode izin (atau tekan Shift+Tab)",
     "/allow": "lihat tool yang diizinkan ( /allow reset = hapus izin sesi )",
+    "/paralel": "jalankan tugas lain bersamaan di latar ( /paralel <tugas> · --worktree · /paralel = daftar · /paralel 2 = hasil )",
     "/tasks": "pantau agent/command background ( /tasks 2 = detail & log, /tasks log = on/off log )",
     "/stop": "hentikan tugas background ( /stop 2, /stop all )",
     "/goal": "kerja terus sampai kondisi terpenuhi (/goal = status, clear = batal)",
@@ -2613,6 +2614,10 @@ class UI:
             t.append(f"  ·  🎯 goal · {fmt_dur(time.monotonic() - g.set_at)} · {g.checks} cek" + (" ⏸" if g.paused else ""),
                      style="yellow" if g.paused else "cyan")
             t.append(" (/goal)", style="dim")
+        runs = [r for r in PARALLEL_RUNS if r.proc.poll() is None]
+        if runs:
+            t.append(f"  ·  ⧉ {len(runs)} paralel", style="cyan")
+            t.append(" (/paralel)", style="dim")
         n = len(self.running_bg())
         if n:
             t.append(f"  ·  ⧗ {n} background", style="yellow")
@@ -4311,10 +4316,11 @@ def pick_session(repo: Path, exclude: str | None = None) -> str | None:
     if not sessions:
         return None
     console.print("[bold]Percakapan lama di folder ini:[/]")
+    lines = []
     for i, (_, label) in enumerate(sessions, 1):
         when, _, rest = label.partition(" · ")
-        console.print(f"  [bold]{i:>2}[/] [dim]{when:>14}[/]  {rich_escape(rest)}")
-    ans = ask("Pilih nomor [dim](Enter untuk batal)[/] › ")
+        lines.append(f"[bold]{i:>2}[/] [dim]{when:>14}[/]  {rich_escape(rest)}")
+    ans = choose_menu(lines, "Pilih [dim](↑↓ lalu Enter, atau nomor · Esc batal)[/] › ").strip()
     if ans.isdigit() and 1 <= int(ans) <= len(sessions):
         return sessions[int(ans) - 1][0]
     return None
@@ -5496,6 +5502,138 @@ async def pr_watch_loop(ui: UI, target: str) -> None:
         ui.ci_status = ""  # type: ignore[attr-defined]
 
 
+# --- /paralel: tugas lain jalan bersamaan sebagai proses claude-code-mini -p di latar (TUI maupun GUI) ---
+PARALLEL_DIR = DATA_DIR / "paralel"
+
+
+@dataclass
+class ParallelRun:
+    num: int
+    task: str
+    proc: Any
+    log: Path
+    sid_file: Path
+    repo: Path
+    started: float
+    worktree: str = ""
+
+    def session(self) -> str:
+        with contextlib.suppress(OSError):
+            return self.sid_file.read_text(encoding="utf-8").strip()
+        return ""
+
+
+PARALLEL_RUNS: list[ParallelRun] = []
+
+
+def stop_parallel_runs() -> None:
+    for r in PARALLEL_RUNS:
+        if r.proc.poll() is None:
+            kill_tree(r.proc)
+
+
+async def parallel_command(ui: UI, arg: str) -> None:
+    """/paralel <tugas> · /paralel --worktree <tugas> · /paralel · /paralel <n> · /paralel stop <n>"""
+    words = arg.split()
+    if not words:  # daftar
+        if not PARALLEL_RUNS:
+            console.print("[dim]Belum ada tugas paralel. Mulai dengan:[/] /paralel <tugas> [dim](atau /paralel --worktree <tugas> "
+                          "supaya file-nya tidak bentrok)[/]")
+            return
+        console.print("[bold]Tugas paralel:[/]")
+        for r in PARALLEL_RUNS:
+            code = r.proc.poll()
+            state = ("[cyan]jalan[/] " + fmt_dur(time.monotonic() - r.started)) if code is None else \
+                ("[green]selesai[/]" if code == 0 else f"[red]berhenti (exit {code})[/]")
+            wt = f" [dim]· worktree {rich_escape(r.worktree)}[/]" if r.worktree else ""
+            console.print(f"  [bold]#{r.num}[/] {state}  {rich_escape(clip(oneline(r.task), 70))}{wt}")
+        console.print("[dim]Hasil: /paralel <nomor> · hentikan: /paralel stop <nomor>[/]")
+        return
+    if words[0] in ("stop", "hentikan") and len(words) > 1 and words[1].lstrip("#").isdigit():
+        r = next((x for x in PARALLEL_RUNS if x.num == int(words[1].lstrip("#"))), None)
+        if r is None or r.proc.poll() is not None:
+            console.print("[dim]Tugas itu tidak sedang berjalan.[/]")
+            return
+        kill_tree(r.proc)
+        console.print(f"[yellow]⏹ Tugas paralel #{r.num} dihentikan.[/]")
+        return
+    if len(words) == 1 and words[0].lstrip("#").isdigit():  # hasil
+        r = next((x for x in PARALLEL_RUNS if x.num == int(words[0].lstrip("#"))), None)
+        if r is None:
+            console.print("[yellow]Tidak ada tugas paralel dengan nomor itu.[/] Lihat daftarnya: /paralel")
+            return
+        code = r.proc.poll()
+        console.print(f"[bold]Tugas paralel #{r.num}[/] · {rich_escape(clip(oneline(r.task), 80))} · "
+                      + ("masih jalan" if code is None else f"exit {code}"))
+        lines = r.log.read_text(encoding="utf-8", errors="replace").splitlines() if r.log.exists() else []
+        for ln in lines[-40:]:
+            console.print(Text.from_ansi(ln), soft_wrap=True)
+        sid = r.session()
+        if sid:
+            console.print(f"[dim]Lanjutkan percakapan itu secara interaktif:[/] {self_command()} {quote_arg(str(r.repo))} --resume {sid}",
+                          soft_wrap=True)
+        console.print(f"[dim]Log lengkap: {rich_escape(str(r.log))}[/]", soft_wrap=True)
+        return
+    worktree = words[0] in ("--worktree", "-w")
+    task = arg.split(None, 1)[1].strip() if worktree and len(words) > 1 else ("" if worktree else arg.strip())
+    if not task:
+        console.print("[yellow]Tulis tugasnya, mis.[/] /paralel tulis test untuk fungsi bagi")
+        return
+    repo, wt_name = ui.repo, ""
+    if worktree:
+        if ui.git_root() is None:
+            console.print("[yellow]--worktree butuh repo git.[/]")
+            return
+        try:
+            repo, info = await asyncio.to_thread(setup_worktree, ui.repo, "paralel-" + time.strftime("%H%M%S"))
+        except SystemExit as e:
+            console.print(f"[red]✗ {rich_escape(str(e))}[/]")
+            return
+        if info.get("created"):
+            await asyncio.to_thread(run_worktree_setup, repo)
+        wt_name = info["name"]
+    num = len(PARALLEL_RUNS) + 1
+    PARALLEL_DIR.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    log, sid_file = PARALLEL_DIR / f"{stamp}-{num}.log", PARALLEL_DIR / f"{stamp}-{num}.session"
+    # Tidak ada yang bisa menjawab izin di latar: mode default -> acceptEdits (edit file boleh, command lain sesuai aturan)
+    mode = ui.args.mode if ui.args.mode in ("acceptEdits", "plan", "auto", "bypassPermissions", "dontAsk") else "acceptEdits"
+    cmd = [sys.executable, str(Path(__file__).resolve()), str(repo), "-p", task, "--model", ui.args.model, "--mode", mode]
+    if ui.args.effort:
+        cmd += ["--effort", ui.args.effort]
+    if ui.args.budget:
+        left = ui.args.budget - ui.cost_total
+        if left <= 0:
+            console.print("[red]Budget sesi ini sudah habis.[/]")
+            return
+        cmd += ["--budget", f"{left:.4f}"]
+    env = {**os.environ, "CCMINI_SESSION_FILE": str(sid_file), "CCMINI_NO_UPDATE_CHECK": "1", "COLUMNS": "120",
+           "CCMINI_NO_BELL": "1"}
+    with open(log, "w", encoding="utf-8") as out:
+        proc = subprocess.Popen(cmd, cwd=repo, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env,
+                                **({"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)} if WINDOWS
+                                   else {"start_new_session": True}))
+    run = ParallelRun(num, task, proc, log, sid_file, repo, time.monotonic(), wt_name)
+    if not PARALLEL_RUNS:
+        atexit.register(stop_parallel_runs)  # keluar dari claude-code-mini: tugas paralel ikut dihentikan
+    PARALLEL_RUNS.append(run)
+    asyncio.ensure_future(watch_parallel(ui, run))
+    console.print(f"[cyan]⧉ Tugas paralel #{num} dimulai[/] [dim](mode {mode}"
+                  + (f", worktree {rich_escape(wt_name)}" if wt_name else ", folder yang sama")
+                  + "; izin yang belum diatur otomatis ditolak karena tidak ada yang bisa menjawab · hasil: "
+                  + f"/paralel {num})[/]")
+
+
+async def watch_parallel(ui: UI, run: ParallelRun) -> None:
+    while run.proc.poll() is None:
+        await asyncio.sleep(1)
+    code = run.proc.returncode
+    head = f"[green]✓ Tugas paralel #{run.num} selesai[/]" if code == 0 else \
+        f"[yellow]⚠ Tugas paralel #{run.num} berhenti (exit {code})[/]"
+    await ui.say(f"{head} [dim]· {rich_escape(clip(oneline(run.task), 60))} · hasilnya: /paralel {run.num}[/]")
+    ui.notify_done(f"Tugas paralel #{run.num} " + ("selesai" if code == 0 else "berhenti"))
+
+
 # --- edit dari sini: percakapan (dan file) kembali ke sebelum sebuah pesan, lalu pesan itu bisa diubah ---
 async def edit_command(client: Any, ui: UI, arg: str) -> Any:
     sid = ui.session_id
@@ -5938,9 +6076,8 @@ async def handle_command(cmd: str, client: ClaudeSDKClient, ui: UI) -> Any:
             ans = str(pick + 1) if pick is not None else ""
         else:
             console.print("[bold]Kembalikan file ke kondisi sebelum prompt:[/]")
-            for i, (_, label) in enumerate(reversed(recent), 1):
-                console.print(f"  [bold]{i:>2}[/] {clip(oneline(label), 90)}")
-            ans = ask("Pilih nomor [dim](Enter untuk batal)[/] › ")
+            ans = choose_menu([f"[bold]{i:>2}[/] {rich_escape(clip(oneline(label), 90))}" for i, (_, label) in enumerate(reversed(recent), 1)],
+                              "Pilih [dim](↑↓ lalu Enter, atau nomor · Esc batal)[/] › ").strip()
         if not (ans.isdigit() and 1 <= int(ans) <= len(recent)):
             return None
         idx = len(ui.checkpoints) - int(ans)
@@ -5969,6 +6106,8 @@ async def handle_command(cmd: str, client: ClaudeSDKClient, ui: UI) -> Any:
         return await edit_command(client, ui, arg)
     elif name == "/run":
         await run_action_command(ui, arg)
+    elif name in ("/paralel", "/parallel"):
+        await parallel_command(ui, arg)
     elif name == "/worktree":
         await worktree_command(ui, arg)
     elif name == "/goal":
@@ -10042,6 +10181,10 @@ def main() -> None:
 
     if ui is None:
         return
+    report = os.environ.get("CCMINI_SESSION_FILE")  # /paralel: proses induk perlu tahu session id run ini
+    if report and ui.session_id:
+        with contextlib.suppress(OSError):
+            Path(report).write_text(ui.session_id, encoding="utf-8")
     gui = " --gui" if args.gui else ""
     if ui.session_id and not args.print:
         console.print(f"[dim]Total biaya: ${ui.cost_total:.4f} · Lanjutkan nanti dengan:[/]"

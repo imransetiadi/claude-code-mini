@@ -513,6 +513,30 @@ def test_paste_and_tools():
           r.returncode != 0 and "tidak ada di folder ini" in out, out[-400:])
 
 
+def test_parallel():
+    """/paralel: tugas lain jalan bersamaan sebagai proses -p di latar; status di toolbar, hasil + cara melanjutkan."""
+    t = Term(APP + [str(REPO), "--model", "haiku"], env=env(), log=str(OUT / "tui-paralel.raw"))
+    try:
+        t.wait(r"shift\+tab", timeout=90)
+        time.sleep(1.0)
+        t.type("/paralel [[say:hasil-paralel]]")
+        t.key("Enter")
+        t.wait(r"Tugas paralel #1 dimulai", timeout=30)
+        t.wait(r"Tugas paralel #1 selesai", timeout=180)
+        t.type("/paralel 1")
+        t.key("Enter")
+        t.wait(r"Lanjutkan percakapan itu", timeout=30)
+        time.sleep(0.5)
+        hist = t.history()
+        check("PL1 /paralel: tugas jalan di latar, selesai dengan notifikasi, hasil + --resume untuk melanjutkan",
+              "hasil-paralel" in hist and "--resume" in hist and "exit 0" in hist, hist[-900:])
+        t.key("C-d")
+        t.wait_exit(20)
+    finally:
+        if t.alive():
+            t.kill()
+
+
 def test_nogit():
     """Windows tanpa Git Bash (folder Git disingkirkan oleh workflow): Claude Code harus memakai tool PowerShell."""
     rc, out = run_p("[[sh:Write-Output tanpa-git-bash]]", "--yolo")
@@ -533,6 +557,7 @@ def main():
             test_interactive()
             test_questions()
             test_paste_and_tools()
+            test_parallel()
     finally:
         fake.terminate()
     (OUT / "results.txt").write_text("\n".join(results) + f"\nFAILS: {fails or 'none'}\n", encoding="utf-8")

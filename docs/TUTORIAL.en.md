@@ -33,7 +33,7 @@ and CI. The examples come from real sessions on macOS and Ubuntu 26.04. Windows 
 18. [Troubleshooting](#18-troubleshooting)
 19. [FAQ](#19-faq)
 20. [Git: changes, commits, pull requests, worktrees](#20-git-changes-commits-pull-requests-worktrees)
-21. [Parallel conversations in the GUI](#21-parallel-conversations-in-the-gui)
+21. [Parallel conversations (GUI and terminal)](#21-parallel-conversations-gui-and-terminal)
 22. [Appendix](#22-appendix)
 
 ---
@@ -1440,7 +1440,7 @@ too):
 once when a new worktree is created. In the GUI they are in the **▶ Aksi** menu, and changes are in the **Perubahan**
 panel (the branch button in the top bar, or Ctrl+Shift+G).
 
-## 21. Parallel conversations in the GUI
+## 21. Parallel conversations (GUI and terminal)
 
 The GUI can run several conversations at once, each with its own Claude process. While Claude is working, **+ Baru**
 ("new") doesn't stop it; it asks where to open the new conversation instead:
@@ -1454,6 +1454,13 @@ Clicking an old conversation in the history while Claude works also opens it alo
 ("running") list in the sidebar shows every open conversation and its state (working, waiting for you, ready, plus its
 worktree name), and the number on the **Riwayat** button counts them. ✕ closes one (its process stops, the conversation
 stays in the history). Up to 8 at once.
+
+**In the terminal:** `/paralel <task>` runs another task at the same time as a background `claude-code-mini -p` run
+(add `--worktree` for its own folder and branch). The toolbar shows `⧉ 1 paralel` while it runs and tells you when it
+is done; `/paralel` lists the runs, `/paralel 2` shows a result and the `--resume` command to continue that
+conversation interactively, and `/paralel stop 2` stops one. Nobody can answer permission prompts in the
+background, so it runs in `acceptEdits` (file edits allowed; commands only if your rules allow them). Its cost shows
+in the cost dashboard and `/cost`, not in the session total in the toolbar.
 
 **The budget covers all of them.** `--budget 5` in the GUI caps the *total* of all conversations, including closed
 ones. The bottom bar shows `this conversation's cost · semua $…` ("all"). Once the total is used up, running turns are
@@ -1525,6 +1532,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `/pr` | push + GitHub pull request (needs `gh`) |
 | `/run [name\|number]` | list / run project actions |
 | `/worktree [remove <name>\|prune]` | list / remove / clean up worktrees |
+| `/paralel <task>` / `/paralel` / `/paralel 2` | another task in the background / list / result (section 21) |
 | `/clear` | start a new conversation |
 | `/exit` (or `/quit`) | quit |
 
