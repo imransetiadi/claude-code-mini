@@ -48,6 +48,9 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         self.limit_streak = 0  # lanjut otomatis berturut-turut yang kena limit lagi
         self.limit_warned = 0.0  # peringatan "mendekati limit" terakhir (jam reset-nya)
         self.turn_seq = 0  # nomor giliran user; berubah = user sudah melanjutkan sendiri
+        sl = statusline_setting(args)  # /statusline atau statusLine di ~/.claude/settings.json (--user-settings)
+        self.statusline: StatusLine | None = StatusLine(sl[0], repo) if sl else None
+        self.memory_watch: tuple[Path, bytes] | None = None  # /memory edit tanpa menunggu editor (GUI, open -t)
         self.begin_turn(None)
         self.reset()
         self.attach(None)
@@ -239,6 +242,9 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         t.append(MODE_LABEL.get(mode, mode), style="bold red" if mode == "bypassPermissions" else "magenta")
         if mode in MODE_CYCLE:
             t.append(" (shift+tab)", style="dim")
+        vim = vim_insert_mode()
+        if vim is not None:
+            t.append("  ·  " + ("-- INSERT --" if vim else "-- NORMAL --"), style="green" if vim else "bold yellow")
         extra = [self.args.model.replace("claude-", "") + (f" · effort {self.args.effort}" if self.args.effort else "")]
         if self.ctx_pct is not None:
             extra.append(f"konteks {self.ctx_pct:.0f}%")
@@ -326,6 +332,10 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         try:
             width = max(shutil.get_terminal_size().columns - 1, 20)
             lines = [self.footer()]
+            if self.statusline is not None:
+                custom = self.statusline.get(lambda: statusline_payload(self))
+                if custom:
+                    lines.append(Text("  ") + Text.from_ansi(custom))
             if self.fg_active:  # giliran kita jalan dengan prompt aktif: spinner di sini (bukan Live)
                 self.spinner.update(text=self.status_text())
                 lines.append(self.spinner.render(time.monotonic()))  # type: ignore[arg-type]
@@ -633,6 +643,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         kind = {"five_hour": "limit 5 jam", "seven_day": "limit mingguan", "seven_day_opus": "limit mingguan Opus",
                 "seven_day_sonnet": "limit mingguan Sonnet"}.get(getattr(info, "rate_limit_type", None) or "", "batas pemakaian")
         if status == "rejected":
+            LOG.warning("kena %s, reset %s", kind, reset)
             self.limit_event = (float(reset), kind) if reset else (time.time() + LIMIT_DEFAULT_WAIT, kind)
         elif status == "allowed_warning" and reset and float(reset) != self.limit_warned:
             self.limit_warned = float(reset)
@@ -755,6 +766,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             console.print(Text(f"⚠ Gagal menampilkan {type(msg).__name__}: {e}", style="dim"))
 
     def on_pump_error(self, err: BaseException) -> None:
+        LOG.error("pembaca pesan berhenti: %s: %s", type(err).__name__, err)
         self.pump_error = err
         self.cli_busy = False
         fut = self.turn_future
@@ -801,6 +813,8 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         turn_cost = max(spent - self.cost_proc, 0.0)
         self.cost_proc = max(spent, self.cost_proc)
         log_cost(turn_cost, self.args.model, self.repo)
+        LOG.info("giliran selesai: %s · %s langkah · %.1f dtk · $%.4f · model %s", msg.subtype, msg.num_turns,
+                 (msg.duration_ms or 0) / 1000, turn_cost, self.args.model)
 
         if self.result_ours:
             self.last_result = msg

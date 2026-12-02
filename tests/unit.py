@@ -728,7 +728,8 @@ for key, val in (("CCMINI_CLIPBOARD_IMAGE", saved_y[3]), ("CCMINI_CLIPBOARD", sa
 print("\nFAILS (paste/preview/models/cost):", fails or "none")
 
 # ============ Z) git: perubahan per giliran, /diff, /commit, /run, worktree, tempelan besar (diadopsi dari T3 Code) ============
-import shutil as _sh, subprocess as _sp
+import json, shutil as _sh, subprocess as _sp
+from rich.text import Text
 nfails = len(fails)
 if _sh.which("git"):
     gd = Path(tempfile.mkdtemp()) / "proyek"; gd.mkdir()
@@ -949,18 +950,138 @@ print("\nFAILS (git/T3 additions):", fails[nfails:] or "none")
 
 # ---------------------------------------------------------------- registry perintah, /memory, status line, vim, log
 nfails = len(fails)
-check("K1 tiap perintah di LOCAL_COMMANDS punya handler, dan sebaliknya",
+check("M1 tiap perintah di LOCAL_COMMANDS punya handler, dan sebaliknya",
       set(ng.COMMANDS) == set(ng.LOCAL_COMMANDS), repr(set(ng.COMMANDS) ^ set(ng.LOCAL_COMMANDS)))
-check("K2 alias menunjuk ke perintah yang ada", all(t in ng.COMMANDS for t in ng.COMMAND_ALIASES.values()))
+check("M2 alias menunjuk ke perintah yang ada", all(t in ng.COMMANDS for t in ng.COMMAND_ALIASES.values()))
 ui = mkui()
 out = capture(lambda: run(ng.handle_command("/help", None, ui)))
-check("K3 /help menampilkan alias", "(juga /quit)" in out and "(juga /parallel)" in out, out[:400])
+check("M3 /help menampilkan alias", "(juga /quit)" in out and "(juga /parallel)" in out, out[:400])
 ui.tasks = {}
 res = run(ng.handle_command("/quit", None, ui))
-check("K4 alias /quit = /exit", res == "exit", repr(res))
+check("M4 alias /quit = /exit", res == "exit", repr(res))
 out = capture(lambda: globals().__setitem__("_r", run(ng.handle_command("/tidakada", None, ui))))
-check("K5 perintah tak dikenal", _r is None and "Perintah tidak dikenal" in out, out)
-check("K6 path di awal pesan dikirim sebagai pesan biasa", run(ng.handle_command("/Users/x/gambar.png", None, ui)) == "prompt")
+check("M5 perintah tak dikenal", _r is None and "Perintah tidak dikenal" in out, out)
+check("M6 path di awal pesan dikirim sebagai pesan biasa", run(ng.handle_command("/Users/x/gambar.png", None, ui)) == "prompt")
+
+# --user-settings: bawaan hanya setelan proyek
+saved_user_dir = ng.USER_CLAUDE_DIR
+os.environ.pop("CCMINI_USER_SETTINGS", None)
+a = argparse.Namespace(user_settings=False)
+check("M7 setelan bawaan: proyek + lokal saja", ng.setting_sources(a) == ["project", "local"])
+check("M8 --user-settings: ~/.claude ikut", ng.setting_sources(argparse.Namespace(user_settings=True)) == ["user", "project", "local"])
+os.environ["CCMINI_USER_SETTINGS"] = "1"
+check("M9 CCMINI_USER_SETTINGS=1 sama dengan --user-settings", ng.setting_sources(a)[0] == "user")
+os.environ.pop("CCMINI_USER_SETTINGS")
+ui = mkui(); ui.args.user_settings = True; ui.extra_dirs = []
+opts = ng.build_options(ui)
+check("M10 build_options memakai setting_sources", opts.setting_sources == ["user", "project", "local"], repr(opts.setting_sources))
+
+# /memory
+import shutil as _sh, subprocess as _sp
+mem = Path(_tf.mkdtemp()).resolve()
+try:
+    ng.USER_CLAUDE_DIR = mem / "home-claude"
+    ng.USER_CLAUDE_DIR.mkdir()
+    (ng.USER_CLAUDE_DIR / "CLAUDE.md").write_text("aturan user\n")
+    proj = mem / "proj"; (proj / ".claude").mkdir(parents=True)
+    (mem / "CLAUDE.md").write_text("induk\n")
+    (proj / "CLAUDE.md").write_text("a\nb\n")
+    (proj / "CLAUDE.local.md").write_text("lokal\n")
+    files = ng.memory_files(proj, user=False)
+    labels = [(f["path"].name, f["loaded"]) for f in files]
+    check("M11 memory_files: user (tidak dimuat), induk, proyek, lokal",
+          labels[0] == ("CLAUDE.md", False) and ("CLAUDE.local.md", True) in labels
+          and any(f["path"] == mem / "CLAUDE.md" for f in files) and files[-1]["path"] == proj / "CLAUDE.local.md", repr(labels))
+    ui = mkui(); ui.repo = proj
+    out = capture(lambda: run(ng.handle_command("/memory", None, ui)))
+    check("M12 /memory: daftar bernomor + 'tidak dimuat' untuk memori user", "tidak dimuat" in out and " 1." in out
+          and "CLAUDE.local.md" in out and "2 baris" in out, out)
+    capture(lambda: run(ng.handle_command("/memory add pakai pytest", None, ui)))
+    check("M13 /memory add menambah baris ke CLAUDE.md", (proj / "CLAUDE.md").read_text().endswith("- pakai pytest\n"))
+    # editor palsu: menambah satu baris ke file yang dibuka
+    ed = mem / "ed.py"
+    ed.write_text("import sys\nopen(sys.argv[1], 'a').write('baris dari editor\\n')\n")
+    os.environ["VISUAL"] = _sp.list2cmdline([sys.executable, str(ed)]) if ng.WINDOWS else f"'{sys.executable}' '{ed}'"
+    ui.pending_context = []
+    out = capture(lambda: run(ng.handle_command("/memory edit lokal", None, ui)))
+    check("M14 /memory edit: editor dijalankan, Claude diberi tahu file berubah",
+          "baris dari editor" in (proj / "CLAUDE.local.md").read_text() and ui.pending_context
+          and "CLAUDE.local.md" in ui.pending_context[-1] and "disimpan" in out, out)
+    noop = mem / "noop.py"; noop.write_text("pass\n")
+    os.environ["VISUAL"] = _sp.list2cmdline([sys.executable, str(noop)]) if ng.WINDOWS else f"'{sys.executable}' '{noop}'"
+    (proj / "CLAUDE.md").unlink()
+    out = capture(lambda: run(ng.handle_command("/memory edit", None, ui)))
+    check("M15 /memory edit file baru yang tidak diisi: tidak ditinggalkan", not (proj / "CLAUDE.md").exists()
+          and "tidak berubah" in out, out)
+    os.environ.pop("VISUAL", None)
+
+    # status line: hanya dari setelan milik user, bukan dari repo
+    (proj / ".claude" / "settings.local.json").write_text(json.dumps({"statusLine": {"type": "command", "command": "echo repo"}}))
+    check("M16 statusLine di repo diabaikan", ng.statusline_setting(argparse.Namespace(user_settings=True)) is None)
+    (ng.USER_CLAUDE_DIR / "settings.json").write_text(json.dumps({"statusLine": {"type": "command", "command": "echo user"}}))
+    check("M17 statusLine ~/.claude dipakai hanya dengan --user-settings",
+          ng.statusline_setting(argparse.Namespace(user_settings=True)) == ("echo user", "~/.claude/settings.json")
+          and ng.statusline_setting(argparse.Namespace(user_settings=False)) is None)
+    sl_py = mem / "sl.py"
+    sl_py.write_text("import json, sys\nd = json.load(sys.stdin)\nprint(d['model']['id'] + ' | ' + str(d['cost']['total_cost_usd']))\nprint('baris kedua')\n")
+    cmd = (f"& '{sys.executable}' '{sl_py}'" if ng.WINDOWS else f"'{sys.executable}' '{sl_py}'")
+    ui = mkui(); ui.repo = proj
+    out = capture(lambda: run(ng.handle_command(f"/statusline {cmd}", None, ui)))
+    check("M18 /statusline <command> tersimpan", ng.load_prefs().get("statusline") == cmd and ui.statusline is not None, out)
+    ui.statusline.get(lambda: ng.statusline_payload(ui))
+    for _ in range(100):
+        if not ui.statusline.running:
+            break
+        time.sleep(0.05)
+    tb = ng.to_ansi(Text.from_ansi(str(ui.toolbar().value)), 200) if hasattr(ui.toolbar(), "value") else ""
+    check("M19 status line: JSON sesi di stdin, baris pertama output tampil di toolbar",
+          ui.statusline.text == "claude-haiku-5-5 | 0.0" and "claude-haiku-5-5 | 0.0" in tb and "baris kedua" not in tb,
+          repr((ui.statusline.text, ui.statusline.error, tb[-200:])))
+    capture(lambda: run(ng.handle_command("/statusline off", None, ui)))
+    check("M20 /statusline off", not ng.load_prefs().get("statusline") and ui.statusline is None)
+finally:
+    ng.USER_CLAUDE_DIR = saved_user_dir
+    os.environ.pop("VISUAL", None)
+    _sh.rmtree(mem, ignore_errors=True)
+
+# /vim
+ui = mkui()
+capture(lambda: run(ng.handle_command("/vim", None, ui)))
+check("M21 /vim menyalakan mode vim (tersimpan)", ng.vim_enabled() is True)
+capture(lambda: run(ng.handle_command("/vim off", None, ui)))
+check("M22 /vim off", ng.vim_enabled() is False)
+check("M23 di luar prompt: indikator vim tidak tampil", ng.vim_insert_mode() is None and "INSERT" not in ui.footer().plain)
+
+# log: API key dan home disensor, bundle --doctor berisi log
+check("M24 redact: API key dan folder home", ng.redact(f"key sk-ant-api03-AbC_123-xyz di {Path.home()}/x") ==
+      "key sk-ant-…(disensor) di ~/x", ng.redact(f"key sk-ant-api03-AbC_123-xyz di {Path.home()}/x"))
+logdir = Path(_tf.mkdtemp())
+saved_log = (ng.LOG_DIR, ng.LOG_FILE)
+try:
+    ng.LOG_DIR, ng.LOG_FILE = logdir, logdir / "claude-code-mini.log"
+    os.environ.pop("CCMINI_NO_LOG", None)
+    ng.setup_logging()
+    ng.LOG.info("tes sk-ant-api03-RAHASIA123456")
+    for h in ng.LOG.handlers:
+        h.flush()
+    text = ng.LOG_FILE.read_text(encoding="utf-8")
+    check("M25 log ditulis ke file, API key disensor", "tes sk-ant-…(disensor)" in text and "RAHASIA" not in text, text)
+    here = os.getcwd(); os.chdir(logdir)
+    try:
+        z = ng.write_doctor_bundle("\x1b[32m✓\x1b[0m Versi ok sk-ant-api03-RAHASIA123456")
+    finally:
+        os.chdir(here)
+    import zipfile
+    with zipfile.ZipFile(z) as zf:
+        names = zf.namelist(); doc = zf.read("doctor.txt").decode()
+    check("M26 --doctor --bundle: zip berisi doctor.txt + log, tanpa warna ANSI dan API key",
+          "doctor.txt" in names and "logs/claude-code-mini.log" in names and doc == "✓ Versi ok sk-ant-…(disensor)", repr((names, doc)))
+finally:
+    for h in list(ng.LOG.handlers):
+        if not isinstance(h, ng.logging.NullHandler):
+            h.close(); ng.LOG.removeHandler(h)
+    ng.LOG_DIR, ng.LOG_FILE = saved_log
+    _sh.rmtree(logdir, ignore_errors=True)
 print("\nFAILS (improvements):", fails[nfails:] or "none")
 
 sys.exit(1 if fails else 0)

@@ -110,7 +110,14 @@ multiplies, fixes it, and runs the tests again. The last line sums up which file
 - **Know what you spend**: live cost per turn and session, and `/cost` adds today, the last 7 and the last 30 days,
   per model. The model menu shows each model's price.
 - **Self-check**: `claude-code-mini --doctor` checks the whole installation (version, libraries, the command, PATH,
-  your API key, the connection) and says how to fix what is wrong.
+  your API key, the connection) and says how to fix what is wrong. `--doctor --bundle` also zips its output and the
+  event log (no message content, API keys masked) for a bug report.
+- **Memory you can see**: `/memory` lists the `CLAUDE.md` files Claude reads for this folder; `/memory edit` opens one
+  in your editor and Claude rereads it when it changed.
+- **Make the terminal yours**: `/statusline <command>` adds your own status line (the command gets the session as
+  JSON, like Claude Code's `statusLine`), and `/vim` turns on vim keys in the message field. Both are remembered.
+- **Your `~/.claude` setup, when you want it**: by default only project settings are loaded; `--user-settings` also
+  loads your user-level skills, agents, commands, hooks, MCP servers and `~/.claude/CLAUDE.md`.
 - **Input shortcuts**: `!command` runs a shell command and hands the output to Claude, `@path` attaches files or
   folders, `# note` saves a note to `CLAUDE.md`.
 - **Scriptable**: `-p` one-shot mode with meaningful exit codes for scripts and CI; pipe input into it
@@ -725,6 +732,9 @@ Anthropic console.
 | `/permissions`, `/permissions hapus 2` | The saved permission rules, numbered; revoke rule 2 ("hapus" = remove) and Claude is asked again |
 | `/add-dir ../shared-lib` | Let Claude work in another folder too, until claude-code-mini is closed |
 | `/rename Fix login` | Rename this conversation (the name shown by `/resume` and in the GUI sidebar) |
+| `/memory`, `/memory edit`, `/memory add <note>` | The memory files (`CLAUDE.md`) Claude reads; open one in your editor; add a note |
+| `/statusline <command>`, `/statusline off` | Your own status line under the prompt: the first line of a command's output, which gets the session info as JSON on stdin |
+| `/vim`, `/vim off` | Vim keys in the message field (`-- INSERT --` / `-- NORMAL --` in the toolbar) |
 | Ctrl+D, `/exit` (or Ctrl+C twice) | Quit |
 
 Other Claude Code commands, such as `/compact` and `/init`, and your own `.claude/commands/*.md` are passed through
@@ -1030,6 +1040,10 @@ claude-code-mini --doctor
 `✓` is fine, `!` is a warning, `✗` needs fixing; the line after `→` is the command to run. When you ask someone for
 help, send them this output (the key is masked). `claude-code-mini --version` prints the versions on one line.
 
+For a bug report, `claude-code-mini --doctor --bundle` also saves that output, the event log
+(`~/.local/share/claude-code-mini/logs/`: start, connection, errors, turn results; never your messages) and your
+`prefs.json` to a zip file in the current folder, with API keys masked and your home folder written as `~`.
+
 | Symptom | Cause and fix |
 |---|---|
 | `claude-code-mini: command not found`, or on Windows `The term 'claude-code-mini' is not recognized…` | The terminal was opened before the installation: open a new one, or run `source ~/.zshrc` (or `~/.bashrc`). After a manual install, `~/.local/bin` may not be on your PATH yet ([step 5](#step-5-put-the-command-on-your-path)). |
@@ -1095,10 +1109,12 @@ python tools/build.py --check   # what CI runs: fails when claude-code-mini.py a
 |---|---|
 | `00_bootstrap.py` | installing dependencies, `--setup`, `--update`, `--set-key`, `--doctor` |
 | `10_core.py`, `20_input.py` | imports and constants, update check, copying, `/goal`, background tasks; arrow-key menus and the prompt |
-| `30_ui.py` | the terminal UI (`class UI`): rendering, permissions, questions, toolbar |
+| `24_ui_view.py`, `26_ui_goal.py`, `27_ui_perms.py`, `28_ui_input.py`, `30_ui.py` | the terminal UI: `class UI` in `30_ui.py` (rendering SDK messages, toolbar, typing while Claude works) built from mixins for tool views, `/goal`, permissions and questions, and input features |
+| `32_settings.py` | `--user-settings`, the memory files for `/memory`, the custom status line, vim mode |
 | `40_sessions.py`, `45_turns.py`, `60_session.py` | saved conversations, turns and costs, the session loop |
-| `50_git.py`, `55_commands.py` | git, `/pr`, `/paralel`, `/edit`, worktrees, project actions; slash commands and engine options |
-| `70_gui_head.py`, `71_gui_fonts.py`, `gui/`, `80_gui.py` | the GUI: fonts, page, styles and script, server, `WebUI`, parallel conversations |
+| `50_git.py`, `55_commands.py`, `56_commands_more.py` | git, `/pr`, `/paralel`, `/edit`, worktrees, project actions; the slash command registry (one `@command` handler per command) and engine options; `/memory`, `/statusline`, `/vim` |
+| `70_gui_head.py`, `71_gui_fonts.py`, `gui/` | the GUI's fonts, page, styles and script |
+| `80_gui_render.py`, `81_gui_web.py`, `82_gui_server.py` | the GUI in Python: HTML rendering, attachments and clipboard; `WebUI` and the event stream; the HTTP server, parallel conversations and `run_gui` |
 | `90_main.py` | command-line options and `main()` |
 
 ## Tests

@@ -253,6 +253,8 @@ async def cmd_status(client: Any, ui: UI, arg: str) -> Any:
         f"  ⚙️  Claude Code  {ui.cli_version or '(muncul setelah pesan pertama)'}\n"
         f"  ⧗ Background   {len(ui.running_bg())} berjalan · {len(ui.tasks)} total di sesi ini (/tasks)\n"
         f"  🎯 Goal         {goal_status_row(ui)}\n"
+        f"  🗂  Setelan      {' + '.join(setting_sources(args))}"
+        + ("" if user_settings_enabled(args) else " (~/.claude tidak dimuat: --user-settings)") + "\n"
         f"  💰 Biaya        ${ui.cost_total:.4f}" + (f" / budget ${args.budget}" if args.budget else "")
     )
 
@@ -541,7 +543,7 @@ def build_options(ui: UI, resume_id: str | None = None, continue_last: bool = Fa
         max_buffer_size=a.buffer_mb * 1024 * 1024,
         model=a.model,
         system_prompt={"type": "preset", "preset": "claude_code"},
-        setting_sources=["project", "local"],  # baca CLAUDE.md & .claude/settings*.json milik repo
+        setting_sources=setting_sources(a),  # CLAUDE.md & .claude/settings*.json repo (+ ~/.claude: --user-settings)
         allowed_tools=AUTO_TOOLS,
         disallowed_tools=BLOCKED_TOOLS,
         permission_mode=a.mode,
@@ -587,6 +589,7 @@ def explain_error(e: Exception, buffer_mb: int) -> str:
 
 def compose(ui: UI, prompt: str) -> str:
     """Gabungkan output '!command' / catatan yang tertunda + lampiran @file ke pesan user."""
+    check_memory_watch(ui)  # /memory edit tanpa menunggu editor: Claude diberi tahu kalau file-nya berubah
     prompt = ui.expand_mentions(prompt)
     prompt = ui.expand_attachments(prompt, getattr(ui, "mention_files", None))
     if ui.pending_context:

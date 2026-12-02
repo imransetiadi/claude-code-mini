@@ -788,6 +788,70 @@ def setup() -> None:
 GITHUB_REPO = "imransetiadi/claude-code-mini"
 UPDATE_FILE = DATA_DIR / "update-check.json"
 
+# ---------------------------------------------------------------- log ke file (untuk melacak masalah)
+# Isi pesan/prompt user TIDAK dicatat: hanya kejadian (start, sambung, error, hasil giliran, limit). API key dan
+# folder home disensor sebelum ditulis. Matikan dengan CCMINI_NO_LOG=1; pindahkan dengan CCMINI_LOG_DIR.
+LOG_DIR = Path(os.environ.get("CCMINI_LOG_DIR") or DATA_DIR / "logs")
+LOG_FILE = LOG_DIR / "claude-code-mini.log"
+LOG = logging.getLogger("claude_code_mini")
+LOG.addHandler(logging.NullHandler())
+LOG.propagate = False
+_SECRET_RE = re.compile(r"sk-ant-[A-Za-z0-9_\-]{6,}")
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+def redact(text: str) -> str:
+    """API key Anthropic -> disensor, folder home -> ~ (supaya log dan bundle --doctor aman dibagikan)."""
+    text = _SECRET_RE.sub("sk-ant-…(disensor)", text)
+    home = str(Path.home())
+    return text.replace(home, "~") if len(home) > 1 else text
+
+
+class _RedactFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        return redact(super().format(record))
+
+
+def setup_logging() -> None:
+    """Log berputar: claude-code-mini.log (maks 1 MB) + 3 cadangan. Gagal menulis = diam (log tidak boleh mengganggu)."""
+    if os.environ.get("CCMINI_NO_LOG") or any(not isinstance(h, logging.NullHandler) for h in LOG.handlers):
+        return
+    from logging.handlers import RotatingFileHandler
+
+    class _QuietHandler(RotatingFileHandler):
+        def handleError(self, record: logging.LogRecord) -> None:  # mis. Windows: file dipakai proses /paralel lain
+            pass
+
+    try:
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        handler = _QuietHandler(LOG_FILE, maxBytes=1_000_000, backupCount=3, encoding="utf-8", delay=True)
+    except OSError:
+        return
+    handler.setFormatter(_RedactFormatter("%(asctime)s [%(process)d] %(levelname)s %(message)s"))
+    LOG.addHandler(handler)
+    LOG.setLevel(logging.INFO)
+
+
+def write_doctor_bundle(report: str) -> Path | None:
+    """--doctor --bundle: zip berisi hasil --doctor, log, dan prefs.json (semuanya disensor) untuk dilampirkan ke
+    laporan bug. Ditulis di folder sekarang."""
+    import zipfile
+
+    out = Path.cwd() / f"claude-code-mini-doctor-{time.strftime('%Y%m%d-%H%M%S')}.zip"
+    try:
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("doctor.txt", redact(_ANSI_RE.sub("", report)))
+            for p in sorted(LOG_DIR.glob("claude-code-mini.log*")) if LOG_DIR.is_dir() else []:
+                with contextlib.suppress(OSError):
+                    z.writestr(f"logs/{p.name}", redact(p.read_text(encoding="utf-8", errors="replace")))
+            prefs = CONFIG_DIR / "prefs.json"
+            if prefs.is_file():
+                with contextlib.suppress(OSError):
+                    z.writestr("prefs.json", redact(prefs.read_text(encoding="utf-8", errors="replace")))
+    except OSError:
+        return None
+    return out
+
 
 def blob_sha(data: bytes) -> str:
     """SHA blob git dari isi file (akhir baris CRLF dianggap LF): sama dengan "sha" file itu di GitHub."""
@@ -875,6 +939,26 @@ def doctor() -> None:
 
     setup_windows_console()
     bad = warn = 0
+    bundle = "--bundle" in sys.argv[1:]
+    captured = io.StringIO()
+    if bundle:  # semua yang dicetak juga disimpan untuk doctor.txt di dalam zip
+        real = sys.stdout
+
+        class _Tee(io.TextIOBase):
+            def write(self, s: str) -> int:
+                captured.write(s)
+                return real.write(s)
+
+            def flush(self) -> None:
+                real.flush()
+
+            def isatty(self) -> bool:
+                return real.isatty()
+
+            def fileno(self) -> int:
+                return real.fileno()
+
+        sys.stdout = _Tee()
 
     def row(mark: str, label: str, text: str, hint: str = "") -> None:
         nonlocal bad, warn
@@ -944,6 +1028,13 @@ def doctor() -> None:
         row("!", "Git", "belum terpasang (opsional; /rewind dan info branch butuh git)",
             "winget install -e --id Git.Git" if WINDOWS else
             ("xcode-select --install" if sys.platform == "darwin" else "sudo apt install -y git"))
+    logs = sorted(LOG_DIR.glob("claude-code-mini.log*")) if LOG_DIR.is_dir() else []
+    if os.environ.get("CCMINI_NO_LOG"):
+        row("✓", "Log", "dimatikan (CCMINI_NO_LOG)")
+    else:
+        size = sum(p.stat().st_size for p in logs if p.is_file())
+        row("✓", "Log", f"{tilde(LOG_FILE)}" + (f" · {size // 1024} KB" if logs else " · belum ada")
+            + ("" if bundle else " · lampirkan ke laporan bug: claude-code-mini --doctor --bundle"))
     print()
     if bad:
         _say("✗", f"{bad} masalah perlu diperbaiki" + (f", {warn} peringatan" if warn else "") + ".", "red")
@@ -951,6 +1042,13 @@ def doctor() -> None:
         _say("!", f"Bisa dipakai, dengan {warn} peringatan.", "yellow")
     else:
         _say("✓", "Semua beres.", "green")
+    if bundle:
+        out = write_doctor_bundle(captured.getvalue())
+        if out:
+            _say("✓", f"Bundle untuk laporan bug: {out}")
+            print("  Isinya hasil di atas, log, dan prefs.json; API key dan folder home sudah disensor.")
+        else:
+            _say("✗", f"Bundle tidak bisa ditulis di {Path.cwd()}", "red")
     sys.exit(1 if bad else 0)
 
 
@@ -1026,10 +1124,12 @@ try:
     from prompt_toolkit.application import in_terminal, run_in_terminal
     from prompt_toolkit.application.current import get_app, set_app
     from prompt_toolkit.completion import Completer, Completion
+    from prompt_toolkit.enums import EditingMode
     from prompt_toolkit.filters import Condition
     from prompt_toolkit.formatted_text import ANSI
     from prompt_toolkit.history import FileHistory
     from prompt_toolkit.key_binding import KeyBindings
+    from prompt_toolkit.key_binding.vi_state import InputMode as ViInputMode
     from prompt_toolkit.keys import Keys
     from prompt_toolkit.styles import Style
 except ImportError:
@@ -1129,6 +1229,7 @@ STDERR_NOISE = ("claude.ai connectors are disabled",)
 def on_cli_stderr(line: str) -> None:
     line = line.rstrip()
     if line and not any(n in line for n in STDERR_NOISE):
+        LOG.warning("stderr mesin: %s", clip(line, 500))
         console.print(Text(line, style="dim"))
 
 DEFAULT_MODEL = "claude-opus-5-5"
@@ -1205,6 +1306,7 @@ LOCAL_COMMANDS = {
     "/copy": "salin jawaban terakhir Claude ( /copy 2 = blok kode nomor 2 )",
     "/export": "simpan percakapan ini ke file Markdown ( /export nama.md )",
     "/mcp": "server MCP di proyek ini (.mcp.json) dan statusnya",
+    "/memory": "file memori (CLAUDE.md) yang dibaca Claude ( /memory edit = buka di editor · /memory add <catatan> )",
     "/model": "ganti model: opus, sonnet, haiku, fable, atau id lengkap",
     "/effort": "seberapa keras Claude berpikir: low, medium, high, xhigh, max ( /effort auto = bawaan model )",
     "/mode": "ganti mode izin (atau tekan Shift+Tab)",
@@ -1225,6 +1327,8 @@ LOCAL_COMMANDS = {
     "/run": "aksi proyek dari .claude-code-mini.json / t3.json ( /run = daftar, /run test = jalankan )",
     "/limit": "kalau kena limit API: lanjut otomatis saat reset atau manual ( /limit otomatis · manual · tanya · batal · sekarang )",
     "/worktree": "daftar worktree · /worktree remove <nama> · /worktree prune (baru: claude-code-mini --worktree nama)",
+    "/statusline": "baris status buatanmu di bawah prompt: output sebuah command ( /statusline <command> · off )",
+    "/vim": "mode vim di kolom ketik: on / off (tersimpan)",
     "/clear": "mulai percakapan baru (konteks lama dibuang)",
     "/exit": "keluar",
 }
@@ -2324,7 +2428,14 @@ class PromptInput:
         def _newline(event: Any) -> None:  # Alt/Option+Enter = baris baru
             event.current_buffer.insert_text("\n")
 
-        @kb.add("escape")
+        def esc_is_ours() -> bool:  # mode vim: Esc di INSERT = ke NORMAL (milik vim); di NORMAL = hentikan Claude
+            buf = get_app().current_buffer
+            return not vim_enabled_now() or bool(buf.complete_state) or vim_insert_mode() is False
+
+        def vim_enabled_now() -> bool:
+            return get_app().editing_mode == EditingMode.VI
+
+        @kb.add("escape", filter=Condition(esc_is_ours))
         def _esc(event: Any) -> None:
             buf = event.current_buffer
             if buf.complete_state:
@@ -2379,10 +2490,16 @@ class PromptInput:
             refresh_interval=1.0,  # toolbar diperbarui tiap detik saat idle (saat Claude bekerja: lihat _tick)
             prompt_continuation=ANSI("\x1b[1;36m… \x1b[0m"),
             style=PT_STYLE,
+            editing_mode=EditingMode.VI if vim_enabled() else EditingMode.EMACS,
         )
         session.app.ttimeoutlen = 0.2  # Esc dikenali lebih cepat (bawaan 0.5 detik)
         session.app.timeoutlen = 0.4  # Esc tidak menunggu 1 detik penuh untuk kemungkinan Alt+Enter (Esc, Enter)
         return session
+
+    def set_vim(self, on: bool) -> None:
+        """/vim: ganti mode ketik di prompt yang sudah ada (prompt baru membaca pilihan tersimpan)."""
+        if self.session is not None:
+            self.session.editing_mode = EditingMode.VI if on else EditingMode.EMACS
 
     def placeholder(self) -> Any:
         """Petunjuk di kolom kosong saat Claude bekerja."""
@@ -3628,6 +3745,9 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         self.limit_streak = 0  # lanjut otomatis berturut-turut yang kena limit lagi
         self.limit_warned = 0.0  # peringatan "mendekati limit" terakhir (jam reset-nya)
         self.turn_seq = 0  # nomor giliran user; berubah = user sudah melanjutkan sendiri
+        sl = statusline_setting(args)  # /statusline atau statusLine di ~/.claude/settings.json (--user-settings)
+        self.statusline: StatusLine | None = StatusLine(sl[0], repo) if sl else None
+        self.memory_watch: tuple[Path, bytes] | None = None  # /memory edit tanpa menunggu editor (GUI, open -t)
         self.begin_turn(None)
         self.reset()
         self.attach(None)
@@ -3819,6 +3939,9 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         t.append(MODE_LABEL.get(mode, mode), style="bold red" if mode == "bypassPermissions" else "magenta")
         if mode in MODE_CYCLE:
             t.append(" (shift+tab)", style="dim")
+        vim = vim_insert_mode()
+        if vim is not None:
+            t.append("  ·  " + ("-- INSERT --" if vim else "-- NORMAL --"), style="green" if vim else "bold yellow")
         extra = [self.args.model.replace("claude-", "") + (f" · effort {self.args.effort}" if self.args.effort else "")]
         if self.ctx_pct is not None:
             extra.append(f"konteks {self.ctx_pct:.0f}%")
@@ -3906,6 +4029,10 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         try:
             width = max(shutil.get_terminal_size().columns - 1, 20)
             lines = [self.footer()]
+            if self.statusline is not None:
+                custom = self.statusline.get(lambda: statusline_payload(self))
+                if custom:
+                    lines.append(Text("  ") + Text.from_ansi(custom))
             if self.fg_active:  # giliran kita jalan dengan prompt aktif: spinner di sini (bukan Live)
                 self.spinner.update(text=self.status_text())
                 lines.append(self.spinner.render(time.monotonic()))  # type: ignore[arg-type]
@@ -4213,6 +4340,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         kind = {"five_hour": "limit 5 jam", "seven_day": "limit mingguan", "seven_day_opus": "limit mingguan Opus",
                 "seven_day_sonnet": "limit mingguan Sonnet"}.get(getattr(info, "rate_limit_type", None) or "", "batas pemakaian")
         if status == "rejected":
+            LOG.warning("kena %s, reset %s", kind, reset)
             self.limit_event = (float(reset), kind) if reset else (time.time() + LIMIT_DEFAULT_WAIT, kind)
         elif status == "allowed_warning" and reset and float(reset) != self.limit_warned:
             self.limit_warned = float(reset)
@@ -4335,6 +4463,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             console.print(Text(f"⚠ Gagal menampilkan {type(msg).__name__}: {e}", style="dim"))
 
     def on_pump_error(self, err: BaseException) -> None:
+        LOG.error("pembaca pesan berhenti: %s: %s", type(err).__name__, err)
         self.pump_error = err
         self.cli_busy = False
         fut = self.turn_future
@@ -4381,6 +4510,8 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         turn_cost = max(spent - self.cost_proc, 0.0)
         self.cost_proc = max(spent, self.cost_proc)
         log_cost(turn_cost, self.args.model, self.repo)
+        LOG.info("giliran selesai: %s · %s langkah · %.1f dtk · $%.4f · model %s", msg.subtype, msg.num_turns,
+                 (msg.duration_ms or 0) / 1000, turn_cost, self.args.model)
 
         if self.result_ours:
             self.last_result = msg
@@ -4463,6 +4594,165 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
                           "prompt, detail: /tasks. Claude otomatis menanggapi begitu selesai"
                           + (" · penilaian goal ditunda sampai tugas selesai, lalu Claude lanjut otomatis" if g else "")
                           + ".[/]")
+
+
+# ---------------------------------------------------------------- setelan user (~/.claude), memori, status line, vim
+USER_CLAUDE_DIR = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+TRUE_WORDS = ("1", "true", "yes", "ya", "on")
+
+
+def user_settings_enabled(args: Any) -> bool:
+    """--user-settings atau CCMINI_USER_SETTINGS=1: muat juga ~/.claude (skill, agent, perintah, hook, MCP, CLAUDE.md
+    milik user). Bawaan mati: claude-code-mini hanya memakai setelan proyek, supaya hook / plugin dari instalasi
+    Claude Code biasa tidak ikut jalan (dan tidak ikut memakan biaya API) tanpa disengaja."""
+    return bool(getattr(args, "user_settings", False)) or \
+        os.environ.get("CCMINI_USER_SETTINGS", "").strip().lower() in TRUE_WORDS
+
+
+def setting_sources(args: Any) -> list[str]:
+    return ["user", "project", "local"] if user_settings_enabled(args) else ["project", "local"]
+
+
+# ---------- /memory: file CLAUDE.md yang dibaca Claude ----------
+def memory_files(repo: Path, user: bool) -> list[dict[str, Any]]:
+    """File memori yang dimuat Claude Code untuk folder ini, urut dari yang paling umum: memori user (~/.claude),
+    CLAUDE.md di folder induk, lalu milik proyek (CLAUDE.md, .claude/CLAUDE.md, CLAUDE.local.md).
+    Tiap item: path, label, loaded (False = ada tapi tidak dimuat), exists."""
+    out: list[dict[str, Any]] = []
+    upath = USER_CLAUDE_DIR / "CLAUDE.md"
+    if upath.is_file():
+        out.append({"path": upath, "label": "memori user (semua proyek)", "loaded": user, "exists": True})
+    try:
+        repo = repo.resolve()
+    except OSError:
+        pass
+    parents = [d for d in reversed(repo.parents) if d.parent != d]  # tanpa root "/"
+    for d in parents:
+        for name in ("CLAUDE.md", "CLAUDE.local.md"):
+            p = d / name
+            if p.is_file() and p != upath:
+                out.append({"path": p, "label": "folder induk", "loaded": True, "exists": True})
+    for rel, label in (("CLAUDE.md", "memori proyek (ikut di git)"), (".claude/CLAUDE.md", "memori proyek (ikut di git)"),
+                       ("CLAUDE.local.md", "memori lokal (hanya di komputer ini)")):
+        p = repo / rel
+        if p.is_file():
+            out.append({"path": p, "label": label, "loaded": True, "exists": True})
+    return out
+
+
+def editor_command(path: Path) -> tuple[list[str], bool] | None:
+    """Perintah untuk membuka path di editor: ($VISUAL/$EDITOR atau cadangan per OS, menunggu sampai editor ditutup?)."""
+    env = os.environ.get("VISUAL") or os.environ.get("EDITOR")
+    if env:
+        try:
+            parts = shlex.split(env, posix=not WINDOWS)
+        except ValueError:
+            parts = [env]
+        if parts:
+            return [*parts, str(path)], True
+    if WINDOWS:
+        return ["notepad", str(path)], True
+    for name in ("nano", "vim", "vi"):
+        if shutil.which(name):
+            return [name, str(path)], True
+    if sys.platform == "darwin":
+        return ["open", "-t", str(path)], False
+    return None
+
+
+# ---------- status line buatan sendiri (seperti statusLine di Claude Code) ----------
+STATUSLINE_INTERVAL = 2.0  # detik antar menjalankan ulang command-nya
+STATUSLINE_TIMEOUT = 3.0
+
+
+def statusline_setting(args: Any) -> tuple[str, str] | None:
+    """(command, sumber). Sengaja hanya dari setelan milik user sendiri: /statusline (prefs claude-code-mini) atau,
+    dengan --user-settings, statusLine di ~/.claude/settings.json. Setelan di repo (.claude/settings*.json) TIDAK
+    dipakai: repo hasil clone orang lain tidak boleh bisa menjalankan command di komputermu."""
+    pref = load_prefs().get("statusline")
+    if isinstance(pref, str) and pref.strip():
+        return pref.strip(), "/statusline"
+    if user_settings_enabled(args):
+        try:
+            data = json.loads((USER_CLAUDE_DIR / "settings.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}
+        sl = data.get("statusLine") if isinstance(data, dict) else None
+        if isinstance(sl, dict) and sl.get("type", "command") == "command" and str(sl.get("command") or "").strip():
+            return str(sl["command"]).strip(), "~/.claude/settings.json"
+    return None
+
+
+class StatusLine:
+    """Menjalankan command status line di latar (paling sering tiap STATUSLINE_INTERVAL detik) dengan info sesi
+    sebagai JSON di stdin (format yang sama dengan statusLine Claude Code); baris pertama output-nya tampil di
+    toolbar. Toolbar tidak pernah menunggu command-nya."""
+
+    def __init__(self, cmd: str, cwd: Path):
+        self.cmd, self.cwd = cmd, cwd
+        self.text = ""
+        self.error = ""
+        self.last = 0.0
+        self.running = False
+
+    def get(self, payload: Any) -> str:
+        now = time.monotonic()
+        if not self.running and now - self.last >= STATUSLINE_INTERVAL:
+            self.running, self.last = True, now
+            data = payload() if callable(payload) else payload
+            threading.Thread(target=self._run, args=(data,), daemon=True).start()
+        return self.text
+
+    def _run(self, data: dict[str, Any]) -> None:
+        try:
+            r = subprocess.run(shell_command(self.cmd), input=json.dumps(data), capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", timeout=STATUSLINE_TIMEOUT, cwd=str(self.cwd))
+            lines = (r.stdout or "").strip("\n").splitlines()
+            self.text = lines[0].rstrip() if lines else ""
+            err = (r.stderr or "").strip()
+            self.error = f"exit {r.returncode}: {clip(oneline(err), 200)}" if r.returncode and err else ""
+        except subprocess.TimeoutExpired:
+            self.error = f"lebih dari {STATUSLINE_TIMEOUT:.0f} detik"
+        except Exception as e:  # command tidak ada, dll.
+            self.text, self.error = "", str(e) or type(e).__name__
+        finally:
+            if self.error:
+                LOG.warning("status line: %s", self.error)
+            self.running = False
+
+
+def statusline_payload(ui: Any) -> dict[str, Any]:
+    a = ui.args
+    alias = getattr(a, "model_alias", None)
+    return {
+        "hook_event_name": "Status",
+        "session_id": ui.session_id or "",
+        "cwd": str(ui.repo),
+        "model": {"id": a.model, "display_name": (alias or a.model.replace("claude-", "")).capitalize()},
+        "workspace": {"current_dir": str(ui.repo), "project_dir": str(ui.repo)},
+        "version": ui.cli_version or "",
+        "cost": {"total_cost_usd": round(ui.cost_total, 6)},
+        "context_window": {"used_percentage": ui.ctx_pct},
+        "permission_mode": a.mode,
+        "effort": a.effort or "",
+        "app": "claude-code-mini",
+    }
+
+
+# ---------- mode vim di kolom ketik ----------
+def vim_enabled() -> bool:
+    return bool(load_prefs().get("vim"))
+
+
+def vim_insert_mode() -> bool | None:
+    """True = INSERT, False = NORMAL, None = mode vim tidak aktif / tidak ada prompt."""
+    try:
+        app = get_app()
+        if app.editing_mode != EditingMode.VI:
+            return None
+        return app.vi_state.input_mode != ViInputMode.NAVIGATION
+    except Exception:
+        return None
 
 
 # ---------- daftar & riwayat sesi lama ----------
@@ -5888,6 +6178,8 @@ async def parallel_command(ui: UI, arg: str) -> None:
     cmd = [sys.executable, str(Path(__file__).resolve()), str(repo), "-p", task, "--model", ui.args.model, "--mode", mode]
     if ui.args.effort:
         cmd += ["--effort", ui.args.effort]
+    if getattr(ui.args, "user_settings", False):
+        cmd.append("--user-settings")
     if ui.args.budget:
         left = ui.args.budget - ui.cost_total
         if left <= 0:
@@ -6452,6 +6744,8 @@ async def cmd_status(client: Any, ui: UI, arg: str) -> Any:
         f"  ⚙️  Claude Code  {ui.cli_version or '(muncul setelah pesan pertama)'}\n"
         f"  ⧗ Background   {len(ui.running_bg())} berjalan · {len(ui.tasks)} total di sesi ini (/tasks)\n"
         f"  🎯 Goal         {goal_status_row(ui)}\n"
+        f"  🗂  Setelan      {' + '.join(setting_sources(args))}"
+        + ("" if user_settings_enabled(args) else " (~/.claude tidak dimuat: --user-settings)") + "\n"
         f"  💰 Biaya        ${ui.cost_total:.4f}" + (f" / budget ${args.budget}" if args.budget else "")
     )
 
@@ -6740,7 +7034,7 @@ def build_options(ui: UI, resume_id: str | None = None, continue_last: bool = Fa
         max_buffer_size=a.buffer_mb * 1024 * 1024,
         model=a.model,
         system_prompt={"type": "preset", "preset": "claude_code"},
-        setting_sources=["project", "local"],  # baca CLAUDE.md & .claude/settings*.json milik repo
+        setting_sources=setting_sources(a),  # CLAUDE.md & .claude/settings*.json repo (+ ~/.claude: --user-settings)
         allowed_tools=AUTO_TOOLS,
         disallowed_tools=BLOCKED_TOOLS,
         permission_mode=a.mode,
@@ -6786,6 +7080,7 @@ def explain_error(e: Exception, buffer_mb: int) -> str:
 
 def compose(ui: UI, prompt: str) -> str:
     """Gabungkan output '!command' / catatan yang tertunda + lampiran @file ke pesan user."""
+    check_memory_watch(ui)  # /memory edit tanpa menunggu editor: Claude diberi tahu kalau file-nya berubah
     prompt = ui.expand_mentions(prompt)
     prompt = ui.expand_attachments(prompt, getattr(ui, "mention_files", None))
     if ui.pending_context:
@@ -6843,6 +7138,200 @@ async def limit_command(ui: UI, arg: str) -> None:
         ui.prompt.drain()
         return
     console.print("[yellow]Pilihan /limit:[/] otomatis · manual · tanya · batal · sekarang")
+def open_with_system(path: Path) -> bool:
+    """Buka file dengan aplikasi bawaan sistem (dipakai GUI: tidak ada terminal untuk editor teks)."""
+    try:
+        if WINDOWS:
+            os.startfile(str(path))  # type: ignore[attr-defined]
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", "-t", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        elif shutil.which("xdg-open"):
+            subprocess.Popen(["xdg-open", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            return False
+    except OSError:
+        return False
+    return True
+
+
+def memory_target(ui: UI, files: list[dict[str, Any]], which: str) -> Path | None:
+    w = which.strip().lower()
+    if not w:
+        return ui.repo / "CLAUDE.md"
+    if w.isdigit():
+        n = int(w)
+        return files[n - 1]["path"] if 1 <= n <= len(files) else None
+    return {"proyek": ui.repo / "CLAUDE.md", "project": ui.repo / "CLAUDE.md",
+            "lokal": ui.repo / "CLAUDE.local.md", "local": ui.repo / "CLAUDE.local.md",
+            "user": USER_CLAUDE_DIR / "CLAUDE.md"}.get(w)
+
+
+async def memory_edit(ui: UI, files: list[dict[str, Any]], which: str) -> None:
+    path = memory_target(ui, files, which)
+    if path is None:
+        console.print(f"[yellow]Pilih nomor 1–{len(files)}, atau proyek · lokal · user[/] [dim](/memory untuk daftarnya)[/]")
+        return
+    created = not path.exists()
+    try:
+        before = path.read_bytes() if not created else b""
+        if created:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"# {path.name}\n\n", encoding="utf-8")
+            before = path.read_bytes()
+    except OSError as e:
+        console.print(f"[red]✗ {rich_escape(str(path))}: {rich_escape(str(e))}[/]")
+        return
+    shown = rich_escape(ui.rel(str(path)) if path.is_relative_to(ui.repo) else tilde(path))
+    if getattr(ui, "gui", False):
+        opened = open_with_system(path)
+        console.print((f"[green]✓ {shown} dibuka di editor teks komputer ini.[/]" if opened else
+                       f"File memori: [bold]{shown}[/]") +
+                      " [dim]Simpan, lalu kirim pesan: Claude diberi tahu kalau isinya berubah.[/]")
+        ui.memory_watch = (path, before)  # type: ignore[attr-defined]
+        return
+    cmd = editor_command(path)
+    if cmd is None:
+        console.print(f"[yellow]Tidak ada editor teks.[/] Set EDITOR (mis. export EDITOR=nano), atau buka sendiri: {shown}")
+        return
+    argv, waits = cmd
+    try:
+        if waits:
+            await asyncio.to_thread(subprocess.call, argv)
+        else:
+            subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as e:
+        console.print(f"[red]✗ Editor {rich_escape(argv[0])} tidak bisa dibuka: {rich_escape(str(e))}[/] "
+                      "[dim](set EDITOR ke editor lain)[/]")
+        return
+    if not waits:
+        console.print(f"[green]✓ {shown} dibuka di editor.[/] [dim]Simpan, lalu kirim pesan: Claude diberi tahu kalau "
+                      "isinya berubah.[/]")
+        ui.memory_watch = (path, before)  # type: ignore[attr-defined]
+        return
+    memory_changed(ui, path, before, created)
+
+
+def memory_changed(ui: UI, path: Path, before: bytes, created: bool = False) -> bool:
+    """Setelah diedit: kalau isinya berubah, Claude diberi tahu di pesan berikutnya. File baru yang tidak diisi dihapus."""
+    try:
+        after = path.read_bytes()
+    except OSError:
+        return False
+    shown = ui.rel(str(path)) if path.is_relative_to(ui.repo) else tilde(path)
+    if after == before:
+        if created:
+            with contextlib.suppress(OSError):
+                path.unlink()
+        console.print(f"[dim]{rich_escape(shown)} tidak berubah.[/]")
+        return False
+    console.print(f"[green]✓ {rich_escape(shown)} disimpan.[/] [dim]Claude membaca isi barunya di pesan berikutnya.[/]")
+    ui.pending_context.append(f"(User mengubah file memori {path}. Baca ulang file itu dan ikuti isinya mulai sekarang.)")
+    return True
+
+
+def check_memory_watch(ui: Any) -> None:
+    """GUI / editor yang tidak ditunggu: cek sekali sebelum pesan berikutnya dikirim."""
+    watch = getattr(ui, "memory_watch", None)
+    if watch:
+        ui.memory_watch = None
+        with contextlib.suppress(Exception):
+            memory_changed(ui, *watch)
+
+
+@command("/memory")
+async def cmd_memory(client: Any, ui: UI, arg: str) -> Any:
+    word, _, rest = arg.partition(" ")
+    w = word.lower()
+    user = user_settings_enabled(ui.args)
+    files = memory_files(ui.repo, user)
+    if w in ("add", "tambah"):
+        if rest.strip():
+            ui.add_memory(rest.strip())
+        else:
+            console.print("[yellow]Tulis catatannya, mis. /memory add pakai pytest, bukan unittest[/]")
+        return None
+    if w in ("edit", "ubah", "buka"):
+        await memory_edit(ui, files, rest)
+        return None
+    if w:
+        console.print("[yellow]Pilihan /memory:[/] (kosong) daftar · edit [nomor|proyek|lokal|user] · add <catatan>")
+        return None
+    if files:
+        console.print("[bold]Memori yang dibaca Claude di folder ini:[/]")
+        for i, f in enumerate(files, 1):
+            p: Path = f["path"]
+            try:
+                n = len(p.read_text(encoding="utf-8", errors="replace").splitlines())
+            except OSError:
+                n = 0
+            shown = ui.rel(str(p)) if p.is_relative_to(ui.repo) else tilde(p)
+            state = "" if f["loaded"] else " · [yellow]tidak dimuat[/] [dim](aktifkan dengan --user-settings)[/]"
+            console.print(f"  [bold]{i:>2}.[/] {rich_escape(shown)}  [dim]{f['label']} · {n} baris[/]{state}")
+    else:
+        console.print("Belum ada file memori (CLAUDE.md) untuk folder ini.")
+    if not any(f["path"] == ui.repo / "CLAUDE.md" for f in files):
+        console.print("[dim]/memory edit membuat CLAUDE.md baru · # catatan menambah satu baris[/]")
+    console.print("[dim]Buka di editor: /memory edit [nomor] · tambah catatan: /memory add <catatan> (atau # catatan)[/]")
+    return None
+
+
+@command("/statusline")
+async def cmd_statusline(client: Any, ui: UI, arg: str) -> Any:
+    word = arg.strip()
+    if getattr(ui, "gui", False) and word:
+        console.print("[dim]Catatan: status line hanya tampil di terminal (disimpan untuk sesi terminal berikutnya).[/]")
+    if not word:
+        cur = statusline_setting(ui.args)
+        if cur:
+            console.print(f"[bold]Status line:[/] {rich_escape(cur[0])} [dim](dari {cur[1]})[/]")
+            sl = getattr(ui, "statusline", None)
+            if sl is not None and sl.error:
+                console.print(f"  [red]✗ {rich_escape(sl.error)}[/]")
+            elif sl is not None and sl.text:
+                console.print(Text.assemble("  tampil: ", Text.from_ansi(sl.text)))
+        else:
+            console.print("Belum ada status line.")
+        console.print("[dim]Atur: /statusline <command> · matikan: /statusline off · command-nya menerima info sesi "
+                      "sebagai JSON di stdin (model, cwd, cost.total_cost_usd, context_window.used_percentage, …) dan "
+                      "baris pertama output-nya tampil di bawah prompt, mis.\n"
+                      "  /statusline jq -r '\"\\(.model.display_name) · $\\(.cost.total_cost_usd)\"'[/]")
+        return None
+    if word.lower() in ("off", "hapus", "mati", "reset"):
+        save_pref("statusline", None)
+        cur = statusline_setting(ui.args)
+        ui.statusline = StatusLine(cur[0], ui.repo) if cur else None
+        console.print("[green]✓ Status line dimatikan[/]" + (f" [dim](sekarang memakai {cur[1]})[/]" if cur else ""))
+        return None
+    save_pref("statusline", word)
+    ui.statusline = StatusLine(word, ui.repo)
+    console.print(f"[green]✓ Status line diatur:[/] {rich_escape(word)} [dim](tersimpan; tampil di bawah prompt, "
+                  "diperbarui tiap beberapa detik)[/]")
+    return None
+
+
+@command("/vim")
+async def cmd_vim(client: Any, ui: UI, arg: str) -> Any:
+    word = arg.strip().lower()
+    if getattr(ui, "gui", False):
+        console.print("[dim]Mode vim hanya untuk kolom ketik di terminal.[/]")
+        return None
+    if word in ("on", "nyala", "1"):
+        on = True
+    elif word in ("off", "mati", "0"):
+        on = False
+    elif not word:
+        on = not vim_enabled()
+    else:
+        console.print("[yellow]Pilihan /vim:[/] on · off (tanpa argumen = ganti)")
+        return None
+    save_pref("vim", on)
+    ui.prompt.set_vim(on)
+    console.print("[green]✓ Mode vim nyala[/] [dim](Esc = mode NORMAL, i = INSERT; Esc di mode NORMAL atau Ctrl+C "
+                  "menghentikan Claude; tersimpan untuk sesi berikutnya)[/]" if on else
+                  "[green]✓ Mode vim mati[/] [dim](kembali ke tombol biasa)[/]")
+    return None
+
+
 async def session(ui: UI, resume_id: str | None, continue_last: bool = False) -> Any:
     """Satu proses Claude. Return "exit", "clear", "recover" (error), atau ("resume", id)."""
     # asyncio.run (Python 3.11+) membatalkan seluruh sesi saat Ctrl+C; kita mau perilaku klasik:
@@ -6864,8 +7353,11 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
                 console.print(f"[yellow]⚠ Percakapan tidak bisa dikembalikan ke titik itu ({rich_escape(clip(str(e), 160))}); "
                               "dilanjutkan seperti biasa.[/]")
                 return ("resume", resume_id)
+            LOG.error("mesin gagal start: %s: %s", type(e).__name__, e)
             raise StartFailed(str(e) or type(e).__name__) from e
         ui.fork_used = False  # type: ignore[attr-defined]
+        LOG.info("mesin tersambung%s", f" (lanjut percakapan {resume_id})" if resume_id else
+                 " (lanjut percakapan terakhir)" if continue_last else "")
         ui.attach(client)
         reader = asyncio.ensure_future(pump(client, ui))
         await load_commands(client, ui)
@@ -10735,6 +11227,11 @@ def main() -> None:
                    help="simpan / ganti API key (rotate); key dicek dulu ke Anthropic dan tidak tampil di layar")
     p.add_argument("--doctor", action="store_true",
                    help="periksa instalasi: versi, library, perintah, PATH, API key, koneksi")
+    p.add_argument("--bundle", action="store_true",
+                   help="dengan --doctor: simpan hasilnya + log ke file zip untuk laporan bug (API key disensor)")
+    p.add_argument("--user-settings", action="store_true",
+                   help="muat juga setelan user dari ~/.claude (skill, agent, perintah, hook, MCP, CLAUDE.md user); "
+                        "bawaan: hanya setelan proyek. Sama dengan CCMINI_USER_SETTINGS=1")
     p.add_argument("--version", action="store_true", help="tampilkan versi claude-code-mini, SDK, dan Claude Code")
     p.add_argument("--gui", action="store_true",
                    help="buka tampilan GUI di browser (server lokal di 127.0.0.1, tanpa library tambahan)")
@@ -10751,6 +11248,11 @@ def main() -> None:
                    help="kerjakan di git worktree terpisah (branch ccm/NAMA, folder kerja utama tidak tersentuh); "
                         "nama yang sudah ada = lanjutkan worktree itu")
     args = p.parse_args()
+    setup_logging()
+    with contextlib.suppress(Exception):
+        flags = sorted(a.split("=")[0] for a in sys.argv[1:] if a.startswith("-"))  # nama opsi saja, tanpa isi prompt
+        LOG.info("start %s · Python %s · %s · opsi: %s", blob_sha(Path(__file__).read_bytes())[:7],
+                 sys.version.split()[0], sys.platform, " ".join(flags) or "-")
     if args.update:  # biasanya sudah ditangani bootstrap()
         update_self()
     if args.output_format == "json" and args.print is None:
@@ -10771,11 +11273,15 @@ def main() -> None:
     try:
         _run(args, p, ui_ref)
     except SystemExit as e:
+        if e.code not in (None, 0):
+            LOG.info("keluar dengan kode %s", e.code if isinstance(e.code, int) else 1)
         code = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
         error = e.code if isinstance(e.code, str) else None
         raise
     except BaseException as e:
         code, error = 1, f"{type(e).__name__}: {e}"
+        if not isinstance(e, KeyboardInterrupt):
+            LOG.exception("berhenti karena error tak terduga")
         raise
     finally:
         if json_out is not None:
@@ -10907,6 +11413,7 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
 
     if ui is None:
         return
+    LOG.info("selesai · biaya $%.4f%s", ui.cost_total, f" · kode keluar {ui.exit_code}" if ui.exit_code else "")
     report = os.environ.get("CCMINI_SESSION_FILE")  # /paralel: proses induk perlu tahu session id run ini
     if report and ui.session_id:
         with contextlib.suppress(OSError):

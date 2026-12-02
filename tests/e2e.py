@@ -705,6 +705,58 @@ def test_session_commands():
         local.unlink(missing_ok=True)
 
 
+def test_prefs_vim_statusline():
+    """Mode vim (tersimpan di prefs), status line buatan sendiri di bawah prompt, /memory, dan log ke file."""
+    prefs = APP_HOME / ".config" / "claude-code-mini" / "prefs.json"
+    prefs.parent.mkdir(parents=True, exist_ok=True)
+    saved = prefs.read_text(encoding="utf-8") if prefs.exists() else None
+    sl = "Write-Output STATUS-$((1+1))-OK" if WIN else "echo STATUS-$((1+1))-OK"
+    prefs.write_text(json.dumps({"vim": True, "statusline": sl}), encoding="utf-8")
+    log = APP_HOME / ".local" / "share" / "claude-code-mini" / "logs" / "claude-code-mini.log"
+    t = Term(APP + [str(REPO), "--model", "haiku"], env=env(XDG_DATA_HOME=None), log=str(OUT / "tui-vim.raw"))
+    try:
+        t.wait(r"shift\+tab", timeout=90)
+        t.wait_screen(r"STATUS-2-OK", timeout=30)
+        check("V1 status line: output command-nya tampil di bawah prompt", True)
+        t.wait_screen(r"-- INSERT --", timeout=10)
+        t.type("halo dunia")
+        time.sleep(0.3)
+        t.key("Escape")
+        t.wait_screen(r"-- NORMAL --", timeout=10)
+        t.type("0dw")  # hapus kata pertama dengan perintah vim
+        time.sleep(0.5)
+        screen = t.screen_text()
+        check("V2 mode vim: Esc = NORMAL, 0dw menghapus kata pertama",
+              "› dunia" in screen and "halo" not in screen.split("›")[-1], screen[-400:])
+        t.type("dd")
+        time.sleep(0.3)
+        t.type("i")
+        t.wait_screen(r"-- INSERT --", timeout=10)
+        t.type("/memory")
+        t.key("Enter")
+        t.wait(r"/memory edit", timeout=30)
+        check("V3 /memory menampilkan file memori / petunjuknya", "Belum ada file memori" in t.history()
+              or "Memori yang dibaca" in t.history(), t.history()[-500:])
+        t.type("/vim off")
+        t.key("Enter")
+        t.wait(r"Mode vim mati", timeout=30)
+        time.sleep(0.5)
+        check("V4 /vim off: indikator hilang dan tersimpan", "-- INSERT --" not in t.screen_text()
+              and json.loads(prefs.read_text(encoding="utf-8")).get("vim") is False, t.screen_text()[-300:])
+        t.type("/exit")
+        t.key("Enter")
+        t.wait_exit(30)
+        text = log.read_text(encoding="utf-8") if log.exists() else ""
+        check("V5 log: start tercatat di file log, tanpa API key", " start " in text and "sk-ant-fake" not in text,
+              text[-400:] or str(log))
+    finally:
+        t.kill()
+        if saved is None:
+            prefs.unlink(missing_ok=True)
+        else:
+            prefs.write_text(saved, encoding="utf-8")
+
+
 def test_nogit():
     """Windows tanpa Git Bash (folder Git disingkirkan oleh workflow): Claude Code harus memakai tool PowerShell."""
     rc, out = run_p("[[sh:Write-Output tanpa-git-bash]]", "--yolo")
@@ -730,6 +782,7 @@ def main():
             test_parallel()
             test_arrow_keys()
             test_limit()
+            test_prefs_vim_statusline()
     finally:
         fake.terminate()
     (OUT / "results.txt").write_text("\n".join(results) + f"\nFAILS: {fails or 'none'}\n", encoding="utf-8")

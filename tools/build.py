@@ -27,10 +27,12 @@ PARTS = [
     "27_ui_perms.py",
     "28_ui_input.py",
     "30_ui.py",
+    "32_settings.py",  # --user-settings, /memory, /statusline, /vim
     "40_sessions.py",
     "45_turns.py",
     "50_git.py",
     "55_commands.py",
+    "56_commands_more.py",  # /memory, /statusline, /vim
     "60_session.py",
     "70_gui_head.py",
     "71_gui_fonts.py",

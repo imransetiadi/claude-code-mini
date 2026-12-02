@@ -788,6 +788,70 @@ def setup() -> None:
 GITHUB_REPO = "imransetiadi/claude-code-mini"
 UPDATE_FILE = DATA_DIR / "update-check.json"
 
+# ---------------------------------------------------------------- log ke file (untuk melacak masalah)
+# Isi pesan/prompt user TIDAK dicatat: hanya kejadian (start, sambung, error, hasil giliran, limit). API key dan
+# folder home disensor sebelum ditulis. Matikan dengan CCMINI_NO_LOG=1; pindahkan dengan CCMINI_LOG_DIR.
+LOG_DIR = Path(os.environ.get("CCMINI_LOG_DIR") or DATA_DIR / "logs")
+LOG_FILE = LOG_DIR / "claude-code-mini.log"
+LOG = logging.getLogger("claude_code_mini")
+LOG.addHandler(logging.NullHandler())
+LOG.propagate = False
+_SECRET_RE = re.compile(r"sk-ant-[A-Za-z0-9_\-]{6,}")
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+def redact(text: str) -> str:
+    """API key Anthropic -> disensor, folder home -> ~ (supaya log dan bundle --doctor aman dibagikan)."""
+    text = _SECRET_RE.sub("sk-ant-…(disensor)", text)
+    home = str(Path.home())
+    return text.replace(home, "~") if len(home) > 1 else text
+
+
+class _RedactFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        return redact(super().format(record))
+
+
+def setup_logging() -> None:
+    """Log berputar: claude-code-mini.log (maks 1 MB) + 3 cadangan. Gagal menulis = diam (log tidak boleh mengganggu)."""
+    if os.environ.get("CCMINI_NO_LOG") or any(not isinstance(h, logging.NullHandler) for h in LOG.handlers):
+        return
+    from logging.handlers import RotatingFileHandler
+
+    class _QuietHandler(RotatingFileHandler):
+        def handleError(self, record: logging.LogRecord) -> None:  # mis. Windows: file dipakai proses /paralel lain
+            pass
+
+    try:
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        handler = _QuietHandler(LOG_FILE, maxBytes=1_000_000, backupCount=3, encoding="utf-8", delay=True)
+    except OSError:
+        return
+    handler.setFormatter(_RedactFormatter("%(asctime)s [%(process)d] %(levelname)s %(message)s"))
+    LOG.addHandler(handler)
+    LOG.setLevel(logging.INFO)
+
+
+def write_doctor_bundle(report: str) -> Path | None:
+    """--doctor --bundle: zip berisi hasil --doctor, log, dan prefs.json (semuanya disensor) untuk dilampirkan ke
+    laporan bug. Ditulis di folder sekarang."""
+    import zipfile
+
+    out = Path.cwd() / f"claude-code-mini-doctor-{time.strftime('%Y%m%d-%H%M%S')}.zip"
+    try:
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("doctor.txt", redact(_ANSI_RE.sub("", report)))
+            for p in sorted(LOG_DIR.glob("claude-code-mini.log*")) if LOG_DIR.is_dir() else []:
+                with contextlib.suppress(OSError):
+                    z.writestr(f"logs/{p.name}", redact(p.read_text(encoding="utf-8", errors="replace")))
+            prefs = CONFIG_DIR / "prefs.json"
+            if prefs.is_file():
+                with contextlib.suppress(OSError):
+                    z.writestr("prefs.json", redact(prefs.read_text(encoding="utf-8", errors="replace")))
+    except OSError:
+        return None
+    return out
+
 
 def blob_sha(data: bytes) -> str:
     """SHA blob git dari isi file (akhir baris CRLF dianggap LF): sama dengan "sha" file itu di GitHub."""
@@ -875,6 +939,26 @@ def doctor() -> None:
 
     setup_windows_console()
     bad = warn = 0
+    bundle = "--bundle" in sys.argv[1:]
+    captured = io.StringIO()
+    if bundle:  # semua yang dicetak juga disimpan untuk doctor.txt di dalam zip
+        real = sys.stdout
+
+        class _Tee(io.TextIOBase):
+            def write(self, s: str) -> int:
+                captured.write(s)
+                return real.write(s)
+
+            def flush(self) -> None:
+                real.flush()
+
+            def isatty(self) -> bool:
+                return real.isatty()
+
+            def fileno(self) -> int:
+                return real.fileno()
+
+        sys.stdout = _Tee()
 
     def row(mark: str, label: str, text: str, hint: str = "") -> None:
         nonlocal bad, warn
@@ -944,6 +1028,13 @@ def doctor() -> None:
         row("!", "Git", "belum terpasang (opsional; /rewind dan info branch butuh git)",
             "winget install -e --id Git.Git" if WINDOWS else
             ("xcode-select --install" if sys.platform == "darwin" else "sudo apt install -y git"))
+    logs = sorted(LOG_DIR.glob("claude-code-mini.log*")) if LOG_DIR.is_dir() else []
+    if os.environ.get("CCMINI_NO_LOG"):
+        row("✓", "Log", "dimatikan (CCMINI_NO_LOG)")
+    else:
+        size = sum(p.stat().st_size for p in logs if p.is_file())
+        row("✓", "Log", f"{tilde(LOG_FILE)}" + (f" · {size // 1024} KB" if logs else " · belum ada")
+            + ("" if bundle else " · lampirkan ke laporan bug: claude-code-mini --doctor --bundle"))
     print()
     if bad:
         _say("✗", f"{bad} masalah perlu diperbaiki" + (f", {warn} peringatan" if warn else "") + ".", "red")
@@ -951,6 +1042,13 @@ def doctor() -> None:
         _say("!", f"Bisa dipakai, dengan {warn} peringatan.", "yellow")
     else:
         _say("✓", "Semua beres.", "green")
+    if bundle:
+        out = write_doctor_bundle(captured.getvalue())
+        if out:
+            _say("✓", f"Bundle untuk laporan bug: {out}")
+            print("  Isinya hasil di atas, log, dan prefs.json; API key dan folder home sudah disensor.")
+        else:
+            _say("✗", f"Bundle tidak bisa ditulis di {Path.cwd()}", "red")
     sys.exit(1 if bad else 0)
 
 

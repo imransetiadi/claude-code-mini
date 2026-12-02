@@ -561,6 +561,26 @@ spinner line (5.2) follows, and so do any messages that are waiting (7.4):
 toolbar refreshes every second while Claude is idle and several times per second while it works, even while you
 type.
 
+**Your own status line.** `/statusline <command>` adds a line under the toolbar with the output of a command (its
+first line), refreshed every few seconds. The command gets the session info as JSON on stdin, in the same format as
+Claude Code's `statusLine`: `model.id`, `model.display_name`, `cwd`, `session_id`, `cost.total_cost_usd`,
+`context_window.used_percentage`, plus `permission_mode` and `effort`. An example with `jq`:
+
+```text
+› /statusline jq -r '"\(.model.display_name) · $\(.cost.total_cost_usd)"'
+✓ Status line diatur: … (tersimpan; tampil di bawah prompt, diperbarui tiap beberapa detik)
+```
+
+("status line set … saved; shown under the prompt, refreshed every few seconds".) `/statusline` alone shows the one
+in use (and its error, if the command fails); `/statusline off` turns it off. The choice is remembered. With
+`--user-settings` (section 15) the `statusLine` in `~/.claude/settings.json` is used too. A `statusLine` in a
+project's settings files is deliberately **not** used, so a repository someone else wrote can't run commands on
+your computer. The status line shows in the terminal only.
+
+**Vim mode.** `/vim` turns vim-style keys in the message field on (or off); the choice is remembered. The toolbar
+shows `-- INSERT --` or `-- NORMAL --`. In vim mode, Esc in INSERT switches to NORMAL (it does not stop Claude); Esc
+in NORMAL, or Ctrl+C, stops Claude as usual.
+
 ### 5.4 End-of-turn status
 
 | Line | Meaning |
@@ -784,6 +804,24 @@ untuk membatalkan` = "delete its text from the message to cancel"; `Melampirkan`
 The note is appended as a `- …` bullet to `CLAUDE.md` (created if missing): "saved to project memory". Claude reads
 this file in every session and is told about the new note right away. Lines starting with `##` are not treated as
 notes.
+
+`/memory` lists every memory file Claude reads for this folder (the project's `CLAUDE.md` and those of its parent
+folders, `CLAUDE.local.md`, and your user memory `~/.claude/CLAUDE.md`, which is only loaded with
+`--user-settings`):
+
+```text
+› /memory
+Memori yang dibaca Claude di folder ini:
+   1. ~/.claude/CLAUDE.md  memori user (semua proyek) · 12 baris · tidak dimuat (aktifkan dengan --user-settings)
+   2. CLAUDE.md  memori proyek (ikut di git) · 8 baris
+Buka di editor: /memory edit [nomor] · tambah catatan: /memory add <catatan> (atau # catatan)
+```
+
+("memory Claude reads in this folder"; "tidak dimuat" = not loaded; "baris" = lines.) `/memory edit` opens the
+project's `CLAUDE.md` in your editor (`$VISUAL`/`$EDITOR`, otherwise nano/vim, Notepad on Windows); `/memory edit 1`,
+`/memory edit lokal` (`CLAUDE.local.md`) or `/memory edit user` open another file. When the content changed, Claude
+is told and rereads the file with your next message. In the GUI the file opens in the computer's default text
+editor.
 
 ### 7.4 Typing while Claude works
 
@@ -1190,7 +1228,7 @@ Then type `/release 1.4.0` in claude-code-mini. `$ARGUMENTS` is replaced with th
 
 ## 15. Per-project configuration
 
-claude-code-mini reads **project-level** settings only:
+By default claude-code-mini reads **project-level** settings only:
 
 | File | Purpose |
 |---|---|
@@ -1199,7 +1237,11 @@ claude-code-mini reads **project-level** settings only:
 | `.claude/settings.local.json` | personal permission rules; answers of "2 (don't ask again)" are saved here. Best added to `.gitignore`. |
 | `.claude/commands/*.md` | custom commands (section 14) |
 
-User-level settings (`~/.claude/settings.json`, `~/.claude/CLAUDE.md`) are not used.
+User-level settings (`~/.claude/settings.json`, `~/.claude/CLAUDE.md`, and the skills, agents, commands and
+plugins in `~/.claude/`) are not used, so hooks or plugins from a regular Claude Code installation don't run (and
+spend API money) by accident. To use them, start with `--user-settings` (or set `CCMINI_USER_SETTINGS=1`). `/status`
+shows which settings are loaded. The API-key safeguard still applies: if user settings make Claude use another
+login, claude-code-mini stops (section 18).
 
 Example `.claude/settings.json`:
 
@@ -1402,6 +1444,12 @@ accepted, `terpasang` = installed, `Semua beres` = all good.) `✓` is fine, `!`
 line after `→` is the command to run. When you ask someone for help, send them this output (the key is masked).
 `claude-code-mini --version` prints the versions on one line.
 
+**Logs and a bundle for bug reports.** claude-code-mini records the important events (start, connecting to the
+engine, errors, the result of every turn, limits) in `~/.local/share/claude-code-mini/logs/claude-code-mini.log` (up
+to 1 MB, plus 3 older files). Your messages are not logged, API keys are masked and your home folder is written as
+`~`. `claude-code-mini --doctor --bundle` runs the check above and saves its output, the logs and `prefs.json` to one
+zip file in the current folder, ready to attach to a bug report. Turn logging off with `CCMINI_NO_LOG=1`.
+
 | Symptom | Cause and fix |
 |---|---|
 | `ANTHROPIC_API_KEY belum di-set.` ("not set") | No key is saved yet. Save one with `claude-code-mini --set-key` (section 3.3). |
@@ -1547,9 +1595,10 @@ usage: claude-code-mini [-h] [--model MODEL]
                         [--budget BUDGET] [--on-limit {otomatis,manual,tanya}]
                         [--yolo] [-c] [-r [SESSION_ID]] [-p PROMPT]
                         [--output-format {text,json}] [--buffer-mb BUFFER_MB]
-                        [--setup] [--update] [--set-key] [--doctor]
-                        [--version] [--gui] [--port PORT] [--no-browser]
-                        [--host ALAMAT] [--allow-host NAMA] [-w [NAME]]
+                        [--setup] [--update] [--set-key] [--doctor] [--bundle]
+                        [--user-settings] [--version] [--gui] [--port PORT]
+                        [--no-browser] [--host ALAMAT] [--allow-host NAMA]
+                        [-w [NAME]]
                         [repo]
 ```
 
@@ -1571,6 +1620,8 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `--update` | download the newest version from GitHub, then update the libraries (section 17) |
 | `--set-key` | save or replace the API key; checked with Anthropic first, never shown on screen (section 17.1) |
 | `--doctor` | check the installation end to end and show how to fix what is wrong (section 18) |
+| `--doctor --bundle` | the same, then save its output and the logs to a zip file for a bug report (section 18) |
+| `--user-settings` | also load your user settings from `~/.claude` (skills, agents, commands, hooks, MCP, `CLAUDE.md`; section 15) |
 | `--version` | the versions of claude-code-mini, the SDK and Claude Code |
 | `--gui` | open the GUI in your browser (section 4.1) |
 | `--port PORT` | GUI port (default: 8765; if it is taken, the next free one is used) |
@@ -1596,6 +1647,9 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `/permissions` / `/permissions hapus N` | saved permission rules, numbered / revoke rule N (section 6.6) |
 | `/add-dir [folder]` | let Claude work in another folder too, until the session closes (section 6.6) |
 | `/rename [title]` | show or change this conversation's name |
+| `/memory` / `/memory edit [N]` / `/memory add <note>` | the memory files Claude reads / open one in your editor / add a note (section 7.3) |
+| `/statusline [command\|off]` | your own status line under the prompt (section 5.3) |
+| `/vim [on\|off]` | vim mode in the message field (section 5.3) |
 | `/tasks` / `/tasks <no>` / `/tasks log` | list background tasks / details / log on-off |
 | `/stop <no>` / `/stop all` | stop background tasks (alias `/kill`) |
 | `/goal [condition]` / `/goal clear` | set a goal or show its status / cancel the goal |
@@ -1628,6 +1682,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | Esc | stop Claude, or close the completion menu |
 | Ctrl+C | stop Claude; at the prompt press it twice to quit; in a question = cancel |
 | Ctrl+D | quit (while Claude works: asks first) |
+| Esc (vim mode) | in INSERT: switch to NORMAL; in NORMAL: stop Claude (section 5.3) |
 
 ### D. Files and folders
 
@@ -1639,6 +1694,8 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `~/.local/share/claude-code-mini/uploads/` | attachments from the GUI (deleted after 14 days) |
 | `~/.local/share/claude-code-mini/update-check.json` | the result of the last version check |
 | `~/.local/share/claude-code-mini/usage.jsonl` | cost per turn for `/cost` (time, cost, model, folder name) |
+| `~/.local/share/claude-code-mini/logs/` | event log (no message content; API keys masked) for tracking down problems (section 18) |
+| `~/.config/claude-code-mini/prefs.json` | remembered choices: `/limit`, `/statusline`, `/vim` |
 | `~/.local/share/claude-code-mini/worktrees/` | worktrees from `--worktree` and parallel conversations (section 20) |
 | `<project>/.claude-code-mini.json` | project actions for `/run` (section 20) |
 | `~/.config/claude-code-mini/api_key` | the API key (macOS/Linux; readable only by your account) |
@@ -1660,6 +1717,8 @@ If `XDG_DATA_HOME` is set, the data folder moves to `$XDG_DATA_HOME/claude-code-
 | `CCMINI_ON_LIMIT=otomatis` | the default on an API limit: `otomatis`, `manual`, or `tanya` (section 8.5) |
 | `CCMINI_BG_TIMEOUT` | `-p` mode: how long to wait for background tasks, in seconds (default 1800; `0` = no limit) |
 | `CCMINI_NO_UPDATE_CHECK=1` | don't check GitHub for a new version (section 17) |
+| `CCMINI_USER_SETTINGS=1` | same as `--user-settings`: also load the settings in `~/.claude` (section 15) |
+| `CCMINI_NO_LOG=1` | don't write the log file (section 18); `CCMINI_LOG_DIR` moves its folder |
 | `CLAUDE_CODE_GIT_BASH_PATH` | Windows: where `bash.exe` is, if Git for Windows is installed in an unusual place |
 | `IS_SANDBOX=1` | allow YOLO mode as root (disposable containers/VMs only) |
 | `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` | the limit on consecutive `/goal` rejections (Claude Code default: 8) |
