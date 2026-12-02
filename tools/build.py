@@ -1,0 +1,71 @@
+"""Rakit claude-code-mini.py dari src/.
+
+claude-code-mini.py tetap SATU file (itu yang dipasang installer dan diunduh --update), tapi kodenya dirawat di
+src/ supaya mudah dibaca: bagian Python bernomor (dirangkai berurutan) dan tampilan GUI sebagai file HTML, CSS, dan
+JavaScript biasa (dengan dukungan editor), yang disisipkan ke string GUI_HTML.
+
+    python tools/build.py           # tulis ulang claude-code-mini.py dari src/
+    python tools/build.py --check   # CI: gagal kalau claude-code-mini.py tidak sama dengan hasil rakitan src/
+
+Edit file di src/, jalankan build, lalu commit keduanya (src/ dan claude-code-mini.py).
+"""
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src"
+OUT = ROOT / "claude-code-mini.py"
+
+# Urutan bagian. "GUI" = string GUI_HTML dari src/gui/ (page.html dengan {{STYLE}} dan {{SCRIPT}} diganti isi
+# style.css dan app.js).
+PARTS = [
+    "00_bootstrap.py",
+    "10_core.py",
+    "20_input.py",
+    "30_ui.py",
+    "40_sessions.py",
+    "45_turns.py",
+    "50_git.py",
+    "55_commands.py",
+    "60_session.py",
+    "70_gui_head.py",
+    "71_gui_fonts.py",
+    "GUI",
+    "80_gui.py",
+    "90_main.py",
+]
+GUI_OPEN, GUI_CLOSE = "GUI_HTML = r'''", "\n'''\n"
+
+
+def read(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def gui_html() -> str:
+    page = read(SRC / "gui" / "page.html")
+    for marker, name in (("{{STYLE}}", "style.css"), ("{{SCRIPT}}", "app.js")):
+        if page.count(marker) != 1:
+            sys.exit(f"src/gui/page.html harus berisi {marker} tepat satu kali")
+        page = page.replace(marker, read(SRC / "gui" / name))
+    if "'''" in page:
+        sys.exit("src/gui/: tiga tanda kutip tunggal berurutan (''') akan memutus string GUI_HTML")
+    return GUI_OPEN + page + GUI_CLOSE
+
+
+def build() -> str:
+    return "".join(gui_html() if part == "GUI" else read(SRC / part) for part in PARTS)
+
+
+def main() -> None:
+    text = build()
+    if "--check" in sys.argv[1:]:
+        if read(OUT) != text:
+            sys.exit("claude-code-mini.py tidak sama dengan hasil rakitan src/. Edit src/, lalu jalankan: python tools/build.py")
+        print("ok: claude-code-mini.py sama dengan hasil rakitan src/")
+        return
+    OUT.write_text(text, encoding="utf-8", newline="\n")
+    print(f"✓ {OUT.name} dirakit dari {len(PARTS)} bagian ({len(text.splitlines())} baris)")
+
+
+if __name__ == "__main__":
+    main()

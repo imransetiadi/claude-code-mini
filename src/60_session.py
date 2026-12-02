@@ -1,0 +1,229 @@
+async def session(ui: UI, resume_id: str | None, continue_last: bool = False) -> Any:
+    """Satu proses Claude. Return "exit", "clear", "recover" (error), atau ("resume", id)."""
+    # asyncio.run (Python 3.11+) membatalkan seluruh sesi saat Ctrl+C; kita mau perilaku klasik:
+    # Ctrl+C di pertanyaan singkat = batal menjawab, saat Claude bekerja = hentikan Claude.
+    # (GUI: Ctrl+C di terminal menutup GUI dengan rapi, diatur run_gui.)
+    if not getattr(ui, "gui", False):
+        with contextlib.suppress(ValueError):
+            signal.signal(signal.SIGINT, signal.default_int_handler)
+    client = ClaudeSDKClient(options=build_options(ui, resume_id, continue_last))
+    reader: asyncio.Future | None = None
+    try:
+        try:
+            await client.connect()
+        except (CLINotFoundError, WrongAuthSource):
+            raise
+        except Exception as e:
+            if getattr(ui, "fork_used", False) and resume_id:  # /edit ditolak mesin: lanjutkan percakapannya biasa
+                ui.fork_used = False  # type: ignore[attr-defined]
+                console.print(f"[yellow]⚠ Percakapan tidak bisa dikembalikan ke titik itu ({rich_escape(clip(str(e), 160))}); "
+                              "dilanjutkan seperti biasa.[/]")
+                return ("resume", resume_id)
+            raise StartFailed(str(e) or type(e).__name__) from e
+        ui.fork_used = False  # type: ignore[attr-defined]
+        ui.attach(client)
+        reader = asyncio.ensure_future(pump(client, ui))
+        await load_commands(client, ui)
+
+        # Goal (/goal) hidup di proses Claude Code: dipulihkan saat --resume/-c dan saat sambung ulang
+        # ke sesi yang sama; hilang kalau proses baru dimulai tanpa sesi.
+        if ui.goal and not resume_id:
+            console.print(f"[yellow]🎯 Goal hilang karena proses Claude dimulai ulang tanpa sesi:[/] "
+                          f"{rich_escape(ui.goal_cond(ui.goal.condition))} [dim]· jalankan /goal lagi kalau masih perlu[/]")
+            ui.goal = None
+        elif resume_id or continue_last:
+            try:
+                await goal_check(client, ui, "recovered" if ui.goal else "startup")
+            except WrongAuthSource:
+                raise
+            except Exception as e:
+                ui.spin_stop()
+                console.print(f"\n[red]✗ Terjadi error:[/] {explain_error(e, ui.args.buffer_mb)}")
+                return "recover"
+
+        if ui.args.print:  # mode sekali jalan (-p)
+            raw = ui.args.print
+            if raw.lstrip().startswith("/"):  # perintah slash dikirim apa adanya (tanpa lampiran @file)
+                to_send = raw.strip()
+                if to_send.lower().split() in [["/goal", w] for w in GOAL_CLEAR_ALIASES]:
+                    to_send = "/goal clear"
+                if to_send.split()[0] == "/goal":
+                    await handle_command(to_send, client, ui)  # tandai jawaban /goal yang ditunggu + peringatan mode
+            else:
+                to_send = compose(ui, raw)
+            await run_turn(client, ui, to_send, raw)
+            main_result, main_interrupted = ui.last_result, ui.interrupted  # dicek ulang di bawah untuk exit code
+            await goal_after_turn(client, ui)
+            await wait_background(ui)
+            if (ui.goal and not ui.goal.paused and not ui.cli_busy and ui.last_result is not None
+                    and ui.last_result.num_turns > 0):  # ada giliran yang dinilai -> pastikan statusnya
+                await goal_check(client, ui, "print")
+            if ui.goal:  # belum selesai (dijeda / batas cek): beri tahu cara melanjutkan + exit code khusus
+                console.print(f"[yellow]⏸ Goal belum selesai (dijeda):[/] {rich_escape(ui.goal_cond(ui.goal.condition))}")
+                if ui.session_id:
+                    console.print("[dim]Lanjutkan dengan:[/]")
+                    console.print(f"  {self_command()} {quote_arg(str(ui.repo))} --resume {ui.session_id}", soft_wrap=True)
+                ui.exit_code = 3
+            elif ui.goal_refused or ui.goal_failed:  # ditolak / dihapus setelah error: jangan terlihat seperti sukses
+                ui.exit_code = 3
+            elif main_interrupted:  # Ctrl+C = 130; izin yang tak bisa ditanyakan (tanpa terminal) = gagal biasa
+                ui.exit_code = 1 if ui.perm_unanswerable else 130
+            elif main_result is not None and (main_result.is_error or main_result.subtype != "success"):
+                ui.exit_code = 1  # error / budget habis: jangan terlihat sukses di script & CI
+            elif ui.pump_error is not None:  # mesin Claude mati saat menunggu tugas background
+                console.print(f"\n[red]✗ Terjadi error:[/] {explain_error(ui.pump_error, ui.args.buffer_mb)}")  # type: ignore[arg-type]
+                ui.exit_code = 1
+            elif getattr(ui, "auto_failed", False) or getattr(ui, "bg_timed_out", False):
+                ui.exit_code = 1  # tanggapan otomatis gagal / tugas background tidak selesai: bukan sukses
+            return "exit"
+
+        prefill = getattr(ui, "next_prefill", "") or ""  # /edit: teks pesan yang diedit siap diubah
+        ui.next_prefill = ""  # type: ignore[attr-defined]
+        if prefill and getattr(ui, "gui", False):
+            ui.hub.emit("prefill", {"text": prefill})
+            prefill = ""
+        while True:
+            try:
+                prompt = await ui.prompt.read(prefill)
+            except EOFError:
+                if ui.exit_confirmed or confirm_drop_tasks(ui, "keluar"):
+                    console.print()
+                    return "exit"
+                prefill = ""
+                continue
+            except KeyboardInterrupt:
+                prefill = ""
+                if ui.auto_running():  # Ctrl+C saat Claude menanggapi tugas background -> hentikan dulu
+                    ui.interrupt_auto()
+                    continue
+                now = time.monotonic()
+                if now - ui.last_ctrl_c < 2:
+                    console.print()
+                    return "exit"
+                ui.last_ctrl_c = now
+                n = len(ui.running_bg())
+                console.print("[dim](tekan Ctrl+C sekali lagi untuk keluar"
+                              + (f" — {n} tugas background akan ikut berhenti" if n else "") + ")[/]")
+                continue
+            except WrongAuthSource:
+                raise
+            except Exception as e:  # mesin Claude mati saat user di prompt (dilempar lewat prompt.abort)
+                console.print(f"\n[red]✗ Terjadi error:[/] {explain_error(e, ui.args.buffer_mb)}")
+                return "recover"
+            prefill = ""
+            if ui.pump_error is not None:
+                if isinstance(ui.pump_error, WrongAuthSource):
+                    raise ui.pump_error
+                console.print(f"\n[red]✗ Terjadi error:[/] {explain_error(ui.pump_error, ui.args.buffer_mb)}")  # type: ignore[arg-type]
+                return "recover"
+            if not prompt:
+                continue
+            if prompt == "?":
+                prompt = "/help"
+            if prompt.startswith("!"):
+                if getattr(ui, "gui", False):  # GUI tetap responsif selama command berjalan
+                    await asyncio.to_thread(ui.run_shell, prompt[1:].strip())
+                else:
+                    ui.run_shell(prompt[1:].strip())
+                continue
+            if prompt.startswith("#") and not prompt.startswith("##") and "\n" not in prompt and prompt[1:].strip():
+                ui.add_memory(prompt[1:].strip())
+                continue
+            if ui.goal and ui.goal_auto_err and not ui.cli_busy:
+                # Giliran otomatis tadi berakhir error: Claude Code mungkin sudah menghapus goal-nya. Pastikan dulu,
+                # supaya giliran berikutnya tidak melaporkan "goal berakhir" seolah-olah tercapai.
+                ui.goal_err, ui.goal_auto_err = ui.goal_auto_err, ""
+                try:
+                    await goal_check(client, ui, "auto_error")
+                except WrongAuthSource:
+                    raise
+                except Exception as e:
+                    ui.spin_stop()
+                    console.print(f"\n[red]✗ Terjadi error:[/] {explain_error(e, ui.args.buffer_mb)}")
+                    return "recover"
+            if prompt.startswith("/"):
+                if prompt.lower().split() in [["/goal", w] for w in GOAL_CLEAR_ALIASES]:
+                    prompt = "/goal clear"  # padanan Indonesia -> kata yang dimengerti Claude Code
+                try:
+                    action = await handle_command(prompt, client, ui)
+                except WrongAuthSource:
+                    raise
+                except Exception as e:  # mesin menolak (/mode, /model) atau argumen yang aneh: sesi tetap jalan
+                    console.print(f"[red]✗ {rich_escape(prompt.split()[0])} gagal: "
+                                  f"{rich_escape(clip(oneline(str(e) or type(e).__name__), 300))}[/]")
+                    continue
+                if action not in ("forward", "prompt"):
+                    if action is not None:
+                        return action
+                    continue
+                to_send = prompt if action == "forward" else compose(ui, prompt)  # perintah slash tetap di awal pesan
+            else:
+                try:
+                    to_send = compose(ui, prompt)
+                except Exception as e:  # lampiran yang tidak bisa dibaca dll.: pesan tidak dikirim, sesi tetap jalan
+                    console.print(f"[red]✗ Pesan tidak bisa disiapkan: {rich_escape(str(e) or type(e).__name__)}[/]")
+                    continue
+            if ui.prompt.interactive:
+                # Giliran jalan sebagai task: prompt langsung aktif lagi, jadi user bisa mengirim pesan susulan
+                # atau mengantrekan perintah selagi Claude bekerja (seperti Claude Code).
+                ui.turn_task = asyncio.ensure_future(turn_job(client, ui, to_send, prompt))
+                continue
+            try:
+                await run_turn(client, ui, to_send, prompt)
+                await goal_after_turn(client, ui)
+            except WrongAuthSource:
+                raise
+            except Exception as e:  # mesin Claude crash / koneksi putus -> sambung ulang
+                ui.spin_stop()
+                console.print(f"\n[red]✗ Terjadi error:[/] {explain_error(e, ui.args.buffer_mb)}")
+                return "recover"
+            prefill = ui.keys.take_typeahead()
+    finally:
+        task = ui.turn_task
+        if task is not None:  # keluar / /clear / /resume / recover saat giliran masih jalan
+            task.cancel()
+            with contextlib.suppress(BaseException):
+                await task
+        ui.prompt.stop()
+        ui.spin_stop()
+        ui.keys.stop()
+        if reader is not None:
+            reader.cancel()
+            with contextlib.suppress(BaseException):
+                await reader
+        n = len(ui.running_bg())
+        if n:
+            console.print(f"[dim]⏹ {n} tugas background dihentikan karena proses Claude ditutup.[/]")
+        try:
+            await client.disconnect()
+        except Exception:
+            pass
+
+
+def keep_awake() -> None:
+    """Cegah komputer tidur (sleep) selama claude-code-mini jalan, berhenti otomatis saat keluar.
+    macOS: `caffeinate -i`. Windows: SetThreadExecutionState (layar tetap boleh mati)."""
+    if os.environ.get("CCMINI_NO_CAFFEINATE"):
+        return
+    if WINDOWS:
+        with contextlib.suppress(Exception):
+            import ctypes
+
+            ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x00000001)  # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+        return
+    if sys.platform != "darwin":
+        return
+    try:
+        subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
+def self_command() -> str:
+    """Cara menjalankan script ini lagi (untuk petunjuk --resume)."""
+    if os.environ.get("CCMINI_LAUNCHER"):
+        return "claude-code-mini"
+    return f"{PY_CMD} {quote_arg(sys.argv[0])}"
+
+

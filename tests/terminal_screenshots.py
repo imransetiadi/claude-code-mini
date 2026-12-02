@@ -6,6 +6,8 @@ contoh "kalkulator" yang fungsi bagi()-nya salah. Layar terminal (warna & tebal 
 dan path folder sementara diganti /home/dev/proyek/kalkulator.
 
     python tests/terminal_screenshots.py --real [folder-keluaran]     # bawaan: docs/images
+    python tests/terminal_screenshots.py --real --only typing         # hanya screenshot tertentu (permission,
+                                                                      # session, result, typing)
 
 Jawaban Claude berbeda tiap kali dijalankan: setelah membuat ulang, sesuaikan angka & kutipan di README
 ("Your first session") dengan screenshot barunya.
@@ -108,7 +110,12 @@ def screen_lines(t: Term, top: int = 0, bottom: int | None = None):
     return out[top:bottom]
 
 
+ONLY: set[str] = set()
+
+
 def export(lines, title: str, path: Path, real_path: str) -> None:
+    if ONLY and path.stem.replace("terminal-", "") not in ONLY:
+        return
     from rich.console import Console
     con = Console(record=True, width=COLS, file=open(os.devnull, "w", encoding="utf-8"), force_terminal=True,
                   color_system="truecolor")
@@ -136,7 +143,12 @@ def find(lines, pattern: str, start: int = 0) -> int:
 def main() -> None:
     if "--real" not in sys.argv:
         sys.exit(__doc__)
-    args = [a for a in sys.argv[1:] if a != "--real"]
+    argv = sys.argv[1:]
+    if "--only" in argv:
+        i = argv.index("--only")
+        ONLY.update(x.strip() for x in argv[i + 1].split(","))
+        del argv[i:i + 2]
+    args = [a for a in argv if a != "--real"]
     dest = Path(args[0]).resolve() if args else ROOT / "docs" / "images"
     work = Path(tempfile.mkdtemp(prefix="ccm-shots-"))
     proj, home = work / "kalkulator", work / "home"

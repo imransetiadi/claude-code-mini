@@ -1011,6 +1011,14 @@ try:
 except ImportError:
     sys.exit(f"Library 'rich' belum terpasang. Jalankan: {PY_CMD} claude-code-mini.py --setup")
 
+# Spinner "detak jantung" saat Claude bekerja: dua denyut (lub-dub) lalu jeda (♥ dan ♡ selebar satu kolom).
+# Didaftarkan ke tabel spinner rich (modul internal): kalau tidak ada, pakai spinner bawaan.
+SPINNER_NAME = "dots"
+with contextlib.suppress(Exception):
+    from rich._spinners import SPINNERS as _RICH_SPINNERS
+    _RICH_SPINNERS.setdefault("heartbeat", {"interval": 140, "frames": ["♥", "♡", "♥", "♡", "♡", "♡", "♡", "♡"]})
+    SPINNER_NAME = "heartbeat"
+
 try:
     from prompt_toolkit import PromptSession
     from prompt_toolkit.application import in_terminal, run_in_terminal
@@ -2385,7 +2393,7 @@ class UI:
         self.repo = repo
         self.args = args
         self.client: ClaudeSDKClient | None = None
-        self.spinner = Spinner("dots", style="cyan")
+        self.spinner = Spinner(SPINNER_NAME, style="red")  # detak jantung: Claude sedang bekerja
         self.live: Live | None = None  # spinner + baris progres tugas background di bawahnya
         self.spinning = False
         self.session_allow: set[str] = set()
@@ -6863,7 +6871,9 @@ pre.log { padding: 0 2px; color: var(--muted); }
 #dock .inner { max-width: 960px; margin: 0 auto; padding: 8px 16px 12px; }
 #working { display: flex; align-items: center; gap: 12px; padding: 0 0 8px; }
 /* status bekerja: batang yang berdenyut (bukan spinner bulat) */
-#working .spin { width: 24px; height: 8px; border-radius: 9999px; flex: none; background: var(--accent); animation: shimmer 1.2s var(--ease) infinite; }
+/* detak jantung saat Claude bekerja: dua denyut (lub-dub) lalu jeda; hanya transform */
+#working .beat { width: 20px; height: 20px; flex: none; color: var(--accent); transform-origin: center; animation: heartbeat 1.2s var(--ease) infinite; }
+@keyframes heartbeat { 0%, 100% { transform: scale(1); } 12% { transform: scale(1.22); } 24% { transform: scale(1); } 36% { transform: scale(1.14); } 52% { transform: scale(1); } }
 #working .txt { flex: 1; min-width: 0; font: 400 12px/16px var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #working button { padding: 4px 12px; font: 600 12px/16px var(--sans); }
 .rows { font: 400 12px/16px var(--mono); color: var(--muted); padding: 0 2px 8px; }
@@ -7092,7 +7102,7 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
 <div id="dockwrap">
 <button id="tobottom" type="button" hidden title="Ke pesan terbaru" aria-label="Ke pesan terbaru"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,149.66l-72,72a8,8,0,0,1-11.32,0l-72-72a8,8,0,0,1,11.32-11.32L120,196.69V40a8,8,0,0,1,16,0V196.69l58.34-58.35a8,8,0,0,1,11.32,11.32Z"/></svg></button>
 <div id="dock"><div class="inner">
-  <div id="working" hidden aria-live="polite"><div class="spin"></div><div class="txt" id="workingText"></div>
+  <div id="working" hidden aria-live="polite"><svg class="beat" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M240,102c0,70-103.79,126.66-108.21,129a8,8,0,0,1-7.58,0c-3.35-1.8-63.55-34.69-92.68-80.89A4,4,0,0,1,34.92,144H72a8,8,0,0,0,6.66-3.56l9.34-14,25.34,38a8,8,0,0,0,9.16,3.16,8.23,8.23,0,0,0,4.28-3.34L140.28,144H160a8,8,0,0,0,8-8.53,8.18,8.18,0,0,0-8.25-7.47H136a8,8,0,0,0-6.66,3.56l-9.34,14-25.34-38a8,8,0,0,0-9.17-3.16,8.25,8.25,0,0,0-4.27,3.34L67.72,128H23.53a4,4,0,0,1-3.83-2.81A76.93,76.93,0,0,1,16,102,62.07,62.07,0,0,1,78,40c20.65,0,38.73,8.88,50,23.89C139.27,48.88,157.35,40,178,40A62.07,62.07,0,0,1,240,102Z"/></svg><div class="txt" id="workingText"></div>
     <button id="stop" class="danger" title="Hentikan Claude (Esc)"><svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M200,40H56A16,16,0,0,0,40,56V200a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V56A16,16,0,0,0,200,40Zm0,160H56V56H200V200Z"/></svg><span>Stop</span></button></div>
   <div class="rows" id="rows"></div>
   <div id="chips"></div>
@@ -8867,12 +8877,21 @@ class WebHub:
     """Event dari UI ke semua tab browser (Server-Sent Events). Riwayatnya disimpan, jadi tab yang baru dibuka atau
     di-reload langsung menampilkan percakapan yang sedang berjalan. Aman dipanggil dari thread lain."""
 
+    LOG_MAX_EVENTS = 5000
+    LOG_MAX_BYTES = 8 * 1024 * 1024  # per percakapan: banyak percakapan panjang tetap hemat memori
+
     def __init__(self) -> None:
         self.loop: asyncio.AbstractEventLoop | None = None
-        self.log: deque[dict[str, Any]] = deque(maxlen=5000)
+        self.log: deque[dict[str, Any]] = deque()
+        self.log_bytes = 0
+        self.trimmed = 0  # event awal yang dibuang dari riwayat putar ulang
         self.clients: set[asyncio.Queue] = set()
         self.seq = 0
         self.status: dict[str, Any] | None = None
+
+    @staticmethod
+    def ev_size(ev: dict[str, Any]) -> int:
+        return 64 + sum(len(v) for v in ev.values() if isinstance(v, str))
 
     def emit(self, kind: str, data: dict[str, Any] | None = None) -> None:
         loop = self.loop
@@ -8892,6 +8911,7 @@ class WebHub:
     def reset(self) -> None:
         """Percakapan berganti: tab yang dibuka/di-reload sesudah ini hanya memutar ulang percakapan yang baru."""
         self.log.clear()
+        self.log_bytes = self.trimmed = 0
 
     def _push(self, ev: dict[str, Any]) -> None:
         self.seq += 1
@@ -8900,6 +8920,10 @@ class WebHub:
             self.status = ev
         elif ev["type"] not in ("draft", "update", "models"):  # sementara: tidak diputar ulang di tab baru
             self.log.append(ev)
+            self.log_bytes += self.ev_size(ev)
+            while self.log and (len(self.log) > self.LOG_MAX_EVENTS or self.log_bytes > self.LOG_MAX_BYTES):
+                self.log_bytes -= self.ev_size(self.log.popleft())  # paling lama dibuang dulu
+                self.trimmed += 1
         for q in list(self.clients):
             q.put_nowait(ev)
 
@@ -9466,6 +9490,10 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
         async def gen() -> Any:
             try:
                 yield sse({"type": "hello", **ui.hello()})
+                if hub.trimmed:  # riwayat putar ulang dipangkas: beri tahu, percakapan lengkap tetap di Riwayat
+                    yield sse({"type": "log", "seq": 0, "html": "<span class='d'>… bagian awal percakapan ini tidak "
+                               "ditampilkan ulang di tab ini (hemat memori). Buka lagi dari Riwayat untuk melihat semuanya."
+                               "</span>\n"})
                 for ev in list(hub.log):
                     yield sse(ev)
                 if hub.status:  # tanpa seq lama: kalau tidak, browser membuangnya sebagai event basi

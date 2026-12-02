@@ -457,14 +457,15 @@ Enter. Any language works; the prompts here are in Indonesian, like the interfac
 
 ### 3. Type while Claude works
 
-<img src="docs/images/terminal-typing.svg" width="100%" alt="Claude is working on the next request (Read test_kalkulator.py). The prompt is still usable, the spinner line shows 'Menelusuri… (1s · ↓ 16 token · esc untuk berhenti)', and a follow-up waits under it: 'dibaca Claude setelah langkah ini: pakai assertRaises ya'.">
+<img src="docs/images/terminal-typing.svg" width="100%" alt="Claude is working on the next request (Read test_kalkulator.py). The prompt is still usable, the spinner line shows a heart and 'Merenung… (1s · ↓ 16 token · esc untuk berhenti)', and a follow-up waits under it: 'dibaca Claude setelah langkah ini: pakai assertRaises ya'.">
 
 The prompt never locks. In this screenshot Claude is working on the next request, "add a test for division by
 zero, then run all the tests", and a follow-up, "pakai assertRaises ya" ("use assertRaises"), has just been sent:
 
 1. **The prompt stays at the bottom** with the hint `ketik pesan susulan… Enter = kirim (dibaca Claude setelah
    langkah ini) · Esc = hentikan`: "type a follow-up… Enter = send (Claude reads it after this step) · Esc = stop".
-2. **The spinner line** shows that Claude is working (`Menelusuri…`, "looking through"; the word changes), for how long, and the tokens so far.
+2. **The spinner line** shows that Claude is working: a beating heart (`♥`) and a word such as `Merenung…`
+   ("pondering"; the word changes), for how long, and the tokens so far. The GUI shows the same heartbeat icon.
    Esc or Ctrl+C stops the turn; the conversation is kept.
 3. **`⏳ dibaca Claude setelah langkah ini: …`** ("Claude reads it after this step"): a plain message is sent to
    Claude right away and read as soon as the running tool call finishes, so you can correct course without
@@ -1054,6 +1055,27 @@ It only reads project-level settings (`CLAUDE.md`, `.claude/settings.json`, `.cl
 Used on macOS and Ubuntu 26.04 (Python 3.13 and 3.14) with claude-agent-sdk 0.2.178 and 0.2.179 (Claude Code engine
 2.1.318 and 2.1.319). The automated tests also run on Windows Server 2025, which shares its build with Windows 11
 24H2 (see [Tests](#tests)).
+
+## Developing
+
+`claude-code-mini.py` is still one file, the one the installer and `--update` download, but it is **built** from
+`src/`: numbered Python parts that are joined in order, and the GUI as plain `src/gui/page.html`, `style.css` and
+`app.js` that are inlined into the page string. Edit the files in `src/`, then rebuild and commit both:
+
+```bash
+python tools/build.py           # writes claude-code-mini.py from src/
+python tools/build.py --check   # what CI runs: fails when claude-code-mini.py and src/ differ
+```
+
+| Part | Contents |
+|---|---|
+| `00_bootstrap.py` | installing dependencies, `--setup`, `--update`, `--set-key`, `--doctor` |
+| `10_core.py`, `20_input.py` | imports and constants, update check, copying, `/goal`, background tasks; arrow-key menus and the prompt |
+| `30_ui.py` | the terminal UI (`class UI`): rendering, permissions, questions, toolbar |
+| `40_sessions.py`, `45_turns.py`, `60_session.py` | saved conversations, turns and costs, the session loop |
+| `50_git.py`, `55_commands.py` | git, `/pr`, `/paralel`, `/edit`, worktrees, project actions; slash commands and engine options |
+| `70_gui_head.py`, `71_gui_fonts.py`, `gui/`, `80_gui.py` | the GUI: fonts, page, styles and script, server, `WebUI`, parallel conversations |
+| `90_main.py` | command-line options and `main()` |
 
 ## Tests
 

@@ -1,0 +1,826 @@
+
+try:
+    from rich.console import Console, Group
+    from rich.live import Live
+    from rich.markdown import CodeBlock, Markdown
+    from rich.markup import escape as rich_escape
+    from rich.padding import Padding
+    from rich.panel import Panel
+    from rich.spinner import Spinner
+    from rich.text import Text
+except ImportError:
+    sys.exit(f"Library 'rich' belum terpasang. Jalankan: {PY_CMD} claude-code-mini.py --setup")
+
+# Spinner "detak jantung" saat Claude bekerja: dua denyut (lub-dub) lalu jeda (♥ dan ♡ selebar satu kolom).
+# Didaftarkan ke tabel spinner rich (modul internal): kalau tidak ada, pakai spinner bawaan.
+SPINNER_NAME = "dots"
+with contextlib.suppress(Exception):
+    from rich._spinners import SPINNERS as _RICH_SPINNERS
+    _RICH_SPINNERS.setdefault("heartbeat", {"interval": 140, "frames": ["♥", "♡", "♥", "♡", "♡", "♡", "♡", "♡"]})
+    SPINNER_NAME = "heartbeat"
+
+try:
+    from prompt_toolkit import PromptSession
+    from prompt_toolkit.application import in_terminal, run_in_terminal
+    from prompt_toolkit.application.current import get_app, set_app
+    from prompt_toolkit.completion import Completer, Completion
+    from prompt_toolkit.filters import Condition
+    from prompt_toolkit.formatted_text import ANSI
+    from prompt_toolkit.history import FileHistory
+    from prompt_toolkit.key_binding import KeyBindings
+    from prompt_toolkit.keys import Keys
+    from prompt_toolkit.styles import Style
+except ImportError:
+    sys.exit(f"Library 'prompt_toolkit' belum terpasang. Jalankan: {PY_CMD} claude-code-mini.py --setup")
+
+try:
+    from claude_agent_sdk import (
+        AssistantMessage,
+        ClaudeAgentOptions,
+        ClaudeSDKClient,
+        ClaudeSDKError,
+        CLINotFoundError,
+        PermissionResultAllow,
+        PermissionResultDeny,
+        PermissionUpdate,
+        ResultMessage,
+        SystemMessage,
+        TextBlock,
+        ThinkingBlock,
+        ToolPermissionContext,
+        ToolResultBlock,
+        ToolUseBlock,
+        UserMessage,
+    )
+except ImportError:
+    sys.exit(f"Library 'claude-agent-sdk' belum terpasang / terlalu lama. Jalankan: {PY_CMD} claude-code-mini.py --setup")
+
+# Fitur dari SDK versi baru. Kalau SDK-nya lama, fitur ini dimatikan tanpa bikin crash.
+try:
+    from claude_agent_sdk import get_session_messages, list_sessions
+except ImportError:
+    get_session_messages = list_sessions = None  # type: ignore[assignment]
+try:
+    from claude_agent_sdk import delete_session, rename_session
+except ImportError:
+    delete_session = rename_session = None  # type: ignore[assignment]
+try:  # potongan jawaban yang sedang ditulis (include_partial_messages), untuk streaming di GUI
+    from claude_agent_sdk.types import StreamEvent
+except ImportError:
+    StreamEvent = ()  # type: ignore[assignment,misc]
+try:
+    from claude_agent_sdk import ConversationResetMessage, RateLimitEvent
+except ImportError:  # isinstance(x, ()) selalu False
+    ConversationResetMessage = RateLimitEvent = ()  # type: ignore[assignment,misc]
+try:  # event tugas background (agent / command / monitor)
+    from claude_agent_sdk import (
+        TaskNotificationMessage,
+        TaskProgressMessage,
+        TaskStartedMessage,
+        TaskUpdatedMessage,
+    )
+except ImportError:
+    TaskNotificationMessage = TaskProgressMessage = TaskStartedMessage = TaskUpdatedMessage = ()  # type: ignore[assignment,misc]
+TASK_EVENTS = tuple(c for c in (TaskStartedMessage, TaskProgressMessage, TaskUpdatedMessage, TaskNotificationMessage)
+                    if isinstance(c, type))
+
+
+def isolate_cli_from_ctrl_c() -> None:
+    """Ctrl+C di terminal dikirim ke SELURUH process group - termasuk mesin Claude Code (proses anak),
+    yang lalu mematikan semua tugas background-nya dan keluar. Jalankan mesin itu di session sendiri,
+    jadi Ctrl+C cuma diterima script ini, yang meneruskannya sebagai 'interrupt' biasa.
+    Windows: Ctrl+C dikirim ke semua proses di console yang sama; proses di process group baru tidak menerimanya."""
+    try:
+        import anyio
+    except ImportError:
+        return
+    orig = getattr(anyio, "open_process", None)
+    if orig is None or getattr(orig, "_ccmini", False):
+        return
+
+    async def open_process(*args: Any, **kwargs: Any) -> Any:
+        if WINDOWS:
+            kwargs["creationflags"] = (kwargs.get("creationflags") or 0) | subprocess.CREATE_NEW_PROCESS_GROUP
+        else:
+            kwargs.setdefault("start_new_session", True)
+        return await orig(*args, **kwargs)
+
+    open_process._ccmini = True  # type: ignore[attr-defined]
+    anyio.open_process = open_process
+
+
+isolate_cli_from_ctrl_c()
+
+
+setup_windows_console()
+console = Console(highlight=False)
+
+# Log internal SDK disembunyikan; error-nya ditampilkan sendiri dengan pesan yang lebih jelas.
+logging.getLogger("claude_agent_sdk").setLevel(logging.CRITICAL)
+# Sengaja: tool baca-saja (AUTO_TOOLS) memang tidak perlu lewat can_use_tool.
+warnings.filterwarnings("ignore", message="can_use_tool will not be invoked")
+
+# Pesan stderr CLI yang cuma bikin berisik (bukan error).
+STDERR_NOISE = ("claude.ai connectors are disabled",)
+
+
+def on_cli_stderr(line: str) -> None:
+    line = line.rstrip()
+    if line and not any(n in line for n in STDERR_NOISE):
+        console.print(Text(line, style="dim"))
+
+DEFAULT_MODEL = "claude-opus-5-5"
+MODEL_ALIASES = {
+    "opus": "claude-opus-5-5",
+    "sonnet": "claude-sonnet-5-5",
+    "haiku": "claude-haiku-5-5",
+    "fable": "claude-fable-5-2",
+}
+# Tabel di atas hanya cadangan: begitu tersambung, alias dan keterangan model diambil dari mesin Claude Code sendiri
+# (load_models), jadi alias selalu menunjuk model terbaru yang dikenal mesinnya.
+MODEL_INFO: dict[str, dict[str, Any]] = {}  # id model -> {"alias", "desc", "efforts"}
+
+
+def model_label(model: str) -> str:
+    """Keterangan singkat sebuah model untuk daftar pilihan: 'Sonnet 5.5 · $2/$10 per Mtok'."""
+    parts = [x.strip() for x in str(MODEL_INFO.get(model, {}).get("desc") or "").split("·") if x.strip()]
+    if not parts:
+        return ""
+    price = parts[-1].split(" (")[0] if len(parts) > 1 and "$" in parts[-1] else ""  # tanpa catatan dalam kurung
+    return parts[0] + (f" · {price}" if price else "")
+# Batas ukuran satu pesan dari mesin Claude ke script. Bawaan SDK cuma 1 MB, jadi output
+# tool yang besar (file panjang, log, gambar) bikin error "exceeded maximum buffer size".
+DEFAULT_BUFFER_MB = 64
+MAX_RECOVERY = 3  # berapa kali boleh auto-recovery berturut-turut sebelum menyerah
+MODES = ["default", "acceptEdits", "plan", "auto", "bypassPermissions", "dontAsk"]
+MODE_CYCLE = ["default", "acceptEdits", "plan"]  # urutan Shift+Tab, sama seperti Claude Code
+MODE_LABEL = {
+    "default": "? tanya dulu sebelum edit & command",
+    "acceptEdits": "⏵⏵ auto-terima edit",
+    "plan": "⏸ plan mode",
+    "auto": "⏵ auto mode",
+    "bypassPermissions": "⚠ YOLO: tanpa izin",
+    "dontAsk": "dontAsk",
+}
+EFFORTS = ["low", "medium", "high", "xhigh", "max"]
+EFFORT_LABEL = {"": "bawaan model", "low": "low · cepat", "medium": "medium", "high": "high",
+                "xhigh": "xhigh", "max": "max · paling teliti"}
+EFFORT_DEFAULT_WORDS = ("auto", "bawaan", "default", "reset")
+
+# Tool yang aman (cuma baca / catatan) -> langsung jalan tanpa tanya.
+# Edit file otomatis diizinkan oleh mode "acceptEdits". Sisanya (Bash, dll) ditanya dulu.
+AUTO_TOOLS = ["Read", "Glob", "Grep", "TodoWrite", "WebSearch", "WebFetch"]
+
+BELL_AFTER = 30.0  # detik: bunyi bel terminal kalau Claude selesai / bertanya setelah bekerja selama ini
+# Tool yang tidak boleh dipakai Claude di sini (kosong: AskUserQuestion dijawab lewat panel pertanyaan).
+BLOCKED_TOOLS: list[str] = []
+# AskUserQuestion tanpa ada yang bisa menjawab (mode -p tanpa terminal): Claude diminta memutuskan sendiri.
+SKIP_ANSWER_MSG = ("User memilih tidak menjawab dan menyerahkan keputusannya kepadamu. Pilih opsi yang paling masuk "
+                   "akal, sebutkan pilihanmu dan alasannya singkat, lalu lanjutkan.")
+NO_ANSWER_MSG = ("Tidak ada user yang bisa menjawab pertanyaan ini sekarang (berjalan tanpa terminal). Pilih sendiri "
+                 "opsi yang paling masuk akal, sebutkan asumsimu di jawaban, lalu lanjutkan.")
+
+# Riwayat prompt (format prompt_toolkit). Riwayat lama dari versi readline dipindahkan sekali.
+HISTORY_FILE = Path.home() / ".claude-code-mini_history"
+# Riwayat dari versi lama script ini (dulu bernama "ngoding") ikut dipindahkan sekali.
+LEGACY_HISTORY_FILE = Path.home() / ".ngoding_history_v2"  # sudah format prompt_toolkit -> cukup disalin
+OLD_HISTORY_FILES = (Path.home() / ".ngoding_history", Path.home() / ".ngoding_history_libedit")  # format readline
+MAX_MENTION_BYTES = 200_000  # batas isi satu file yang dilampirkan lewat @mention
+MAX_SHELL_CONTEXT = 30_000  # batas output "!command" yang dikirim ke Claude
+BIG_PASTE_BYTES = 32 * 1024  # tempelan teks sebesar ini jadi lampiran .txt (sama dengan GUI)
+SPINNER_VERBS = ["Berpikir", "Mengulik", "Meracik", "Menimbang", "Ngoding", "Merenung", "Menelusuri", "Menyusun"]
+TOOL_LABEL = {"TodoWrite": "Update Todos", "Edit": "Update", "MultiEdit": "Update", "AskUserQuestion": "Pertanyaan"}
+MAX_TASK_LINES = 4  # baris tugas background yang tampil live di bawah prompt / spinner
+TERMINAL_STATUSES = {"completed", "failed", "stopped", "killed"}
+PROMPT_TEXT = "\x1b[1;36m› \x1b[0m"
+PT_STYLE = Style.from_dict({"bottom-toolbar": "noreverse"})
+
+LOCAL_COMMANDS = {
+    "/help": "tampilkan bantuan ini",
+    "/status": "info sesi: model, mode, folder, session id",
+    "/cost": "total biaya sesi ini",
+    "/context": "pemakaian context window",
+    "/copy": "salin jawaban terakhir Claude ( /copy 2 = blok kode nomor 2 )",
+    "/export": "simpan percakapan ini ke file Markdown ( /export nama.md )",
+    "/mcp": "server MCP di proyek ini (.mcp.json) dan statusnya",
+    "/model": "ganti model: opus, sonnet, haiku, fable, atau id lengkap",
+    "/effort": "seberapa keras Claude berpikir: low, medium, high, xhigh, max ( /effort auto = bawaan model )",
+    "/mode": "ganti mode izin (atau tekan Shift+Tab)",
+    "/allow": "lihat tool yang diizinkan ( /allow reset = hapus izin sesi )",
+    "/paralel": "jalankan tugas lain bersamaan di latar ( /paralel <tugas> · --worktree · /paralel = daftar · /paralel 2 = hasil )",
+    "/tasks": "pantau agent/command background ( /tasks 2 = detail & log, /tasks log = on/off log )",
+    "/stop": "hentikan tugas background ( /stop 2, /stop all )",
+    "/goal": "kerja terus sampai kondisi terpenuhi (/goal = status, clear = batal)",
+    "/resume": "lanjutkan percakapan lama di folder ini ( /resume ID = langsung ke percakapan itu )",
+    "/rewind": "kembalikan file ke kondisi sebelum prompt tertentu",
+    "/edit": "edit pesan lama: percakapan (dan file) kembali ke sebelum pesan itu, lalu ubah dan kirim lagi",
+    "/diff": "lihat perubahan: /diff (belum masuk commit) · /diff turn (giliran terakhir) · /diff branch · /diff stat",
+    "/commit": "commit semua perubahan; tanpa pesan = Claude yang menulis pesannya ( /commit <pesan> )",
+    "/pr": "push branch + buat pull request GitHub (judul & deskripsi ditulis Claude, butuh gh) · /pr watch = pantau CI",
+    "/run": "aksi proyek dari .claude-code-mini.json / t3.json ( /run = daftar, /run test = jalankan )",
+    "/worktree": "daftar worktree · /worktree remove <nama> · /worktree prune (baru: claude-code-mini --worktree nama)",
+    "/clear": "mulai percakapan baru (konteks lama dibuang)",
+    "/exit": "keluar",
+}
+
+SHORTCUTS_TEXT = """\
+[bold]Shortcut:[/]
+  [cyan]![/][dim]command[/]        jalankan command shell langsung (output masuk konteks Claude)
+  [cyan]@[/][dim]path[/]           lampirkan file/folder ke pesan (Tab untuk melengkapi)
+  [cyan]Ctrl+V[/]          tempel gambar/screenshot dari clipboard sebagai lampiran (Windows Terminal: [cyan]Alt+V[/]);
+                  file gambar yang diseret ke terminal juga otomatis jadi lampiran
+  [cyan]#[/][dim] catatan[/]       simpan catatan ke CLAUDE.md (memori proyek)
+  [cyan]Tab[/]             lengkapi /perintah dan @path
+  [cyan]Shift+Tab[/]       ganti mode izin: default → acceptEdits → plan
+  [cyan]Esc[/] / [cyan]Ctrl+C[/]    hentikan Claude saat sedang bekerja (juga saat menanggapi tugas background)
+  [cyan]Ctrl+C 2x[/] / [cyan]Ctrl+D[/]  keluar
+  akhiri baris dengan [cyan]\\\\[/] atau [cyan]Alt+Enter[/]  pesan multi-baris (paste multi-baris otomatis jadi satu pesan)
+[bold]Salin:[/] [cyan]/copy[/] jawaban terakhir Claude · [cyan]/copy 2[/] blok kode nomor 2 (nomornya tertulis di bawah tiap
+  blok kode: 📋 /copy 2) · masuk clipboard; lewat SSH dikirim lewat terminal (OSC 52) dan teksnya juga ditampilkan
+[bold]Saat Claude bekerja:[/] kolom chat tetap bisa dipakai.
+  [cyan]Enter[/]  pesan langsung dikirim; Claude membacanya begitu langkah (tool) yang sedang jalan selesai
+  /perintah, !command, # catatan  antre sampai giliran selesai ([cyan]↑[/] di kolom kosong = ambil kembali)
+  /tasks /help /status /cost /stop /mode /copy  langsung dijalankan
+[bold]Tugas background:[/] progres agent/command background tampil live di bawah prompt.
+  [cyan]/tasks[/] daftar & progres · [cyan]/tasks 2[/] detail, log & output · [cyan]/stop 2[/] hentikan
+[bold]Goal:[/] [cyan]/goal[/] [dim]kondisi[/]   Claude kerja terus sampai pemeriksa menilai kondisinya terpenuhi · [cyan]/goal[/] status · [cyan]/goal clear[/] batal
+  tulis kondisi yang bisa dibuktikan dari output Claude (mis. "`pytest` exit 0 dan `git status` bersih") dan batasi,
+  mis. "atau berhenti setelah 20 giliran" · Esc = jeda (goal tetap aktif, kirim pesan untuk lanjut) · tiap cek = 1
+  panggilan API kecil · command yang belum diizinkan tetap ditanya: jawab 2 (jangan tanya lagi) atau pakai --yolo
+[bold]Git:[/] tiap giliran yang mengubah file diringkas (📝 N file berubah) · [cyan]/diff turn[/] detailnya · [cyan]/diff[/] belum masuk commit ·
+  [cyan]/diff branch[/] · [cyan]/commit[/] (pesan ditulis Claude) · [cyan]/pr[/] push + pull request · toolbar: ⎇ branch ±file ↑ahead
+  sesi di worktree terpisah: [cyan]claude-code-mini --worktree nama[/] · [cyan]/run[/] aksi proyek (.claude-code-mini.json / t3.json)
+[bold]Tempelan panjang:[/] teks ≥ 32 KB yang ditempel otomatis jadi lampiran .txt (\\[Lampiran #N])
+"""
+
+if WINDOWS:  # Alt+Enter dipakai Windows Terminal untuk layar penuh: tawarkan \ saja
+    SHORTCUTS_TEXT = SHORTCUTS_TEXT.replace(" atau [cyan]Alt+Enter[/]", "")
+
+# Kata yang diterima Claude Code untuk membatalkan goal (+ padanan Indonesia yang kita ubah ke "clear").
+GOAL_CLEAR_WORDS = {"clear", "stop", "off", "reset", "none", "cancel"}
+GOAL_CLEAR_ALIASES = {"batal", "hapus"}
+
+# Perintah lokal yang aman dijalankan saat Claude sedang bekerja (cuma membaca status / tidak menyentuh percakapan).
+IMMEDIATE_COMMANDS = {"/help", "/tasks", "/status", "/cost", "/allow", "/stop", "/mode", "/copy"}
+DRAIN = object()  # hasil khusus prompt: ditutup sementara untuk memproses antrean (bukan ketikan user)
+BUSY_HINT = "ketik pesan susulan… Enter = kirim (dibaca Claude setelah langkah ini) · Esc = hentikan"
+
+
+class WrongAuthSource(Exception):
+    """Dilempar kalau ternyata yang dipakai bukan ANTHROPIC_API_KEY (mis. login subscription)."""
+
+
+class StartFailed(Exception):
+    """Mesin Claude Code gagal start (crash, timeout, dll)."""
+
+
+def clip(s: str, width: int = 200) -> str:
+    s = s.replace("\t", "    ")
+    return s if len(s) <= width else s[: width - 1] + "…"
+
+
+def oneline(s: str) -> str:
+    return " ".join(s.split())
+
+
+# ---------------------------------------------------------------- versi baru di GitHub
+UPDATE_EVERY = 12 * 3600
+
+
+def update_check_enabled() -> bool:
+    """Hanya untuk perintah claude-code-mini yang terpasang, dan tidak di CI / tes / kalau dimatikan."""
+    return bool(os.environ.get("CCMINI_LAUNCHER")) and not (
+        os.environ.get("CCMINI_NO_UPDATE_CHECK") or os.environ.get("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"))
+
+
+def update_notice(remote: str | None = None) -> str | None:
+    """Pesan "versi baru tersedia" kalau versi di GitHub (cek terakhir, atau `remote`) beda dengan yang terpasang."""
+    if not update_check_enabled():
+        return None
+    if remote is None:
+        try:
+            remote = json.loads(UPDATE_FILE.read_text(encoding="utf-8")).get("remote")
+        except (OSError, ValueError):
+            return None
+    try:
+        local = blob_sha(Path(__file__).read_bytes())
+    except OSError:
+        return None
+    if remote and remote != local:
+        return "Versi baru claude-code-mini tersedia. Update dengan:  claude-code-mini --update"
+    return None
+
+
+def check_for_update(force: bool = False) -> str | None:
+    """Tanya GitHub (paling sering sekali per 12 jam) sha claude-code-mini.py di main; disimpan di update-check.json.
+    Jalan di thread terpisah; gagal tersambung = diam saja."""
+    if not update_check_enabled():
+        return None
+    try:
+        cache = json.loads(UPDATE_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        cache = {}
+    if not force and time.time() - float(cache.get("checked") or 0) < UPDATE_EVERY:
+        return cache.get("remote")
+    import urllib.request
+
+    # repo/ref yang sama dengan yang dipakai --update (instalasi dari fork atau ref tertentu tidak salah diberi tahu)
+    url = (f"https://api.github.com/repos/{os.environ.get('CCMINI_REPO') or GITHUB_REPO}/contents/claude-code-mini.py"
+           f"?ref={os.environ.get('CCMINI_REF') or 'main'}")
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "claude-code-mini",
+                                                   "Accept": "application/vnd.github+json"})
+        with http_open(req, 8) as r:
+            remote = json.loads(r.read().decode("utf-8")).get("sha")
+    except Exception:
+        with contextlib.suppress(OSError):  # gagal (offline / batas API GitHub): coba lagi sejam lagi, bukan tiap start
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            UPDATE_FILE.write_text(json.dumps({"checked": time.time() - UPDATE_EVERY + 3600,
+                                               "remote": cache.get("remote")}), encoding="utf-8")
+        return None
+    with contextlib.suppress(OSError):
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        UPDATE_FILE.write_text(json.dumps({"checked": time.time(), "remote": remote}), encoding="utf-8")
+    return remote
+
+
+# ---------------------------------------------------------------- menyalin jawaban Claude (/copy, tombol Salin di GUI)
+_MD_PARSER: Any = None
+
+
+def code_blocks(text: str) -> list[str]:
+    """Isi tiap blok kode (```fence``` maupun blok berindentasi) di jawaban Claude, sesuai urutannya."""
+    global _MD_PARSER
+    if _MD_PARSER is None:
+        from markdown_it import MarkdownIt
+
+        _MD_PARSER = MarkdownIt("commonmark").enable(["table", "strikethrough"])  # parser yang sama dengan rich
+    return [t.content.rstrip() for t in _MD_PARSER.parse(text) if t.type in ("fence", "code_block")]
+
+
+class _CopyCodeBlock(CodeBlock):
+    """Blok kode di jawaban Claude, dengan nomornya untuk /copy di bawahnya."""
+
+    copy_nums: dict[str, int] = {}
+
+    @classmethod
+    def create(cls, markdown: Any, token: Any) -> Any:
+        block = super().create(markdown, token)
+        block.copy_nums = getattr(markdown, "copy_nums", {})
+        return block
+
+    def __rich_console__(self, console: Any, options: Any) -> Any:
+        yield from super().__rich_console__(console, options)
+        n = self.copy_nums.get(str(self.text).rstrip())
+        if n:
+            yield Text(f"  📋 /copy {n}", style="dim")
+
+
+class CopyMarkdown(Markdown):
+    """Markdown jawaban Claude dengan label "📋 /copy N" di bawah tiap blok kode."""
+
+    elements = {**Markdown.elements, "fence": _CopyCodeBlock, "code_block": _CopyCodeBlock}
+
+    def __init__(self, text: str, copy_nums: dict[str, int]):
+        super().__init__(text)
+        self.copy_nums = copy_nums
+
+
+def osc52_sequence(text: str) -> str:
+    """Escape OSC 52: terminal menaruh teks di clipboard komputer tempat terminal itu jalan, juga lewat SSH.
+    Di tmux dikirim dua versi: lewat passthrough (allow-passthrough on) dan apa adanya (set-clipboard on)."""
+    seq = "\033]52;c;" + base64.b64encode(text.encode("utf-8")).decode("ascii") + "\a"
+    if os.environ.get("TMUX"):
+        return "\033Ptmux;" + seq.replace("\033", "\033\033") + "\033\\" + seq
+    return seq
+
+
+def _run_copy(cmd: list[str], text: str, env: dict[str, str] | None = None) -> bool:
+    try:  # stdout/stderr tidak di-pipe: xclip/xsel/wl-copy tetap jalan di background untuk melayani clipboard
+        return subprocess.run(cmd, input=text.encode("utf-8"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=5, env={**os.environ, **(env or {})}).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _win_clipboard(text: str) -> bool:
+    """Clipboard Windows lewat Win32 API (CF_UNICODETEXT), tanpa program luar."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)  # type: ignore[attr-defined]
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    user32.OpenClipboard.argtypes = [wintypes.HWND]
+    user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+    user32.SetClipboardData.restype = wintypes.HANDLE
+    kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+    kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
+    kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalLock.restype = ctypes.c_void_p
+    kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalFree.argtypes = [wintypes.HGLOBAL]
+    data = text.replace("\r\n", "\n").replace("\n", "\r\n").encode("utf-16-le") + b"\0\0"
+    handle = kernel32.GlobalAlloc(0x0002, len(data))  # GMEM_MOVEABLE
+    if not handle:
+        return False
+    ptr = kernel32.GlobalLock(handle)
+    if not ptr:
+        kernel32.GlobalFree(handle)
+        return False
+    ctypes.memmove(ptr, data, len(data))
+    kernel32.GlobalUnlock(handle)
+    for _ in range(10):  # clipboard bisa sedang dipegang program lain sebentar
+        if user32.OpenClipboard(None):
+            break
+        time.sleep(0.05)
+    else:
+        kernel32.GlobalFree(handle)
+        return False
+    try:
+        user32.EmptyClipboard()
+        if not user32.SetClipboardData(13, handle):  # CF_UNICODETEXT; kalau berhasil, memorinya milik sistem
+            kernel32.GlobalFree(handle)
+            return False
+    finally:
+        user32.CloseClipboard()
+    return True
+
+
+def copy_to_clipboard(text: str) -> str | None:
+    """Salin teks ke clipboard; return cara yang dipakai, atau None kalau tidak ada cara yang bisa.
+    Di komputer sendiri: clipboard sistem. Lewat SSH (atau kalau itu tidak ada): OSC 52 ke terminal, yang hasilnya
+    tidak bisa dipastikan, jadi pemanggil juga menampilkan teksnya. CCMINI_CLIPBOARD=osc52 / none memaksa caranya."""
+    force = os.environ.get("CCMINI_CLIPBOARD", "").strip().lower()
+    remote = bool(os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY"))
+    if not force and not remote:
+        if WINDOWS:
+            with contextlib.suppress(Exception):
+                if _win_clipboard(text):
+                    return "clipboard Windows"
+        elif sys.platform == "darwin":
+            if _run_copy(["pbcopy"], text, {"LANG": "en_US.UTF-8"}):
+                return "pbcopy"
+        else:
+            if os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-copy") and _run_copy(["wl-copy"], text):
+                return "wl-copy"
+            if os.environ.get("DISPLAY"):
+                if shutil.which("xclip") and _run_copy(["xclip", "-selection", "clipboard"], text):
+                    return "xclip"
+                if shutil.which("xsel") and _run_copy(["xsel", "--clipboard", "--input"], text):
+                    return "xsel"
+    if force != "none" and is_terminal(sys.stdout):
+        with contextlib.suppress(Exception):
+            sys.stdout.write(osc52_sequence(text))
+            sys.stdout.flush()
+            return "OSC 52"
+    return None
+
+
+def copy_target(ui: Any, arg: str) -> tuple[str, str] | None:
+    """Teks untuk /copy: jawaban terakhir Claude, atau blok kode nomor N. Pesan salahnya dicetak di sini."""
+    arg = arg.strip()
+    if not arg:
+        if not ui.answers:
+            console.print("[yellow]Belum ada jawaban Claude untuk disalin.[/]")
+            return None
+        return ui.answers[-1].strip("\n"), "Jawaban terakhir Claude"
+    if arg.isdigit() and 1 <= int(arg) <= len(ui.code_blocks):
+        return ui.code_blocks[int(arg) - 1], f"Blok kode {int(arg)}"
+    have = f"1–{len(ui.code_blocks)}" if ui.code_blocks else "belum ada"
+    console.print(f"[yellow]Pakai /copy (jawaban terakhir) atau /copy N (blok kode nomor N; yang ada: {have}).[/]")
+    return None
+
+
+def copy_command(ui: Any, arg: str) -> None:
+    """/copy di terminal. Kalau cuma lewat OSC 52 (mis. di SSH) atau tidak ada clipboard sama sekali, teksnya juga
+    dicetak polos (tanpa bingkai dan tanpa potongan baris) supaya bisa diblok dengan mouse."""
+    target = copy_target(ui, arg)
+    if target is None:
+        return
+    text, what = target
+    size = f"{text.count(chr(10)) + 1} baris"
+    how = copy_to_clipboard(text)
+    if how and how != "OSC 52":
+        console.print(f"[green]✓ {what} disalin ke clipboard[/] [dim]({size} · {how})[/]")
+        return
+    if how:
+        console.print(f"[green]✓ {what} dikirim ke clipboard lewat terminal (OSC 52)[/] [dim]({size})[/]\n"
+                      "[dim]  Kalau tidak masuk (terminalnya belum mendukung OSC 52), blok teks di bawah ini dengan mouse:[/]")
+    else:
+        console.print(f"[yellow]📋 {what}: clipboard tidak tersedia di sini, blok teks di bawah ini dengan mouse:[/]")
+    console.rule(style="dim")
+    console.print(text, markup=False, highlight=False, emoji=False, soft_wrap=True)
+    console.rule(style="dim")
+
+
+def epoch_seconds(ts: Any) -> float:
+    """Timestamp (epoch detik/milidetik, ISO string, datetime) -> epoch detik; 0 kalau tidak dikenali."""
+    try:
+        if isinstance(ts, datetime):
+            return ts.timestamp()
+        if isinstance(ts, (int, float)) and not isinstance(ts, bool):
+            return ts / 1000 if ts > 1e11 else float(ts)
+        if isinstance(ts, str):
+            return datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
+    except (ValueError, OSError, OverflowError):
+        pass
+    return 0.0
+
+
+def ago(ts: Any) -> str:
+    """Ubah timestamp (epoch detik/milidetik, ISO string, datetime) jadi '5 menit lalu'."""
+    t = epoch_seconds(ts)
+    if not t:
+        return ""
+    d = max(time.time() - t, 0)
+    if d < 60:
+        return "baru saja"
+    if d < 3600:
+        return f"{int(d // 60)} menit lalu"
+    if d < 86400:
+        return f"{int(d // 3600)} jam lalu"
+    return f"{int(d // 86400)} hari lalu"
+
+
+def fmt_tokens(n: int) -> str:
+    return f"{n / 1000:.1f}k" if n >= 1000 else str(n)
+
+
+def fmt_dur(sec: float) -> str:
+    sec = int(max(sec, 0))
+    if sec < 60:
+        return f"{sec}s"
+    if sec < 3600:
+        return f"{sec // 60}m {sec % 60:02d}s"
+    return f"{sec // 3600}j {sec % 3600 // 60:02d}m"
+
+
+def is_ours(origin: Any) -> bool:
+    """True kalau pesan/hasil berasal dari prompt yang kita kirim (bukan giliran otomatis dari CLI)."""
+    return origin is None or (isinstance(origin, dict) and origin.get("kind") == "human")
+
+
+# ---------- goal (/goal): kerja terus sampai kondisi terpenuhi ----------
+# Dikerjakan oleh Claude Code sendiri (Stop hook berbasis prompt: tiap kali Claude mau berhenti,
+# model kecil menilai kondisinya). Script ini cuma menerjemahkan jawabannya dan memantau statusnya.
+@dataclass
+class Goal:
+    condition: str
+    set_at: float = field(default_factory=time.monotonic)
+    cost_at_set: float = 0.0
+    checks: int = 0  # penolakan pemeriksa yang terlihat di layar (hitungan lokal)
+    cli_turns: int | None = None  # "(N turns)" menurut Claude Code (reset saat --resume), dipisah
+    last_reason: str = ""
+    paused: bool = False
+    pause_cause: str = ""  # "cap" | "dihentikan user" | "error" | "pemeriksa tidak menilai"
+    ended_at: float = 0.0  # epoch, diisi saat goal berakhir
+    ended_mono: float = 0.0
+    cost_at_end: float = 0.0
+
+    def end(self, cost_now: float) -> None:
+        self.ended_at, self.ended_mono, self.cost_at_end = time.time(), time.monotonic(), cost_now
+
+    def stats(self, cost_now: float) -> str:
+        end = self.ended_mono or time.monotonic()
+        cost = (self.cost_at_end if self.ended_mono else cost_now) - self.cost_at_set
+        return f"{self.checks} cek · {fmt_dur(end - self.set_at)} · biaya ${max(cost, 0.0):.4f}"
+
+
+def same_goal(a: str, b: str) -> bool:
+    """Dua teks kondisi dianggap goal yang sama (Claude Code memotong kondisi panjang jadi 500 karakter + '…')."""
+    a, b = oneline(a).rstrip("…").strip(), oneline(b).rstrip("…").strip()
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    short, long_ = (a, b) if len(a) <= len(b) else (b, a)
+    return len(short) >= 40 and long_.startswith(short)
+
+
+def parse_goal_active(text: str) -> tuple[str, int | None, str]:
+    """'Goal active: <kondisi> (N turns|not yet evaluated)\\nLast check: <alasan>' -> (kondisi, N, alasan)."""
+    body = text[len("Goal active:"):].strip()
+    head, _, reason = body.partition("\nLast check: ")
+    cond, turns = head.strip(), None
+    left, sep, tail = head.rstrip().rpartition(" (")
+    if sep:
+        m = re.fullmatch(r"(\d+) turns?\)", tail)
+        if m:
+            cond, turns = left.strip(), int(m.group(1))
+        elif tail == "not yet evaluated)":
+            cond = left.strip()
+    return cond, turns, reason.strip()
+
+
+def tail_lines(path: str, n: int = 15, max_bytes: int = 16384) -> list[str]:
+    """Baris-baris terakhir dari file output tugas background (tanpa membaca seluruh file)."""
+    if not path:
+        return []
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(size - max_bytes, 0))
+            data = f.read().decode("utf-8", "replace")
+    except OSError:
+        return []
+    lines = [ln.rstrip() for ln in data.replace("\r", "\n").splitlines()]
+    if size > max_bytes and lines:
+        lines = lines[1:]  # baris pertama mungkin terpotong
+    lines = [ln for ln in lines if ln.strip()]
+    return lines[-n:]
+
+
+def agent_report(path: str) -> str:
+    """Teks jawaban terakhir sebuah agent, dibaca dari transkripnya (output_file agent = transkrip JSONL)."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(f.tell() - 262144, 0))
+            lines = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return ""
+    for line in reversed(lines):
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        msg = d.get("message") if isinstance(d, dict) and d.get("type") == "assistant" else None
+        content = msg.get("content") if isinstance(msg, dict) else None
+        if isinstance(content, list):
+            text = "\n".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+            if text.strip():
+                return text.strip()
+    return ""
+
+
+_ANSI_CONSOLES: dict[int, Console] = {}
+
+
+def to_ansi(renderable: Any, width: int) -> str:
+    """Render objek rich jadi string ANSI (untuk toolbar prompt_toolkit)."""
+    c = _ANSI_CONSOLES.get(width)
+    if c is None:
+        c = _ANSI_CONSOLES[width] = Console(file=io.StringIO(), force_terminal=True, width=width, highlight=False,
+                                            color_system=console.color_system or "standard")
+    c.file = io.StringIO()
+    c.print(renderable, end="")
+    return c.file.getvalue()
+
+
+def write_raw(text: str) -> None:
+    sys.stdout.write(text)
+    sys.stdout.flush()
+
+
+def migrate_history() -> None:
+    """Pindahkan riwayat input dari versi lama (ngoding / readline / libedit), sekali saja."""
+    if HISTORY_FILE.exists():
+        return
+    if LEGACY_HISTORY_FILE.exists():
+        try:
+            shutil.copyfile(LEGACY_HISTORY_FILE, HISTORY_FILE)
+            return
+        except OSError:
+            pass
+    entries: list[str] = []
+    for f in OLD_HISTORY_FILES:
+        try:
+            lines = f.read_text(errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            if line.startswith("_HiStOrY_V2_"):
+                continue
+            if f.name.endswith("libedit"):  # libedit menyimpan spasi sebagai \040
+                line = re.sub(r"\\(\d{3})", lambda m: chr(int(m.group(1), 8)), line)
+            if line.strip():
+                entries.append(line)
+    try:
+        with HISTORY_FILE.open("w", encoding="utf-8") as out:
+            for e in entries[-1000:]:
+                out.write(f"\n# riwayat lama\n+{e}\n")
+    except OSError:
+        pass
+
+
+# ---------- tugas background (agent / command / monitor) ----------
+TASK_KIND = {"local_agent": "agent", "local_bash": "bash", "monitor": "monitor", "local_workflow": "workflow"}
+KIND_LABEL = {"agent": "Agent", "bash": "Command", "monitor": "Monitor", "workflow": "Workflow"}
+STATUS_VIEW = {  # status -> (ikon, warna, kata)
+    "running": ("⧗", "yellow", "berjalan"),
+    "completed": ("✓", "green", "selesai"),
+    "failed": ("✗", "red", "gagal"),
+    "stopped": ("⏹", "yellow", "dihentikan"),
+}
+
+
+@dataclass
+class BgTask:
+    id: str
+    num: int
+    kind: str  # agent / bash / monitor / ...
+    desc: str
+    agent_type: str = ""
+    tool_use_id: str | None = None
+    background: bool = False  # False = sub-agent biasa yang ditunggu Claude (foreground)
+    detached: bool = False  # benar-benar dijalankan di background oleh CLI (bukan cuma anak dari agent background)
+    parent: str | None = None
+    prompt: str = ""
+    status: str = "running"
+    started: float = field(default_factory=time.monotonic)
+    ended: float | None = None
+    tokens: int = 0
+    tool_uses: int = 0
+    last_tool: str = ""
+    activity: str = ""  # aktivitas terakhir, mis. "Bash(npm test)"
+    output_file: str = ""
+    summary: str = ""
+    announced: bool = False
+    log: deque = field(default_factory=lambda: deque(maxlen=60))
+
+    @property
+    def label(self) -> str:
+        return KIND_LABEL.get(self.kind, "Tugas")
+
+    def elapsed(self) -> float:
+        return (self.ended or time.monotonic()) - self.started
+
+    def note(self, entry: str) -> None:
+        self.log.append((time.time(), entry))
+
+    def finish(self, status: str) -> None:
+        if self.status == "running":
+            self.status = "stopped" if status == "killed" else status
+            self.ended = time.monotonic()
+
+    def stats(self) -> list[str]:
+        bits = [fmt_dur(self.elapsed())]
+        if self.tool_uses:
+            bits.append(f"{self.tool_uses} tool")
+        if self.tokens:
+            bits.append(f"{fmt_tokens(self.tokens)} token")
+        return bits
+
+    def latest(self) -> str:
+        """Satu baris 'sedang apa': baris output terakhir (command) atau aktivitas terakhir (agent)."""
+        if self.kind != "agent" and self.output_file:
+            out = tail_lines(self.output_file, 1, 4096)
+            if out:
+                return "⎿ " + out[-1].strip()
+        return self.activity or (f"{self.last_tool}…" if self.last_tool else "")
+
+
+CANCEL = "\x03"  # jawaban ask() kalau user menekan Ctrl+C / Ctrl+D (BUKAN "Enter = ya")
+
+
+def kill_tree(proc: Any) -> None:
+    """Hentikan sebuah proses beserta anak-anaknya (mis. `npm run dev` yang dijalankan lewat !command)."""
+    with contextlib.suppress(Exception):
+        if WINDOWS:
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=10)
+        else:
+            try:
+                if os.getpgid(proc.pid) == proc.pid:  # grup proses sendiri (GUI): matikan seluruh grupnya
+                    os.killpg(proc.pid, signal.SIGTERM)
+                else:
+                    proc.terminate()
+            except ProcessLookupError:
+                return
+    with contextlib.suppress(Exception):
+        proc.wait(timeout=3)
+    with contextlib.suppress(Exception):
+        if proc.poll() is None:
+            proc.kill()
+
+
+def shell_command(cmd: str) -> list[str]:
+    """argv untuk '!command'. Windows: PowerShell (pwsh kalau ada, kalau tidak Windows PowerShell bawaan) dengan
+    output UTF-8; script dikirim sebagai -EncodedCommand supaya tanda kutip di dalamnya tidak rusak.
+    Selain Windows: $SHELL -c."""
+    if WINDOWS:
+        exe = shutil.which("pwsh") or shutil.which("powershell") or "powershell.exe"
+        script = ("[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); "
+                  "$OutputEncoding = [Console]::OutputEncoding\n" + cmd)
+        encoded = base64.b64encode(script.encode("utf-16-le")).decode()
+        return [exe, "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
+    return [os.environ.get("SHELL") or "/bin/sh", "-c", cmd]
+
+
+def ask(question: str, raw: bool = False) -> str:
+    """Pertanyaan singkat (izin, pilihan nomor). Jawabannya tidak masuk riwayat input. raw=True: huruf besar/kecil
+    dipertahankan (jawaban bebas yang diketik user)."""
+    if readline:
+        readline.set_auto_history(False)
+    try:
+        console.print(question, end="")
+        ans = input().strip()
+        return ans if raw else ans.lower()
+    except (EOFError, KeyboardInterrupt):
+        console.print()
+        return CANCEL
+    finally:
+        if readline:
+            readline.set_auto_history(True)
+
+

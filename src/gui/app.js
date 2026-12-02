@@ -1,0 +1,1440 @@
+(() => {
+"use strict";
+const TOKEN = __CCM_TOKEN__;
+const $ = (id) => document.getElementById(id);
+const chat = $("chat"), main = $("main"), input = $("input"), sugg = $("sugg");
+const st = { busy: false, asking: false, tasks: [], modes: {}, cycle: [], models: {}, efforts: {}, name: "", mode: "", model: "", effort: "", slot: "", slots: [] };
+const tools = new Map(), asks = new Map(), sent = [];
+let lastSpeaker = "", lastUserText = "", logoSeq = 0;
+let lastSeq = 0, lastLog = null, es = null, closed = false, histIdx = -1, replaying = true;
+let suggItems = [], suggIdx = 0, suggTimer = null;
+const BIG_PASTE = 32 * 1024;  // tempelan teks sebesar ini jadi lampiran .txt (prompt tetap ringkas), seperti T3 Code
+let pasteSeq = 0, pasteInline = false;
+
+if (location.search) history.replaceState(null, "", location.pathname);  // token tidak terlihat di address bar
+
+function post(action, body) {
+  return fetch("/api/" + action, { method: "POST", headers: { "Content-Type": "application/json", "X-CCMini-Token": TOKEN },
+    body: JSON.stringify(Object.assign({ slot: st.slot }, body || {})) })
+    .then(r => r.json().catch(() => ({})).then(j => r.ok ? j : Object.assign({ ok: false, failed: true, error: "ditolak (" + r.status + ")" }, j)))
+    .catch(() => ({ ok: false, failed: true, error: "tidak tersambung ke claude-code-mini" }));
+}
+function mk(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+function nearBottom() { return main.scrollHeight - main.scrollTop - main.clientHeight < 160; }
+function jump() { const sb = main.style.scrollBehavior; main.style.scrollBehavior = "auto"; main.scrollTop = main.scrollHeight; main.style.scrollBehavior = sb; }
+function toBottom(stick) { if (stick) jump(); else if (!nearBottom()) { $("tobottom").hidden = false; $("tobottom").classList.add("new"); } }
+function add(node, isLog) {
+  const stick = nearBottom();
+  const empty = chat.querySelector(".empty");
+  if (empty) empty.remove();
+  chat.appendChild(node);
+  lastLog = isLog ? node : null;
+  toBottom(stick);
+  return node;
+}
+main.addEventListener("scroll", () => {  // tombol "ke pesan terbaru" muncul saat layar digulir ke atas
+  const near = nearBottom(), b = $("tobottom");
+  b.hidden = near;
+  if (near) b.classList.remove("new");
+}, { passive: true });
+$("tobottom").onclick = () => { main.scrollTop = main.scrollHeight; input.focus({ preventScroll: true }); };
+const IDEAS = [
+  ["Jelaskan proyek ini", "Struktur folder, teknologi, dan cara menjalankannya",
+   "Jelaskan struktur proyek ini: teknologi yang dipakai, folder penting, dan cara menjalankannya."],
+  ["Cari bug", "Periksa kode dan tunjukkan masalah yang paling berisiko",
+   "Periksa kode di proyek ini dan tunjukkan bug atau masalah yang paling berisiko, urut dari yang terpenting."],
+  ["Tulis test", "Tambahkan test untuk bagian yang belum teruji",
+   "Cari bagian kode yang belum punya test, lalu tulis test untuknya dan jalankan."],
+  ["Ringkas perubahan", "Rangkum perubahan git terakhir dalam beberapa poin",
+   "Ringkas perubahan terakhir di repo ini (git log dan diff) dalam beberapa poin."],
+];
+function emptyState() {
+  const d = mk("div", "empty");
+  const big = mk("div", "big"); big.innerHTML = LOGO; d.appendChild(big);
+  d.appendChild(mk("h2", null, "Apa yang mau dikerjakan?"));
+  d.appendChild(mk("p", null, "Claude bekerja langsung di folder proyekmu: membaca, mengedit, dan menjalankan command."));
+  const ideas = mk("div", "ideas");
+  IDEAS.forEach(([head, sub, prompt]) => {
+    const b = mk("button"); b.type = "button";
+    b.appendChild(mk("b", null, head)); b.appendChild(mk("span", null, sub));
+    b.onclick = () => { input.value = prompt; autosize(); input.focus(); input.setSelectionRange(prompt.length, prompt.length); };
+    ideas.appendChild(b);
+  });
+  d.appendChild(ideas);
+  const tips = mk("small");
+  [["Enter", " kirim · "], ["/", " perintah · "], ["@", " file · "], ["!", " command · "], ["Ctrl+V", " tempel gambar, atau seret file ke sini"]]
+    .forEach(([k, t]) => { tips.appendChild(mk("kbd", null, k)); tips.appendChild(document.createTextNode(t)); });
+  d.appendChild(tips);
+  return d;
+}
+
+// ---------- tema: gelap (bawaan), terang, atau ikuti sistem ----------
+const ICON_MOON = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M233.54,142.23a8,8,0,0,0-8-2,88.08,88.08,0,0,1-109.8-109.8,8,8,0,0,0-10-10,104.84,104.84,0,0,0-52.91,37A104,104,0,0,0,136,224a103.09,103.09,0,0,0,62.52-20.88,104.84,104.84,0,0,0,37-52.91A8,8,0,0,0,233.54,142.23ZM188.9,190.34A88,88,0,0,1,65.66,67.11a89,89,0,0,1,31.4-26A106,106,0,0,0,96,56,104.11,104.11,0,0,0,200,160a106,106,0,0,0,14.92-1.06A89,89,0,0,1,188.9,190.34Z"/></svg>';
+const ICON_SUN = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M120,40V16a8,8,0,0,1,16,0V40a8,8,0,0,1-16,0Zm72,88a64,64,0,1,1-64-64A64.07,64.07,0,0,1,192,128Zm-16,0a48,48,0,1,0-48,48A48.05,48.05,0,0,0,176,128ZM58.34,69.66A8,8,0,0,0,69.66,58.34l-16-16A8,8,0,0,0,42.34,53.66Zm0,116.68-16,16a8,8,0,0,0,11.32,11.32l16-16a8,8,0,0,0-11.32-11.32ZM192,72a8,8,0,0,0,5.66-2.34l16-16a8,8,0,0,0-11.32-11.32l-16,16A8,8,0,0,0,192,72Zm5.66,114.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32-11.32ZM48,128a8,8,0,0,0-8-8H16a8,8,0,0,0,0,16H40A8,8,0,0,0,48,128Zm80,80a8,8,0,0,0-8,8v24a8,8,0,0,0,16,0V216A8,8,0,0,0,128,208Zm112-88H216a8,8,0,0,0,0,16h24a8,8,0,0,0,0-16Z"/></svg>';
+const ICON_AUTO = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M208,40H48A24,24,0,0,0,24,64V176a24,24,0,0,0,24,24H208a24,24,0,0,0,24-24V64A24,24,0,0,0,208,40Zm8,136a8,8,0,0,1-8,8H48a8,8,0,0,1-8-8V64a8,8,0,0,1,8-8H208a8,8,0,0,1,8,8Zm-48,48a8,8,0,0,1-8,8H96a8,8,0,0,1,0-16h64A8,8,0,0,1,168,224Z"/></svg>';
+const THEMES = { dark: ["Tema: gelap", ICON_MOON], light: ["Tema: terang", ICON_SUN], auto: ["Tema: ikuti sistem", ICON_AUTO] };
+const sysLight = window.matchMedia("(prefers-color-scheme: light)");
+function themeMode() { try { const t = localStorage.getItem("ccmini.theme"); return THEMES[t] ? t : "dark"; } catch (e) { return "dark"; } }
+function applyTheme() {
+  const mode = themeMode(), b = $("themebtn");
+  document.documentElement.dataset.theme = mode === "auto" ? (sysLight.matches ? "light" : "dark") : mode;
+  b.innerHTML = THEMES[mode][1];
+  b.title = THEMES[mode][0] + " (klik untuk ganti)"; b.setAttribute("aria-label", b.title);
+}
+$("themebtn").onclick = () => {
+  const order = ["dark", "light", "auto"], next = order[(order.indexOf(themeMode()) + 1) % order.length];
+  try { localStorage.setItem("ccmini.theme", next); } catch (e) {}
+  applyTheme(); toast(THEMES[next][0]);
+};
+sysLight.addEventListener("change", applyTheme);
+function links(root) { root.querySelectorAll("a[href]").forEach(a => { a.target = "_blank"; a.rel = "noopener noreferrer"; }); }
+
+// ---------- menyalin: tombol salin + /copy ----------
+const ICON_COPY = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,32H88a8,8,0,0,0-8,8V80H40a8,8,0,0,0-8,8V216a8,8,0,0,0,8,8H168a8,8,0,0,0,8-8V176h40a8,8,0,0,0,8-8V40A8,8,0,0,0,216,32ZM160,208H48V96H160Zm48-48H176V88a8,8,0,0,0-8-8H96V48H208Z"/></svg>';
+const ICON_OK = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M229.66,77.66l-128,128a8,8,0,0,1-11.32,0l-56-56a8,8,0,0,1,11.32-11.32L96,188.69,218.34,66.34a8,8,0,0,1,11.32,11.32Z"/></svg>';
+const answers = [];  // teks asli (Markdown) jawaban Claude, untuk "/copy"
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; }
+  catch (e) {  // tanpa Clipboard API: textarea tersembunyi + execCommand
+    const ta = mk("textarea"); ta.value = text; ta.setAttribute("readonly", "");
+    ta.style.cssText = "position:fixed;top:0;left:0;opacity:0;pointer-events:none";
+    document.body.appendChild(ta); ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch (e2) { ok = false; }
+    ta.remove();
+    return ok;
+  }
+}
+function copyBtn(tip, getText) {
+  const b = mk("button", "cpy"); b.type = "button"; b.innerHTML = ICON_COPY;
+  b.dataset.tip = tip; b.setAttribute("aria-label", tip);
+  b.onclick = async (e) => {
+    e.stopPropagation();
+    const ok = await copyText(getText());
+    b.innerHTML = ok ? ICON_OK : ICON_COPY; b.classList.toggle("ok", ok); b.classList.toggle("fail", !ok);
+    b.dataset.tip = ok ? "Disalin" : "Gagal menyalin";
+    clearTimeout(b._t);
+    b._t = setTimeout(() => { b.innerHTML = ICON_COPY; b.classList.remove("ok", "fail"); b.dataset.tip = tip; }, 1600);
+  };
+  return b;
+}
+function toast(text, kind) {
+  if (kind === "err") {  // error: tetap terlihat sampai ditutup (tidak hilang sebelum sempat dibaca)
+    $("errtext").textContent = text; $("errtoast").hidden = false; return;
+  }
+  const t = $("toast"); t.innerHTML = kind ? icon(kind === "ok" ? "check-circle" : kind) : "";
+  t.appendChild(document.createTextNode(text)); t.classList.add("on");
+  clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove("on"), 3000);
+}
+function announce(text) {  // pembaca layar: status penting diumumkan tanpa memindahkan fokus
+  const r = $("sr"); r.textContent = ""; clearTimeout(r._t); r._t = setTimeout(() => { r.textContent = text; }, 100);  // juga di tab latar belakang
+}
+$("errclose").onclick = () => { $("errtoast").hidden = true; input.focus({ preventScroll: true }); };
+function codeText(pre) { return pre.textContent.replace(/\n$/, ""); }  // tanpa Enter di akhir: aman ditempel di terminal
+function copyCmd(text) {  // "/copy" / "/copy N" diketik di kolom pesan: disalin di browser, tidak dikirim ke Claude
+  const m = text.match(/^\/copy(?:\s+(\S+))?$/i);
+  if (!m) return false;
+  let what = "Jawaban terakhir Claude", val = answers[answers.length - 1];
+  if (m[1]) {
+    const pre = /^\d+$/.test(m[1]) ? chat.querySelector('pre[data-copy="' + m[1] + '"]') : null;
+    what = "Blok kode " + m[1]; val = pre ? codeText(pre) : undefined;
+  }
+  if (val === undefined) toast(m[1] ? "Blok kode " + m[1] + " tidak ada (lihat nomor di tombol salin tiap blok kode)" : "Belum ada jawaban Claude untuk disalin");
+  else copyText(val).then(ok => toast(ok ? what + " disalin" : "Gagal menyalin: pakai tombol salin di blok kodenya", ok ? "ok" : "err"));
+  return true;
+}
+
+// ---------- sidebar riwayat obrolan ----------
+let sessTimer = null, sessCurrent = "";
+const sideWide = () => window.matchMedia("(min-width: 860px)").matches;
+const sideOpen = () => document.body.classList.contains("side-open");
+const SIDE_KEY = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘B" : "Ctrl+B";
+function setSide(open, remember) {
+  document.body.classList.toggle("side-open", open);
+  ["histbtn", "sidetoggle"].forEach(id => $(id).setAttribute("aria-pressed", open ? "true" : "false"));
+  const tip = (open ? "Sembunyikan" : "Tampilkan") + " riwayat obrolan (" + SIDE_KEY + ")";
+  ["sidetoggle", "sidehide"].forEach(id => { $(id).title = tip; $(id).setAttribute("aria-label", tip); });
+  $("side").inert = !open;  // tersembunyi: isinya tidak bisa difokus lewat Tab
+  $("side").setAttribute("aria-hidden", open ? "false" : "true");
+  if (remember) { try { localStorage.setItem("ccmini.side", open ? "1" : "0"); } catch (e) { /* tanpa storage */ } }
+  if (open) loadSessions();
+}
+const ICON_EDIT = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M227.31,73.37,182.63,28.68a16,16,0,0,0-22.63,0L36.69,152A15.86,15.86,0,0,0,32,163.31V208a16,16,0,0,0,16,16H92.69A15.86,15.86,0,0,0,104,219.31L227.31,96a16,16,0,0,0,0-22.63ZM92.69,208H48V163.31l88-88L180.69,120ZM192,108.68,147.31,64l24-24L216,84.68Z"/></svg>';
+const LOGO_S = document.querySelector(".brand .logo").outerHTML.replace('class="logo"', 'class="logo" aria-hidden="true"');
+const LOGO = '<svg class="logo" viewBox="0 0 256 256" aria-hidden="true"><mask id="lgm" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256"><rect width="256" height="256" fill="#fff"/><g fill="#000"><circle cx="219.8" cy="108" r="20"/><circle cx="99.4" cy="217.5" r="20"/><circle cx="64.8" cy="58.5" r="20"/></g></mask><g class="lo" stroke-width="14" mask="url(#lgm)"><ellipse cx="128" cy="128" rx="106" ry="40"/><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(60 128 128)"/><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(120 128 128)"/></g><g class="la"><circle cx="128" cy="128" r="21"/><circle cx="219.8" cy="108" r="12.5"/><circle cx="99.4" cy="217.5" r="12.5"/><circle cx="64.8" cy="58.5" r="12.5"/></g></svg>';  // logo atom (layar kosong)
+const ICONS = {"folder-simple": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M216,72H130.67L102.93,51.2a16.12,16.12,0,0,0-9.6-3.2H40A16,16,0,0,0,24,64V200a16,16,0,0,0,16,16H216.89A15.13,15.13,0,0,0,232,200.89V88A16,16,0,0,0,216,72Zm0,128H40V64H93.33L123.2,86.4A8,8,0,0,0,128,88h88Z\"/></svg>", "lock-simple": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M208,80H176V56a48,48,0,0,0-96,0V80H48A16,16,0,0,0,32,96V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V96A16,16,0,0,0,208,80ZM96,56a32,32,0,0,1,64,0V80H96ZM208,208H48V96H208V208Z\"/></svg>", "question": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M140,180a12,12,0,1,1-12-12A12,12,0,0,1,140,180ZM128,72c-22.06,0-40,16.15-40,36v4a8,8,0,0,0,16,0v-4c0-11,10.77-20,24-20s24,9,24,20-10.77,20-24,20a8,8,0,0,0-8,8v8a8,8,0,0,0,16,0v-.72c18.24-3.35,32-17.9,32-35.28C168,88.15,150.06,72,128,72Zm104,56A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z\"/></svg>", "list-checks": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M224,128a8,8,0,0,1-8,8H128a8,8,0,0,1,0-16h88A8,8,0,0,1,224,128ZM128,72h88a8,8,0,0,0,0-16H128a8,8,0,0,0,0,16Zm88,112H128a8,8,0,0,0,0,16h88a8,8,0,0,0,0-16ZM82.34,42.34,56,68.69,45.66,58.34A8,8,0,0,0,34.34,69.66l16,16a8,8,0,0,0,11.32,0l32-32A8,8,0,0,0,82.34,42.34Zm0,64L56,132.69,45.66,122.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32,0l32-32a8,8,0,0,0-11.32-11.32Zm0,64L56,196.69,45.66,186.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32,0l32-32a8,8,0,0,0-11.32-11.32Z\"/></svg>", "file-text": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M213.66,82.34l-56-56A8,8,0,0,0,152,24H56A16,16,0,0,0,40,40V216a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V88A8,8,0,0,0,213.66,82.34ZM160,51.31,188.69,80H160ZM200,216H56V40h88V88a8,8,0,0,0,8,8h48V216Zm-32-80a8,8,0,0,1-8,8H96a8,8,0,0,1,0-16h64A8,8,0,0,1,168,136Zm0,32a8,8,0,0,1-8,8H96a8,8,0,0,1,0-16h64A8,8,0,0,1,168,168Z\"/></svg>", "image": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40Zm0,16V158.75l-26.07-26.06a16,16,0,0,0-22.63,0l-20,20-44-44a16,16,0,0,0-22.62,0L40,149.37V56ZM40,172l52-52,80,80H40Zm176,28H194.63l-36-36,20-20L216,181.38V200ZM144,100a12,12,0,1,1,12,12A12,12,0,0,1,144,100Z\"/></svg>", "play": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M232.4,114.49,88.32,26.35a16,16,0,0,0-16.2-.3A15.86,15.86,0,0,0,64,39.87V216.13A15.94,15.94,0,0,0,80,232a16.07,16.07,0,0,0,8.36-2.35L232.4,141.51a15.81,15.81,0,0,0,0-27ZM80,215.94V40l143.83,88Z\"/></svg>", "check": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M229.66,77.66l-128,128a8,8,0,0,1-11.32,0l-56-56a8,8,0,0,1,11.32-11.32L96,188.69,218.34,66.34a8,8,0,0,1,11.32,11.32Z\"/></svg>", "git-pull-request": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M104,64A32,32,0,1,0,64,95v66a32,32,0,1,0,16,0V95A32.06,32.06,0,0,0,104,64ZM56,64A16,16,0,1,1,72,80,16,16,0,0,1,56,64ZM88,192a16,16,0,1,1-16-16A16,16,0,0,1,88,192Zm120-31V110.63a23.85,23.85,0,0,0-7-17L163.31,56H192a8,8,0,0,0,0-16H144a8,8,0,0,0-8,8V96a8,8,0,0,0,16,0V67.31L189.66,105a8,8,0,0,1,2.34,5.66V161a32,32,0,1,0,16,0Zm-8,47a16,16,0,1,1,16-16A16,16,0,0,1,200,208Z\"/></svg>", "magnifying-glass": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z\"/></svg>", "stop": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M200,40H56A16,16,0,0,0,40,56V200a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V56A16,16,0,0,0,200,40Zm0,160H56V56H200V200Z\"/></svg>", "target": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M221.87,83.16A104.1,104.1,0,1,1,195.67,49l22.67-22.68a8,8,0,0,1,11.32,11.32l-96,96a8,8,0,0,1-11.32-11.32l27.72-27.72a40,40,0,1,0,17.87,31.09,8,8,0,1,1,16-.9,56,56,0,1,1-22.38-41.65L184.3,60.39a87.88,87.88,0,1,0,23.13,29.67,8,8,0,0,1,14.44-6.9Z\"/></svg>", "arrow-counter-clockwise": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M224,128a96,96,0,0,1-94.71,96H128A95.38,95.38,0,0,1,62.1,197.8a8,8,0,0,1,11-11.63A80,80,0,1,0,71.43,71.39a3.07,3.07,0,0,1-.26.25L44.59,96H72a8,8,0,0,1,0,16H24a8,8,0,0,1-8-8V56a8,8,0,0,1,16,0V85.8L60.25,60A96,96,0,0,1,224,128Z\"/></svg>", "warning-circle": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm-8-80V80a8,8,0,0,1,16,0v56a8,8,0,0,1-16,0Zm20,36a12,12,0,1,1-12-12A12,12,0,0,1,140,172Z\"/></svg>", "check-circle": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z\"/></svg>", "paperclip": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M209.66,122.34a8,8,0,0,1,0,11.32l-82.05,82a56,56,0,0,1-79.2-79.21L147.67,35.73a40,40,0,1,1,56.61,56.55L105,193A24,24,0,1,1,71,159L154.3,74.38A8,8,0,1,1,165.7,85.6L82.39,170.31a8,8,0,1,0,11.27,11.36L192.93,81A24,24,0,1,0,159,47L59.76,147.68a40,40,0,1,0,56.53,56.62l82.06-82A8,8,0,0,1,209.66,122.34Z\"/></svg>", "map-pin": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M128,64a40,40,0,1,0,40,40A40,40,0,0,0,128,64Zm0,64a24,24,0,1,1,24-24A24,24,0,0,1,128,128Zm0-112a88.1,88.1,0,0,0-88,88c0,31.4,14.51,64.68,42,96.25a254.19,254.19,0,0,0,41.45,38.3,8,8,0,0,0,9.18,0A254.19,254.19,0,0,0,174,200.25c27.45-31.57,42-64.85,42-96.25A88.1,88.1,0,0,0,128,16Zm0,206c-16.53-13-72-60.75-72-118a72,72,0,0,1,144,0C200,161.23,144.53,209,128,222Z\"/></svg>", "git-diff": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M112,152a8,8,0,0,0-8,8v28.69L66.34,151A8,8,0,0,1,64,145.37V95a32,32,0,1,0-16,0v50.38a23.85,23.85,0,0,0,7,17L92.69,200H64a8,8,0,0,0,0,16h48a8,8,0,0,0,8-8V160A8,8,0,0,0,112,152ZM40,64A16,16,0,1,1,56,80,16,16,0,0,1,40,64Zm168,97V110.63a23.85,23.85,0,0,0-7-17L163.31,56H192a8,8,0,0,0,0-16H144a8,8,0,0,0-8,8V96a8,8,0,0,0,16,0V67.31L189.66,105a8,8,0,0,1,2.34,5.66V161a32,32,0,1,0,16,0Zm-8,47a16,16,0,1,1,16-16A16,16,0,0,1,200,208Z\"/></svg>", "info": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm16-40a8,8,0,0,1-8,8,16,16,0,0,1-16-16V128a8,8,0,0,1,0-16,16,16,0,0,1,16,16v40A8,8,0,0,1,144,176ZM112,84a12,12,0,1,1,12,12A12,12,0,0,1,112,84Z\"/></svg>", "x": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z\"/></svg>"};
+ICONS["pencil-simple"] = '<svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M227.31,73.37,182.63,28.68a16,16,0,0,0-22.63,0L36.69,152A15.86,15.86,0,0,0,32,163.31V208a16,16,0,0,0,16,16H92.69A15.86,15.86,0,0,0,104,219.31L227.31,96a16,16,0,0,0,0-22.63ZM92.69,208H48V163.31l88-88L180.69,120ZM192,108.68,147.31,64l24-24L216,84.68Z"/></svg>';
+ICONS["eye"] = '<svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M247.31,124.76c-.35-.79-8.82-19.58-27.65-38.41C194.57,61.26,162.88,48,128,48S61.43,61.26,36.34,86.35C17.51,105.18,9,124,8.69,124.76a8,8,0,0,0,0,6.5c.35.79,8.82,19.57,27.65,38.4C61.43,194.74,93.12,208,128,208s66.57-13.26,91.66-38.34c18.83-18.83,27.3-37.61,27.65-38.4A8,8,0,0,0,247.31,124.76ZM128,192c-30.78,0-57.67-11.19-79.93-33.25A133.47,133.47,0,0,1,25,128,133.33,133.33,0,0,1,48.07,97.25C70.33,75.19,97.22,64,128,64s57.67,11.19,79.93,33.25A133.46,133.46,0,0,1,231.05,128C223.84,141.46,192.43,192,128,192Zm0-112a48,48,0,1,0,48,48A48.05,48.05,0,0,0,128,80Zm0,80a32,32,0,1,1,32-32A32,32,0,0,1,128,160Z"/></svg>';
+const icon = (name) => ICONS[name] || "";
+const EMOJI_LEAD = /^[\p{Extended_Pictographic}\u2190-\u21FF\u2300-\u23FF\u25A0-\u25FF\u2700-\u27BF\uFE0F\u200D]+\s*/u;  // emoji di awal teks dari server -> diganti ikon SVG
+const ICON_X = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg>';
+const ICON_TRASH = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,48H176V40a24,24,0,0,0-24-24H104A24,24,0,0,0,80,40v8H40a8,8,0,0,0,0,16h8V208a16,16,0,0,0,16,16H192a16,16,0,0,0,16-16V64h8a8,8,0,0,0,0-16ZM96,40a8,8,0,0,1,8-8h48a8,8,0,0,1,8,8v8H96Zm96,168H64V64H192ZM112,104v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Zm48,0v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Z"/></svg>';
+let sessItems = [];
+async function loadSessions() {
+  if (!sideOpen()) return;
+  const r = await post("sessions");
+  if (!r || !Array.isArray(r.items)) return;
+  sessCurrent = r.current || ""; sessItems = r.items;
+  renderSessions();
+}
+function renderSessions() {
+  const nav = $("sessions"), q = $("sesssearch").value.trim().toLowerCase();
+  if (nav.querySelector(".rename")) return;  // sedang mengetik nama baru
+  nav.textContent = "";
+  const items = q ? sessItems.filter(it => it.title.toLowerCase().includes(q)) : sessItems;
+  if (!items.length) {
+    nav.appendChild(mk("div", "sess-empty", q ? "Tidak ada percakapan yang cocok." : "Belum ada percakapan di folder ini."));
+    return;
+  }
+  let last = "";
+  items.forEach(it => {
+    const g = q ? "" : sessGroup(it.ts);
+    if (g && g !== last) { nav.appendChild(mk("div", "sess-group", g)); last = g; }
+    nav.appendChild(sessRow(it));
+  });
+}
+function sessGroup(ts) {  // Hari ini / Kemarin / 7 hari terakhir / Lebih lama
+  if (!ts) return "";
+  const d = new Date(), start = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() / 1000;
+  if (ts >= start) return "Hari ini";
+  if (ts >= start - 86400) return "Kemarin";
+  if (ts >= start - 6 * 86400) return "7 hari terakhir";
+  return "Lebih lama";
+}
+function iconBtn(svg, tip, fn, cls) {
+  const b = mk("button", "iconbtn" + (cls ? " " + cls : "")); b.type = "button"; b.innerHTML = svg;
+  b.title = tip; b.setAttribute("aria-label", tip);
+  b.onclick = (e) => { e.stopPropagation(); fn(); };
+  return b;
+}
+function sessRow(it) {
+  const cur = it.id === sessCurrent;
+  const row = mk("div", "sess" + (cur ? " on" : ""));
+  const open = mk("button", "open"); open.type = "button"; open.title = it.title;
+  open.appendChild(mk("span", "t", it.title));
+  const live = !cur && st.slots.some(x => x.session === it.id);
+  open.appendChild(mk("span", "w", it.when + (it.branch ? " · ⎇ " + it.branch : "") + (live ? " · sedang terbuka" : "")));
+  if (cur) open.setAttribute("aria-current", "true");
+  open.onclick = () => { if (it.id !== sessCurrent) goConversation("/resume " + it.id, row); };
+  const acts = mk("div", "acts");
+  acts.appendChild(iconBtn(ICON_EDIT, "Ganti nama", () => startRename(row, it)));
+  const del = iconBtn(ICON_TRASH, cur ? "Percakapan yang sedang dibuka tidak bisa dihapus" : "Hapus percakapan",
+    () => deleteSession(it), "del");
+  del.disabled = cur;
+  acts.appendChild(del);
+  row.append(open, acts);
+  return row;
+}
+function startRename(row, it) {
+  const inp = mk("input", "rename"); inp.value = it.title; inp.maxLength = 100; inp.setAttribute("aria-label", "Nama percakapan");
+  row.querySelector(".open").hidden = true; row.querySelector(".acts").hidden = true;
+  row.prepend(inp); inp.focus(); inp.select();
+  let done = false;
+  const finish = async (save) => {
+    if (done) return;
+    done = true;
+    const title = inp.value.trim();
+    inp.remove();
+    if (save && title && title !== it.title) {
+      const r = await post("rename", { id: it.id, title });
+      if (r.ok) { it.title = title; toast("Nama percakapan diubah", "ok"); } else toast(r.error || "Gagal mengganti nama", "err");
+    }
+    renderSessions();
+  };
+  inp.onkeydown = (e) => {
+    if (e.key === "Enter") { e.preventDefault(); finish(true); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finish(false); }
+  };
+  inp.onblur = () => finish(true);
+}
+async function deleteSession(it) {
+  if (!confirm('Hapus percakapan "' + it.title + '"?\n\nPercakapan ini dihapus permanen dan tidak bisa dikembalikan.')) return;
+  const r = await post("delete", { id: it.id });
+  if (r.ok) { sessItems = sessItems.filter(x => x.id !== it.id); renderSessions(); toast("Percakapan dihapus", "ok"); }
+  else toast(r.error || "Gagal menghapus");
+}
+function refreshSessions() { clearTimeout(sessTimer); sessTimer = setTimeout(loadSessions, 300); }
+let switchTimer = null;
+function switching(on) {  // umpan balik langsung saat pindah / mulai percakapan, sampai lembar barunya datang
+  chat.classList.toggle("switching", on);
+  clearTimeout(switchTimer);
+  if (on) switchTimer = setTimeout(() => chat.classList.remove("switching"), 8000);
+}
+function chooseDialog(title, body, options) {  // [{value, label, note}] -> Promise<value | null> (Esc / Batal = null)
+  const dlg = $("choice"), opts = $("choiceopts");
+  $("choicetitle").textContent = title; $("choicebody").textContent = body || ""; $("choicebody").hidden = !body;
+  opts.textContent = "";
+  options.forEach(o => {
+    const b = mk("button", o.primary ? "primary" : null); b.type = "submit"; b.value = o.value;
+    b.appendChild(mk("span", null, o.label)); if (o.note) b.appendChild(mk("small", null, o.note));
+    opts.appendChild(b);
+  });
+  return new Promise(resolve => {
+    dlg.returnValue = "";
+    dlg.onclose = () => { resolve(dlg.returnValue && dlg.returnValue !== "cancel" ? dlg.returnValue : null); };
+    dlg.showModal();
+  });
+}
+async function spawnConversation(resume) {
+  let where = "same";
+  if (!resume && st.isGit) {
+    where = await chooseDialog("Percakapan baru selagi Claude bekerja",
+      "Percakapan yang sedang berjalan tidak dihentikan. Kalau keduanya akan mengubah file, worktree terpisah mencegah bentrok.",
+      [{ value: "same", label: "Di folder yang sama", note: "Cepat; cocok untuk bertanya atau tugas yang tidak mengubah file yang sama", primary: true },
+       { value: "worktree", label: "Di worktree terpisah", note: "Folder & branch sendiri (ccm/paralel-…); gabungkan nanti lewat /pr atau git merge" },
+       { value: "cancel", label: "Batal" }]);
+    if (!where) return;
+  }
+  if (where === "worktree") toast("Membuat worktree…", "info");
+  const r = await post("spawn", resume ? { resume } : where === "worktree" ? { worktree: true } : {});
+  if (r.ok) {
+    switchSlot(r.slot);
+    toast(r.worktree ? "Percakapan baru di worktree " + r.worktree + " (branch " + r.branch + ")" : resume ? "Percakapan dibuka berdampingan; yang tadi tetap berjalan" : "Percakapan baru dibuka; yang tadi tetap berjalan", "ok");
+  } else toast(r.error || "Tidak bisa membuka percakapan baru", "err");
+}
+function goConversation(cmd, item) {
+  const resume = cmd.startsWith("/resume ") ? cmd.slice(8).trim() : "";
+  const there = resume && st.slots.find(x => x.session === resume);
+  if (there) { switchSlot(there.id); if (!sideWide()) setSide(false, false); return; }  // sudah terbuka di percakapan lain
+  if (st.busy || st.asking || st.tasks.length) {  // Claude sedang bekerja: buka percakapan paralel, jangan hentikan
+    if (!sideWide()) setSide(false, false);
+    spawnConversation(resume);
+    return;
+  }
+  if (!guard(cmd.split(" ")[0])) return;
+  if (item) { document.querySelectorAll("#sessions .sess.on").forEach(b => b.classList.remove("on")); item.classList.add("on"); }
+  if (!st.busy) switching(true);  // saat Claude bekerja perintahnya antre, jadi layar belum berganti
+  post("send", { text: cmd });
+  if (!sideWide()) setSide(false, false);
+}
+function banner(text, kind) {
+  const b = $("banner");
+  b.hidden = !text; b.textContent = text || ""; b.className = "banner" + (kind ? " " + kind : "");
+}
+function title() {
+  const pre = asks.size ? ([...asks.values()].some(a => a.ev.kind === "questions") ? "❓ " : "🔐 ") : st.busy ? "⏳ " : "";
+  document.title = pre + (st.name ? st.name + " · " : "") + "claude-code-mini";
+}
+
+// ---------- notifikasi: Claude selesai / minta izin saat tab tidak dilihat ----------
+const ICON_BELL = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M221.8,175.94C216.25,166.38,208,139.33,208,104a80,80,0,1,0-160,0c0,35.34-8.26,62.38-13.81,71.94A16,16,0,0,0,48,200H88.81a40,40,0,0,0,78.38,0H208a16,16,0,0,0,13.8-24.06ZM128,216a24,24,0,0,1-22.62-16h45.24A24,24,0,0,1,128,216ZM48,184c7.7-13.24,16-43.92,16-80a64,64,0,1,1,128,0c0,36.05,8.28,66.73,16,80Z"/></svg>';
+const ICON_BELL_OFF = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M53.92,34.62A8,8,0,1,0,42.08,45.38L58.82,63.8A79.59,79.59,0,0,0,48,104c0,35.34-8.26,62.38-13.81,71.94A16,16,0,0,0,48,200H88.8a40,40,0,0,0,78.4,0h15.44l19.44,21.38a8,8,0,1,0,11.84-10.76ZM128,216a24,24,0,0,1-22.62-16h45.24A24,24,0,0,1,128,216ZM48,184c7.7-13.24,16-43.92,16-80a63.65,63.65,0,0,1,6.26-27.62L168.09,184Zm166-4.73a8.13,8.13,0,0,1-2.93.55,8,8,0,0,1-7.44-5.08C196.35,156.19,192,129.75,192,104A64,64,0,0,0,96.43,48.31a8,8,0,0,1-7.9-13.91A80,80,0,0,1,208,104c0,35.35,8.05,58.59,10.52,64.88A8,8,0,0,1,214,179.25Z"/></svg>';
+const notifyOn = () => { try { return localStorage.getItem("ccmini.notify") !== "0"; } catch (e) { return true; } };
+let audioCtx = null;
+function unlockAudio() {  // browser baru mengizinkan suara setelah ada klik / ketikan
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+  } catch (e) { /* tanpa suara */ }
+}
+function chime() {  // dua nada pendek dan pelan
+  if (!audioCtx) return;
+  const t = audioCtx.currentTime;
+  [880, 1320].forEach((f, i) => {
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain(), s0 = t + i * 0.13;
+    o.type = "sine"; o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, s0); g.gain.exponentialRampToValueAtTime(0.07, s0 + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, s0 + 0.26);
+    o.connect(g); g.connect(audioCtx.destination); o.start(s0); o.stop(s0 + 0.3);
+  });
+}
+function notify(head, body) {
+  if (replaying) return;  // event lama yang diputar ulang saat tab (ter)sambung: bukan kejadian baru
+  if (!notifyOn() || (!document.hidden && document.hasFocus())) return;  // sedang dilihat: tidak perlu
+  chime();
+  if ("Notification" in window && Notification.permission === "granted") {
+    try {
+      const n = new Notification(head, { body: body || "", tag: "claude-code-mini", icon: (document.querySelector('link[rel="icon"]') || {}).href });
+      n.onclick = () => { window.focus(); n.close(); };
+    } catch (e) { /* tidak didukung */ }
+  }
+}
+function askNotify() {
+  unlockAudio();
+  if (notifyOn() && "Notification" in window && Notification.permission === "default") {
+    try { Notification.requestPermission(); } catch (e) { /* tidak didukung */ }
+  }
+}
+function notifyUI() {
+  const b = $("notifybtn"), on = notifyOn();
+  b.innerHTML = on ? ICON_BELL : ICON_BELL_OFF; b.classList.toggle("off", !on);
+  b.title = "Notifikasi + bunyi saat Claude selesai atau minta izin (kalau tab ini tidak dilihat): " + (on ? "aktif" : "mati");
+  b.setAttribute("aria-label", b.title); b.setAttribute("aria-pressed", on ? "true" : "false");
+}
+
+// ---------- lampiran: tombol 📎, seret ke jendela, tempel ----------
+const ATT_HEAD = "📎 Lampiran dari user (baca dengan tool Read):";
+const pending = [];
+function renderChips() {
+  const c = $("chips");
+  c.textContent = "";
+  pending.forEach((a, i) => {
+    const ch = mk("div", "chip" + (a.state === "busy" ? " busy" : a.state === "err" ? " err" : ""));
+    if (a.url) { const im = mk("img"); im.src = a.url; im.alt = ""; ch.appendChild(im); }
+    ch.appendChild(mk("span", "n", a.state === "busy" ? "Mengunggah " + a.name + "…" : a.state === "err" ? a.name + ": " + a.error : a.name));
+    const x = mk("button", null, "×"); x.type = "button"; x.title = "Lepas lampiran"; x.setAttribute("aria-label", "Lepas " + a.name);
+    x.onclick = () => { pending.splice(i, 1); if (a.url) URL.revokeObjectURL(a.url); renderChips(); };
+    ch.appendChild(x);
+    c.appendChild(ch);
+  });
+}
+function addFiles(files) {
+  [...files].forEach(f => {
+    if (f.size > 25 * 1024 * 1024) {  // jangan memuat file raksasa ke memori hanya untuk ditolak server
+      pending.push({ name: f.name || "file", state: "err", error: "terlalu besar (maks 25 MB)", url: "" }); renderChips();
+      return;
+    }
+    const a = { name: f.name || "gambar.png", state: "busy", url: (f.type || "").startsWith("image/") ? URL.createObjectURL(f) : "" };
+    pending.push(a); renderChips();
+    const rd = new FileReader();
+    rd.onload = async () => {
+      const r = await post("upload", { name: a.name, data: rd.result });
+      if (r.ok) Object.assign(a, { state: "ok", path: r.path, name: r.name, image: r.image });
+      else Object.assign(a, { state: "err", error: r.error || "gagal diunggah" });
+      renderChips();
+    };
+    rd.onerror = () => { Object.assign(a, { state: "err", error: "tidak bisa dibaca" }); renderChips(); };
+    rd.readAsDataURL(f);
+  });
+}
+
+let lightboxOpener = null;
+function closeLightbox() {
+  $("lightbox").classList.remove("on");
+  if (lightboxOpener && document.contains(lightboxOpener)) lightboxOpener.focus(); else input.focus();
+  lightboxOpener = null;
+}
+function showImage(src, name) {
+  lightboxOpener = document.activeElement;
+  const lb = $("lightbox"), im = lb.querySelector("img");
+  im.src = src; im.alt = name || ""; lb.classList.add("on"); lb.focus();
+}
+$("lightbox").onclick = closeLightbox;
+
+// ---------- streaming: jawaban yang sedang ditulis ----------
+function attachEdit(bubble, uuid) {  // "Edit dari sini": percakapan (dan file) kembali ke sebelum pesan ini
+  if (!bubble || bubble.dataset.uuid) return;
+  bubble.dataset.uuid = uuid;
+  const row = mk("div", "uacts");
+  const b = mk("button", "cpy edit"); b.type = "button"; b.dataset.tip = "Edit dari sini";
+  b.setAttribute("aria-label", "Edit dari sini: kembalikan percakapan ke sebelum pesan ini, lalu ubah pesannya");
+  b.innerHTML = icon("pencil-simple"); b.onclick = () => post("send", { text: "/edit " + uuid });
+  row.appendChild(b); bubble.after(row);
+}
+function speaker() {  // jawaban AI selalu ditandai: label "Claude" di awal tiap giliran Claude
+  if (lastSpeaker === "claude") return;
+  lastSpeaker = "claude";
+  const s = mk("div", "speaker"), n = ++logoSeq;
+  s.innerHTML = LOGO_S.replace(/lgs/g, "lgs" + n);
+  s.appendChild(document.createTextNode("Claude"));
+  add(s);
+}
+function retryBtn(text) {
+  const b = mk("button", "cpy retry"); b.type = "button";
+  b.title = "Kirim ulang permintaan terakhir (mis. kalau jawabannya kurang pas)"; b.dataset.tip = "Ulangi";
+  b.setAttribute("aria-label", "Ulangi permintaan terakhir");
+  b.innerHTML = icon("arrow-counter-clockwise"); b.appendChild(document.createTextNode("Ulangi"));
+  b.onclick = () => { b.remove(); post("send", { text }); };
+  return b;
+}
+function dropDraft() { const d = chat.querySelector(".reply.draft"); if (d) d.remove(); }
+function showUpdate(text) {
+  if (!text) return;
+  $("noticeText").textContent = "⬆ " + text;
+  const c = $("noticeCopy"); c.textContent = "";
+  c.appendChild(copyBtn("Salin perintah", () => "claude-code-mini --update"));
+  $("notice").hidden = false;
+}
+
+// ---------- event dari claude-code-mini ----------
+const H = {
+  user(ev) {  // lampiran tampil sebagai label kecil, bukan daftar path
+    lastSpeaker = "user"; lastUserText = ev.text || "";
+    setTimeout(() => { if (ev.uuid) attachEdit(chat.querySelector(".user:last-of-type"), ev.uuid); }, 0);
+    chat.querySelectorAll(".retry, .retryrow").forEach(x => x.remove());  // giliran baru: tombol ulangi lama tidak relevan
+    const d = mk("div", "user"), text = ev.text || "";
+    const i = text.startsWith(ATT_HEAD) ? 0 : text.indexOf("\n\n" + ATT_HEAD);
+    if (i < 0) d.textContent = text;
+    else {
+      if (i > 0) d.appendChild(document.createTextNode(text.slice(0, i)));
+      const att = mk("div", "att");
+      text.slice(i).split("\n").filter(l => l.startsWith("- ")).forEach(l => {
+        const img = / \(gambar\)$/.test(l), path = l.slice(2).replace(/ \(gambar\)$/, "");
+        const name = path.split(/[\\/]/).pop();
+        const span = mk("span"); span.innerHTML = icon(img ? "image" : "file-text"); span.appendChild(document.createTextNode(name)); span.title = path;
+        if (!img) { att.appendChild(span); return; }
+        const im = mk("img"); im.alt = name; im.title = name + " (klik untuk memperbesar)"; im.loading = "lazy";
+        im.src = "/upload?p=" + encodeURIComponent(path);
+        im.onerror = () => im.replaceWith(span);  // file sudah dihapus / bukan lampiran tersimpan: label saja
+        im.onclick = () => showImage(im.src, name);
+        im.tabIndex = 0; im.setAttribute("role", "button"); im.setAttribute("aria-label", "Perbesar gambar " + name);
+        im.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showImage(im.src, name); } };
+        att.appendChild(im);
+      });
+      d.appendChild(att);
+    }
+    add(d);
+    jump();  // pesan sendiri selalu terlihat, walau layar sedang digulir ke atas
+  },
+  draft(ev) {  // teks yang sedang ditulis Claude; diganti jawaban final (event assistant)
+    speaker();
+    let d = chat.querySelector(".reply.draft");
+    const stick = nearBottom();
+    if (!d) { d = mk("div", "reply draft"); d.appendChild(mk("div", "md")); add(d); }
+    d.firstChild.innerHTML = ev.html; links(d.firstChild);
+    toBottom(stick);
+  },
+  update(ev) { showUpdate(ev.text); },
+  checkpoint(ev) {  // uuid prompt yang baru tercatat -> gelembung terakhir yang cocok dapat tombol Edit
+    const bubbles = [...chat.querySelectorAll(".user:not([data-uuid])")];
+    const b = bubbles.reverse().find(x => (x.textContent || "").startsWith((ev.text || "").slice(0, 40))) || bubbles[0];
+    attachEdit(b, ev.uuid);
+  },
+  prefill(ev) { input.value = ev.text || ""; autosize(); input.focus(); toast("Ubah pesannya lalu kirim", "pencil-simple"); },
+  notice(ev) { if (!replaying) { toast(ev.text, "info"); notify(ev.text, st.name || "claude-code-mini"); announce(ev.text); } },
+  models(ev) { st.models = ev.models || {}; st.modelInfo = ev.model_info || {}; selects(); },
+  reset(ev) {  // percakapan berganti: lembar baru, bukan lanjut di bawah percakapan sebelumnya
+    switching(false);
+    chat.textContent = ""; tools.clear(); asks.clear(); lastLog = null; answers.length = 0; lastSpeaker = ""; lastUserText = "";
+    if (ev.kind === "resume") {
+      const t = mk("div", "convtitle"); t.appendChild(mk("span", null, ev.title || "Percakapan sebelumnya")); chat.appendChild(t);
+    } else chat.appendChild(emptyState());
+    main.scrollTop = 0;
+    if (chat.animate) chat.animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }],
+      { duration: 240, easing: "ease-out" });
+    title();
+  },
+  assistant(ev) {
+    speaker();
+    const box = mk("div", "reply"), d = mk("div", "md");
+    d.innerHTML = ev.html; links(d);
+    d.querySelectorAll("pre").forEach(pre => {
+      const wrap = mk("div", "codewrap");
+      pre.replaceWith(wrap); wrap.appendChild(pre);
+      const n = pre.dataset.copy;
+      wrap.appendChild(copyBtn(n ? "Salin kode · /copy " + n : "Salin kode", () => codeText(pre)));
+    });
+    box.appendChild(d);
+    if (ev.text) {
+      answers.push(ev.text);
+      const acts = mk("div", "acts");
+      acts.appendChild(copyBtn("Salin jawaban · /copy", () => ev.text));
+      if (lastUserText && !lastUserText.startsWith("/")) acts.appendChild(retryBtn(lastUserText));
+      box.appendChild(acts);
+    }
+    add(box);
+  },
+  copy(ev) { copyText(ev.text).then(ok => toast(ok ? ev.what + " disalin" : "Gagal menyalin: pakai tombol salin di blok kodenya", ok ? "ok" : "err")); },
+  thinking(ev) {
+    speaker();
+    const d = mk("details", "thinking");
+    d.appendChild(mk("summary", null, "✻ Berpikir…"));
+    d.appendChild(mk("div", null, ev.text));
+    add(d);
+  },
+  tool(ev) {
+    if (!ev.nested) speaker();
+    const card = mk("div", "tool run" + (ev.nested ? " nested" : ""));
+    const head = mk("div", "head");
+    head.appendChild(mk("span", "dot", "●"));
+    head.appendChild(mk("span", "name", ev.name));
+    if (ev.summary) head.appendChild(mk("span", "sum", ev.summary));
+    if (ev.copy) head.appendChild(copyBtn("Salin command", () => ev.copy));
+    card.appendChild(head);
+    if (ev.detail) { const pre = mk("pre", "detail"); pre.innerHTML = ev.detail; card.appendChild(pre); }
+    tools.set(ev.id, card);
+    add(card);
+  },
+  tool_result(ev) {
+    const box = mk("div", "result" + (ev.error ? " err" : ""));
+    box.appendChild(mk("pre", null, "⎿  " + ev.summary));
+    if (ev.full) {
+      const d = mk("details");
+      d.appendChild(mk("summary", null, "Lihat output lengkap"));
+      d.appendChild(mk("pre", null, ev.full));
+      box.appendChild(d);
+    }
+    const card = tools.get(ev.id);
+    if (!card) { add(box); return; }
+    const stick = nearBottom();
+    card.classList.remove("run");
+    if (ev.error) card.classList.add("err");
+    card.appendChild(box);
+    toBottom(stick);
+  },
+  log(ev) {
+    if (lastLog && lastLog === chat.lastElementChild) {
+      const stick = nearBottom();
+      lastLog.insertAdjacentHTML("beforeend", ev.html);
+      toBottom(stick);
+      return;
+    }
+    const pre = mk("pre", "log");
+    pre.innerHTML = ev.html;
+    add(pre, true);
+    if (/✗ (Berhenti|Terjadi error)/.test(pre.textContent) && lastUserText && !replaying) {  // pemulihan: kirim ulang
+      const row = mk("div", "retryrow"); row.appendChild(mk("span", null, "Giliran ini berhenti karena error."));
+      const b = mk("button"); b.type = "button"; b.innerHTML = icon("arrow-counter-clockwise");
+      b.appendChild(document.createTextNode("Kirim ulang pesan terakhir"));
+      const again = lastUserText; b.onclick = () => { row.remove(); post("send", { text: again }); };
+      row.appendChild(b); add(row);
+    }
+  },
+  ask(ev) {
+    if (ev.kind === "questions") { questionsCard(ev); return; }
+    notify("🔐 Claude minta izin", (st.name ? st.name + ": " : "") + (ev.title || "pertanyaan menunggu jawaban"));
+    const card = mk("div", "ask");
+    const head = mk("div", "title"); head.id = "askt-" + ev.id;
+    head.innerHTML = icon(ev.kind === "plan" ? "list-checks" : ev.kind === "choice" ? "question" : "lock-simple");
+    head.appendChild(document.createTextNode((ev.title || "").replace(EMOJI_LEAD, "")));
+    card.appendChild(head);
+    card.setAttribute("role", "group"); card.setAttribute("aria-labelledby", head.id);
+    if (!replaying) announce((ev.title || "").replace(EMOJI_LEAD, "") + ". Pilih dengan panah atas bawah lalu Enter.");
+    if (ev.body) {
+      const plan = ev.kind === "plan";
+      const b = mk(plan ? "div" : "pre", "body" + (plan ? " md" : ""));
+      b.innerHTML = ev.body;
+      if (plan) links(b);
+      card.appendChild(b);
+    }
+    const opts = mk("div", "opts");
+    ev.options.forEach((o, i) => {
+      const btn = mk("button");
+      btn.dataset.value = o.value;
+      btn.appendChild(mk("kbd", null, String(i + 1)));
+      btn.appendChild(mk("span", null, o.label));
+      if (o.note) btn.appendChild(mk("small", null, "(" + o.note + ")"));
+      btn.onclick = () => choose(ev.id, o);
+      opts.appendChild(btn);
+    });
+    card.appendChild(opts);
+    card.appendChild(mk("div", "keyhint", "↑↓ pindah · Enter pilih · atau tekan 1–" + ev.options.length));
+    asks.set(ev.id, { card, ev });
+    add(card);
+    if (!input.value) opts.firstChild.focus({ preventScroll: true });
+    title();
+  },
+  answered(ev) {
+    const a = asks.get(ev.id);
+    if (!a) return;
+    asks.delete(ev.id);
+    a.card.classList.add("done");
+    if (a.ev.kind === "questions") {  // tandai pilihan yang terkirim (juga di tab lain / setelah reload)
+      a.card.querySelectorAll(".q").forEach(qd => {
+        const ans = (ev.answers || {})[qd.dataset.q];
+        const picked = ans == null ? [] : ans.split(", ");
+        qd.querySelectorAll(".opts button").forEach(b => b.classList.toggle("chosen", picked.includes(b.dataset.label)));
+      });
+    }
+    a.card.querySelectorAll(".opts button").forEach(b => {
+      b.disabled = true;
+      if (b.dataset.value === String(ev.value)) b.classList.add("chosen");
+    });
+    const r = a.card.querySelector(".reason");
+    if (r) r.remove();
+    a.card.appendChild(mk("div", "answer", "→ " + ev.label));
+    if (document.activeElement === document.body || a.card.contains(document.activeElement)) input.focus({ preventScroll: true });
+    title();
+  },
+  status(s) {
+    // daftar riwayat diperbarui saat percakapan berganti (/clear, lanjutkan) atau giliran selesai (judul & urutan)
+    if (s.session !== st.session || (st.busy && !s.busy)) refreshSessions();
+    if (st.busy && !s.busy && !s.asking) { notify("✓ Claude selesai", st.name || "claude-code-mini"); if (!replaying) announce("Claude selesai"); }
+    chat.setAttribute("aria-busy", s.busy && !s.asking ? "true" : "false");
+    st.session = s.session;
+    st.busy = s.busy; st.asking = s.asking; st.tasks = s.tasks || []; st.mode = s.mode; st.model = s.model; st.effort = s.effort || "";
+    $("working").hidden = !(s.busy || s.asking);
+    $("workingText").textContent = s.working || (s.asking ? "Menunggu jawabanmu…" : "Claude bekerja…");
+    const rows = $("rows");
+    rows.textContent = "";
+    (s.pending || []).forEach(t => rows.appendChild(mk("div", null, "⏳ dibaca Claude setelah langkah ini: " + t)));
+    (s.queued || []).forEach(t => rows.appendChild(mk("div", null, "⏳ setelah giliran selesai: " + t)));
+    (s.tasks || []).forEach(t => rows.appendChild(mk("div", null, t)));
+    selects();
+    $("ctx").textContent = s.ctx == null ? "" : "konteks " + s.ctx + "%";
+    $("ctx").style.setProperty("--pct", s.ctx == null ? 0 : Math.min(100, s.ctx));
+    $("ctx").classList.toggle("high", s.ctx != null && s.ctx >= 80);
+    st.isGit = !!s.is_git;
+    $("ci").innerHTML = s.ci ? icon("eye") : ""; if (s.ci) $("ci").appendChild(document.createTextNode("CI " + s.ci));
+    $("ci").classList.toggle("fail", !!s.ci && s.ci.includes("gagal"));
+    $("cost").textContent = (s.cost || "") + (s.cost_all ? " · semua " + s.cost_all : "");
+    $("cost").title = s.cost_all ? "Biaya percakapan ini · total semua percakapan yang terbuka (--budget berlaku untuk totalnya)" : "Biaya percakapan ini";
+    $("goal").innerHTML = s.goal ? icon("target") : ""; if (s.goal) $("goal").appendChild(document.createTextNode(s.goal.replace(EMOJI_LEAD, "")));
+    const narrow = (input.clientWidth || window.innerWidth) < 600;  // lebar kolom pesan (panel samping ikut dihitung)
+    input.placeholder = s.busy
+      ? (narrow ? "Pesan susulan… (Esc = hentikan)" : "Ketik pesan susulan… Enter = kirim (dibaca Claude setelah langkah ini) · Esc = hentikan")
+      : (narrow ? "Ketik pesan…" : "Ketik pesan… Enter kirim · Shift+Enter baris baru · / perintah · @ file · ! command");
+    title();
+  },
+  fatal(ev) { banner(ev.text, "err"); },
+  bye(ev) {
+    if (ev && ev.closed) { const other = st.slots.find(x => x.id !== st.slot); if (other) { switchSlot(other.id); return; } }
+    closed = true;
+    if (es) es.close();
+    banner("claude-code-mini sudah berhenti. Jalankan lagi dari terminal untuk melanjutkan percakapan.", "err");
+    $("conn").textContent = "berhenti"; $("conn").classList.add("lost");
+    input.disabled = true; $("send").disabled = true; $("working").hidden = true;
+  },
+};
+
+function handle(ev) {
+  if (ev.type === "hello") {
+    if (ev.slot) st.slot = ev.slot;
+    switching(false);
+    chat.textContent = ""; chat.appendChild(emptyState());
+    tools.clear(); asks.clear(); lastLog = null; lastSeq = 0; replaying = true; lastSpeaker = ""; lastUserText = "";
+    st.modes = ev.modes || {}; st.cycle = ev.cycle || []; st.models = ev.models || {}; st.efforts = ev.efforts || {};
+    st.modelInfo = ev.model_info || {};
+    st.name = ev.name || "";
+    $("repo").innerHTML = icon("folder-simple"); $("repo").appendChild(document.createTextNode(ev.repo)); $("repo").title = ev.repo;
+    showUpdate(ev.update);
+    title();
+    return;
+  }
+  if (ev.type === "ready") { replaying = false; return; }
+  if (ev.seq) { if (ev.seq <= lastSeq) return; lastSeq = ev.seq; }
+  if (!["draft", "status", "update", "copy", "models"].includes(ev.type)) dropDraft();
+  const f = H[ev.type];
+  if (f) f(ev);
+}
+
+function connect() {
+  es = new EventSource("/events?t=" + encodeURIComponent(TOKEN) + (st.slot ? "&s=" + encodeURIComponent(st.slot) : ""));
+  es.onopen = () => { $("conn").textContent = "terhubung"; $("conn").classList.remove("lost"); if (!closed) banner(""); };
+  es.onerror = () => {
+    if (closed) return;
+    $("conn").textContent = "terputus"; $("conn").classList.add("lost");
+    banner(es.readyState === 2
+      ? "Koneksi ke claude-code-mini terputus dan tidak bisa disambung lagi. Kalau claude-code-mini dijalankan ulang, buka URL baru yang dicetak di terminal."
+      : "Koneksi ke claude-code-mini terputus — mencoba lagi…", "err");
+  };
+  es.onmessage = (e) => {
+    let ev;
+    try { ev = JSON.parse(e.data); } catch (err) { return; }
+    try { handle(ev); } catch (err) { console.error(err); }
+  };
+}
+
+// ---------- AskUserQuestion: Claude bertanya pilihan ganda ----------
+function questionsCard(ev) {
+  notify("❓ Claude bertanya", (st.name ? st.name + ": " : "") + ((ev.questions[0] || {}).question || ""));
+  const card = mk("div", "ask questions");
+  const qt = mk("div", "title"); qt.id = "askt-" + ev.id; qt.innerHTML = icon("question");
+  qt.appendChild(document.createTextNode((ev.title || "").replace(EMOJI_LEAD, "")));
+  card.appendChild(qt); card.setAttribute("role", "group"); card.setAttribute("aria-labelledby", qt.id);
+  if (!replaying) announce("Claude bertanya: " + ((ev.questions || [])[0] || {}).question);
+  const qs = ev.questions || [], single = qs.length === 1 && !qs[0].multi;
+  const blocks = qs.map((q) => {
+    const qd = mk("div", "q");
+    qd.dataset.q = q.question;
+    const head = mk("div", "qhead");
+    if (q.header) head.appendChild(mk("span", "chip", q.header));
+    head.appendChild(mk("strong", null, q.question));
+    if (q.multi) head.appendChild(mk("span", "multi", "boleh pilih lebih dari satu"));
+    qd.appendChild(head);
+    const opts = mk("div", "opts");
+    q.options.forEach((o, i) => {
+      const btn = mk("button");
+      btn.type = "button";
+      btn.dataset.label = o.label; btn.setAttribute("aria-pressed", "false");
+      btn.appendChild(mk("span", "tick", "✓"));
+      btn.appendChild(mk("kbd", null, String(i + 1)));
+      btn.appendChild(mk("span", null, o.label));
+      if (o.description) btn.appendChild(mk("small", null, o.description));
+      btn.onclick = () => pick(qd, q, btn);
+      opts.appendChild(btn);
+    });
+    qd.appendChild(opts);
+    const other = mk("input", "other");
+    other.placeholder = "Lainnya: ketik jawabanmu sendiri…"; other.setAttribute("aria-label", "Jawaban lain untuk: " + q.question);
+    other.oninput = () => { if (!q.multi && other.value.trim()) opts.querySelectorAll("button").forEach(b => b.classList.remove("chosen")); refresh(); };
+    other.onkeydown = (e) => {
+      if (e.key === "Enter") { e.preventDefault(); if (ready()) submit(); }
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); other.value = ""; other.blur(); refresh(); }
+    };
+    qd.appendChild(other);
+    card.appendChild(qd);
+    return { qd, q, opts, other };
+  });
+  const actions = mk("div", "qactions");
+  const send = mk("button", "primary", "Kirim jawaban");
+  send.type = "button";
+  const skip = mk("button", null, "Biarkan Claude memutuskan");
+  skip.type = "button";
+  const hint = mk("span", "hint", "");
+  card.appendChild(mk("div", "keyhint", "↑↓ pindah · Enter/Spasi pilih · angka 1–9 · Tab ke tombol Kirim"));
+  actions.append(send, skip, hint);
+  card.appendChild(actions);
+  const answerOf = (b) => {
+    const picked = [...b.opts.querySelectorAll("button.chosen")].map(x => x.dataset.label);
+    const own = b.other.value.trim();
+    if (own) picked.push(own);
+    return picked.join(", ");
+  };
+  const ready = () => blocks.every(b => answerOf(b));
+  function refresh() {
+    const left = blocks.filter(b => !answerOf(b)).length;
+    send.disabled = left > 0;
+    hint.textContent = left ? (qs.length > 1 ? left + " pertanyaan belum dijawab" : "pilih jawaban dulu") : "";
+  }
+  function submit() {
+    if (!ready()) return;
+    const answers = {};
+    blocks.forEach(b => { answers[b.q.question] = answerOf(b); });
+    post("answer", { id: ev.id, value: JSON.stringify(answers) });
+  }
+  function pick(qd, q, btn) {
+    if (card.classList.contains("done")) return;
+    const b = blocks.find(x => x.qd === qd);
+    if (q.multi) btn.classList.toggle("chosen");
+    else {
+      b.opts.querySelectorAll("button").forEach(x => x.classList.toggle("chosen", x === btn));
+      b.other.value = "";
+    }
+    b.opts.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x.classList.contains("chosen") ? "true" : "false"));
+    refresh();
+    if (single) { submit(); return; }
+    if (!q.multi) {  // lanjut ke pertanyaan berikutnya yang belum dijawab
+      const next = blocks.find(x => !answerOf(x));
+      if (next) (next.opts.firstChild || next.other).focus({ preventScroll: true });
+      else send.focus({ preventScroll: true });
+    }
+  }
+  send.onclick = submit;
+  skip.onclick = () => post("answer", { id: ev.id, value: "skip" });
+  card.pickKey = (n) => {  // tombol 1-9: pilihan di pertanyaan pertama yang belum dijawab
+    const b = blocks.find(x => !answerOf(x)) || blocks[blocks.length - 1];
+    const btn = b && b.opts.children[n - 1];
+    if (btn) btn.click();
+  };
+  refresh();
+  asks.set(ev.id, { card, ev });
+  add(card);
+  if (!input.value && blocks[0]) (blocks[0].opts.firstChild || blocks[0].other).focus({ preventScroll: true });
+  title();
+}
+
+// ---------- pertanyaan izin / pilihan ----------
+function choose(id, o) {
+  const a = asks.get(id);
+  if (!a) return;
+  if (o.value === "no" && a.ev.reason) {
+    if (a.card.querySelector(".reason")) { a.card.querySelector(".reason input").focus(); return; }
+    const row = mk("div", "reason");
+    const inp = mk("input");
+    inp.placeholder = a.ev.reason; inp.setAttribute("aria-label", a.ev.reason);
+    const go = mk("button", "primary", "Kirim");
+    const submit = () => post("answer", { id, value: "no", reason: inp.value.trim() });
+    go.onclick = submit;
+    inp.onkeydown = (e) => {
+      if (e.key === "Enter") { e.preventDefault(); submit(); }
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); row.remove(); }
+    };
+    row.appendChild(inp); row.appendChild(go);
+    a.card.appendChild(row);
+    inp.focus();
+    return;
+  }
+  post("answer", { id, value: o.value });
+}
+
+// ---------- kolom chat ----------
+function autosize() {
+  input.style.height = "auto";
+  input.style.height = Math.min(input.scrollHeight + 2, window.innerHeight * 0.4) + "px";
+}
+function guard(cmd) {
+  const word = cmd.split(/\s/)[0].toLowerCase();
+  if (["/clear", "/resume", "/exit", "/quit"].includes(word) && (st.busy || st.tasks.length))
+    return confirm("Claude masih bekerja atau ada tugas background; " + word + " akan menghentikannya. Lanjut?");
+  return true;
+}
+function send() {
+  let text = input.value.trim();
+  if (pending.some(a => a.state === "busy")) { toast("Tunggu sebentar, lampiran masih diunggah…"); return; }
+  const files = pending.filter(a => a.state === "ok");
+  if (!text && !files.length) return;
+  askNotify();  // izin notifikasi diminta saat ada klik/ketikan (aturan browser)
+  if (files.length) {
+    if (/^[\/!]/.test(text) || (text.startsWith("#") && !text.startsWith("##"))) {
+      toast("Lampiran tidak bisa dikirim bersama /perintah, !command, atau # catatan"); return;
+    }
+    text = (text || "Lihat lampiran berikut.") + "\n\n" + ATT_HEAD + "\n"
+      + files.map(a => "- " + a.path + (a.image ? " (gambar)" : "")).join("\n");
+    pending.forEach(a => { if (a.url) URL.revokeObjectURL(a.url); });
+    pending.length = 0; renderChips();
+  } else {
+    if (!guard(text)) return;
+    if (copyCmd(text)) { sent.push(text); histIdx = -1; input.value = ""; autosize(); hideSugg(); return; }
+  }
+  const typed = input.value;
+  post("send", { text }).then(r => {
+    if (!r.failed) return;  // tidak sampai ke claude-code-mini: kembalikan ketikannya, jangan hilang diam-diam
+    if (!input.value) { input.value = typed; autosize(); }
+    toast("Pesan tidak terkirim: " + r.error + ". Ketikanmu dikembalikan ke kolom pesan; coba kirim lagi.", "err");
+  });
+  sent.push(text); histIdx = -1;
+  input.value = ""; autosize(); hideSugg();
+}
+document.querySelectorAll("[data-cmd]").forEach(b => b.onclick = () => {
+  const cmd = b.dataset.cmd;
+  if (cmd === "/exit" && !confirm("Tutup claude-code-mini? Percakapan tetap tersimpan dan bisa dilanjutkan nanti.")) return;
+  if (cmd === "/clear") { goConversation(cmd); return; }
+  if (!guard(cmd)) return;
+  post("send", { text: cmd });
+});
+$("send").onclick = send;
+$("stop").onclick = () => post("stop");
+function pickSetting(action, body) {
+  post(action, body).then(r => { if (r.ok === false) { toast("Tidak bisa diganti: " + (r.error || "ditolak"), "err"); selects(); } });
+}
+$("mode").onchange = (e) => pickSetting("mode", { mode: e.target.value });
+$("model").onchange = (e) => pickSetting("model", { model: e.target.value });
+$("effort").onchange = (e) => pickSetting("effort", { effort: e.target.value });
+
+function selects() {
+  const m = $("mode"), want = st.cycle.slice();
+  if (st.mode && !want.includes(st.mode)) want.push(st.mode);
+  if (m.dataset.sig !== want.join()) {
+    m.textContent = "";
+    want.forEach(k => { const o = mk("option", null, st.modes[k] || k); o.value = k; m.appendChild(o); });
+    m.dataset.sig = want.join();
+  }
+  m.value = st.mode;
+  m.classList.toggle("yolo", st.mode === "bypassPermissions");
+  const md = $("model"), entries = Object.entries(st.models);
+  if (st.model && !entries.some(([, v]) => v === st.model)) entries.push([st.model, st.model]);
+  const sig = entries.map(e => e.join("=") + ((st.modelInfo || {})[e[1]] || {}).label).join();
+  if (md.dataset.sig !== sig) {
+    md.textContent = "";
+    entries.forEach(([k, v]) => {
+      const info = (st.modelInfo || {})[v] || {};
+      const o = mk("option", null, info.label || (k === v ? v : k + " · " + v)); o.value = v; o.title = k + " · " + v; md.appendChild(o);
+    });
+    md.dataset.sig = sig;
+  }
+  md.value = st.model;
+  md.title = "Model Claude: " + st.model;
+  const ok = ((st.modelInfo || {})[st.model] || {}).efforts || [];  // level effort yang didukung model ini
+  const ef = $("effort"), levels = Object.keys(st.efforts).filter(k => !k || !ok.length || ok.includes(k));
+  if (st.effort && !levels.includes(st.effort)) levels.push(st.effort);
+  if (ef.dataset.sig !== levels.join()) {
+    ef.textContent = "";
+    levels.forEach(k => { const o = mk("option", null, st.efforts[k] || k); o.value = k; ef.appendChild(o); });
+    ef.dataset.sig = levels.join();
+  }
+  ef.value = st.effort;
+}
+
+// saran /perintah dan @path
+function hideSugg() { sugg.hidden = true; suggItems = []; input.setAttribute("aria-expanded", "false"); input.removeAttribute("aria-activedescendant"); }
+function scheduleSugg() { clearTimeout(suggTimer); suggTimer = setTimeout(updateSugg, 90); }
+async function updateSugg() {
+  const before = input.value.slice(0, input.selectionStart);
+  const word = (before.match(/(?<!\S)\S*$/) || [""])[0];
+  if (!((word.startsWith("/") && before.trimStart() === word) || word.startsWith("@"))) { hideSugg(); return; }
+  const r = await post("complete", { text: before });
+  if (input.value.slice(0, input.selectionStart) !== before) return;  // sudah berubah lagi
+  suggItems = r.items || []; suggIdx = 0;
+  if (!suggItems.length) { hideSugg(); return; }
+  sugg.textContent = "";
+  suggItems.forEach((it, i) => {
+    const d = mk("div", i === 0 ? "on" : null);
+    d.id = "sugg-" + i; d.setAttribute("role", "option"); d.setAttribute("aria-selected", i === 0 ? "true" : "false");
+    d.appendChild(document.createTextNode(it.label));
+    if (it.meta) d.appendChild(mk("span", null, it.meta));
+    d.onmousedown = (e) => { e.preventDefault(); applySugg(it); };
+    sugg.appendChild(d);
+  });
+  sugg.hidden = false;
+  input.setAttribute("aria-expanded", "true"); input.setAttribute("aria-activedescendant", "sugg-0");
+}
+function moveSugg(d) {
+  suggIdx = (suggIdx + d + suggItems.length) % suggItems.length;
+  [...sugg.children].forEach((c, i) => { c.classList.toggle("on", i === suggIdx); c.setAttribute("aria-selected", i === suggIdx ? "true" : "false"); });
+  input.setAttribute("aria-activedescendant", "sugg-" + suggIdx);
+  sugg.children[suggIdx].scrollIntoView({ block: "nearest" });
+}
+function applySugg(it) {
+  const pos = input.selectionStart, before = input.value.slice(0, pos), after = input.value.slice(pos);
+  const word = (before.match(/(?<!\S)\S*$/) || [""])[0], start = before.length - word.length;
+  input.value = before.slice(0, start) + it.value + after;
+  const np = start + it.value.length;
+  input.setSelectionRange(np, np);
+  hideSugg(); autosize(); input.focus();
+  if (it.value.endsWith("/") || it.value.endsWith("\\")) scheduleSugg();  // folder: lanjut ke isinya
+}
+
+input.addEventListener("input", () => { if (histIdx >= 0 && input.value !== sent[histIdx]) histIdx = -1; autosize(); scheduleSugg(); });
+input.addEventListener("blur", () => setTimeout(hideSugg, 150));
+input.addEventListener("keydown", (e) => {
+  if (!sugg.hidden && suggItems.length) {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); moveSugg(e.key === "ArrowDown" ? 1 : -1); return; }
+    if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+      const it = suggItems[suggIdx];
+      const word = (input.value.slice(0, input.selectionStart).match(/(?<!\S)\S*$/) || [""])[0];
+      if (!it.label.startsWith(word)) hideSugg();  // saran sudah basi (ketikan lebih cepat dari jawabannya)
+      else if (!(e.key === "Enter" && word === it.label)) { e.preventDefault(); applySugg(it); return; }
+    }
+    if (e.key === "Escape") { e.preventDefault(); hideSugg(); return; }
+  }
+  if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    if (e.isComposing || e.keyCode === 229) return;  // Enter untuk memilih kata di IME, bukan mengirim
+    if (!e.repeat) send();
+    return;
+  }
+  if (e.key === "Tab" && e.shiftKey) { e.preventDefault(); post("mode", { mode: "cycle" }); return; }
+  if (e.key === "Escape") { if (st.busy || st.asking) { e.preventDefault(); post("stop"); } return; }
+  if (e.key === "ArrowUp" && sent.length && (!input.value || (histIdx >= 0 && input.value === sent[histIdx]))) {
+    e.preventDefault(); histIdx = histIdx < 0 ? sent.length - 1 : Math.max(0, histIdx - 1);
+    input.value = sent[histIdx]; autosize();
+  } else if (e.key === "ArrowDown" && histIdx >= 0 && input.selectionStart === input.value.length) {
+    e.preventDefault(); histIdx += 1;
+    input.value = histIdx < sent.length ? sent[histIdx] : ""; if (histIdx >= sent.length) histIdx = -1; autosize();
+  }
+});
+document.addEventListener("keydown", (e) => {
+  const t = e.target, typing = t === input || t.tagName === "INPUT" || t.tagName === "SELECT";
+  if (typing) return;
+  if (e.key === "Escape" && (st.busy || st.asking)) { e.preventDefault(); post("stop"); return; }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;  // Ctrl/⌘+2 = pindah tab browser, bukan jawaban izin
+  if (/^[1-9]$/.test(e.key) && asks.size) {
+    const a = [...asks.values()].pop();
+    if (a.ev.kind === "questions") { e.preventDefault(); a.card.pickKey(Number(e.key)); return; }
+    const o = a.ev.options[Number(e.key) - 1];
+    if (o) { e.preventDefault(); choose(a.ev.id, o); }
+    return;
+  }
+  if (e.key.length === 1 && e.key !== " " && t.tagName !== "BUTTON") input.focus();  // mengetik di mana saja -> kolom pesan
+});
+
+$("histbtn").onclick = () => setSide(!sideOpen(), true);
+$("sidetoggle").onclick = () => setSide(!sideOpen(), true);
+$("sidehide").onclick = () => setSide(false, true);
+document.addEventListener("keydown", (e) => {  // Ctrl+B / ⌘B: tampilkan/sembunyikan sidebar (juga saat mengetik)
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "b") {
+    e.preventDefault(); setSide(!sideOpen(), sideWide());
+  }
+});
+$("sidenew").onclick = () => goConversation("/clear");
+document.addEventListener("click", (e) => {  // layar sempit: sidebar menutupi halaman, klik di luarnya = tutup
+  if (sideOpen() && !sideWide() && !$("side").contains(e.target) && !e.target.closest("#histbtn, #sidetoggle")) setSide(false, false);
+});
+{
+  const savedOpen = () => { try { return localStorage.getItem("ccmini.side") !== "0"; } catch (e) { return true; } };
+  document.body.classList.add("no-anim");
+  setSide(sideWide() && savedOpen(), false);
+  requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove("no-anim")));
+  // jendela dilebarkan/disempitkan: lebar = sidebar mengikuti pilihan terakhir, sempit = ditutup (jadi overlay)
+  window.matchMedia("(min-width: 860px)").addEventListener("change", (e) => setSide(e.matches && savedOpen(), false));
+}
+
+$("sesssearch").addEventListener("input", renderSessions);
+$("sesssearch").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); e.target.value = ""; renderSessions(); }
+});
+$("notifybtn").onclick = () => {
+  try { localStorage.setItem("ccmini.notify", notifyOn() ? "0" : "1"); } catch (e) { /* tanpa storage */ }
+  notifyUI(); askNotify();
+  toast(notifyOn() ? "Notifikasi aktif (saat tab ini tidak dilihat)" : "Notifikasi mati", "info");
+};
+notifyUI();
+document.addEventListener("pointerdown", unlockAudio, { once: true });
+$("noticeClose").onclick = () => { $("notice").hidden = true; };
+$("attach").onclick = () => $("fileinput").click();
+$("fileinput").onchange = (e) => { addFiles(e.target.files); e.target.value = ""; input.focus(); };
+document.addEventListener("paste", (e) => {
+  const cd = e.clipboardData, plain = cd ? cd.getData("text/plain") : "";
+  const fs = plain.trim() ? [] : [...((cd && cd.files) || [])];  // teks + gambar sekaligus (Excel, Numbers): pakai teksnya
+  if (fs.length) {  // gambar/screenshot/file di clipboard: jadi lampiran, di mana pun kursor berada
+    e.preventDefault(); addFiles(fs); input.focus();
+    toast((fs.length > 1 ? fs.length + " file" : (fs[0].type || "").startsWith("image/") ? "Gambar" : "File") + " ditempel sebagai lampiran", "paperclip");
+    return;
+  }
+  const t = e.target, typing = t === input || t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT";
+  const text = cd ? cd.getData("text/plain") : "";
+  if (text.length >= BIG_PASTE && (t === input || !typing) && !pasteInline) {  // tempelan raksasa: jadi lampiran .txt
+    e.preventDefault(); pasteSeq++;
+    addFiles([new File([text], "tempelan-" + pasteSeq + ".txt", { type: "text/plain" })]); input.focus();
+    toast("Teks panjang (" + Math.round(text.length / 1024) + " KB) dilampirkan sebagai file · Ctrl+Shift+V = tempel langsung", "paperclip");
+    return;
+  }
+  if (!typing && text) {  // tempel teks saat fokus di luar kolom pesan: masuk ke kolom pesan
+    e.preventDefault(); input.focus();
+    input.setRangeText(text, input.selectionStart, input.selectionEnd, "end"); autosize();
+  }
+});
+document.addEventListener("keydown", (e) => {
+  if (!$("lightbox").classList.contains("on")) return;
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeLightbox(); }
+  else if (e.key === "Tab") { e.preventDefault(); $("lightbox").focus(); }  // dialog: fokus tetap di dalam
+}, true);
+{
+  let depth = 0;
+  const hasFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+  window.addEventListener("dragenter", (e) => { if (hasFiles(e)) { e.preventDefault(); depth++; document.body.classList.add("dragging"); } });
+  window.addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault(); });
+  window.addEventListener("dragleave", () => { if (--depth <= 0) { depth = 0; document.body.classList.remove("dragging"); } });
+  window.addEventListener("drop", (e) => {
+    depth = 0; document.body.classList.remove("dragging");
+    if (!hasFiles(e) || !e.dataTransfer.files.length) return;
+    e.preventDefault(); addFiles(e.dataTransfer.files); input.focus();
+  });
+}
+
+// ---------- panel Perubahan: diff per giliran / belum masuk commit / branch + commit & PR (diadopsi dari T3 Code) ----------
+const chg = { view: "turn", open: false, loading: false, hasTurn: false, git: "" };
+function chgOpen() { return document.body.classList.contains("chg-open"); }
+function setChanges(open, view) {
+  if (view) chg.view = view;
+  if (open && innerWidth < 1400 && sideOpen()) setSide(false, false);  // layar sedang: beri ruang untuk chat + diff
+  document.body.classList.toggle("chg-open", open);
+  $("gitbtn").setAttribute("aria-pressed", open ? "true" : "false");
+  $("changes").inert = !open; $("changes").setAttribute("aria-hidden", open ? "false" : "true");
+  if (open) loadChanges();
+}
+function diffBody(path, text) {  // satu file: baris berwarna + nomor baris baru yang bisa diklik
+  const box = mk("div", "dl");
+  let newNo = 0, oldNo = 0;
+  text.replace(/\n$/, "").split("\n").forEach(line => {
+    if (/^(diff --git|index |--- |\+\+\+ |new file|deleted file|old mode|new mode|similarity|Binary files)/.test(line)) {
+      if (line.startsWith("Binary files")) { const d = mk("div", "h"); d.appendChild(mk("span", "n", "")); d.appendChild(mk("span", "c", "(file biner)")); box.appendChild(d); }
+      return;
+    }
+    const row = mk("div"), n = mk("span", "n"), c = mk("span", "c", line || " ");
+    const hm = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
+    if (hm) { oldNo = +hm[1]; newNo = +hm[2]; row.className = "h"; }
+    else if (line.startsWith("+")) { row.className = "a"; n.textContent = newNo; n.dataset.ln = newNo++; }
+    else if (line.startsWith("-")) { row.className = "r"; n.textContent = oldNo++; n.dataset.old = "1"; }
+    else if (line.startsWith("\\")) { /* \ No newline at end of file */ }
+    else { n.textContent = newNo; n.dataset.ln = newNo++; oldNo++; }
+    if (n.dataset.ln) {
+      n.title = "Rujuk " + path + ":" + n.dataset.ln + " di pesan";
+      n.onclick = () => insertRef(path + ":" + n.dataset.ln);
+    }
+    row.appendChild(n); row.appendChild(c); box.appendChild(row);
+  });
+  return box;
+}
+function insertRef(ref) {  // seperti komentar review inline T3 Code: rujukan baris masuk ke kolom pesan
+  const s = input.selectionStart, before = input.value.slice(0, s);
+  const tok = (before && !/\s$/.test(before) ? " " : "") + "`" + ref + "` ";
+  input.setRangeText(tok, s, input.selectionEnd, "end"); autosize(); input.focus();
+  toast(ref + " dirujuk di pesan", "map-pin");
+}
+function splitDiff(text, files) {  // urutan diff git = urutan numstat (sama-sama urut path)
+  const parts = (text || "").split(/\n(?=diff --git )/).filter(p => p.trim());
+  const map = new Map();
+  if (parts.length === files.length) files.forEach((f, i) => map.set(f.path, parts[i]));
+  else parts.forEach(p => { const f = files.find(f => p.includes(" b/" + f.path + "\n") || p.includes(" b/" + f.path)); if (f && !map.has(f.path)) map.set(f.path, p); });
+  return map;
+}
+async function loadChanges() {
+  if (!chgOpen() || chg.loading) return;
+  chg.loading = true;
+  document.querySelectorAll(".chg-tabs button").forEach(b => { const on = b.dataset.view === chg.view; b.classList.toggle("on", on); b.setAttribute("aria-selected", on ? "true" : "false"); b.tabIndex = on ? 0 : -1; });
+  const list = $("chglist"), sum = $("chgsum");
+  sum.textContent = "memuat…";
+  if (!list.children.length || list.querySelector(".chg-empty")) { list.textContent = ""; const sk = mk("div", "chg-loading"); for (let k = 0; k < 3; k++) sk.appendChild(mk("div")); list.appendChild(sk); }
+  try {
+    const r = await post("changes", { view: chg.view });
+    list.textContent = "";
+    if (!r.ok) { sum.textContent = r.branch ? "⎇ " + r.branch : ""; list.appendChild(mk("div", "chg-empty", r.error || "Tidak bisa membaca perubahan.")); return; }
+    sum.textContent = "";
+    sum.appendChild(document.createTextNode((r.branch ? "⎇ " + r.branch + " · " : "") + r.label + " · " + r.files.length + " file "));
+    sum.appendChild(mk("span", "add", "+" + r.add)); sum.appendChild(document.createTextNode(" "));
+    sum.appendChild(mk("span", "del", "−" + r.del));
+    if (!r.files.length) { list.appendChild(mk("div", "chg-empty", "Tidak ada perubahan.")); return; }
+    const parts = splitDiff(r.diff, r.files);
+    r.files.forEach((f, i) => {
+      const d = mk("details", "df"), s = mk("summary");
+      s.appendChild(mk("span", "st " + f.status, f.status));
+      const p = mk("span", "p", f.path); p.title = f.path; s.appendChild(p);
+      if (f.binary) s.appendChild(mk("span", "del", "biner"));
+      else { s.appendChild(mk("span", "add", "+" + f.add)); s.appendChild(mk("span", "del", "−" + f.del)); }
+      d.appendChild(s);
+      d.open = r.files.length <= 8 || i === 0;
+      let filled = false;
+      const fill = () => { if (filled) return; filled = true; d.appendChild(diffBody(f.path, parts.get(f.path) || "")); };
+      if (d.open) fill();
+      d.addEventListener("toggle", () => { if (d.open) fill(); });
+      list.appendChild(d);
+    });
+    if (r.truncated) list.appendChild(mk("div", "chg-empty", "… diff terlalu besar, sebagian dipotong. Persempit dengan /diff <file>."));
+  } finally { chg.loading = false; }
+}
+document.querySelectorAll(".chg-tabs button").forEach(b => b.onclick = () => { chg.view = b.dataset.view; loadChanges(); });
+$("gitbtn").onclick = () => setChanges(!chgOpen(), chgOpen() ? null : (chg.hasTurn ? "turn" : "uncommitted"));
+$("chgclose").onclick = () => setChanges(false);
+$("skip").onclick = (e) => { e.preventDefault(); input.focus(); };
+$("chgrefresh").onclick = () => loadChanges();
+$("chgcommit").onclick = () => post("send", { text: "/commit" });
+$("chgpr").onclick = () => { if (confirm("Push branch ini ke GitHub dan buat pull request? (Kamu tetap diminta menyetujui judul & deskripsinya dulu.)")) post("send", { text: "/pr" }); };
+$("chgask").onclick = () => {
+  const what = { turn: "perubahan dari giliran terakhir", uncommitted: "semua perubahan yang belum masuk commit", branch: "seluruh perubahan di branch ini dibanding main" }[chg.view];
+  post("send", { text: "Review " + what + " (pakai git diff). Cari bug, edge case, dan hal yang perlu dirapikan; jangan ubah file dulu, laporkan temuannya." });
+};
+document.addEventListener("keydown", (e) => {  // Ctrl+Shift+G: panel Perubahan · Esc: tutup panel
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "g" && !$("gitbtn").hidden) {
+    e.preventDefault(); setChanges(!chgOpen(), chgOpen() ? null : (chg.hasTurn ? "turn" : "uncommitted"));
+  }
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "v") { pasteInline = true; setTimeout(() => { pasteInline = false; }, 400); }
+  if (e.key === "Escape" && chgOpen() && !st.busy && !st.asking && !asks.size) { setChanges(false); }
+});
+H.changes = (ev) => {  // kartu "N file berubah" di bawah jawaban giliran itu
+  chg.hasTurn = true;
+  const card = mk("div", "changes-card");
+  const lead = mk("span", "lead"); lead.innerHTML = icon("git-diff"); lead.appendChild(document.createTextNode(ev.files.length + " file berubah"));
+  card.appendChild(lead);
+  card.appendChild(mk("span", "add", "+" + ev.add)); card.appendChild(mk("span", "del", "−" + ev.del));
+  const names = mk("span", "files", ev.files.map(f => f.path).join(", ")); names.title = ev.files.map(f => f.status + " " + f.path).join("\n");
+  card.appendChild(names);
+  const b = mk("button", null, "Lihat perubahan"); b.onclick = () => setChanges(true, "turn"); card.appendChild(b);
+  const c = mk("button", null, "Commit"); c.title = "Commit semua perubahan (/commit)"; c.onclick = () => post("send", { text: "/commit" }); card.appendChild(c);
+  add(card);
+  if (!replaying && chgOpen()) loadChanges();
+};
+H.open_changes = (ev) => { if (!replaying) setChanges(true, ev.view || "uncommitted"); };
+{
+  const baseStatus = H.status;
+  H.status = (s) => {
+    baseStatus(s);
+    const g = s.git || "";
+    $("gitbtn").hidden = !s.is_git;
+    if (g !== chg.git) {
+      chg.git = g;
+      $("gittext").textContent = g.replace(/^⎇\s*/, "") || "Perubahan";  // ikon cabang sudah ada di tombol
+      $("gitbtn").classList.toggle("dirty", g.includes("±"));
+      if (chgOpen() && !st.busy) loadChanges();
+    }
+  };
+}
+// ---------- dashboard biaya (/cost): data dari catatan lokal usage.jsonl ----------
+const fmtUsd = (v) => v > 0 && v < 0.01 ? "<$0.01" : "$" + (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2));
+const fmtDay = (d) => { const [y, m, dd] = d.split("-").map(Number); return dd + " " + ["Jan","Feb","Mar","Apr","Mei","Jun","Jul","Agu","Sep","Okt","Nov","Des"][m - 1]; };
+function niceMax(v) { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))); for (const k of [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (k * p >= v) return k * p; return 10 * p; }
+const fmtTick = (v, max) => "$" + (max >= 10 ? Math.round(v) : max >= 1 ? v.toFixed(1) : v.toFixed(2));  // satu gaya per sumbu
+const SVGNS = "http://www.w3.org/2000/svg";
+const sv = (tag, attrs, text) => { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; return e; };
+function dailyChart(days) {
+  const W = 640, H = 200, L = 48, R = 8, T = 20, B = 28, ih = H - T - B, n = days.length, band = (W - L - R) / n;
+  const bw = Math.min(24, band - 2), max = niceMax(Math.max(...days.map(d => d.cost)));
+  const box = mk("div", "ucol"), tip = mk("div", "utip"); tip.hidden = true;
+  const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Biaya per hari, 30 hari terakhir" });
+  [0, 0.5, 1].forEach(f => {  // garis bantu tipis + angka sumbu yang bulat
+    const y = T + ih - f * ih;
+    svg.appendChild(sv("line", { class: "grid", x1: L, x2: W - R, y1: y, y2: y }));
+    svg.appendChild(sv("text", { class: "axis", x: L - 8, y: y + 4, "text-anchor": "end" }, fmtTick(max * f, max)));
+  });
+  const peak = days.reduce((a, d, i) => d.cost > days[a].cost ? i : a, 0);
+  days.forEach((d, i) => {
+    const x = L + i * band + (band - bw) / 2, h = d.cost > 0 ? Math.max(2, d.cost / max * ih) : 0, y = T + ih - h, r = Math.min(4, h);
+    const hit = sv("rect", { class: "hit", x: L + i * band, y: T, width: band, height: ih, tabindex: 0,
+      "aria-label": fmtDay(d.date) + ": " + fmtUsd(d.cost) + ", " + d.turns + " giliran" });
+    const show = () => { tip.textContent = ""; const b = mk("b", null, fmtUsd(d.cost)); tip.append(b, document.createTextNode(" · " + fmtDay(d.date) + " · " + d.turns + " giliran"));
+      const fx = (x + bw / 2) / W; tip.style.left = (fx * 100) + "%"; tip.style.top = ((Math.min(y, T + ih - 8) - 8) / H * 100) + "%";
+      tip.style.transform = fx > 0.75 ? "translate(-100%, -100%)" : fx < 0.25 ? "translate(0, -100%)" : "translate(-50%, -100%)";  // tetap di dalam kartu
+      tip.hidden = false; };
+    hit.addEventListener("pointerenter", show); hit.addEventListener("focus", show);
+    hit.addEventListener("pointerleave", () => { tip.hidden = true; }); hit.addEventListener("blur", () => { tip.hidden = true; });
+    svg.appendChild(hit);
+    // ujung data membulat 4px, dasar persegi
+    if (h > 0) svg.appendChild(sv("path", { class: "bar", d: `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + bw - r}Q${x + bw},${y} ${x + bw},${y + r}V${y + h}Z` }));
+    else svg.appendChild(sv("g", {}));
+    if (i === peak && d.cost > 0) svg.appendChild(sv("text", { class: "vlab", x: x + bw / 2, y: y - 6, "text-anchor": "middle" }, fmtUsd(d.cost)));
+    if (i === 0 || i === n - 1 || i === Math.floor(n / 2)) svg.appendChild(sv("text", { class: "axis", x: x + bw / 2, y: H - 8, "text-anchor": "middle" }, fmtDay(d.date)));
+  });
+  box.append(svg, tip);
+  return box;
+}
+function hbars(items, total) {
+  const box = mk("div", "hbars"), max = Math.max(...items.map(i => i.cost), 1e-9);
+  items.forEach(it => {
+    const row = mk("div", "hbar"), tr = mk("div", "track"), f = mk("div", "fill");
+    f.style.width = Math.max(0.5, it.cost / max * 100) + "%"; tr.appendChild(f);
+    const n = mk("span", "n", it.name); n.title = it.name;
+    row.append(n, tr, mk("span", "c", fmtUsd(it.cost)));
+    row.setAttribute("aria-label", it.name + ": " + fmtUsd(it.cost) + (total ? " (" + Math.round(it.cost / total * 100) + "%)" : ""));
+    box.appendChild(row);
+  });
+  return box;
+}
+async function openUsage() {
+  const dlg = $("usage"), body = $("usagebody");
+  if (!dlg.open) dlg.showModal();
+  const r = await post("usage", {});
+  body.textContent = "";
+  if (!r || !r.days) { body.appendChild(mk("p", "empty-u", "Data biaya tidak bisa dibaca.")); return; }
+  const kp = mk("div", "kpis");
+  [["Hari ini", r.today], ["7 hari", r.week], ["30 hari", r.month], ["Giliran (30 hari)", r.turns]].forEach(([l, v]) => {
+    const k = mk("div", "kpi"); k.append(mk("div", "l", l), mk("div", "v", typeof v === "number" && l.startsWith("Giliran") ? String(v) : fmtUsd(v))); kp.appendChild(k);
+  });
+  body.appendChild(kp);
+  if (!r.turns) { body.appendChild(mk("p", "empty-u", "Belum ada biaya tercatat 30 hari terakhir. Angkanya muncul di sini setelah giliran pertama.")); return; }
+  body.appendChild(mk("h3", null, "Per hari"));
+  body.appendChild(dailyChart(r.days));
+  body.appendChild(mk("h3", null, "Per model"));
+  body.appendChild(hbars(r.models, r.month));
+  body.appendChild(mk("h3", null, "Per folder proyek"));
+  body.appendChild(hbars(r.repos, r.month));
+  const det = mk("details"); det.appendChild(mk("summary", null, "Lihat sebagai tabel"));
+  const tb = mk("table"), hd = mk("tr");
+  [["Tanggal", ""], ["Biaya", "r"], ["Giliran", "r"]].forEach(([h, c]) => { const th = mk("th", c || null, h); th.scope = "col"; hd.appendChild(th); });
+  tb.appendChild(hd);
+  r.days.slice().reverse().filter(d => d.turns).forEach(d => { const tr = mk("tr"); tr.append(mk("td", null, fmtDay(d.date) + " " + d.date.slice(0, 4)), mk("td", "r", "$" + d.cost.toFixed(4)), mk("td", "r", String(d.turns))); tb.appendChild(tr); });
+  det.appendChild(tb); body.appendChild(det);
+  body.appendChild(mk("p", "empty-u", "Dari catatan lokal di komputer ini (usage.jsonl), semua percakapan dan folder. Tagihan resmi ada di console Anthropic."));
+}
+$("cost").onclick = openUsage;
+H.open_usage = () => { if (!replaying) openUsage(); };
+
+// ---------- percakapan paralel: beberapa percakapan jalan bersamaan, pindah tanpa menghentikan ----------
+const drafts = {}, slotPrev = {};
+function switchSlot(id) {
+  if (!id || id === st.slot) return;
+  drafts[st.slot] = input.value;  // ketikan yang belum dikirim tetap milik percakapannya
+  st.slot = id; closed = false;
+  if (es) es.close();
+  lastSeq = 0; replaying = true;
+  Object.assign(st, { busy: false, asking: false, tasks: [] });
+  switching(true);
+  input.disabled = false; $("send").disabled = false; banner("");
+  input.value = drafts[id] || ""; autosize();
+  connect(); renderRunning(); loadSessions();
+  chg.git = ""; chg.hasTurn = false; if (chgOpen()) loadChanges();
+  input.focus({ preventScroll: true });
+}
+function slotState(x) {
+  const wt = x.worktree ? " · worktree " + x.worktree : "";
+  if (x.asking) return ["rd-ask", "menunggu jawabanmu" + wt];
+  if (x.busy) return ["rd-busy", "sedang bekerja" + (x.tasks ? " · " + x.tasks + " tugas background" : "") + wt];
+  return ["rd-idle", (x.tasks ? x.tasks + " tugas background · " : "siap · ") + x.cost + wt];
+}
+function renderRunning() {
+  const many = st.slots.length > 1;
+  $("running").hidden = !many;
+  const badge = $("runcount");
+  badge.hidden = !many; badge.textContent = st.slots.length;
+  badge.classList.toggle("warn", st.slots.some(x => x.asking && x.id !== st.slot));
+  if (!many) return;
+  const list = $("runlist");
+  list.textContent = "";
+  st.slots.forEach(x => {
+    const [kind, what] = slotState(x);
+    const cur = x.id === st.slot;
+    const row = mk("div", "sess" + (cur ? " on" : ""));
+    const open = mk("button", "open"); open.type = "button"; open.title = x.title;
+    const t = mk("span", "t"); t.appendChild(mk("span", "rdot " + kind)); t.appendChild(document.createTextNode(x.title));
+    open.append(t, mk("span", "w", what));
+    if (cur) open.setAttribute("aria-current", "true");
+    open.onclick = () => { switchSlot(x.id); if (!sideWide()) setSide(false, false); };
+    const acts = mk("div", "acts");
+    acts.appendChild(iconBtn(ICON_X, "Tutup percakapan ini (prosesnya dihentikan, percakapannya tetap tersimpan di riwayat)", () => closeSlot(x)));
+    row.append(open, acts);
+    list.appendChild(row);
+  });
+}
+function closeSlot(x) {
+  if ((x.busy || x.tasks) && !confirm("Claude masih bekerja di percakapan ini. Tutup dan hentikan prosesnya?")) return;
+  post("close", { id: x.id }).then(r => {
+    if (!r.ok) { toast(r.error || "Tidak bisa ditutup", "err"); return; }
+    st.slots = r.items || st.slots.filter(y => y.id !== x.id);
+    if (x.id === st.slot && st.slots.length) switchSlot(st.slots[0].id);
+    renderRunning(); loadSessions();
+  });
+}
+async function loadSlots() {
+  const r = await post("slots", {});
+  if (!r || !Array.isArray(r.items)) return;
+  r.items.forEach(x => {  // percakapan lain selesai / butuh izin: kabari (yang sedang dilihat ditangani status biasa)
+    const prev = slotPrev[x.id];
+    if (prev && x.id !== st.slot) {
+      if (!prev.asking && x.asking) { toast(x.title + ": Claude menunggu jawabanmu", "lock-simple"); announce("Percakapan lain, " + x.title + ": Claude menunggu jawabanmu"); notify("🔐 Claude minta izin", x.title); }
+      else if (prev.busy && !x.busy && !x.asking) { toast(x.title + ": selesai", "ok"); announce("Percakapan lain, " + x.title + ": selesai"); notify("✓ Claude selesai", x.title); }
+    }
+    slotPrev[x.id] = x;
+  });
+  const sig = JSON.stringify(r.items);
+  if (sig !== st.slotsSig) { st.slotsSig = sig; st.slots = r.items; renderRunning(); if (sideOpen()) renderSessions(); }
+}
+setInterval(loadSlots, 1500);
+$("runcount").onclick = (e) => { e.stopPropagation(); setSide(true, true); };
+
+// ---------- panah ↑/↓ di kartu izin / pertanyaan: pindah pilihan, Enter/Spasi = pilih ----------
+document.addEventListener("keydown", (e) => {
+  if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key) || e.ctrlKey || e.metaKey || e.altKey) return;
+  const t = e.target, typing = t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT";
+  let card = t.closest ? t.closest(".ask:not(.done)") : null;
+  if (!card) {  // fokus di luar kartu (mis. setelah klik di halaman): panah langsung ke kartu yang menunggu
+    if (typing || !asks.size) return;
+    card = [...asks.values()].pop().card;
+    const first = card.querySelector(".opts button:not(:disabled)");
+    if (first) { e.preventDefault(); first.focus(); first.scrollIntoView({ block: "nearest" }); }
+    return;
+  }
+  if (typing && !["ArrowUp", "ArrowDown"].includes(e.key)) return;  // ←/→ di kolom teks = geser kursor teks
+  const items = [...card.querySelectorAll(".opts button:not(:disabled), input.other, .reason input")];
+  const i = items.indexOf(t);
+  if (i < 0) return;
+  const j = e.key === "Home" ? 0 : e.key === "End" ? items.length - 1
+    : Math.max(0, Math.min(items.length - 1, i + (e.key === "ArrowUp" || e.key === "ArrowLeft" ? -1 : 1)));
+  e.preventDefault();
+  items[j].focus(); items[j].scrollIntoView({ block: "nearest" });
+});
+
+// ---------- menu Aksi proyek (/run) ----------
+document.body.appendChild($("actmenu"));  // di luar dock: backdrop-filter dock menjadi acuan position:fixed
+let actItems = [];
+async function loadActions() {
+  const r = await post("actions", {});
+  actItems = (r && r.items) || [];
+  $("actbtn").hidden = !actItems.length;
+}
+$("actbtn").onclick = (e) => {
+  e.stopPropagation();
+  const m = $("actmenu");
+  if (!m.hidden) { m.hidden = true; return; }
+  m.textContent = "";
+  actItems.forEach((a, i) => {
+    const b = mk("button"); b.setAttribute("role", "menuitem");
+    const nm = mk("span"); nm.innerHTML = icon("play"); nm.appendChild(document.createTextNode(" " + a.name));
+    b.appendChild(nm); b.appendChild(mk("small", null, a.command));
+    b.onclick = () => { closeActMenu(false); input.focus(); post("send", { text: "/run " + (i + 1) }); };
+    m.appendChild(b);
+  });
+  m.appendChild(mk("div", "menu-note", "Dari " + (actItems[0] && actItems[0].source || "file aksi") + " · output ikut dikirim ke Claude"));
+  m.hidden = false;
+  const r = $("actbtn").getBoundingClientRect();
+  m.style.left = Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 8)) + "px";
+  m.style.top = Math.max(8, r.top - m.offsetHeight - 8) + "px";
+  $("actbtn").setAttribute("aria-expanded", "true");
+  const first = m.querySelector("button"); if (first) first.focus();
+};
+function closeActMenu(focusBtn) {
+  if ($("actmenu").hidden) return;
+  $("actmenu").hidden = true; $("actbtn").setAttribute("aria-expanded", "false");
+  if (focusBtn) $("actbtn").focus();
+}
+$("actmenu").addEventListener("keydown", (e) => {
+  const items = [...$("actmenu").querySelectorAll("button")], i = items.indexOf(document.activeElement);
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeActMenu(true); }
+  else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault(); e.stopPropagation();
+    items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length].focus();
+  } else if (e.key === "Tab") closeActMenu(false);
+});
+document.addEventListener("click", (e) => { if (!$("actmenu").hidden && !$("actmenu").contains(e.target)) closeActMenu(false); });
+
+applyTheme();
+chat.appendChild(emptyState());
+autosize();
+setChanges(false);
+connect();
+loadActions();
+})();
