@@ -1,4 +1,4 @@
-"""Logo claude-code-mini: atom yang dimiringkan dengan cincin seperti Saturnus.
+"""Logo claude-code-mini: atom tegak dan simetris dengan cincin datar seperti Saturnus.
 
 Satu sumber untuk semua versi logo. Skrip ini menulis docs/images/logo.svg dan mengganti logo yang tertanam di
 src/gui/page.html (favicon + tanda di bar atas), src/gui/app.js (layar kosong), dan src/80_gui.py (halaman login).
@@ -20,10 +20,11 @@ ROOT = Path(__file__).resolve().parents[1]
 FG, ACCENT, TILE, TILE_EDGE = "#EDEDED", "#8AB4FF", "#181818", "#313131"
 
 C = 128.0
-TILT = -22.0  # kemiringan seluruh logo (derajat)
 ATOM = 0.80  # skala atom di dalam cincin
 ORBIT_RX, ORBIT_RY = 106.0, 40.0
-ELECTRONS = ((219.8, 108.0), (99.4, 217.5), (64.8, 58.5))  # posisi elektron di atom tegak (logo lama, sudah dituning)
+ORBIT_ANGLES = (90, 30, 150)  # satu orbit tegak + dua orbit yang saling bercermin terhadap sumbu tegak
+# elektron di ujung orbit: atas (orbit tegak), kiri-bawah & kanan-bawah -> segitiga sama sisi, simetris kiri-kanan
+ELECTRON_TIPS = ((90, -1), (30, 1), (150, 1))  # (sudut orbit, ujung: +1/-1)
 RING_RX, RING_RY = 124.0, 30.0
 
 
@@ -31,22 +32,17 @@ def f(x: float) -> str:
     return f"{x:.1f}".rstrip("0").rstrip(".")
 
 
-def rot(x: float, y: float, deg: float) -> tuple[float, float]:
-    a = math.radians(deg)
-    dx, dy = x - C, y - C
-    return C + dx * math.cos(a) - dy * math.sin(a), C + dx * math.sin(a) + dy * math.cos(a)
-
-
 def electrons() -> list[tuple[float, float]]:
-    return [rot(C + (x - C) * ATOM, C + (y - C) * ATOM, TILT) for x, y in ELECTRONS]
+    r = ORBIT_RX * ATOM
+    return [(C + side * r * math.cos(math.radians(a)), C + side * r * math.sin(math.radians(a))) for a, side in ELECTRON_TIPS]
 
 
 def orbits(attrs: str) -> str:
-    """3 orbit atom (sudah diskala dan dimiringkan)."""
-    tr = f"rotate({f(TILT)} 128 128) translate(128 128) scale({ATOM}) translate(-128 -128)"
+    """3 orbit atom (sudah diskala)."""
+    tr = f"translate(128 128) scale({ATOM}) translate(-128 -128)"
     return (f'<g transform="{tr}"{attrs}>'
             + "".join(f'<ellipse cx="128" cy="128" rx="{f(ORBIT_RX)}" ry="{f(ORBIT_RY)}"'
-                      + (f' transform="rotate({a} 128 128)"' if a else "") + "/>" for a in (0, 60, 120))
+                      + (f' transform="rotate({a} 128 128)"' if a else "") + "/>" for a in ORBIT_ANGLES)
             + "</g>")
 
 
@@ -54,7 +50,7 @@ def ring_half(front: bool, attrs: str) -> str:
     """Setengah cincin: depan = bagian bawah (lebih dekat ke kita), belakang = bagian atas."""
     sweep = 1 if front else 0
     d = f"M{f(C + RING_RX)} 128A{f(RING_RX)} {f(RING_RY)} 0 0 {sweep} {f(C - RING_RX)} 128"
-    return f'<path transform="rotate({f(TILT)} 128 128)" d="{d}"{attrs}/>'
+    return f'<path d="{d}"{attrs}/>'
 
 
 def mark(uid: str, stroke: float, ring: float, e_r: float, nuc: float, gap: float, classes: bool) -> str:
