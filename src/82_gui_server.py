@@ -373,6 +373,14 @@ class GuiApp:
         """Aksi tingkat aplikasi (daftar/buka/tutup percakapan); selebihnya diteruskan ke percakapan `body.slot`."""
         if action == "slots":
             return {"ok": True, "items": self.summary()}
+        if action == "lang":  # one language for the whole app: every conversation tab switches together
+            code = lang_code(body.get("lang"))
+            if code is None:
+                return {"ok": False, "error": T("unknown language", "bahasa tidak dikenal")}
+            set_lang(code)
+            for sl in list(self.slots.values()):
+                sl.ui.language_changed()
+            return {"ok": True, "lang": code}
         if action == "spawn":
             from_slot = self.get(body.get("slot"))
             sid = str(body.get("resume") or "")

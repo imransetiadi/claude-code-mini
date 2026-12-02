@@ -177,6 +177,11 @@ class UIViewMixin:
     def models_changed(self) -> None:
         """Daftar model dari mesin Claude Code sudah dimuat. GUI: daftar pilihan model diperbarui."""
 
+    def language_changed(self) -> None:
+        """/language switched the interface language: refresh texts this UI copied earlier (command help, Tab)."""
+        for name, desc in LOCAL_COMMANDS.items():
+            self.prompt.commands[name] = desc
+
     def new_view(self, kind: str, session_id: str | None) -> None:
         """Percakapan berganti ("clear" = baru, "resume" = lanjutkan). Terminal: cuplikan riwayat di bawah yang lama.
         GUI (WebUI): layar dibersihkan dan isi percakapan yang dilanjutkan ditampilkan lengkap."""

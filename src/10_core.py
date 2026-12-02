@@ -232,6 +232,7 @@ LOCAL_COMMANDS = {
     "/statusline": "baris status buatanmu di bawah prompt: output sebuah command ( /statusline <command> · off )",
     "/vim": "mode vim di kolom ketik: on / off (tersimpan)",
     "/clear": "mulai percakapan baru (konteks lama dibuang)",
+    "/language": "tampilan dalam bahasa Inggris atau Indonesia ( /language en · /language id )",
     "/exit": "keluar",
 }
 
@@ -269,7 +270,7 @@ if WINDOWS:  # Alt+Enter dipakai Windows Terminal untuk layar penuh: tawarkan \ 
     SHORTCUTS_TEXT = SHORTCUTS_TEXT.replace(" atau [cyan]Alt+Enter[/]", "")
 
 # Nama lain untuk perintah lokal (ditampilkan di /help, tidak ikut di daftar Tab supaya menunya tetap pendek).
-COMMAND_ALIASES = {"/quit": "/exit", "/kill": "/stop", "/parallel": "/paralel"}
+COMMAND_ALIASES = {"/quit": "/exit", "/kill": "/stop", "/parallel": "/paralel", "/bahasa": "/language", "/lang": "/language"}
 
 # Kata yang diterima Claude Code untuk membatalkan goal (+ padanan Indonesia yang kita ubah ke "clear").
 GOAL_CLEAR_WORDS = {"clear", "stop", "off", "reset", "none", "cancel"}

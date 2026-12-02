@@ -98,6 +98,25 @@ def check_memory_watch(ui: Any) -> None:
             memory_changed(ui, *watch)
 
 
+@command("/language")
+async def cmd_language(client: Any, ui: UI, arg: str) -> Any:
+    """/language [en|id]: interface language for the terminal and the GUI, remembered for next time."""
+    code = lang_code(arg) if arg else None
+    if not arg:
+        console.print(T(f"Language: [bold]{LANGS[LANG]}[/]. Switch with /language en or /language id",
+                        f"Bahasa: [bold]{LANGS[LANG]}[/]. Ganti dengan /language en atau /language id"))
+        return None
+    if code is None:
+        console.print(T(f"[yellow]Unknown language: {rich_escape(arg)}.[/] Choose en (English) or id (Indonesian).",
+                        f"[yellow]Bahasa tidak dikenal: {rich_escape(arg)}.[/] Pilih en (Inggris) atau id (Indonesia)."))
+        return None
+    set_lang(code)
+    ui.language_changed()
+    console.print(T(f"[green]✓ Language: {LANGS[code]}[/] [dim](remembered for next time)[/]",
+                    f"[green]✓ Bahasa: {LANGS[code]}[/] [dim](diingat untuk berikutnya)[/]"))
+    return None
+
+
 @command("/memory")
 async def cmd_memory(client: Any, ui: UI, arg: str) -> Any:
     word, _, rest = arg.partition(" ")

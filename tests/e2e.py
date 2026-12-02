@@ -79,6 +79,7 @@ def env(isolate=True, **extra):
     e.update(ANTHROPIC_API_KEY="sk-ant-fake-test-key", ANTHROPIC_BASE_URL=f"http://127.0.0.1:{PORT}",
              CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", CCMINI_NO_CAFFEINATE="1", TERM="xterm-256color",
              CCMINI_CLIPBOARD="osc52",  # /copy tidak menyentuh clipboard asli komputer; hasilnya dibaca dari log PTY
+             CCMINI_LANG="id",  # tes lama memeriksa teks Indonesia; tes bahasa Inggris memakai lang="en"
              PYTHONIOENCODING="")
     e.pop("PYTHONIOENCODING")
     if isolate:

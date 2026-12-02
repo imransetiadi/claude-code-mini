@@ -276,6 +276,77 @@ KEY_RE = re.compile(r"^sk-ant-[A-Za-z0-9_-]{10,}$")
 CONSOLE_KEYS_URL = "https://platform.claude.com/settings/keys"
 
 
+# ---------- language: English (default) or Indonesian ----------
+# Every user-visible text is written as T("English", "Indonesian"); T picks by the current language. Texts kept in
+# module-level constants are (re)built by functions marked @localized, so /language takes effect immediately.
+# Order of precedence: --lang (this run) > CCMINI_LANG > ~/.config/claude-code-mini/config.json > English.
+LANGS = {"en": "English", "id": "Bahasa Indonesia"}
+LANG_ALIASES = {"en": "en", "english": "en", "inggris": "en", "id": "id", "indonesia": "id", "indonesian": "id",
+                "bahasa": "id", "in": "id"}
+CONFIG_FILE = CONFIG_DIR / "config.json"
+
+
+def read_config() -> dict[str, Any]:
+    try:
+        import json
+
+        data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_config(**changes: Any) -> None:
+    import json
+
+    data = {**read_config(), **changes}
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = CONFIG_FILE.with_name(".config.json.new")
+    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, CONFIG_FILE)
+
+
+def lang_code(value: Any) -> str | None:
+    return LANG_ALIASES.get(str(value or "").strip().lower())
+
+
+def detect_lang() -> str:
+    argv = sys.argv[1:]
+    for i, a in enumerate(argv):  # --lang is read here already, so texts built at import time are right
+        if a == "--lang" and i + 1 < len(argv) and lang_code(argv[i + 1]):
+            return lang_code(argv[i + 1])  # type: ignore[return-value]
+        if a.startswith("--lang=") and lang_code(a.split("=", 1)[1]):
+            return lang_code(a.split("=", 1)[1])  # type: ignore[return-value]
+    return lang_code(os.environ.get("CCMINI_LANG")) or lang_code(read_config().get("language")) or "en"
+
+
+LANG = detect_lang()
+_LOCALIZED: list[Any] = []
+
+
+def T(en: str, id_: str) -> str:
+    """The text in the current language: T("Done", "Selesai")."""
+    return id_ if LANG == "id" else en
+
+
+def localized(fn: Any) -> Any:
+    """Decorator: fn (re)builds module-level texts with T(); run now and again whenever the language changes."""
+    _LOCALIZED.append(fn)
+    fn()
+    return fn
+
+
+def set_lang(lang: str, save: bool = True) -> None:
+    """Switch the language for everything printed from now on (and remember it when save=True)."""
+    global LANG
+    LANG = lang
+    for fn in _LOCALIZED:
+        fn()
+    if save:
+        with contextlib.suppress(OSError):
+            write_config(language=lang)
+
+
 def tilde(path: Path) -> str:
     """~/… untuk path di dalam folder home (lebih pendek dan tidak menampilkan nama user), path utuh kalau tidak."""
     try:

@@ -8,6 +8,7 @@ from pathlib import Path
 sys.argv = ["claude-code-mini"]
 import importlib.util
 import os
+os.environ["CCMINI_LANG"] = "id"  # tes ini memeriksa teks Indonesia (dipilih saat import); bagian bahasa Inggris ganti sendiri
 _spec = importlib.util.spec_from_file_location("ccm", os.environ.get("CCMINI_SCRIPT") or str(Path(__file__).resolve().parents[1] / "claude-code-mini.py"))
 ng = importlib.util.module_from_spec(_spec); sys.modules["ccm"] = ng; _spec.loader.exec_module(ng)
 from claude_agent_sdk._internal.message_parser import parse_message

@@ -10,6 +10,7 @@
 set -euo pipefail
 mode="${1:-root}"
 export DEBIAN_FRONTEND=noninteractive
+export CCMINI_LANG=id  # tes ini memeriksa teks Indonesia
 # archive.ubuntu.com kadang tidak terjangkau (gangguan di sisi Ubuntu, atau dari runner CI). apt mencoba ulang tiap
 # unduhan, dan kalau mirror utama tetap gagal, container ini beralih ke mirror Azure (yang juga dipakai runner GitHub).
 # Daftar paket yang sudah beralih itu dipakai juga oleh apt-get yang dijalankan installer.

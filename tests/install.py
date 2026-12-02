@@ -78,6 +78,7 @@ def inst_env(**extra):
     for k in ("ANTHROPIC_API_KEY", "CCMINI_SOURCE", "CCMINI_NEW_KEY", "CCMINI_PYTHON", "CCMINI_REF", "CCMINI_REPO",
               "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_BIN_HOME", "ZDOTDIR"):
         e.pop(k, None)
+    e["CCMINI_LANG"] = "id"  # tes ini memeriksa teks installer dan aplikasi dalam bahasa Indonesia
     e.update(ANTHROPIC_BASE_URL=f"http://127.0.0.1:{PORT}", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",
              CCMINI_NO_CAFFEINATE="1", TERM="xterm-256color")
     # PATH tanpa .local/bin milik HOME asli: perintah yang dipakai tes pasti hasil instalasi ini

@@ -77,6 +77,9 @@ def main() -> None:
     p.add_argument("--on-limit", choices=sorted(LIMIT_ALIASES), metavar="{otomatis,manual,tanya}",
                    help="kalau kena limit API: lanjut otomatis saat reset, manual, atau tanya dulu (bawaan: pilihan "
                         "terakhir dari /limit, atau tanya)")
+    p.add_argument("--lang", choices=sorted(LANG_ALIASES), metavar="{en,id}",
+                   help="interface language for this run: en (English, default) or id (Indonesian); "
+                        "/language remembers a choice")
     p.add_argument("--yolo", action="store_true", help="semua tool jalan tanpa tanya izin - hati-hati!")
     p.add_argument("-c", "--continue", dest="cont", action="store_true", help="lanjutkan percakapan terakhir")
     p.add_argument("-r", "--resume", nargs="?", const="", metavar="SESSION_ID",

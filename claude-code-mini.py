@@ -276,6 +276,77 @@ KEY_RE = re.compile(r"^sk-ant-[A-Za-z0-9_-]{10,}$")
 CONSOLE_KEYS_URL = "https://platform.claude.com/settings/keys"
 
 
+# ---------- language: English (default) or Indonesian ----------
+# Every user-visible text is written as T("English", "Indonesian"); T picks by the current language. Texts kept in
+# module-level constants are (re)built by functions marked @localized, so /language takes effect immediately.
+# Order of precedence: --lang (this run) > CCMINI_LANG > ~/.config/claude-code-mini/config.json > English.
+LANGS = {"en": "English", "id": "Bahasa Indonesia"}
+LANG_ALIASES = {"en": "en", "english": "en", "inggris": "en", "id": "id", "indonesia": "id", "indonesian": "id",
+                "bahasa": "id", "in": "id"}
+CONFIG_FILE = CONFIG_DIR / "config.json"
+
+
+def read_config() -> dict[str, Any]:
+    try:
+        import json
+
+        data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_config(**changes: Any) -> None:
+    import json
+
+    data = {**read_config(), **changes}
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = CONFIG_FILE.with_name(".config.json.new")
+    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, CONFIG_FILE)
+
+
+def lang_code(value: Any) -> str | None:
+    return LANG_ALIASES.get(str(value or "").strip().lower())
+
+
+def detect_lang() -> str:
+    argv = sys.argv[1:]
+    for i, a in enumerate(argv):  # --lang is read here already, so texts built at import time are right
+        if a == "--lang" and i + 1 < len(argv) and lang_code(argv[i + 1]):
+            return lang_code(argv[i + 1])  # type: ignore[return-value]
+        if a.startswith("--lang=") and lang_code(a.split("=", 1)[1]):
+            return lang_code(a.split("=", 1)[1])  # type: ignore[return-value]
+    return lang_code(os.environ.get("CCMINI_LANG")) or lang_code(read_config().get("language")) or "en"
+
+
+LANG = detect_lang()
+_LOCALIZED: list[Any] = []
+
+
+def T(en: str, id_: str) -> str:
+    """The text in the current language: T("Done", "Selesai")."""
+    return id_ if LANG == "id" else en
+
+
+def localized(fn: Any) -> Any:
+    """Decorator: fn (re)builds module-level texts with T(); run now and again whenever the language changes."""
+    _LOCALIZED.append(fn)
+    fn()
+    return fn
+
+
+def set_lang(lang: str, save: bool = True) -> None:
+    """Switch the language for everything printed from now on (and remember it when save=True)."""
+    global LANG
+    LANG = lang
+    for fn in _LOCALIZED:
+        fn()
+    if save:
+        with contextlib.suppress(OSError):
+            write_config(language=lang)
+
+
 def tilde(path: Path) -> str:
     """~/… untuk path di dalam folder home (lebih pendek dan tidak menampilkan nama user), path utuh kalau tidak."""
     try:
@@ -1330,6 +1401,7 @@ LOCAL_COMMANDS = {
     "/statusline": "baris status buatanmu di bawah prompt: output sebuah command ( /statusline <command> · off )",
     "/vim": "mode vim di kolom ketik: on / off (tersimpan)",
     "/clear": "mulai percakapan baru (konteks lama dibuang)",
+    "/language": "tampilan dalam bahasa Inggris atau Indonesia ( /language en · /language id )",
     "/exit": "keluar",
 }
 
@@ -1367,7 +1439,7 @@ if WINDOWS:  # Alt+Enter dipakai Windows Terminal untuk layar penuh: tawarkan \ 
     SHORTCUTS_TEXT = SHORTCUTS_TEXT.replace(" atau [cyan]Alt+Enter[/]", "")
 
 # Nama lain untuk perintah lokal (ditampilkan di /help, tidak ikut di daftar Tab supaya menunya tetap pendek).
-COMMAND_ALIASES = {"/quit": "/exit", "/kill": "/stop", "/parallel": "/paralel"}
+COMMAND_ALIASES = {"/quit": "/exit", "/kill": "/stop", "/parallel": "/paralel", "/bahasa": "/language", "/lang": "/language"}
 
 # Kata yang diterima Claude Code untuk membatalkan goal (+ padanan Indonesia yang kita ubah ke "clear").
 GOAL_CLEAR_WORDS = {"clear", "stop", "off", "reset", "none", "cancel"}
@@ -2774,6 +2846,11 @@ class UIViewMixin:
 
     def models_changed(self) -> None:
         """Daftar model dari mesin Claude Code sudah dimuat. GUI: daftar pilihan model diperbarui."""
+
+    def language_changed(self) -> None:
+        """/language switched the interface language: refresh texts this UI copied earlier (command help, Tab)."""
+        for name, desc in LOCAL_COMMANDS.items():
+            self.prompt.commands[name] = desc
 
     def new_view(self, kind: str, session_id: str | None) -> None:
         """Percakapan berganti ("clear" = baru, "resume" = lanjutkan). Terminal: cuplikan riwayat di bawah yang lama.
@@ -7255,6 +7332,25 @@ def check_memory_watch(ui: Any) -> None:
             memory_changed(ui, *watch)
 
 
+@command("/language")
+async def cmd_language(client: Any, ui: UI, arg: str) -> Any:
+    """/language [en|id]: interface language for the terminal and the GUI, remembered for next time."""
+    code = lang_code(arg) if arg else None
+    if not arg:
+        console.print(T(f"Language: [bold]{LANGS[LANG]}[/]. Switch with /language en or /language id",
+                        f"Bahasa: [bold]{LANGS[LANG]}[/]. Ganti dengan /language en atau /language id"))
+        return None
+    if code is None:
+        console.print(T(f"[yellow]Unknown language: {rich_escape(arg)}.[/] Choose en (English) or id (Indonesian).",
+                        f"[yellow]Bahasa tidak dikenal: {rich_escape(arg)}.[/] Pilih en (Inggris) atau id (Indonesia)."))
+        return None
+    set_lang(code)
+    ui.language_changed()
+    console.print(T(f"[green]✓ Language: {LANGS[code]}[/] [dim](remembered for next time)[/]",
+                    f"[green]✓ Bahasa: {LANGS[code]}[/] [dim](diingat untuk berikutnya)[/]"))
+    return None
+
+
 @command("/memory")
 async def cmd_memory(client: Any, ui: UI, arg: str) -> Any:
     word, _, rest = arg.partition(" ")
@@ -10620,6 +10716,10 @@ class WebUI(UI):
     def models_changed(self) -> None:
         self.hub.emit("models", self.models_payload())
 
+    def language_changed(self) -> None:
+        super().language_changed()
+        self.hub.emit("lang", {"lang": LANG, "modes": MODE_LABEL, "efforts": EFFORT_LABEL, **self.models_payload()})
+
     async def ask_questions_web(self, inp: dict[str, Any]) -> Any:
         """AskUserQuestion di browser: kartu pilihan per pertanyaan; jawabannya JSON {pertanyaan: jawaban}."""
         qs = self.questions_of(inp)
@@ -10743,7 +10843,7 @@ class WebUI(UI):
     def hello(self) -> dict[str, Any]:
         return {"slot": getattr(self, "slot_id", ""), "repo": str(self.repo), "name": self.repo.name or str(self.repo), "modes": MODE_LABEL,
                 "cycle": MODE_CYCLE, **self.models_payload(), "efforts": EFFORT_LABEL, "windows": WINDOWS,
-                "update": update_notice() or ""}
+                "update": update_notice() or "", "lang": LANG, "langs": LANGS}
 
     def completions(self, text: str) -> list[dict[str, str]]:
         """Saran untuk kolom chat: /perintah di awal baris, @path di mana saja."""
@@ -10791,6 +10891,12 @@ class WebUI(UI):
                     console.print(f"[green]✓ Model diganti ke {model}[/]")
                 except Exception as e:
                     console.print(f"[red]✗ Gagal mengganti model: {e}[/]")
+        elif action == "lang":  # GUI language menu: every open conversation switches together
+            code = lang_code(body.get("lang"))
+            if code is None:
+                return {"ok": False, "error": T("unknown language", "bahasa tidak dikenal")}
+            set_lang(code)
+            self.language_changed()
         elif action == "effort":
             level = str(body.get("effort") or "")
             if level not in EFFORTS and level != "":
@@ -11219,6 +11325,14 @@ class GuiApp:
         """Aksi tingkat aplikasi (daftar/buka/tutup percakapan); selebihnya diteruskan ke percakapan `body.slot`."""
         if action == "slots":
             return {"ok": True, "items": self.summary()}
+        if action == "lang":  # one language for the whole app: every conversation tab switches together
+            code = lang_code(body.get("lang"))
+            if code is None:
+                return {"ok": False, "error": T("unknown language", "bahasa tidak dikenal")}
+            set_lang(code)
+            for sl in list(self.slots.values()):
+                sl.ui.language_changed()
+            return {"ok": True, "lang": code}
         if action == "spawn":
             from_slot = self.get(body.get("slot"))
             sid = str(body.get("resume") or "")
@@ -11548,6 +11662,9 @@ def main() -> None:
     p.add_argument("--on-limit", choices=sorted(LIMIT_ALIASES), metavar="{otomatis,manual,tanya}",
                    help="kalau kena limit API: lanjut otomatis saat reset, manual, atau tanya dulu (bawaan: pilihan "
                         "terakhir dari /limit, atau tanya)")
+    p.add_argument("--lang", choices=sorted(LANG_ALIASES), metavar="{en,id}",
+                   help="interface language for this run: en (English, default) or id (Indonesian); "
+                        "/language remembers a choice")
     p.add_argument("--yolo", action="store_true", help="semua tool jalan tanpa tanya izin - hati-hati!")
     p.add_argument("-c", "--continue", dest="cont", action="store_true", help="lanjutkan percakapan terakhir")
     p.add_argument("-r", "--resume", nargs="?", const="", metavar="SESSION_ID",

@@ -321,6 +321,10 @@ class WebUI(UI):
     def models_changed(self) -> None:
         self.hub.emit("models", self.models_payload())
 
+    def language_changed(self) -> None:
+        super().language_changed()
+        self.hub.emit("lang", {"lang": LANG, "modes": MODE_LABEL, "efforts": EFFORT_LABEL, **self.models_payload()})
+
     async def ask_questions_web(self, inp: dict[str, Any]) -> Any:
         """AskUserQuestion di browser: kartu pilihan per pertanyaan; jawabannya JSON {pertanyaan: jawaban}."""
         qs = self.questions_of(inp)
@@ -444,7 +448,7 @@ class WebUI(UI):
     def hello(self) -> dict[str, Any]:
         return {"slot": getattr(self, "slot_id", ""), "repo": str(self.repo), "name": self.repo.name or str(self.repo), "modes": MODE_LABEL,
                 "cycle": MODE_CYCLE, **self.models_payload(), "efforts": EFFORT_LABEL, "windows": WINDOWS,
-                "update": update_notice() or ""}
+                "update": update_notice() or "", "lang": LANG, "langs": LANGS}
 
     def completions(self, text: str) -> list[dict[str, str]]:
         """Saran untuk kolom chat: /perintah di awal baris, @path di mana saja."""
@@ -492,6 +496,12 @@ class WebUI(UI):
                     console.print(f"[green]✓ Model diganti ke {model}[/]")
                 except Exception as e:
                     console.print(f"[red]✗ Gagal mengganti model: {e}[/]")
+        elif action == "lang":  # GUI language menu: every open conversation switches together
+            code = lang_code(body.get("lang"))
+            if code is None:
+                return {"ok": False, "error": T("unknown language", "bahasa tidak dikenal")}
+            set_lang(code)
+            self.language_changed()
         elif action == "effort":
             level = str(body.get("effort") or "")
             if level not in EFFORTS and level != "":
