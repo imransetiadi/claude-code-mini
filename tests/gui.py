@@ -246,6 +246,12 @@ def test_flow(g):
           and "font-src 'self'" in csp and 'url("/font/geist.woff2")' in page_html and "Inter," not in page_html,
           repr((r.status, font[:4], ctype, unknown, missing, csp)))
     icon = re.search(r'<link rel="icon" href="(data:image/svg\+xml,[^"]+)">', page_html)
+    check("G30 aksesibilitas (ui-ux-pro-max): h1, log percakapan, wilayah status, combobox saran, error role=alert, Enter aman untuk IME",
+          '<h1 class="sr-only"' in page_html and 'id="chat" role="log"' in page_html
+          and 'id="sr" class="sr-only" role="status" aria-live="polite"' in page_html
+          and 'aria-autocomplete="list" aria-controls="sugg"' in page_html and 'id="sugg" role="listbox"' in page_html
+          and 'id="errtoast" class="toast on" role="alert"' in page_html and "e.isComposing || e.keyCode === 229" in page_html
+          and "--faint:#949494" in page_html and "--faint:#6B6B73" in page_html, "atribut aksesibilitas hilang")
     check("G29 logo atom: favicon SVG (3 orbit + inti + elektron), tanda di bar atas dan layar kosong, tanpa bintang lama",
           icon and icon.group(1).count("%3Cellipse") == 3 and icon.group(1).count("%3Ccircle") >= 4
           and '<div class="brand"><svg class="logo"' in page_html and "const LOGO = '<svg class=\"logo\"" in page_html
