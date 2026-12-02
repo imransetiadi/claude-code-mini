@@ -614,7 +614,7 @@ def test_limit():
     rc, out = run_p("[[limit:429:2]]", "--on-limit", "otomatis", extra_env=lim)
     (OUT / "limit-print.txt").write_text(out, encoding="utf-8")
     check("LM2 -p --on-limit otomatis: menunggu limit reset lalu lanjut sendiri, exit 0",
-          rc == 0 and "lanjut otomatis (1/" in out and "LANJUT OK" in out, f"rc={rc} {out[-800:]}")
+          rc == 0 and "lanjut otomatis (1/" in " ".join(out.split()) and "LANJUT OK" in out, f"rc={rc} {out[-800:]}")
 
 
 def test_nogit():

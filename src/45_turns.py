@@ -191,7 +191,7 @@ async def print_limit_retry(client: ClaudeSDKClient, ui: UI) -> None:
         tries += 1
         wait = max(0.0, reset_at - time.time()) + LIMIT_MARGIN
         console.print(f"[yellow]⏸ Kena {kind}[/] [dim]· menunggu reset {fmt_clock(reset_at)} ({fmt_dur(wait)}), lalu "
-                      f"lanjut otomatis ({tries}/{LIMIT_MAX_AUTO})[/]")
+                      f"lanjut otomatis ({tries}/{LIMIT_MAX_AUTO})[/]", soft_wrap=True)
         await asyncio.sleep(wait)
         await run_turn(client, ui, LIMIT_CONTINUE, LIMIT_CONTINUE)
 
