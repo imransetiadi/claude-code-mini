@@ -543,7 +543,9 @@ your choice is remembered. The screenshots below show the dark theme, or the lig
 1. **Tool cards** show diffs in color with line numbers, and command output under the command (see the last
    screenshot). Long output is cut short, and **Lihat output lengkap** ("show full output") opens the rest.
 2. **Claude's answers are rendered as Markdown** and stream in while Claude writes them (a blinking caret marks
-   the end); `✓ Selesai` sums up each turn, as in the terminal.
+   the end); each Claude turn starts with a "Claude" label, and `✓ Selesai` sums up each turn, as in the terminal.
+   **Ulangi** ("retry") under the latest answer sends your last request again; when a turn stops on an error, a
+   **Kirim ulang pesan terakhir** button offers the same.
 3. **Copy buttons.** Every code block in an answer has a copy button in its top-right corner (tooltip
    `Salin kode · /copy 2`), every answer has one underneath (`Salin jawaban`), and a command card (`Bash`) shows one
    when you point at it. The copied code has no Enter at the end, so pasting it into a terminal doesn't run it yet.
@@ -587,6 +589,7 @@ Keys in the GUI:
 | Ctrl+Shift+V | Paste a long text inline instead of attaching it as a `.txt` file (pastes of 32 KB or more become files) |
 | 1 / 2 / 3 | Answer the permission question on screen, or pick an option in Claude's question card |
 | ↑ / ↓, then Enter or Space | Move between the options of a permission or question card and pick one |
+| ↑ / ↓ in the **Aksi** menu, Esc | Move between project actions; Esc closes the menu and returns to the button |
 
 Everything else, such as `!command`, `@file`, `# note`, `/goal`, `/tasks`, `/model` or `/copy 2`, is typed into the
 message box as in the terminal. Conversations from the GUI and the terminal are stored in the same place, so you can
@@ -1052,6 +1055,13 @@ scripted demo session against the fake API (no API key) and photographs it with 
   symmetry, flat and two-tone like the rest of the GUI. It is the app icon ([`docs/images/logo.svg`](docs/images/logo.svg)),
   the mark in the GUI's top bar and start page, and `⚛` in the terminal banner (`✻` still marks what Claude itself
   is doing, such as `✻ Berpikir…`).
+- The GUI was audited against [UI/UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill)'s
+  priority rules: text contrast of at least 4.5:1 in both themes, a screen-reader status region that announces when
+  Claude finishes or asks for permission, the conversation as a `log`, `/command` and `@file` suggestions as a
+  listbox, focus that moves into and back out of menus and the image preview, IME-safe Enter (Japanese, Korean and
+  Chinese input), errors that stay until you close them, SVG icons instead of emoji, readable line length, tabular
+  numbers, every Claude turn labelled "Claude" with an **Ulangi** ("retry") button, and a layout without sideways
+  scrolling at 390 px.
 - The GUI follows the visual rules (Part B) of
   [ai-design-skills](https://github.com/imransetiadi/ai-design-skills). It embeds the
   [Geist and Geist Mono](https://github.com/vercel/geist-font) typefaces (SIL Open Font License 1.1, subset to
