@@ -22,6 +22,10 @@ PARTS = [
     "00_bootstrap.py",
     "10_core.py",
     "20_input.py",
+    "24_ui_view.py",  # class UI dibagi ke beberapa mixin, digabung di 30_ui.py
+    "26_ui_goal.py",
+    "27_ui_perms.py",
+    "28_ui_input.py",
     "30_ui.py",
     "40_sessions.py",
     "45_turns.py",
@@ -31,7 +35,9 @@ PARTS = [
     "70_gui_head.py",
     "71_gui_fonts.py",
     "GUI",
-    "80_gui.py",
+    "80_gui_render.py",  # HTML dari rich/Markdown, lampiran, clipboard, WebConsole
+    "81_gui_web.py",  # WebHub (SSE), WebPrompt, WebUI
+    "82_gui_server.py",  # server HTTP, GuiApp (percakapan paralel), run_gui
     "90_main.py",
 ]
 GUI_OPEN, GUI_CLOSE = "GUI_HTML = r'''", "\n'''\n"
