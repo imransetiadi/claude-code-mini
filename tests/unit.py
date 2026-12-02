@@ -780,7 +780,8 @@ else:
 ng.UPLOAD_DIR = Path(tempfile.mkdtemp())
 ui = mkui()
 big = "baris log\n" * 4000
-tok = ui.paste_big_text(big)
+tok = None
+capture(lambda: globals().__setitem__("tok", ui.paste_big_text(big)))  # console tes (cp1252 di Windows) tidak dipakai
 check("Z16 tempelan teks >= 32 KB jadi lampiran .txt; yang kecil tetap teks",
       tok and tok.startswith("[Lampiran #") and ui.paste_big_text("pendek") is None
       and ui.attachments[ui.att_seq].read_text() == big and ui.attachments[ui.att_seq].suffix == ".txt", repr(tok))

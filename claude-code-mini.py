@@ -4355,8 +4355,8 @@ async def run_turn(client: ClaudeSDKClient, ui: UI, prompt: str, label: str | No
         ui.keys.stop()
         if release_ctrl_c is not None:
             release_ctrl_c()
-    if before:
-        await record_turn_changes(ui, before, label or prompt)
+    if before:  # di latar: giliran sudah selesai, prompt tidak boleh tetap "sibuk" menunggu git (lambat di Windows)
+        ui.turn_diff_task = asyncio.ensure_future(record_turn_changes(ui, before, label or prompt))
     if not quiet:
         await ui.refresh_context(client)
 
