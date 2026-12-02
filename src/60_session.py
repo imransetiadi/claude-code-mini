@@ -19,8 +19,11 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
                 console.print(f"[yellow]⚠ Percakapan tidak bisa dikembalikan ke titik itu ({rich_escape(clip(str(e), 160))}); "
                               "dilanjutkan seperti biasa.[/]")
                 return ("resume", resume_id)
+            LOG.error("mesin gagal start: %s: %s", type(e).__name__, e)
             raise StartFailed(str(e) or type(e).__name__) from e
         ui.fork_used = False  # type: ignore[attr-defined]
+        LOG.info("mesin tersambung%s", f" (lanjut percakapan {resume_id})" if resume_id else
+                 " (lanjut percakapan terakhir)" if continue_last else "")
         ui.attach(client)
         reader = asyncio.ensure_future(pump(client, ui))
         await load_commands(client, ui)

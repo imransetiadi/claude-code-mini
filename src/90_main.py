@@ -96,6 +96,11 @@ def main() -> None:
                    help="simpan / ganti API key (rotate); key dicek dulu ke Anthropic dan tidak tampil di layar")
     p.add_argument("--doctor", action="store_true",
                    help="periksa instalasi: versi, library, perintah, PATH, API key, koneksi")
+    p.add_argument("--bundle", action="store_true",
+                   help="dengan --doctor: simpan hasilnya + log ke file zip untuk laporan bug (API key disensor)")
+    p.add_argument("--user-settings", action="store_true",
+                   help="muat juga setelan user dari ~/.claude (skill, agent, perintah, hook, MCP, CLAUDE.md user); "
+                        "bawaan: hanya setelan proyek. Sama dengan CCMINI_USER_SETTINGS=1")
     p.add_argument("--version", action="store_true", help="tampilkan versi claude-code-mini, SDK, dan Claude Code")
     p.add_argument("--gui", action="store_true",
                    help="buka tampilan GUI di browser (server lokal di 127.0.0.1, tanpa library tambahan)")
@@ -112,6 +117,11 @@ def main() -> None:
                    help="kerjakan di git worktree terpisah (branch ccm/NAMA, folder kerja utama tidak tersentuh); "
                         "nama yang sudah ada = lanjutkan worktree itu")
     args = p.parse_args()
+    setup_logging()
+    with contextlib.suppress(Exception):
+        flags = sorted(a.split("=")[0] for a in sys.argv[1:] if a.startswith("-"))  # nama opsi saja, tanpa isi prompt
+        LOG.info("start %s · Python %s · %s · opsi: %s", blob_sha(Path(__file__).read_bytes())[:7],
+                 sys.version.split()[0], sys.platform, " ".join(flags) or "-")
     if args.update:  # biasanya sudah ditangani bootstrap()
         update_self()
     if args.output_format == "json" and args.print is None:
@@ -132,11 +142,15 @@ def main() -> None:
     try:
         _run(args, p, ui_ref)
     except SystemExit as e:
+        if e.code not in (None, 0):
+            LOG.info("keluar dengan kode %s", e.code if isinstance(e.code, int) else 1)
         code = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
         error = e.code if isinstance(e.code, str) else None
         raise
     except BaseException as e:
         code, error = 1, f"{type(e).__name__}: {e}"
+        if not isinstance(e, KeyboardInterrupt):
+            LOG.exception("berhenti karena error tak terduga")
         raise
     finally:
         if json_out is not None:
@@ -268,6 +282,7 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
 
     if ui is None:
         return
+    LOG.info("selesai · biaya $%.4f%s", ui.cost_total, f" · kode keluar {ui.exit_code}" if ui.exit_code else "")
     report = os.environ.get("CCMINI_SESSION_FILE")  # /paralel: proses induk perlu tahu session id run ini
     if report and ui.session_id:
         with contextlib.suppress(OSError):

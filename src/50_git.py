@@ -698,6 +698,8 @@ async def parallel_command(ui: UI, arg: str) -> None:
     cmd = [sys.executable, str(Path(__file__).resolve()), str(repo), "-p", task, "--model", ui.args.model, "--mode", mode]
     if ui.args.effort:
         cmd += ["--effort", ui.args.effort]
+    if getattr(ui.args, "user_settings", False):
+        cmd.append("--user-settings")
     if ui.args.budget:
         left = ui.args.budget - ui.cost_total
         if left <= 0:

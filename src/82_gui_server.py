@@ -1,0 +1,625 @@
+def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | None = None,
+                  extra_hosts: set[str] | None = None, any_ip: bool = False) -> Any:
+    from starlette.applications import Starlette
+    from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
+    from starlette.routing import Route
+
+    loopback = {"127.0.0.1", "localhost", "::1"}
+    secure_headers = {
+        "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+                                    "img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
+                                    "form-action 'none'"),
+    }
+
+    allowed = loopback | {h.lower() for h in (extra_hosts or set())}
+
+    def name_ok(name: str) -> bool:
+        """Tolak DNS rebinding: nama host harus loopback / host --host / --allow-host. Alamat IP langsung aman
+        (rebinding butuh nama domain), jadi dengan --host 0.0.0.0 semua IP diterima."""
+        if name in allowed:
+            return True
+        if any_ip:
+            import ipaddress
+            with contextlib.suppress(ValueError):
+                ipaddress.ip_address(name)
+                return True
+        return False
+
+    def host_ok(request: Any) -> bool:
+        host = (request.headers.get("host") or "").lower()
+        name = host[1:host.find("]")] if host.startswith("[") else host.rsplit(":", 1)[0]
+        if not name_ok(name):
+            return False
+        origin = request.headers.get("origin")
+        if origin and not name_ok((urllib.parse.urlsplit(origin).hostname or "").lower()):
+            return False
+        return True
+
+    def token_ok(value: Any) -> bool:
+        return bool(value) and secrets.compare_digest(str(value).encode(), token.encode())
+
+    async def page(request: Any) -> Any:
+        if not host_ok(request):
+            return PlainTextResponse("forbidden", status_code=403)
+        via_url = token_ok(request.query_params.get("t"))
+        code = str(request.query_params.get("c") or "")
+        if launch and code and secrets.compare_digest(code.encode(), launch[0].encode()):
+            launch.clear()  # kode peluncuran hanya berlaku untuk satu kali buka
+            via_url = True
+        if not (via_url or token_ok(request.cookies.get(cookie))):
+            return HTMLResponse(GUI_LOCKED_HTML, status_code=403, headers=secure_headers)
+        html = GUI_HTML.replace("__CCM_TOKEN__", json.dumps(token))
+        resp = HTMLResponse(html, headers=secure_headers)
+        if via_url:  # reload tanpa token di URL tetap bisa (cookie ini tidak dikirim ke situs lain)
+            resp.set_cookie(cookie, token, httponly=True, samesite="strict", path="/")
+        return resp
+
+    async def events(request: Any) -> Any:
+        if not (host_ok(request) and (token_ok(request.query_params.get("t")) or token_ok(request.cookies.get(cookie)))):
+            return PlainTextResponse("forbidden", status_code=403)
+        slot = app.get(request.query_params.get("s"))  # percakapan yang ditampilkan tab ini
+        ui, hub = slot.ui, slot.hub
+        q: asyncio.Queue = asyncio.Queue()
+        hub.clients.add(q)
+
+        def sse(ev: dict[str, Any]) -> str:  # ASCII saja: surrogate yang terpotong di output tool tidak memutus stream
+            return "data: " + json.dumps(ev) + "\n\n"
+
+        async def gen() -> Any:
+            try:
+                yield sse({"type": "hello", **ui.hello()})
+                if hub.trimmed:  # riwayat putar ulang dipangkas: beri tahu, percakapan lengkap tetap di Riwayat
+                    yield sse({"type": "log", "seq": 0, "html": "<span class='d'>… bagian awal percakapan ini tidak "
+                               "ditampilkan ulang di tab ini (hemat memori). Buka lagi dari Riwayat untuk melihat semuanya."
+                               "</span>\n"})
+                for ev in list(hub.log):
+                    yield sse(ev)
+                if hub.status:  # tanpa seq lama: kalau tidak, browser membuangnya sebagai event basi
+                    yield sse({**hub.status, "seq": 0})
+                yield sse({"type": "ready"})  # akhir putar ulang: mulai dari sini event adalah kejadian baru
+                while True:
+                    try:
+                        ev = await asyncio.wait_for(q.get(), 15)
+                    except asyncio.TimeoutError:
+                        yield ": ping\n\n"
+                        continue
+                    if ev is None:
+                        break
+                    yield sse(ev)
+            finally:
+                hub.clients.discard(q)
+
+        return StreamingResponse(gen(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+    async def api(request: Any) -> Any:
+        if not (host_ok(request) and token_ok(request.headers.get("x-ccmini-token"))):
+            return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
+        try:
+            size = int(request.headers.get("content-length") or 0)
+        except ValueError:
+            size = 0
+        if size > UPLOAD_MAX * 3 // 2:  # base64 dari file 25 MB ~ 34 MB; lebih dari itu ditolak sebelum dibaca
+            return JSONResponse({"ok": False, "error": f"File terlalu besar (maks {UPLOAD_MAX // 1024 // 1024} MB)."},
+                                status_code=413)
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
+        return JSONResponse(await app.handle_api(request.path_params["action"], body))
+
+    async def upload_file(request: Any) -> Any:
+        """Pratinjau gambar lampiran di gelembung pesan. Hanya file gambar di dalam UPLOAD_DIR, dengan Content-Type
+        tetap dari ekstensinya (bukan HTML/SVG: tidak ada yang bisa dijalankan browser dari sini)."""
+        if not (host_ok(request) and (token_ok(request.cookies.get(cookie)) or token_ok(request.query_params.get("t")))):
+            return PlainTextResponse("forbidden", status_code=403)
+        data = await asyncio.to_thread(read_upload_image, request.query_params.get("p") or "")
+        if data is None:
+            return PlainTextResponse("not found", status_code=404)
+        return Response(data[0], media_type=data[1], headers={
+            "Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'", "Content-Disposition": "inline"})
+
+    async def font(request: Any) -> Any:
+        """Huruf GUI (Geist). Tanpa token: isinya publik dan tidak mengandung data user."""
+        if not host_ok(request):
+            return PlainTextResponse("forbidden", status_code=403)
+        name = str(request.path_params.get("name") or "")
+        data = GUI_FONTS.get(name[:-6] if name.endswith(".woff2") else "")
+        if data is None:
+            return PlainTextResponse("not found", status_code=404)
+        return Response(base64.b64decode(data), media_type="font/woff2", headers={
+            "Cache-Control": "public, max-age=604800, immutable", "X-Content-Type-Options": "nosniff"})
+
+    return Starlette(routes=[Route("/", page), Route("/events", events), Route("/upload", upload_file), Route("/font/{name}", font),
+                             Route("/api/{action}", api, methods=["POST"])])
+
+
+async def start_web_server(make_app: Any, port: int, host: str = "127.0.0.1") -> tuple[Any, asyncio.Task, int]:
+    """Jalankan uvicorn di event loop ini, di host (bawaan 127.0.0.1). Kalau port terpakai, coba port berikutnya.
+    make_app(port) membuat aplikasinya setelah port-nya pasti."""
+    import socket
+
+    import uvicorn
+
+    class QuietServer(uvicorn.Server):  # Ctrl+C diurus script ini sendiri, bukan uvicorn
+        def install_signal_handlers(self) -> None:
+            pass
+
+        @contextlib.contextmanager
+        def capture_signals(self) -> Any:
+            yield
+
+    sock = None
+    for cand in [port, *range(port + 1, port + 20), 0] if port else [0]:
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        if not WINDOWS:  # di Windows SO_REUSEADDR malah membolehkan dua proses memakai port yang sama
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind((host, cand))
+        except OSError:
+            s.close()
+            continue
+        sock = s
+        break
+    if sock is None:
+        raise OSError("tidak ada port kosong untuk GUI")
+    config = uvicorn.Config(make_app(sock.getsockname()[1]), log_level="warning", access_log=False, lifespan="off", timeout_graceful_shutdown=1)
+    server = QuietServer(config)
+    task = asyncio.ensure_future(server.serve(sockets=[sock]))
+    for _ in range(200):
+        if server.started or task.done():
+            break
+        await asyncio.sleep(0.05)
+    if task.done():
+        task.result()  # lempar error start-nya
+    return server, task, sock.getsockname()[1]
+
+
+def open_browser(url: str) -> bool:
+    """Buka GUI sebagai jendela aplikasi (Edge/Chrome --app: tanpa address bar & tab); kalau tidak ada, browser bawaan."""
+    cands: list[Path] = []
+    if WINDOWS:
+        for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles"), os.environ.get("LOCALAPPDATA")):
+            if base:
+                cands += [Path(base) / "Microsoft/Edge/Application/msedge.exe",
+                          Path(base) / "Google/Chrome/Application/chrome.exe"]
+    elif sys.platform == "darwin":
+        cands += [Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+                  Path("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+                  Path("/Applications/Chromium.app/Contents/MacOS/Chromium")]
+    else:
+        if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+            return False  # server tanpa layar: buka lewat SSH tunnel
+        for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge"):
+            found = shutil.which(name)
+            if found:
+                cands.append(Path(found))
+    for exe in cands:
+        if exe.is_file():
+            try:
+                subprocess.Popen([str(exe), f"--app={url}"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, start_new_session=not WINDOWS)
+                return True
+            except OSError:
+                continue
+    try:
+        import webbrowser
+
+        return webbrowser.open(url)
+    except Exception:
+        return False
+
+
+async def status_ticker(ui: WebUI, hub: WebHub) -> None:
+    """Kirim status (spinner, mode, biaya, antrean, tugas background) ke browser setiap kali berubah."""
+    last = None
+    while True:
+        try:
+            snap = ui.status_snapshot()
+        except Exception:
+            snap = last
+        if snap != last:
+            hub.emit("status", snap)
+            last = snap
+        await asyncio.sleep(0.25)
+
+
+MAX_SLOTS = 8  # percakapan paralel di GUI (tiap percakapan = satu proses Claude Code)
+
+
+class GuiSlot:
+    """Satu percakapan di GUI: UI, aliran event ke browser, Console, dan task loop percakapannya sendiri."""
+
+    def __init__(self, app: "GuiApp", num: int, args: argparse.Namespace, repo: Path | None = None):
+        self.app, self.id = app, f"s{num}"
+        self.hub = WebHub()
+        self.hub.loop = app.loop
+        self.ui = WebUI(repo or app.repo, args, self.hub)
+        self.ui.slot_id = self.id
+        self.ui.app = app  # type: ignore[attr-defined]
+        self.console = WebConsole(self.hub.emit)
+        self.task: asyncio.Task | None = None
+
+
+class GuiApp:
+    """Beberapa percakapan sekaligus di satu server GUI (seperti "threads" di T3 Code): percakapan baru atau
+    percakapan lama bisa dibuka selagi percakapan lain masih bekerja, tanpa menghentikannya."""
+
+    def __init__(self, repo: Path, args: argparse.Namespace, loop: asyncio.AbstractEventLoop):
+        self.repo, self.args, self.loop = repo, args, loop
+        self.slots: dict[str, GuiSlot] = {}
+        self.seq = 0
+        self.done = asyncio.Event()
+        self.error: BaseException | None = None
+        self.closed_cost = 0.0  # biaya percakapan yang sudah ditutup (tetap dihitung untuk --budget)
+        self.budget_hit = False
+
+    def total_cost(self) -> float:
+        """Biaya semua percakapan GUI di run ini (yang terbuka + yang sudah ditutup)."""
+        return self.closed_cost + sum(sl.ui.cost_total for sl in self.slots.values())
+
+    def budget_left(self) -> float | None:
+        return None if not self.args.budget else self.args.budget - self.total_cost()
+
+    async def budget_guard(self) -> None:
+        """--budget berlaku untuk semua percakapan bersama: begitu totalnya habis, giliran yang jalan dihentikan dan
+        pesan baru ditolak (batas per proses dari SDK hanya melihat proses itu sendiri)."""
+        while True:
+            await asyncio.sleep(1)
+            left = self.budget_left()
+            if left is None or left > 0 or self.budget_hit:
+                continue
+            self.budget_hit = True
+            for sl in list(self.slots.values()):
+                ui = sl.ui
+                token = _CONSOLE_VAR.set(sl.console)
+                try:
+                    if ui.busy() or ui.auto_running():
+                        ui.interrupt_turn()
+                        ui.interrupt_auto()
+                    console.print(f"[red]✗ Budget ${self.args.budget} untuk semua percakapan sudah habis "
+                                  f"(terpakai ${self.total_cost():.4f}). Giliran dihentikan; jalankan ulang dengan --budget "
+                                  "yang lebih besar untuk melanjutkan.[/]")
+                finally:
+                    _CONSOLE_VAR.reset(token)
+
+    def get(self, slot_id: Any) -> GuiSlot:
+        return self.slots.get(str(slot_id or "")) or next(iter(self.slots.values()))
+
+    def spawn(self, resume_id: str | None = None, cont: bool = False, like: GuiSlot | None = None,
+              repo: Path | None = None, worktree: dict[str, str] | None = None) -> GuiSlot:
+        """Percakapan baru (atau lanjutan resume_id) dengan model/mode/effort yang sama seperti `like`; repo/worktree:
+        percakapan itu jalan di worktree terpisah."""
+        self.seq += 1
+        args = copy.copy(like.ui.args if like else self.args)
+        args.resume, args.cont = None, False
+        if worktree is not None:
+            args.worktree_info = worktree
+        left = self.budget_left()
+        if left is not None:  # batas per proses = sisa budget bersama
+            args.budget = round(max(left, 0.01), 4)
+        slot = GuiSlot(self, self.seq, args, repo)
+        self.slots[slot.id] = slot
+        slot.task = asyncio.ensure_future(self.run_slot(slot, resume_id, cont))
+        return slot
+
+    async def run_slot(self, slot: GuiSlot, rid: str | None, cont: bool) -> None:
+        _CONSOLE_VAR.set(slot.console)  # semua output percakapan ini (dan task turunannya) ke tab-nya sendiri
+        ui, hub = slot.ui, slot.hub
+        ticker = asyncio.ensure_future(status_ticker(ui, hub))
+        try:
+            if cont and not rid:  # -c: lembar riwayat percakapan terakhir ikut ditampilkan
+                latest = await asyncio.to_thread(session_infos, self.repo, 1)
+                if latest:
+                    ui.new_view("resume", latest[0].session_id)
+            if rid:
+                ui.new_view("resume", rid)
+            while True:
+                action = await session(ui, rid, cont)
+                cont = False
+                done, rid = after_session(ui, action, self.repo)
+                if done:  # /exit (tombol Keluar) dari percakapan mana pun menutup seluruh GUI
+                    self.finish()
+                    return
+        except asyncio.CancelledError:
+            raise
+        except BaseException as e:
+            if not isinstance(e, KeyboardInterrupt):
+                text = explain_error(e, ui.args.buffer_mb) if isinstance(e, Exception) else str(e)
+                hub.emit("fatal", {"text": f"claude-code-mini berhenti karena error: {text}"})
+            self.finish(e)
+        finally:
+            ticker.cancel()
+
+    def finish(self, err: BaseException | None = None) -> None:
+        if err is not None and self.error is None:
+            self.error = err
+        self.done.set()
+
+    async def close_slot(self, slot_id: str) -> str:
+        """Tutup satu percakapan (prosesnya dihentikan, percakapannya tetap tersimpan). "" kalau berhasil."""
+        slot = self.slots.get(slot_id)
+        if slot is None:
+            return "Percakapan itu sudah ditutup."
+        if len(self.slots) == 1:
+            return "Ini satu-satunya percakapan yang terbuka."
+        del self.slots[slot_id]
+        self.closed_cost += slot.ui.cost_total
+        if slot.task is not None:
+            slot.task.cancel()
+            with contextlib.suppress(BaseException):
+                await slot.task
+        slot.hub.emit("bye", {"closed": True})
+        await asyncio.sleep(0.1)
+        slot.hub.close()
+        return ""
+
+    def summary(self) -> list[dict[str, Any]]:
+        out = []
+        for sl in self.slots.values():
+            ui = sl.ui
+            out.append({"id": sl.id, "title": ui.slot_title or "Percakapan baru", "session": ui.session_id or "",
+                        "worktree": (ui.worktree or {}).get("name", ""),
+                        "busy": bool(ui.busy() or ui.auto_running()), "asking": bool(ui.waiters),
+                        "tasks": len(ui.running_bg()), "cost": f"${ui.cost_total:.4f}"})
+        return out
+
+    async def handle_api(self, action: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Aksi tingkat aplikasi (daftar/buka/tutup percakapan); selebihnya diteruskan ke percakapan `body.slot`."""
+        if action == "slots":
+            return {"ok": True, "items": self.summary()}
+        if action == "spawn":
+            from_slot = self.get(body.get("slot"))
+            sid = str(body.get("resume") or "")
+            left = self.budget_left()
+            if left is not None and left <= 0:
+                return {"ok": False, "error": f"Budget ${self.args.budget} untuk semua percakapan sudah habis."}
+            if body.get("worktree") and not sid:  # percakapan baru di worktree sendiri: tidak bentrok file
+                if len(self.slots) >= MAX_SLOTS:
+                    return {"ok": False, "error": f"Maksimal {MAX_SLOTS} percakapan paralel. Tutup salah satu dulu."}
+                name = slugify(str(body.get("name") or "")) if body.get("name") else "paralel-" + time.strftime("%H%M%S")
+                try:
+                    path, info = await asyncio.to_thread(setup_worktree, self.repo, name)
+                except SystemExit as e:  # setup_worktree melapor kesalahan lewat SystemExit (dipakai juga oleh CLI)
+                    return {"ok": False, "error": str(e).lstrip("✗ ").strip() or "Worktree gagal dibuat."}
+                if info.get("created"):
+                    await asyncio.to_thread(run_worktree_setup, path)
+                return {"ok": True, "slot": self.spawn(like=from_slot, repo=path, worktree=info).id,
+                        "worktree": info["name"], "branch": info["branch"]}
+            if sid:
+                open_in = next((sl for sl in self.slots.values() if sl.ui.session_id == sid), None)
+                if open_in is not None:  # sudah terbuka di percakapan lain: pindah ke sana saja
+                    return {"ok": True, "slot": open_in.id}
+                if sid not in {x.session_id for x in await asyncio.to_thread(session_infos, self.repo, 500)}:
+                    return {"ok": False, "error": "Percakapan itu tidak ada di folder ini."}
+            if len(self.slots) >= MAX_SLOTS:
+                return {"ok": False, "error": f"Maksimal {MAX_SLOTS} percakapan paralel. Tutup salah satu dulu."}
+            return {"ok": True, "slot": self.spawn(sid or None, like=from_slot).id}
+        if action == "close":
+            err = await self.close_slot(str(body.get("id") or ""))
+            return {"ok": not err, "error": err, "items": self.summary()}
+        slot = self.get(body.get("slot"))
+        if action == "send" and self.budget_hit:
+            return {"ok": False, "error": f"Budget ${self.args.budget} untuk semua percakapan sudah habis."}
+        if action == "delete" and any(sl.ui.session_id == str(body.get("id") or "") for sl in self.slots.values()):
+            return {"ok": False, "error": "Percakapan itu sedang terbuka. Tutup dulu dari daftar Sedang berjalan."}
+        token = _CONSOLE_VAR.set(slot.console)  # output perintah dari browser ke tab percakapan itu
+        try:
+            return await slot.ui.handle_api(action, body)
+        finally:
+            _CONSOLE_VAR.reset(token)
+
+
+def local_ips() -> list[str]:
+    """IPv4 komputer ini yang bisa dihubungi perangkat lain (bukan loopback)."""
+    import socket
+    ips: list[str] = []
+    with contextlib.suppress(OSError):  # IP keluar utama (tidak ada paket yang benar-benar dikirim)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("10.255.255.255", 1))
+            ips.append(s.getsockname()[0])
+    with contextlib.suppress(OSError):
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ips.append(str(info[4][0]))
+    ts = tailscale_ip()
+    if ts:
+        ips.append(ts)
+    return [ip for ip in dict.fromkeys(ips) if ip and not ip.startswith("127.")]
+
+
+def tailscale_ip() -> str:
+    exe = shutil.which("tailscale") or ("/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+                                        if Path("/Applications/Tailscale.app/Contents/MacOS/Tailscale").exists() else "")
+    if not exe:
+        return ""
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        r = subprocess.run([exe, "ip", "-4"], capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL)
+        if r.returncode == 0 and r.stdout.strip():
+            return r.stdout.split()[0]
+    return ""
+
+
+def gui_bind(args: argparse.Namespace) -> tuple[str, set[str], bool, list[str]]:
+    """--host -> (alamat bind, nama host yang diterima, semua IP diterima?, URL IP untuk perangkat lain)."""
+    import socket
+    host = (getattr(args, "host", None) or "127.0.0.1").strip()
+    extra = {h.strip().lower() for h in (getattr(args, "allow_host", None) or []) if h.strip()}
+    if host in ("127.0.0.1", "localhost", "::1"):
+        return "127.0.0.1", extra, False, []
+    if host.lower() == "tailscale":
+        host = tailscale_ip()
+        if not host:
+            raise SystemExit("--host tailscale: IP Tailscale tidak ditemukan. Pastikan Tailscale terpasang dan tersambung "
+                             "(tailscale ip -4).")
+    name = socket.gethostname().lower()
+    extra |= {host.lower(), name, name.split(".")[0], name.split(".")[0] + ".local"}
+    if host == "0.0.0.0":
+        return host, extra, True, local_ips()
+    return host, extra, False, [host]
+
+
+def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continue_last: bool) -> WebUI:
+    """Mode --gui: server web lokal + percakapan Claude (bisa beberapa sekaligus) di event loop yang sama, sampai
+    /exit atau Ctrl+C di terminal."""
+    global console
+    term = console
+    token = secrets.token_urlsafe(24)
+    result: list[WebUI] = []
+
+    async def main_coro() -> None:
+        global console
+        app = GuiApp(repo, args, asyncio.get_running_loop())
+        server = task = None
+        try:
+            console = _SlotConsole(term)  # tiap percakapan menulis ke tab-nya sendiri (lihat GuiApp.run_slot)
+            first = app.spawn(resume_id, continue_last)
+            result.append(first.ui)
+            # cookie per port: dua GUI di port berbeda tidak saling menimpa
+            launch = [secrets.token_urlsafe(18)]
+            bind, extra, any_ip, lan_ips = gui_bind(args)
+            server, task, port = await start_web_server(
+                lambda p: build_web_app(app, token, f"ccmini_{p}", launch, extra, any_ip), args.port, bind)
+            url = f"http://127.0.0.1:{port}/?t={token}"
+            # Browser dibuka dengan kode sekali pakai: baris perintah proses browser bisa dilihat proses lain (ps),
+            # token permanennya tidak ikut di sana. URL ber-token hanya dicetak di terminal ini.
+            opened = not args.no_browser and open_browser(f"http://127.0.0.1:{port}/?c={launch[0]}")
+            term.print(f"[bold cyan]⚛ claude-code-mini GUI[/] · 📂 {rich_escape(str(repo))}")
+            term.print(f"  {url}", soft_wrap=True, highlight=False)
+            term.print("[dim]  " + ("Browser sudah dibuka. " if opened else "Buka URL di atas di browser. ")
+                       + "Biarkan terminal ini terbuka; Ctrl+C (atau /exit di GUI) untuk berhenti.[/]")
+            if not opened and not lan_ips:
+                term.print(f"[dim]  Di server: jalankan di komputermu  ssh -L {port}:127.0.0.1:{port} user@server  "
+                           "lalu buka URL itu di browser.[/]", soft_wrap=True)
+            if lan_ips:
+                term.print("[bold]  Dari HP / komputer lain:[/]")
+                for ip in lan_ips:
+                    term.print(f"    http://{ip}:{port}/?t={token}", soft_wrap=True, highlight=False)
+                tailnet = any(ip.startswith("100.") for ip in lan_ips)
+                term.print("[yellow]  ⚠ Siapa pun yang memegang URL ber-token ini bisa mengendalikan Claude di komputer ini "
+                           "(termasuk menjalankan command). Jangan dibagikan." + ("" if tailnet else
+                           " Koneksinya HTTP tanpa enkripsi: pakai hanya di jaringan tepercaya, atau lebih aman lewat "
+                           "Tailscale (--host tailscale).") + "[/]", soft_wrap=True)
+                if args.mode == "bypassPermissions":
+                    term.print("[bold red]  ⚠ Mode YOLO + akses dari jaringan: command dijalankan tanpa bertanya. "
+                               "Sangat tidak disarankan.[/]", soft_wrap=True)
+            stopping = False
+
+            def request_stop() -> None:  # Ctrl+C pertama: tutup semua percakapan dengan rapi; kedua: paksa
+                nonlocal stopping
+                if stopping:
+                    return
+                stopping = True
+                term.print("\n[dim]Menutup GUI… (Ctrl+C sekali lagi untuk memaksa)[/]")
+                release()
+                with contextlib.suppress(ValueError):
+                    signal.signal(signal.SIGINT, signal.default_int_handler)
+                for sl in list(app.slots.values()):
+                    sl.ui.prompt.abort(EOFError())
+
+            release = on_ctrl_c(asyncio.get_running_loop(), request_stop)
+            await asyncio.to_thread(clean_uploads)
+
+            async def update_watch() -> None:  # versi baru terdeteksi saat GUI jalan -> beri tahu browser
+                note = update_notice(await asyncio.to_thread(check_for_update))
+                if note:
+                    for sl in list(app.slots.values()):
+                        sl.hub.emit("update", {"text": note})
+
+            asyncio.ensure_future(update_watch())
+            guard = asyncio.ensure_future(app.budget_guard())
+            await app.done.wait()
+            guard.cancel()
+        finally:
+            slots = list(app.slots.values())
+            for sl in slots:  # percakapan lain yang masih jalan ikut ditutup (prosesnya dihentikan dengan rapi)
+                if sl.task is not None and not sl.task.done():
+                    sl.task.cancel()
+            await asyncio.gather(*(sl.task for sl in slots if sl.task is not None), return_exceptions=True)
+            console = term
+            for sl in slots:
+                sl.hub.emit("bye", {})
+            await asyncio.sleep(0.3)
+            for sl in slots:
+                sl.hub.close()
+            if server is not None:
+                server.should_exit = True
+                with contextlib.suppress(BaseException):
+                    await asyncio.wait_for(task, 5)
+            if slots and result and all(sl.ui is not result[0] for sl in slots):
+                result[0] = slots[0].ui  # percakapan pertama sudah ditutup: main() melaporkan yang masih terbuka
+            for sl in slots:  # percakapan lain yang masih terbuka: cara melanjutkannya (yang utama dicetak main())
+                if result and sl.ui is not result[0] and sl.ui.session_id:
+                    term.print(f"[dim]Percakapan lain ({rich_escape(clip(sl.ui.slot_title or sl.id, 50))}):[/]  "
+                               f"{self_command()} {quote_arg(str(repo))} --gui --resume {sl.ui.session_id}",
+                               soft_wrap=True)
+        if app.error is not None:
+            raise app.error
+
+    try:
+        asyncio.run(main_coro())
+    except KeyboardInterrupt:
+        console = term
+        term.print("\n[dim]GUI dihentikan.[/]")
+    return result[0] if result else WebUI(repo, args, WebHub())
+
+
+def after_session(ui: UI, action: Any, repo: Path) -> tuple[bool, str | None]:
+    """Sesudah satu proses Claude selesai: (selesai?, session id untuk proses berikutnya)."""
+    if action == "exit":
+        return True, None
+    if action == "clear":
+        had_goal, cost = ui.goal, ui.cost_total
+        ui.reset()
+        ui.cost_base = cost  # biaya yang sudah keluar di sesi ini tetap terhitung (seperti saat /resume)
+        ui.pending_context.clear()  # output !command / catatan milik percakapan lama
+        ui.new_view("clear", None)
+        if had_goal or not getattr(ui, "gui", False):  # GUI: lembar baru yang kosong sudah cukup jelas
+            console.print("[dim]✻ Percakapan baru dimulai (konteks lama dibuang"
+                          + (f' · goal "{rich_escape(clip(oneline(had_goal.condition), 60))}" ikut dibatalkan'
+                             if had_goal else "") + ")[/]")
+        return False, None
+    if isinstance(action, tuple) and action[0] == "fork":  # /edit: cabang baru sampai sebelum pesan yang diedit
+        cost = ui.cost_total
+        fork = getattr(ui, "fork_at", None)
+        ui.reset()
+        ui.cost_base = cost
+        ui.pending_context.clear()
+        ui.view_until = fork[0] if fork else None  # type: ignore[attr-defined]
+        ui.new_view("resume", action[1])
+        ui.view_until = None  # type: ignore[attr-defined]
+        console.print("[dim]✎ Percakapan dikembalikan ke sebelum pesan itu (cabang baru; percakapan aslinya tetap ada di "
+                      "riwayat). Ubah pesannya lalu kirim.[/]")
+        return False, action[1]
+    if isinstance(action, tuple) and action[0] == "resume":
+        cost, had_goal = ui.cost_total, ui.goal
+        ui.reset()
+        ui.cost_base = cost
+        ui.pending_context.clear()
+        ui.new_view("resume", action[1])
+        console.print("[dim]✻ Percakapan lama dilanjutkan"
+                      + (f' · goal "{rich_escape(clip(oneline(had_goal.condition), 60))}" tetap tersimpan di percakapan tadi'
+                         if had_goal else "") + "[/]")
+        return False, action[1]
+    # action == "recover": sambung ulang otomatis, lanjutkan percakapan yang sama
+    ui.failures += 1
+    if ui.failures > MAX_RECOVERY:
+        console.print(f"[red]✗ Gagal pulih setelah {MAX_RECOVERY}x percobaan. Script dihentikan.[/]")
+        sys.exit(1)
+    ui.on_reconnect()
+    if ui.session_id:
+        console.print(
+            f"[yellow]🔄 Menyambung ulang ({ui.failures}/{MAX_RECOVERY})… percakapan dilanjutkan, "
+            "konteks tetap ada.[/]\n[dim]Tugas terakhir terhenti. Ketik 'lanjutkan' untuk meneruskan, "
+            "atau beri instruksi lain.[/]"
+        )
+    else:
+        console.print(f"[yellow]🔄 Menyambung ulang ({ui.failures}/{MAX_RECOVERY})… "
+                      "(percakapan baru, sesi lama belum sempat tersimpan)[/]")
+    return False, ui.session_id
+
+

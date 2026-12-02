@@ -1,0 +1,262 @@
+class UIPermissionMixin:
+    """Bagian UI: izin tool (can_use_tool), AskUserQuestion, dan persetujuan rencana (mode plan)."""
+
+    # ---------- izin tool ----------
+    @staticmethod
+    def describe_suggestions(suggestions: list[PermissionUpdate]) -> tuple[str, str]:
+        """Ubah saran izin dari Claude Code jadi teks: (aturan, tempat disimpan)."""
+        where_map = {
+            "localSettings": ".claude/settings.local.json",
+            "projectSettings": ".claude/settings.json",
+            "userSettings": "~/.claude/settings.json",
+            "session": "sesi ini",
+        }
+        rules: list[str] = []
+        where: set[str] = set()
+        for s in suggestions or []:
+            if s.type in ("addRules", "replaceRules") and s.rules and s.behavior in (None, "allow"):
+                rules += [r.tool_name + (f"({r.rule_content})" if r.rule_content else "") for r in s.rules]
+            elif s.type == "setMode" and s.mode:
+                rules.append(f"mode {s.mode}")
+            elif s.type == "addDirectories" and s.directories:
+                rules.append("folder " + ", ".join(s.directories))
+            else:
+                continue
+            if s.destination:
+                where.add(where_map.get(s.destination, s.destination))
+        return ", ".join(rules), ", ".join(sorted(where))
+
+    async def can_use_tool(
+        self, tool: str, inp: dict[str, Any], ctx: ToolPermissionContext
+    ) -> PermissionResultAllow | PermissionResultDeny:
+        if tool in self.session_allow:
+            return PermissionResultAllow()
+
+        if tool == "ExitPlanMode":
+            inp = {**inp, "plan": await self.plan_text(inp)}
+
+        if not is_terminal(sys.stdin):  # stdin berupa pipe/file: jangan memakan isinya sebagai jawaban
+            if tool == "AskUserQuestion":
+                return self.no_answer()
+            return self.cancelled("Persetujuan rencana" if tool == "ExitPlanMode" else f"Izin {tool}")
+
+        def question() -> Any:
+            self.bell()
+            if tool == "ExitPlanMode":
+                return self.ask_plan(inp)
+            if tool == "AskUserQuestion":
+                return self.ask_questions(inp)
+            return self.ask_tool(tool, inp, ctx)
+
+        if self.prompt.active():  # diminta agent background / giliran otomatis saat user sedang di prompt
+            return await self.prompt.run_above(question)
+        self.spin_stop()
+        self.keys.pause()
+        # Selama giliran berjalan, Ctrl+C ditangani asyncio (tidak memutus input()). Saat bertanya izin,
+        # Ctrl+C harus langsung membatalkan pertanyaan -> pasang handler bawaan sementara.
+        try:
+            old_sigint = signal.signal(signal.SIGINT, signal.default_int_handler)
+        except ValueError:
+            old_sigint = None
+        try:
+            return question()
+        finally:
+            if old_sigint is not None:
+                with contextlib.suppress(ValueError):
+                    signal.signal(signal.SIGINT, old_sigint)
+            self.keys.resume()
+            self.spin_start(self.current_tool)
+
+    async def plan_text(self, inp: dict[str, Any]) -> str:
+        """Isi rencana untuk persetujuan ExitPlanMode. Claude Code versi baru menulis rencananya ke file rencana
+        (~/.claude/plans/…) lalu memanggil ExitPlanMode tanpa argumen; isinya diminta lewat control request
+        "get_plan" (belum ada method-nya di SDK), dengan cadangan membaca file rencana yang terakhir ditulis."""
+        plan = str(inp.get("plan") or "").strip()
+        if plan:
+            return plan
+        query = getattr(self.client, "_query", None)
+        if query is not None and hasattr(query, "_send_control_request"):
+            with contextlib.suppress(Exception):
+                r = await asyncio.wait_for(query._send_control_request({"subtype": "get_plan"}), 5)
+                if isinstance(r, dict) and r.get("exists") and str(r.get("content") or "").strip():
+                    return str(r["content"]).strip()
+        if self.plan_file:
+            with contextlib.suppress(OSError):
+                return Path(self.plan_file).read_text(encoding="utf-8", errors="replace").strip()
+        return ""
+
+    def cancelled(self, what: str) -> PermissionResultDeny:
+        """Ctrl+C / Ctrl+D di pertanyaan izin = tolak (saat giliran kita: sekalian hentikan Claude)."""
+        if not is_terminal(sys.stdin):  # mis. CI / cron: tidak ada yang bisa menjawab pertanyaan izin
+            self.perm_unanswerable = True
+            console.print(f"[yellow]✗ {what} ditolak: tidak ada terminal untuk menjawab.[/] "
+                          "[dim]Siapkan aturan izin di .claude/settings.json, atau pakai --yolo di sandbox.[/]")
+            why = "Tidak ada user yang bisa menyetujui permintaan ini (berjalan tanpa terminal)."
+        else:
+            console.print(f"[yellow]✗ {what} dibatalkan (Ctrl+C)[/]")
+            why = "User membatalkan permintaan ini (Ctrl+C)."
+        if self.fg_active:
+            self.interrupted = True
+        return PermissionResultDeny(message=why, interrupt=self.fg_active)
+
+    def permission_view(self, tool: str, inp: dict[str, Any], ctx: ToolPermissionContext) -> tuple[str, Any, list[Any], str, str]:
+        """Isi pertanyaan izin: (judul, isi panel, saran izin dari Claude Code, aturan, tempat disimpan)."""
+        summary, detail = self.describe_tool(tool, inp, full=True)
+        head = Text.assemble((tool, "bold"))
+        if summary:
+            head.append(f"({summary})")
+        body: list[Any] = [head] + ([detail] if detail is not None else [])
+        if getattr(ctx, "decision_reason", None):
+            body.append(Text(f"Alasan: {ctx.decision_reason}", style="dim"))
+        if getattr(ctx, "blocked_path", None):
+            body.append(Text(f"Di luar folder yang diizinkan: {ctx.blocked_path}", style="dim"))
+        title = getattr(ctx, "title", None) or "Claude minta izin"
+        agent = self.tasks.get(getattr(ctx, "agent_id", None) or "")
+        if agent:  # permintaan dari sub-agent: sebutkan agent yang mana
+            where = " (background)" if agent.background else ""
+            title = f"Agent #{agent.num} “{clip(oneline(agent.desc), 40)}”{where} · {title}"
+        suggestions = getattr(ctx, "suggestions", None) or []
+        rules, where = self.describe_suggestions(suggestions)
+        return title, Group(*body), suggestions, rules, where
+
+    def ask_tool(self, tool: str, inp: dict[str, Any], ctx: ToolPermissionContext) -> Any:
+        title, body, suggestions, rules, where = self.permission_view(tool, inp, ctx)
+        console.print(Panel(body, title=f"🔐 {rich_escape(title)}", title_align="left", border_style="yellow"))
+        lines = ["[bold]1[/] Ya"]
+        if rules:
+            lines.append(f"[bold]2[/] Ya, dan jangan tanya lagi untuk [bold]{rich_escape(rules)}[/]"
+                         + (f" [dim](disimpan di {rich_escape(where)})[/]" if where else ""))
+        else:
+            lines.append(f"[bold]2[/] Ya, dan jangan tanya lagi untuk [bold]{rich_escape(tool)}[/] "
+                         "[dim](sampai script ditutup)[/]")
+        lines.append("[bold]3[/] Tidak, dan beri tahu Claude harus bagaimana")
+        ans = choose_menu(lines, "[yellow]Pilih[/] [dim]\\[1/2/3, Enter=1][/] › ").strip().lower()
+        if ans == CANCEL:
+            return self.cancelled(f"Izin {tool}")
+        why = ""
+        if ans not in ("", "1", "y", "ya", "yes", "2", "a", "always", "selalu"):
+            why = ask("[dim]Kasih tahu Claude harus gimana (opsional, Enter untuk lewati):[/] ")
+            ans, why = "no", ("" if why == CANCEL else why)
+        return self.permission_answer(tool, ans, suggestions, rules, why)
+
+    def permission_answer(self, tool: str, ans: str, suggestions: list[Any], rules: str, why: str = "") -> Any:
+        """Jawaban izin -> hasil untuk Claude Code. ans: "1"/"yes" = ya, "2"/"always" = jangan tanya lagi, lainnya = tidak."""
+        if ans in ("", "1", "y", "ya", "yes"):
+            return PermissionResultAllow()
+        if ans in ("2", "a", "always", "selalu"):
+            if rules:
+                console.print(f"[dim]✓ Aturan ditambahkan: {rich_escape(rules)}[/]")
+                for s in suggestions:  # saran bisa ikut mengganti mode (mis. acceptEdits) -> sinkronkan footer
+                    if s.type == "setMode" and s.mode:
+                        self.args.mode = s.mode
+                return PermissionResultAllow(updated_permissions=suggestions)
+            self.session_allow.add(tool)
+            console.print(f"[dim]✓ {rich_escape(tool)} diizinkan tanpa tanya sampai keluar dari script.[/]")
+            return PermissionResultAllow()
+        return PermissionResultDeny(message=why or f"User menolak penggunaan {tool}. Tanyakan alternatifnya.")
+
+    # ---------- AskUserQuestion: Claude bertanya, user memilih ----------
+    @staticmethod
+    def questions_of(inp: dict[str, Any]) -> list[dict[str, Any]]:
+        """Pertanyaan AskUserQuestion yang rapi: [{question, header, multi, options: [{label, description}]}]."""
+        out = []
+        for q in inp.get("questions") or []:
+            if not isinstance(q, dict) or not str(q.get("question") or "").strip():
+                continue
+            opts = [{"label": str(o.get("label") or "").strip(), "description": str(o.get("description") or "").strip()}
+                    for o in q.get("options") or [] if isinstance(o, dict) and str(o.get("label") or "").strip()]
+            out.append({"question": str(q["question"]).strip(), "header": str(q.get("header") or "").strip(),
+                        "multi": bool(q.get("multiSelect")), "options": opts})
+        return out
+
+    @staticmethod
+    def parse_choice(ans: str, n: int, multi: bool) -> list[int] | None:
+        """'2' / '1,3' / '1 3' -> nomor pilihan (1-based, n+1 = Lainnya); None kalau bukan daftar nomor yang sah."""
+        if not re.fullmatch(r"\d+(?:\s*[, ]\s*\d+)*", ans):
+            return None
+        picks = list(dict.fromkeys(int(x) for x in re.findall(r"\d+", ans)))
+        if not all(1 <= k <= n + 1 for k in picks) or (not multi and len(picks) > 1):
+            return None
+        return picks
+
+    def questions_result(self, inp: dict[str, Any], answers: dict[str, str]) -> Any:
+        """Jawaban -> hasil untuk Claude Code: input asli + "answers" {teks pertanyaan: label (dipisah koma)}."""
+        return PermissionResultAllow(updated_input={**inp, "answers": answers})
+
+    def no_answer(self) -> Any:
+        console.print("[yellow]? Claude bertanya, tapi tidak ada terminal untuk menjawab: Claude diminta "
+                      "memutuskan sendiri.[/]")
+        return PermissionResultDeny(message=NO_ANSWER_MSG)
+
+    def ask_questions(self, inp: dict[str, Any]) -> Any:
+        qs = self.questions_of(inp)
+        answers: dict[str, str] = {}
+        for i, q in enumerate(qs, 1):
+            opts, n = q["options"], len(q["options"])
+            choices: list[Any] = []
+            for k, o in enumerate(opts, 1):
+                line = Text.assemble((f"{k}. ", "bold"), (o["label"], "bold"))
+                if o["description"]:
+                    line.append(f"  {o['description']}", style="dim")
+                choices.append(line)
+            choices.append(Text.assemble((f"{n + 1}. ", "bold"), ("Lainnya", "bold"), ("  ketik jawabanmu sendiri", "dim")))
+            title = "❓ Claude bertanya" + (f" ({i}/{len(qs)})" if len(qs) > 1 else "") + \
+                    (f" · {rich_escape(q['header'])}" if q["header"] else "")
+            console.print(Panel(Text(q["question"], style="bold"), title=title, title_align="left", border_style="cyan"))
+            hint = (f"1-{n + 1}, boleh beberapa mis. 1,3" if q["multi"] else f"1-{n + 1}, Enter=1") + \
+                   ", atau langsung ketik jawabanmu"
+            while True:
+                ans = choose_menu(choices, f"[cyan]Jawab[/] [dim]\\[{hint}][/] › ", multi=q["multi"])
+                if ans == CANCEL:
+                    return self.cancelled("Pertanyaan Claude")
+                picks = [1] if not ans and n else self.parse_choice(ans, n, q["multi"])
+                if picks is None and re.fullmatch(r"[\d,\s]+", ans):
+                    console.print(f"[yellow]Pilih nomor 1-{n + 1}" + ("" if q["multi"] else " (satu saja)") + ".[/]")
+                    continue
+                if picks is None:  # teks bebas = jawaban sendiri
+                    answer = ans
+                else:
+                    labels = [opts[k - 1]["label"] for k in picks if k <= n]
+                    if n + 1 in picks:
+                        own = ask("[dim]Jawabanmu:[/] ", raw=True)
+                        if own == CANCEL:
+                            return self.cancelled("Pertanyaan Claude")
+                        if own:
+                            labels.append(own)
+                    answer = ", ".join(labels)
+                if answer:
+                    break
+                console.print("[yellow]Jawabannya kosong. Pilih nomor atau ketik jawabanmu.[/]")
+            answers[q["question"]] = answer
+            console.print(f"[dim]  → {rich_escape(answer)}[/]")
+        return self.questions_result(inp, answers)
+
+    def ask_plan(self, inp: dict[str, Any]) -> Any:
+        console.print(Panel(Markdown(inp.get("plan") or "(rencana kosong)"), title="📋 Rencana dari Claude",
+                            title_align="left", border_style="cyan"))
+        ans = choose_menu(["[bold]1[/] Ya, mulai dan auto-terima edit", "[bold]2[/] Ya, tapi tanya dulu setiap edit",
+                           "[bold]3[/] Tidak, lanjut merencanakan"],
+                          "[yellow]Setujui rencana?[/] [dim]\\[1/2/3, Enter=1][/] › ").strip().lower()
+        if ans == CANCEL:
+            return self.cancelled("Persetujuan rencana")
+        if ans in ("", "1", "y", "ya", "yes", "2"):
+            return self.plan_answer(ans)
+        why = ask("[dim]Apa yang perlu diubah dari rencananya?[/] ")
+        return self.plan_answer("no", "" if why == CANCEL else why)
+
+    def plan_answer(self, ans: str, why: str = "") -> Any:
+        """Jawaban persetujuan rencana: "1" = mulai + auto-terima edit, "2" = mulai + tanya tiap edit, lainnya = tidak."""
+        if ans in ("", "1", "y", "ya", "yes", "2"):
+            mode = "default" if ans == "2" else "acceptEdits"
+            self.args.mode = mode
+            if self.client:  # cadangan kalau CLI tidak memproses updated_permissions
+                client = self.client
+                asyncio.get_running_loop().call_soon(
+                    lambda: asyncio.ensure_future(client.set_permission_mode(mode))
+                )
+            return PermissionResultAllow(
+                updated_permissions=[PermissionUpdate(type="setMode", mode=mode, destination="session")]
+            )
+        return PermissionResultDeny(message=why or "User belum setuju dengan rencana ini. Tanyakan apa yang perlu diubah.")
+
+

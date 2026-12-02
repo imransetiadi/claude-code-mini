@@ -407,7 +407,14 @@ class PromptInput:
         def _newline(event: Any) -> None:  # Alt/Option+Enter = baris baru
             event.current_buffer.insert_text("\n")
 
-        @kb.add("escape")
+        def esc_is_ours() -> bool:  # mode vim: Esc di INSERT = ke NORMAL (milik vim); di NORMAL = hentikan Claude
+            buf = get_app().current_buffer
+            return not vim_enabled_now() or bool(buf.complete_state) or vim_insert_mode() is False
+
+        def vim_enabled_now() -> bool:
+            return get_app().editing_mode == EditingMode.VI
+
+        @kb.add("escape", filter=Condition(esc_is_ours))
         def _esc(event: Any) -> None:
             buf = event.current_buffer
             if buf.complete_state:
@@ -462,10 +469,16 @@ class PromptInput:
             refresh_interval=1.0,  # toolbar diperbarui tiap detik saat idle (saat Claude bekerja: lihat _tick)
             prompt_continuation=ANSI("\x1b[1;36m… \x1b[0m"),
             style=PT_STYLE,
+            editing_mode=EditingMode.VI if vim_enabled() else EditingMode.EMACS,
         )
         session.app.ttimeoutlen = 0.2  # Esc dikenali lebih cepat (bawaan 0.5 detik)
         session.app.timeoutlen = 0.4  # Esc tidak menunggu 1 detik penuh untuk kemungkinan Alt+Enter (Esc, Enter)
         return session
+
+    def set_vim(self, on: bool) -> None:
+        """/vim: ganti mode ketik di prompt yang sudah ada (prompt baru membaca pilihan tersimpan)."""
+        if self.session is not None:
+            self.session.editing_mode = EditingMode.VI if on else EditingMode.EMACS
 
     def placeholder(self) -> Any:
         """Petunjuk di kolom kosong saat Claude bekerja."""

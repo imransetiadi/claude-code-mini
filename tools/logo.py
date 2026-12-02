@@ -1,7 +1,7 @@
 """Logo claude-code-mini: atom tegak dan simetris dengan cincin datar seperti Saturnus.
 
 Satu sumber untuk semua versi logo. Skrip ini menulis docs/images/logo.svg dan mengganti logo yang tertanam di
-src/gui/page.html (favicon + tanda di bar atas), src/gui/app.js (layar kosong), dan src/80_gui.py (halaman login).
+src/gui/page.html (favicon + tanda di bar atas), src/gui/app.js (layar kosong), dan src/80_gui_render.py (halaman login).
 
     python tools/logo.py            # tulis ulang semua logo, lalu jalankan python tools/build.py
     python tools/logo.py --preview  # tulis /tmp/ccm-logo-preview.html (semua ukuran, terang & gelap)
@@ -123,10 +123,10 @@ def main() -> None:
         '<div class="brand"><svg class="logo" viewBox="0 0 256 256" aria-hidden="true">' + mark("lgs", classes=True, **SMALL) + "</svg>")
     sub(ROOT / "src/gui/app.js", r"const LOGO = '<svg class=\"logo\" viewBox=\"0 0 256 256\" aria-hidden=\"true\">.*?</svg>';",
         "const LOGO = '<svg class=\"logo\" viewBox=\"0 0 256 256\" aria-hidden=\"true\">" + mark("lgm", classes=True, **BIG) + "</svg>';")
-    sub(ROOT / "src/80_gui.py", r'(<svg viewBox="0 0 256 256" width="24" height="24" aria-hidden="true" style="vertical-align:-5px;margin-right:8px">).*?</svg>',
+    sub(ROOT / "src/80_gui_render.py", r'(<svg viewBox="0 0 256 256" width="24" height="24" aria-hidden="true" style="vertical-align:-5px;margin-right:8px">).*?</svg>',
         '<svg viewBox="0 0 256 256" width="24" height="24" aria-hidden="true" style="vertical-align:-5px;margin-right:8px">'
         + mark("lk", classes=False, **SMALL) + "</svg>")
-    print("✓ logo diperbarui: docs/images/logo.svg, src/gui/page.html, src/gui/app.js, src/80_gui.py")
+    print("✓ logo diperbarui: docs/images/logo.svg, src/gui/page.html, src/gui/app.js, src/80_gui_render.py")
 
 
 if __name__ == "__main__":

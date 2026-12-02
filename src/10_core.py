@@ -26,10 +26,12 @@ try:
     from prompt_toolkit.application import in_terminal, run_in_terminal
     from prompt_toolkit.application.current import get_app, set_app
     from prompt_toolkit.completion import Completer, Completion
+    from prompt_toolkit.enums import EditingMode
     from prompt_toolkit.filters import Condition
     from prompt_toolkit.formatted_text import ANSI
     from prompt_toolkit.history import FileHistory
     from prompt_toolkit.key_binding import KeyBindings
+    from prompt_toolkit.key_binding.vi_state import InputMode as ViInputMode
     from prompt_toolkit.keys import Keys
     from prompt_toolkit.styles import Style
 except ImportError:
@@ -129,6 +131,7 @@ STDERR_NOISE = ("claude.ai connectors are disabled",)
 def on_cli_stderr(line: str) -> None:
     line = line.rstrip()
     if line and not any(n in line for n in STDERR_NOISE):
+        LOG.warning("stderr mesin: %s", clip(line, 500))
         console.print(Text(line, style="dim"))
 
 DEFAULT_MODEL = "claude-opus-5-5"
@@ -205,6 +208,7 @@ LOCAL_COMMANDS = {
     "/copy": "salin jawaban terakhir Claude ( /copy 2 = blok kode nomor 2 )",
     "/export": "simpan percakapan ini ke file Markdown ( /export nama.md )",
     "/mcp": "server MCP di proyek ini (.mcp.json) dan statusnya",
+    "/memory": "file memori (CLAUDE.md) yang dibaca Claude ( /memory edit = buka di editor · /memory add <catatan> )",
     "/model": "ganti model: opus, sonnet, haiku, fable, atau id lengkap",
     "/effort": "seberapa keras Claude berpikir: low, medium, high, xhigh, max ( /effort auto = bawaan model )",
     "/mode": "ganti mode izin (atau tekan Shift+Tab)",
@@ -225,6 +229,8 @@ LOCAL_COMMANDS = {
     "/run": "aksi proyek dari .claude-code-mini.json / t3.json ( /run = daftar, /run test = jalankan )",
     "/limit": "kalau kena limit API: lanjut otomatis saat reset atau manual ( /limit otomatis · manual · tanya · batal · sekarang )",
     "/worktree": "daftar worktree · /worktree remove <nama> · /worktree prune (baru: claude-code-mini --worktree nama)",
+    "/statusline": "baris status buatanmu di bawah prompt: output sebuah command ( /statusline <command> · off )",
+    "/vim": "mode vim di kolom ketik: on / off (tersimpan)",
     "/clear": "mulai percakapan baru (konteks lama dibuang)",
     "/exit": "keluar",
 }
@@ -261,6 +267,9 @@ SHORTCUTS_TEXT = """\
 
 if WINDOWS:  # Alt+Enter dipakai Windows Terminal untuk layar penuh: tawarkan \ saja
     SHORTCUTS_TEXT = SHORTCUTS_TEXT.replace(" atau [cyan]Alt+Enter[/]", "")
+
+# Nama lain untuk perintah lokal (ditampilkan di /help, tidak ikut di daftar Tab supaya menunya tetap pendek).
+COMMAND_ALIASES = {"/quit": "/exit", "/kill": "/stop", "/parallel": "/paralel"}
 
 # Kata yang diterima Claude Code untuk membatalkan goal (+ padanan Indonesia yang kita ubah ke "clear").
 GOAL_CLEAR_WORDS = {"clear", "stop", "off", "reset", "none", "cancel"}

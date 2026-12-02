@@ -416,7 +416,9 @@ bawaan. Terminalnya tetap terbuka dan menampilkan alamatnya:
 
 Isinya sama dengan versi terminal, hanya tampilannya berbeda:
 
-- **Tema.** Tampilannya datar dan tenang (huruf Geist, ikon Phosphor): gelap sebagai bawaan, dengan varian terang.
+- **Tema.** Tema bawaan "neon luar angkasa": latar biru-hitam berbintang dengan nebula samar, aksen biru neon yang
+  berpendar di tombol utama, kolom ketik yang sedang dipakai, dan pilihan aktif (huruf Geist, ikon Phosphor); ada juga
+  varian terang yang datar. Bintangnya bergerak sangat pelan dan diam kalau sistem diatur "kurangi gerakan".
   Tombol bulan/matahari di bar atas berganti antara gelap, terang, dan "ikuti sistem"; pilihannya diingat.
 - **Halaman awal.** Percakapan baru dibuka dengan empat saran pembuka yang bisa diklik (jelaskan proyek, cari bug,
   tulis test, ringkas perubahan); teksnya masuk ke kolom pesan dan bisa kamu ubah dulu.
@@ -539,6 +541,25 @@ ada baris spinner (5.2) dan, kalau ada, pesan yang sedang menunggu (7.4):
 
 Toolbar diperbarui tiap detik saat Claude diam dan beberapa kali per detik saat Claude bekerja, termasuk saat
 kamu sedang mengetik.
+
+**Status line buatanmu sendiri.** `/statusline <command>` menambah satu baris di bawah toolbar berisi output
+sebuah command (baris pertamanya saja), diperbarui tiap beberapa detik. Command-nya menerima info sesi sebagai JSON
+di stdin, formatnya sama dengan `statusLine` Claude Code: `model.id`, `model.display_name`, `cwd`, `session_id`,
+`cost.total_cost_usd`, `context_window.used_percentage`, plus `permission_mode` dan `effort`. Contoh dengan `jq`:
+
+```text
+› /statusline jq -r '"\(.model.display_name) · $\(.cost.total_cost_usd)"'
+✓ Status line diatur: … (tersimpan; tampil di bawah prompt, diperbarui tiap beberapa detik)
+```
+
+`/statusline` saja menampilkan yang sedang dipakai (dan error-nya, kalau command-nya gagal); `/statusline off`
+mematikannya. Pilihan ini tersimpan untuk sesi berikutnya. Dengan `--user-settings` (bagian 15), `statusLine` di
+`~/.claude/settings.json` juga dipakai. `statusLine` di file setelan proyek sengaja **tidak** dipakai, supaya repo
+hasil clone orang lain tidak bisa menjalankan command di komputermu. Status line hanya tampil di terminal.
+
+**Mode vim.** `/vim` menyalakan (atau mematikan) tombol ala vim di kolom ketik; pilihan ini tersimpan. Toolbar
+menampilkan `-- INSERT --` atau `-- NORMAL --`. Di mode vim, Esc di INSERT berpindah ke NORMAL (tidak menghentikan
+Claude); Esc di NORMAL, atau Ctrl+C, menghentikan Claude seperti biasa.
 
 ### 5.4 Status akhir giliran
 
@@ -748,6 +769,22 @@ Enter. Di Windows Terminal, Alt+Enter dipakai untuk layar penuh, jadi pakai `\` 
 
 Catatan ditambahkan sebagai butir `- …` ke `CLAUDE.md` (dibuat kalau belum ada). Claude membaca file ini di setiap
 sesi, dan langsung diberi tahu tentang catatan baru. Baris yang diawali `##` tidak dianggap catatan.
+
+`/memory` menampilkan semua file memori yang dibaca Claude untuk folder ini (CLAUDE.md proyek dan folder induknya,
+`CLAUDE.local.md`, dan memori user `~/.claude/CLAUDE.md` yang hanya dimuat dengan `--user-settings`):
+
+```text
+› /memory
+Memori yang dibaca Claude di folder ini:
+   1. ~/.claude/CLAUDE.md  memori user (semua proyek) · 12 baris · tidak dimuat (aktifkan dengan --user-settings)
+   2. CLAUDE.md  memori proyek (ikut di git) · 8 baris
+Buka di editor: /memory edit [nomor] · tambah catatan: /memory add <catatan> (atau # catatan)
+```
+
+`/memory edit` membuka `CLAUDE.md` proyek di editor (`$VISUAL`/`$EDITOR`, kalau tidak ada: nano/vim, Notepad di
+Windows); `/memory edit 1`, `/memory edit lokal` (`CLAUDE.local.md`) atau `/memory edit user` membuka file lain.
+Kalau isinya berubah, Claude diberi tahu dan membaca ulang file itu di pesan berikutnya. Di GUI, file dibuka dengan
+editor teks bawaan komputer.
 
 ### 7.4 Mengetik saat Claude bekerja
 
@@ -1143,7 +1180,7 @@ Lalu di claude-code-mini ketik `/rilis 1.4.0`. `$ARGUMENTS` diganti dengan teks 
 
 ## 15. Konfigurasi per proyek
 
-claude-code-mini hanya membaca pengaturan **tingkat proyek**:
+Bawaan claude-code-mini hanya membaca pengaturan **tingkat proyek**:
 
 | File | Fungsi |
 |---|---|
@@ -1152,7 +1189,11 @@ claude-code-mini hanya membaca pengaturan **tingkat proyek**:
 | `.claude/settings.local.json` | aturan izin pribadi; jawaban "2 (jangan tanya lagi)" disimpan di sini. Sebaiknya dimasukkan ke `.gitignore`. |
 | `.claude/commands/*.md` | perintah custom (bagian 14) |
 
-Pengaturan tingkat user (`~/.claude/settings.json`, `~/.claude/CLAUDE.md`) tidak dipakai.
+Pengaturan tingkat user (`~/.claude/settings.json`, `~/.claude/CLAUDE.md`, skill, agent, perintah dan plugin di
+`~/.claude/`) tidak dipakai, supaya hook atau plugin dari instalasi Claude Code biasa tidak ikut jalan (dan memakan
+biaya API) tanpa disengaja. Kalau memang mau memakainya, jalankan dengan `--user-settings` (atau set
+`CCMINI_USER_SETTINGS=1`). `/status` menunjukkan setelan mana yang sedang dimuat. Pengaman API key tetap berlaku:
+kalau setelan user membuat Claude memakai login lain, claude-code-mini berhenti (bagian 18).
 
 Contoh `.claude/settings.json`:
 
@@ -1352,6 +1393,12 @@ claude-code-mini --doctor
 bantuan orang lain, kirim output ini (key-nya sudah disamarkan). `claude-code-mini --version` mencetak versinya
 dalam satu baris.
 
+**Log dan bundle untuk laporan bug.** claude-code-mini mencatat kejadian penting (start, sambung ke mesin, error,
+hasil tiap giliran, limit) ke `~/.local/share/claude-code-mini/logs/claude-code-mini.log` (maks 1 MB, plus 3 file
+cadangan). Isi pesanmu tidak dicatat, API key disensor, dan folder home ditulis sebagai `~`.
+`claude-code-mini --doctor --bundle` menjalankan pemeriksaan di atas lalu menyimpan hasilnya, log, dan `prefs.json`
+ke satu file zip di folder sekarang, siap dilampirkan ke laporan bug. Matikan log dengan `CCMINI_NO_LOG=1`.
+
 | Gejala | Penyebab dan solusi |
 |---|---|
 | `ANTHROPIC_API_KEY belum di-set.` | Belum ada key tersimpan. Simpan dengan `claude-code-mini --set-key` (bagian 3.3). |
@@ -1496,9 +1543,10 @@ usage: claude-code-mini [-h] [--model MODEL]
                         [--budget BUDGET] [--on-limit {otomatis,manual,tanya}]
                         [--yolo] [-c] [-r [SESSION_ID]] [-p PROMPT]
                         [--output-format {text,json}] [--buffer-mb BUFFER_MB]
-                        [--setup] [--update] [--set-key] [--doctor]
-                        [--version] [--gui] [--port PORT] [--no-browser]
-                        [--host ALAMAT] [--allow-host NAMA] [-w [NAMA]]
+                        [--setup] [--update] [--set-key] [--doctor] [--bundle]
+                        [--user-settings] [--version] [--gui] [--port PORT]
+                        [--no-browser] [--host ALAMAT] [--allow-host NAMA]
+                        [-w [NAMA]]
                         [repo]
 ```
 
@@ -1520,6 +1568,8 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `--update` | unduh versi terbaru dari GitHub, lalu perbarui library (bagian 17) |
 | `--set-key` | simpan atau ganti API key; dicek dulu ke Anthropic, tidak tampil di layar (bagian 17.1) |
 | `--doctor` | periksa instalasi dari ujung ke ujung dan tunjukkan cara memperbaikinya (bagian 18) |
+| `--doctor --bundle` | sama, lalu simpan hasilnya + log ke file zip untuk laporan bug (bagian 18) |
+| `--user-settings` | muat juga setelan user dari `~/.claude` (skill, agent, perintah, hook, MCP, `CLAUDE.md`; bagian 15) |
 | `--version` | versi claude-code-mini, SDK, dan Claude Code |
 | `--gui` | buka tampilan GUI di browser (bagian 4.1) |
 | `--port PORT` | port GUI (bawaan: 8765; kalau terpakai, dipilih port berikutnya) |
@@ -1545,6 +1595,9 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `/permissions` / `/permissions hapus N` | aturan izin tersimpan, bernomor / cabut aturan nomor N (bagian 6.6) |
 | `/add-dir [folder]` | izinkan Claude bekerja di folder lain juga, sampai sesi ditutup (bagian 6.6) |
 | `/rename [judul]` | lihat atau ganti nama percakapan ini |
+| `/memory` / `/memory edit [N]` / `/memory add <catatan>` | file memori yang dibaca Claude / buka di editor / tambah catatan (bagian 7.3) |
+| `/statusline [command\|off]` | baris status buatanmu di bawah prompt (bagian 5.3) |
+| `/vim [on\|off]` | mode vim di kolom ketik (bagian 5.3) |
 | `/tasks` / `/tasks <no>` / `/tasks log` | daftar tugas background / detail / log on-off |
 | `/stop <no>` / `/stop all` | hentikan tugas background (alias `/kill`) |
 | `/goal [kondisi]` / `/goal clear` | set goal atau lihat status / batalkan goal |
@@ -1577,6 +1630,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | Esc | hentikan Claude, atau tutup menu pelengkapan |
 | Ctrl+C | hentikan Claude; di prompt tekan 2x untuk keluar; di pertanyaan = batal |
 | Ctrl+D | keluar (saat Claude bekerja: tanya dulu) |
+| Esc (mode vim) | di INSERT: ke mode NORMAL; di NORMAL: hentikan Claude (bagian 5.3) |
 
 ### D. File dan folder
 
@@ -1588,6 +1642,8 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `~/.local/share/claude-code-mini/uploads/` | lampiran dari GUI (dihapus otomatis setelah 14 hari) |
 | `~/.local/share/claude-code-mini/update-check.json` | hasil pengecekan versi terakhir |
 | `~/.local/share/claude-code-mini/usage.jsonl` | catatan biaya per giliran untuk `/cost` (waktu, biaya, model, nama folder) |
+| `~/.local/share/claude-code-mini/logs/` | log kejadian (tanpa isi pesan; API key disensor) untuk melacak masalah (bagian 18) |
+| `~/.config/claude-code-mini/prefs.json` | pilihan yang diingat: `/limit`, `/statusline`, `/vim` |
 | `~/.local/share/claude-code-mini/worktrees/` | worktree dari `--worktree` dan percakapan paralel (bagian 20) |
 | `<proyek>/.claude-code-mini.json` | aksi proyek untuk `/run` (bagian 20) |
 | `~/.config/claude-code-mini/api_key` | API key (macOS/Linux; hanya bisa dibaca akunmu) |
@@ -1609,6 +1665,8 @@ Kalau `XDG_DATA_HOME` di-set, folder data pindah ke `$XDG_DATA_HOME/claude-code-
 | `CCMINI_ON_LIMIT=otomatis` | pilihan bawaan saat kena limit API: `otomatis`, `manual`, atau `tanya` (bagian 8.5) |
 | `CCMINI_BG_TIMEOUT` | mode `-p`: batas menunggu tugas background, dalam detik (bawaan 1800; `0` = tanpa batas) |
 | `CCMINI_NO_UPDATE_CHECK=1` | jangan cek versi baru di GitHub (bagian 17) |
+| `CCMINI_USER_SETTINGS=1` | sama dengan `--user-settings`: muat juga setelan dari `~/.claude` (bagian 15) |
+| `CCMINI_NO_LOG=1` | jangan tulis log ke file (bagian 18); `CCMINI_LOG_DIR` memindahkan foldernya |
 | `CLAUDE_CODE_GIT_BASH_PATH` | Windows: lokasi `bash.exe` kalau Git for Windows terpasang di tempat yang tidak biasa |
 | `IS_SANDBOX=1` | izinkan mode YOLO sebagai root (hanya untuk container/VM sekali pakai) |
 | `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` | batas penolakan beruntun `/goal` (bawaan Claude Code: 8) |

@@ -788,6 +788,70 @@ def setup() -> None:
 GITHUB_REPO = "imransetiadi/claude-code-mini"
 UPDATE_FILE = DATA_DIR / "update-check.json"
 
+# ---------------------------------------------------------------- log ke file (untuk melacak masalah)
+# Isi pesan/prompt user TIDAK dicatat: hanya kejadian (start, sambung, error, hasil giliran, limit). API key dan
+# folder home disensor sebelum ditulis. Matikan dengan CCMINI_NO_LOG=1; pindahkan dengan CCMINI_LOG_DIR.
+LOG_DIR = Path(os.environ.get("CCMINI_LOG_DIR") or DATA_DIR / "logs")
+LOG_FILE = LOG_DIR / "claude-code-mini.log"
+LOG = logging.getLogger("claude_code_mini")
+LOG.addHandler(logging.NullHandler())
+LOG.propagate = False
+_SECRET_RE = re.compile(r"sk-ant-[A-Za-z0-9_\-]{6,}")
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+def redact(text: str) -> str:
+    """API key Anthropic -> disensor, folder home -> ~ (supaya log dan bundle --doctor aman dibagikan)."""
+    text = _SECRET_RE.sub("sk-ant-…(disensor)", text)
+    home = str(Path.home())
+    return text.replace(home, "~") if len(home) > 1 else text
+
+
+class _RedactFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        return redact(super().format(record))
+
+
+def setup_logging() -> None:
+    """Log berputar: claude-code-mini.log (maks 1 MB) + 3 cadangan. Gagal menulis = diam (log tidak boleh mengganggu)."""
+    if os.environ.get("CCMINI_NO_LOG") or any(not isinstance(h, logging.NullHandler) for h in LOG.handlers):
+        return
+    from logging.handlers import RotatingFileHandler
+
+    class _QuietHandler(RotatingFileHandler):
+        def handleError(self, record: logging.LogRecord) -> None:  # mis. Windows: file dipakai proses /paralel lain
+            pass
+
+    try:
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        handler = _QuietHandler(LOG_FILE, maxBytes=1_000_000, backupCount=3, encoding="utf-8", delay=True)
+    except OSError:
+        return
+    handler.setFormatter(_RedactFormatter("%(asctime)s [%(process)d] %(levelname)s %(message)s"))
+    LOG.addHandler(handler)
+    LOG.setLevel(logging.INFO)
+
+
+def write_doctor_bundle(report: str) -> Path | None:
+    """--doctor --bundle: zip berisi hasil --doctor, log, dan prefs.json (semuanya disensor) untuk dilampirkan ke
+    laporan bug. Ditulis di folder sekarang."""
+    import zipfile
+
+    out = Path.cwd() / f"claude-code-mini-doctor-{time.strftime('%Y%m%d-%H%M%S')}.zip"
+    try:
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("doctor.txt", redact(_ANSI_RE.sub("", report)))
+            for p in sorted(LOG_DIR.glob("claude-code-mini.log*")) if LOG_DIR.is_dir() else []:
+                with contextlib.suppress(OSError):
+                    z.writestr(f"logs/{p.name}", redact(p.read_text(encoding="utf-8", errors="replace")))
+            prefs = CONFIG_DIR / "prefs.json"
+            if prefs.is_file():
+                with contextlib.suppress(OSError):
+                    z.writestr("prefs.json", redact(prefs.read_text(encoding="utf-8", errors="replace")))
+    except OSError:
+        return None
+    return out
+
 
 def blob_sha(data: bytes) -> str:
     """SHA blob git dari isi file (akhir baris CRLF dianggap LF): sama dengan "sha" file itu di GitHub."""
@@ -875,6 +939,26 @@ def doctor() -> None:
 
     setup_windows_console()
     bad = warn = 0
+    bundle = "--bundle" in sys.argv[1:]
+    captured = io.StringIO()
+    if bundle:  # semua yang dicetak juga disimpan untuk doctor.txt di dalam zip
+        real = sys.stdout
+
+        class _Tee(io.TextIOBase):
+            def write(self, s: str) -> int:
+                captured.write(s)
+                return real.write(s)
+
+            def flush(self) -> None:
+                real.flush()
+
+            def isatty(self) -> bool:
+                return real.isatty()
+
+            def fileno(self) -> int:
+                return real.fileno()
+
+        sys.stdout = _Tee()
 
     def row(mark: str, label: str, text: str, hint: str = "") -> None:
         nonlocal bad, warn
@@ -944,6 +1028,13 @@ def doctor() -> None:
         row("!", "Git", "belum terpasang (opsional; /rewind dan info branch butuh git)",
             "winget install -e --id Git.Git" if WINDOWS else
             ("xcode-select --install" if sys.platform == "darwin" else "sudo apt install -y git"))
+    logs = sorted(LOG_DIR.glob("claude-code-mini.log*")) if LOG_DIR.is_dir() else []
+    if os.environ.get("CCMINI_NO_LOG"):
+        row("✓", "Log", "dimatikan (CCMINI_NO_LOG)")
+    else:
+        size = sum(p.stat().st_size for p in logs if p.is_file())
+        row("✓", "Log", f"{tilde(LOG_FILE)}" + (f" · {size // 1024} KB" if logs else " · belum ada")
+            + ("" if bundle else " · lampirkan ke laporan bug: claude-code-mini --doctor --bundle"))
     print()
     if bad:
         _say("✗", f"{bad} masalah perlu diperbaiki" + (f", {warn} peringatan" if warn else "") + ".", "red")
@@ -951,6 +1042,13 @@ def doctor() -> None:
         _say("!", f"Bisa dipakai, dengan {warn} peringatan.", "yellow")
     else:
         _say("✓", "Semua beres.", "green")
+    if bundle:
+        out = write_doctor_bundle(captured.getvalue())
+        if out:
+            _say("✓", f"Bundle untuk laporan bug: {out}")
+            print("  Isinya hasil di atas, log, dan prefs.json; API key dan folder home sudah disensor.")
+        else:
+            _say("✗", f"Bundle tidak bisa ditulis di {Path.cwd()}", "red")
     sys.exit(1 if bad else 0)
 
 
@@ -1026,10 +1124,12 @@ try:
     from prompt_toolkit.application import in_terminal, run_in_terminal
     from prompt_toolkit.application.current import get_app, set_app
     from prompt_toolkit.completion import Completer, Completion
+    from prompt_toolkit.enums import EditingMode
     from prompt_toolkit.filters import Condition
     from prompt_toolkit.formatted_text import ANSI
     from prompt_toolkit.history import FileHistory
     from prompt_toolkit.key_binding import KeyBindings
+    from prompt_toolkit.key_binding.vi_state import InputMode as ViInputMode
     from prompt_toolkit.keys import Keys
     from prompt_toolkit.styles import Style
 except ImportError:
@@ -1129,6 +1229,7 @@ STDERR_NOISE = ("claude.ai connectors are disabled",)
 def on_cli_stderr(line: str) -> None:
     line = line.rstrip()
     if line and not any(n in line for n in STDERR_NOISE):
+        LOG.warning("stderr mesin: %s", clip(line, 500))
         console.print(Text(line, style="dim"))
 
 DEFAULT_MODEL = "claude-opus-5-5"
@@ -1205,6 +1306,7 @@ LOCAL_COMMANDS = {
     "/copy": "salin jawaban terakhir Claude ( /copy 2 = blok kode nomor 2 )",
     "/export": "simpan percakapan ini ke file Markdown ( /export nama.md )",
     "/mcp": "server MCP di proyek ini (.mcp.json) dan statusnya",
+    "/memory": "file memori (CLAUDE.md) yang dibaca Claude ( /memory edit = buka di editor · /memory add <catatan> )",
     "/model": "ganti model: opus, sonnet, haiku, fable, atau id lengkap",
     "/effort": "seberapa keras Claude berpikir: low, medium, high, xhigh, max ( /effort auto = bawaan model )",
     "/mode": "ganti mode izin (atau tekan Shift+Tab)",
@@ -1225,6 +1327,8 @@ LOCAL_COMMANDS = {
     "/run": "aksi proyek dari .claude-code-mini.json / t3.json ( /run = daftar, /run test = jalankan )",
     "/limit": "kalau kena limit API: lanjut otomatis saat reset atau manual ( /limit otomatis · manual · tanya · batal · sekarang )",
     "/worktree": "daftar worktree · /worktree remove <nama> · /worktree prune (baru: claude-code-mini --worktree nama)",
+    "/statusline": "baris status buatanmu di bawah prompt: output sebuah command ( /statusline <command> · off )",
+    "/vim": "mode vim di kolom ketik: on / off (tersimpan)",
     "/clear": "mulai percakapan baru (konteks lama dibuang)",
     "/exit": "keluar",
 }
@@ -1261,6 +1365,9 @@ SHORTCUTS_TEXT = """\
 
 if WINDOWS:  # Alt+Enter dipakai Windows Terminal untuk layar penuh: tawarkan \ saja
     SHORTCUTS_TEXT = SHORTCUTS_TEXT.replace(" atau [cyan]Alt+Enter[/]", "")
+
+# Nama lain untuk perintah lokal (ditampilkan di /help, tidak ikut di daftar Tab supaya menunya tetap pendek).
+COMMAND_ALIASES = {"/quit": "/exit", "/kill": "/stop", "/parallel": "/paralel"}
 
 # Kata yang diterima Claude Code untuk membatalkan goal (+ padanan Indonesia yang kita ubah ke "clear").
 GOAL_CLEAR_WORDS = {"clear", "stop", "off", "reset", "none", "cancel"}
@@ -2321,7 +2428,14 @@ class PromptInput:
         def _newline(event: Any) -> None:  # Alt/Option+Enter = baris baru
             event.current_buffer.insert_text("\n")
 
-        @kb.add("escape")
+        def esc_is_ours() -> bool:  # mode vim: Esc di INSERT = ke NORMAL (milik vim); di NORMAL = hentikan Claude
+            buf = get_app().current_buffer
+            return not vim_enabled_now() or bool(buf.complete_state) or vim_insert_mode() is False
+
+        def vim_enabled_now() -> bool:
+            return get_app().editing_mode == EditingMode.VI
+
+        @kb.add("escape", filter=Condition(esc_is_ours))
         def _esc(event: Any) -> None:
             buf = event.current_buffer
             if buf.complete_state:
@@ -2376,10 +2490,16 @@ class PromptInput:
             refresh_interval=1.0,  # toolbar diperbarui tiap detik saat idle (saat Claude bekerja: lihat _tick)
             prompt_continuation=ANSI("\x1b[1;36m… \x1b[0m"),
             style=PT_STYLE,
+            editing_mode=EditingMode.VI if vim_enabled() else EditingMode.EMACS,
         )
         session.app.ttimeoutlen = 0.2  # Esc dikenali lebih cepat (bawaan 0.5 detik)
         session.app.timeoutlen = 0.4  # Esc tidak menunggu 1 detik penuh untuk kemungkinan Alt+Enter (Esc, Enter)
         return session
+
+    def set_vim(self, on: bool) -> None:
+        """/vim: ganti mode ketik di prompt yang sudah ada (prompt baru membaca pilihan tersimpan)."""
+        if self.session is not None:
+            self.session.editing_mode = EditingMode.VI if on else EditingMode.EMACS
 
     def placeholder(self) -> Any:
         """Petunjuk di kolom kosong saat Claude bekerja."""
@@ -2476,528 +2596,9 @@ class PromptInput:
             self.ticker = None
 
 
-class UI:
-    def __init__(self, repo: Path, args: argparse.Namespace):
-        self.repo = repo
-        self.args = args
-        self.client: ClaudeSDKClient | None = None
-        self.spinner = Spinner(SPINNER_NAME, style="red")  # detak jantung: Claude sedang bekerja
-        self.live: Live | None = None  # spinner + baris progres tugas background di bawahnya
-        self.spinning = False
-        self.session_allow: set[str] = set()
-        self.extra_dirs: list[str] = []  # /add-dir: folder tambahan untuk Claude (ikut dipakai saat menyambung ulang)
-        self.flag_settings: dict[str, Any] = {}  # pengaturan sesi yang dikirim lewat apply_flag_settings
-        self.keys = KeyWatcher()
-        self.prompt = PromptInput(self)
-        self.pending_context: list[str] = []
-        self.shell_proc: Any = None  # !command yang sedang jalan (GUI: bisa dihentikan dengan Stop)
-        self.shell_stopped = False
-        self.attachments: dict[int, Path] = {}  # lampiran yang ditempel/diseret: nomor di token "[Gambar #N]" -> file
-        self.att_seq = 0
-        self.last_ctrl_c = 0.0
-        self.auth_source = "(muncul setelah pesan pertama)"
-        self.cli_version = ""
-        self.bg_log = True  # tampilkan log aktivitas agent background di layar (/tasks log)
-        self.goal_explained = False  # penjelasan panjang /goal cuma untuk goal pertama di run ini
-        self.exit_code = 0
-        self.perm_unanswerable = False  # izin ditolak otomatis karena tidak ada terminal (mis. -p di CI)
-        self.exit_confirmed = False  # Ctrl+D saat Claude bekerja sudah dikonfirmasi (jangan tanya lagi di loop utama)
-        # untuk /copy: jawaban Claude terakhir dan semua blok kodenya (nomor urut sesi, tetap sama walau /clear)
-        self.answers: list[str] = []
-        self.code_blocks: list[str] = []
-        # Git (diadopsi dari T3 Code): perubahan giliran terakhir (/diff turn) + lencana branch di toolbar
-        self.git_top: Path | None | bool = False  # False = belum dicek; None = bukan repo git
-        self.last_turn: tuple[str, str, str] | None = None  # (tree sebelum, tree sesudah, label prompt)
-        self.git_badge_text = ""
-        self.git_badge_info: dict[str, Any] = {}
-        self.git_badge_at = 0.0
-        self.git_badge_busy = False
-        # sesi ini jalan di worktree (--worktree): {"name", "branch", "base", "top"}
-        self.worktree: dict[str, str] | None = getattr(args, "worktree_info", None)
-        self.ci_status = ""  # /pr watch: "#12 jalan" / "#12 gagal" / "#12 hijau"
-        # Kena limit API: lanjut otomatis saat reset atau manual (/limit, --on-limit)
-        self.limit_mode = limit_mode_default(getattr(args, "on_limit", None))
-        self.limit_task: asyncio.Task | None = None  # menunggu limit reset
-        self.limit_at = 0.0  # jam reset yang sedang ditunggu (epoch; 0 = tidak menunggu)
-        self.limit_kind = ""
-        self.limit_auto = False  # saat reset: kirim "lanjutkan" sendiri
-        self.limit_streak = 0  # lanjut otomatis berturut-turut yang kena limit lagi
-        self.limit_warned = 0.0  # peringatan "mendekati limit" terakhir (jam reset-nya)
-        self.turn_seq = 0  # nomor giliran user; berubah = user sudah melanjutkan sendiri
-        self.begin_turn(None)
-        self.reset()
-        self.attach(None)
-
-    def attach(self, client: ClaudeSDKClient | None) -> None:
-        """Proses Claude baru (awal, /clear, /resume, auto-recovery): status giliran & tugas mulai dari nol."""
-        self.client = client
-        self.flag_settings = {}  # proses baru: effort & folder tambahan sudah ikut lewat opsi saat menyambung
-        self.fg_active = False  # giliran yang kita kirim sedang berjalan (spinner + Esc aktif)
-        self.cli_busy = False  # mesin Claude sedang memproses giliran apa pun (punya kita / otomatis)
-        self.turn_future: asyncio.Future | None = None
-        self.echo_seen = False
-        self.result_ours = False
-        self.auto_start = 0.0
-        self.auto_interrupted = False
-        self.auto_header = False
-        self.bg_finished = False
-        self.pump_error: BaseException | None = None
-        self.tasks: dict[str, BgTask] = {}
-        self.task_by_tool: dict[str, BgTask] = {}
-        self.task_seq = 0
-        self.goal_cmd: str | None = None  # jawaban /goal yang sedang ditunggu: "set" | "status" | "clear"
-        self.goal_why: str | None = None  # None = diketik user; "after_turn" | "after_error" | "startup" | "recovered" | "print"
-        self.goal_late = False  # cek status goal kehabisan waktu; jawabannya mungkin datang terlambat
-        self.goal_err = ""  # subtype hasil giliran yang gagal, untuk pesan "dihapus otomatis setelah error"
-        self.goal_auto_err = ""  # giliran otomatis berakhir error saat goal aktif -> cek ke Claude Code sebelum prompt berikutnya
-        self.goal_dirty = False  # ada umpan balik Stop hook berkurung yang tidak cocok dengan goal lokal -> cek statusnya
-        self.goal_refused = False  # /goal <kondisi> ditolak Claude Code (untuk exit code -p)
-        self.goal_failed = False  # goal dihapus Claude Code setelah error (untuk exit code -p)
-        self.quiet_turn = False  # giliran yang sedang jalan = cek status goal (bukan prompt user)
-        self.auto_during_quiet = False  # giliran otomatis ternyata jalan saat cek status goal dikirim
-        self.turn_prompt = ""
-        self.turn_task: asyncio.Task | None = None  # giliran user yang jalan sebagai task (prompt tetap aktif)
-        self.turn_error: BaseException | None = None  # error dari task giliran, dilempar oleh prompt.read()
-        self.sent_pending: deque[list[Any]] = deque()  # [isi terkirim, label] pesan susulan yang belum dibaca Claude
-        self.tui_turn = False  # giliran kita jalan dengan prompt aktif: spinner & Esc lewat prompt, bukan Live/KeyWatcher
-        self.cont_seq = 0  # nomor urut giliran lanjutan (continue_turn), untuk pengaman waktunya
-        # Biaya yang dipulihkan mesin untuk percakapan lanjutan (--resume, -c, /resume, sambung ulang): total_cost_usd
-        # proses baru langsung membawa biaya lama percakapan itu. Angka itu titik nol, bukan pengeluaran run ini.
-        self.cost_offset = 0.0
-        self.cost_seen = False  # hasil pertama proses ini sudah diterima
-
-    def reset(self) -> None:
-        """Mulai percakapan baru dari nol (awal script, /clear, /resume)."""
-        self.tool_names: dict[str, str] = {}
-        self.cost_base = 0.0  # biaya dari proses sebelumnya (sebelum auto-recovery / /resume)
-        self.cost_proc = 0.0  # pengeluaran proses yang sedang jalan (total_cost_usd - cost_offset, kumulatif)
-        self.header_shown = False
-        self.session_id: str | None = None
-        self.failures = 0
-        self.checkpoints: list[tuple[str, str]] = []  # (uuid pesan user, isi prompt) untuk /rewind
-        self.ctx_pct: float | None = None
-        self.goal: Goal | None = None  # goal aktif (/goal); hilang saat /clear & /resume, tetap saat sambung ulang
-        self.last_goal: Goal | None = None
-        self.plan_file: str | None = None  # file rencana yang terakhir ditulis Claude di plan mode (~/.claude/plans/…)
-
-    def on_reconnect(self) -> None:
-        """Proses baru setelah error (atau CLI me-reset hitungannya): biaya proses lama disimpan, hitungan baru dari 0."""
-        self.cost_base += self.cost_proc
-        self.cost_proc = 0.0
-        self.cost_offset = 0.0
-        self.cost_seen = False
-
-    @property
-    def cost_total(self) -> float:
-        return self.cost_base + self.cost_proc
-
-    def bell(self) -> None:
-        """Bunyi bel terminal (Claude selesai / menunggu jawaban) kalau gilirannya sudah lama: kemungkinan user
-        sedang di jendela lain. Hanya di terminal interaktif; matikan dengan CCMINI_NO_BELL=1."""
-        if (getattr(self, "gui", False) or self.args.print or os.environ.get("CCMINI_NO_BELL")
-                or not is_terminal(sys.stdout)):
-            return
-        if time.monotonic() - getattr(self, "turn_start", time.monotonic()) >= BELL_AFTER:
-            console.bell()
-
-    # ---------- spinner + status kerja ----------
-    def begin_turn(self, label: str | None) -> None:
-        self.turn_start = time.monotonic()
-        self.verb = random.choice(SPINNER_VERBS)
-        self.current_tool: str | None = None
-        self.out_tokens: dict[str, int] = {}
-        self.printed_text = False
-        self.checkpoint_label = label
-        self.interrupted = False
-        self.stopping = False  # Esc / Ctrl+C sudah ditekan untuk giliran ini
-        self.waiting_bg = False
-        self.turn_checks = 0  # cek goal (penolakan pemeriksa) di giliran ini
-        self.turn_capped = False  # batas Stop hook tercapai di giliran ini
-        self.goal_note = ""  # teks spinner sementara, mis. "pemeriksa menilai goal…"
-        self.last_result: ResultMessage | None = None
-        self.api_error: tuple[str, str] | None = None  # (jenis, teks) error API terakhir di giliran ini
-        self.limit_event: tuple[float, str] | None = None  # rate_limit_event "rejected": (jam reset, jenis)
-        self.limit_hit: tuple[float, str] | None = None  # giliran ini berhenti karena limit: (jam reset, jenis)
-        # (goal.paused sengaja TIDAK di-reset di sini: giliran "/goal" (status) harus tetap melihatnya;
-        #  jeda dicabut di classify() begitu prompt user benar-benar diproses Claude)
-
-    def status_text(self) -> Text:
-        bits = [fmt_dur(time.monotonic() - self.turn_start)]
-        tokens = sum(list(self.out_tokens.values()))
-        if tokens:
-            bits.append(f"↓ {fmt_tokens(tokens)} token")
-        if self.goal:
-            bits.append(self.goal_note or f"🎯 goal · {self.goal.checks} cek")
-        bits.append("esc untuk berhenti")
-        t = Text()
-        if self.waiting_bg:
-            n = len(self.running_bg())
-            t.append(f"Menunggu {n} tugas background selesai…" if n else "Menunggu Claude menanggapi…", style="cyan")
-        else:
-            t.append(f"{self.verb}…", style="cyan")
-            agent = self.active_fg_agent()
-            if agent:  # sub-agent foreground sedang bekerja -> tampilkan progresnya
-                t.append(f" Agent: {clip(agent.desc, 40)}", style="bold")
-                prog = [f"{agent.tool_uses} tool"] if agent.tool_uses else []
-                if agent.tokens:
-                    prog.append(f"{fmt_tokens(agent.tokens)} token")
-                if agent.activity:
-                    prog.append(clip(agent.activity, 50))
-                if prog:
-                    t.append(" · " + " · ".join(prog))
-            elif self.current_tool:
-                t.append(f" {self.current_tool}", style="bold")
-        t.append(f" ({' · '.join(bits)})", style="dim")
-        return t
-
-    def live_view(self) -> Any:
-        """Isi area live saat Claude bekerja: spinner + progres tugas background (dipanggil tiap refresh)."""
-        try:
-            self.spinner.update(text=self.status_text())
-            rows: list[Any] = [self.spinner]
-            rows += self.task_rows(max(console.width - 1, 20))
-            return Group(*rows)
-        except Exception:  # jangan sampai thread refresh mati gara-gara data sedang berubah
-            return self.spinner
-
-    def spin_start(self, tool: str | None = None) -> None:
-        self.current_tool = tool
-        if not self.fg_active or self.tui_turn:  # Live cuma saat giliran jalan tanpa prompt (-p); selain itu spinner ada di toolbar
-            return
-        if not self.spinning:
-            # Live baru tiap kali: Live lama "ingat" tinggi areanya dan akan menghapus baris yang baru dicetak.
-            self.live = Live(console=console, get_renderable=self.live_view, refresh_per_second=8, transient=True)
-            self.live.start()
-            self.spinning = True
-
-    def spin_stop(self) -> None:
-        if self.spinning and self.live is not None:
-            self.live.stop()
-        self.spinning = False
-
-    # ---------- status tugas background ----------
-    def running_bg(self) -> list[BgTask]:
-        return [t for t in list(self.tasks.values()) if t.detached and t.status == "running"]
-
-    def active_fg_agent(self) -> BgTask | None:
-        for t in reversed(list(self.tasks.values())):
-            if t.kind == "agent" and not t.background and t.status == "running":
-                return t
-        return None
-
-    def auto_running(self) -> bool:
-        """Claude sedang menjalankan giliran otomatis (mis. menanggapi tugas background yang selesai)."""
-        return self.cli_busy and not self.fg_active and self.turn_future is None
-
-    def task_line(self, t: BgTask, width: int) -> Text:
-        icon, style, _ = STATUS_VIEW.get(t.status, ("•", "dim", t.status))
-        line = Text("  ")
-        line.append(f"{icon} ", style=style)
-        line.append(f"#{t.num} ", style="bold")
-        line.append(clip(oneline(t.desc), 40) or t.label, style="bold")
-        line.append(" · " + " · ".join([t.kind] + t.stats()), style="dim")
-        latest = t.latest()
-        if latest:
-            line.append(" · " + oneline(latest), style="dim italic")
-        line.truncate(width, overflow="ellipsis")
-        return line
-
-    def task_rows(self, width: int) -> list[Text]:
-        running = self.running_bg()
-        rows = [self.task_line(t, width) for t in running[:MAX_TASK_LINES]]
-        if len(running) > MAX_TASK_LINES:
-            rows.append(Text(f"    … +{len(running) - MAX_TASK_LINES} tugas background lagi · /tasks", style="dim"))
-        return rows
-
-    def footer(self) -> Text:
-        mode = self.args.mode
-        t = Text("  ")
-        t.append(MODE_LABEL.get(mode, mode), style="bold red" if mode == "bypassPermissions" else "magenta")
-        if mode in MODE_CYCLE:
-            t.append(" (shift+tab)", style="dim")
-        extra = [self.args.model.replace("claude-", "") + (f" · effort {self.args.effort}" if self.args.effort else "")]
-        if self.ctx_pct is not None:
-            extra.append(f"konteks {self.ctx_pct:.0f}%")
-        extra.append(f"${self.cost_total:.4f}")
-        t.append("  ·  " + " · ".join(extra), style="dim")
-        g = self.goal
-        if g:
-            t.append(f"  ·  🎯 goal · {fmt_dur(time.monotonic() - g.set_at)} · {g.checks} cek" + (" ⏸" if g.paused else ""),
-                     style="yellow" if g.paused else "cyan")
-            t.append(" (/goal)", style="dim")
-        runs = [r for r in PARALLEL_RUNS if r.proc.poll() is None]
-        if runs:
-            t.append(f"  ·  ⧉ {len(runs)} paralel", style="cyan")
-            t.append(" (/paralel)", style="dim")
-        n = len(self.running_bg())
-        if n:
-            t.append(f"  ·  ⧗ {n} background", style="yellow")
-            t.append(" (/tasks)", style="dim")
-        elif not g:
-            t.append(" · ? untuk bantuan", style="dim")
-        if self.ci_status:
-            t.append(f"  ·  CI {self.ci_status}", style="red" if "gagal" in self.ci_status else "cyan")
-        if self.limit_at:
-            t.append(f"  ·  ⏸ {self.limit_label()}", style="yellow")
-            t.append(" (/limit)", style="dim")
-        badge = self.git_badge()
-        if badge:
-            t.append(f"  ·  {badge}", style="green" if "±" not in badge else "yellow")
-        return t
-
-    # ---------- git: lencana branch (⎇ main ±3 ↑1) ----------
-    def git_root(self) -> Path | None:
-        if self.git_top is False:
-            self.git_top = git_toplevel(self.repo)
-        return self.git_top  # type: ignore[return-value]
-
-    def git_badge(self, force: bool = False) -> str:
-        """Teks lencana git dari cache; disegarkan di thread latar (toolbar tidak boleh menunggu git)."""
-        if self.git_top is None:
-            return ""
-        now = time.monotonic()
-        if (force or now - self.git_badge_at > 8) and not self.git_badge_busy:
-            self.git_badge_busy, self.git_badge_at = True, now
-            threading.Thread(target=self._refresh_git_badge, daemon=True).start()
-        return self.git_badge_text
-
-    def _refresh_git_badge(self) -> None:
-        try:
-            if self.git_root() is None:
-                self.git_badge_text, self.git_badge_info = "", {}
-                return
-            info = git_status_info(self.repo)
-            self.git_badge_info = info
-            self.git_badge_text = git_badge_text(info) if info else ""
-        except Exception:
-            pass
-        finally:
-            self.git_badge_busy = False
-
-    async def show_turn_changes(self, files: list[dict[str, Any]]) -> None:
-        """Ringkasan file yang diubah giliran ini (seperti "Turn changes" T3 Code)."""
-        add = sum(f["add"] for f in files)
-        dele = sum(f["del"] for f in files)
-        names = ", ".join(Path(f["path"]).name for f in files[:4]) + (f", +{len(files) - 4} lagi" if len(files) > 4 else "")
-        await self.say(f"[cyan]📝 {len(files)} file berubah[/] [green]+{add}[/] [red]−{dele}[/] "
-                       f"[dim]· {rich_escape(names)} · /diff turn untuk detail · /commit untuk commit[/]")
-
-    def queue_rows(self) -> list[Text]:
-        """Pesan susulan yang belum dibaca Claude + ketikan yang antre sampai giliran selesai (toolbar)."""
-        rows: list[Text] = []
-        pending = [label for _, label in list(self.sent_pending)]
-        queued = list(self.prompt.queue)
-        for what, items in (("dibaca Claude setelah langkah ini", pending), ("setelah giliran selesai", queued)):
-            for text in items[:2]:
-                rows.append(Text.assemble(("  ⏳ ", "yellow"), (f"{what}: ", "dim"), (clip(oneline(text), 70), "")))
-            if len(items) > 2:
-                rows.append(Text(f"     … +{len(items) - 2} lagi", style="dim"))
-        if queued:
-            rows[-1].append("  (↑ di kolom kosong = ambil kembali)", style="dim")
-        return rows
-
-    def toolbar(self) -> Any:
-        """Toolbar di bawah prompt: mode/model/biaya, spinner saat Claude bekerja, pesan yang antre,
-        progres live tugas background."""
-        try:
-            width = max(shutil.get_terminal_size().columns - 1, 20)
-            lines = [self.footer()]
-            if self.fg_active:  # giliran kita jalan dengan prompt aktif: spinner di sini (bukan Live)
-                self.spinner.update(text=self.status_text())
-                lines.append(self.spinner.render(time.monotonic()))  # type: ignore[arg-type]
-            elif self.auto_running():
-                lines.append(Text(f"  ✻ Claude menanggapi tugas background… ({fmt_dur(time.monotonic() - self.auto_start)}"
-                                  " · esc untuk berhenti)", style="cyan"))
-            lines += self.queue_rows()
-            lines += self.task_rows(width)
-            for line in lines:
-                line.truncate(width, overflow="ellipsis")
-            return ANSI(to_ansi(Text("\n").join(lines), width + 1))
-        except Exception:
-            return ""
-
-    def cycle_mode(self) -> None:
-        """Shift+Tab: default -> acceptEdits -> plan (dari mode lain balik ke default)."""
-        cur = self.args.mode
-        new = MODE_CYCLE[(MODE_CYCLE.index(cur) + 1) % len(MODE_CYCLE)] if cur in MODE_CYCLE else "default"
-        self.args.mode = new
-        if self.client:
-            asyncio.ensure_future(self._call(self.client.set_permission_mode(new)))
-
-    @staticmethod
-    async def _call(coro: Any) -> None:
-        with contextlib.suppress(Exception):
-            await coro
-
-    def interrupt_auto(self) -> None:
-        if not self.client or not self.cli_busy or self.auto_interrupted:
-            return
-        self.auto_interrupted = True
-        asyncio.ensure_future(self._call(self.client.interrupt()))
-        asyncio.ensure_future(self.say("[yellow]⏹ Menghentikan respons otomatis Claude…[/]"))
-
-    async def say(self, *objs: Any, **kw: Any) -> None:
-        """console.print yang aman dipakai kapan saja (kalau prompt aktif, dicetak di atas prompt)."""
-        if self.prompt.active():
-            with console.capture() as cap:
-                console.print(*objs, **kw)
-            out = cap.get()
-            await self.prompt.run_above(lambda: write_raw(out))
-        else:
-            console.print(*objs, **kw)
-
-    def note(self, *objs: Any, **kw: Any) -> None:
-        """Versi sinkron say(): aman dipanggil dari key binding / callback."""
-        if self.prompt.active():
-            asyncio.ensure_future(self.say(*objs, **kw))
-        else:
-            console.print(*objs, **kw)
-
-    # ---------- kolom chat saat Claude bekerja ----------
-    def busy(self) -> bool:
-        """Giliran user (yang kita kirim) sedang jalan -> Enter di prompt = pesan susulan / antrean."""
-        return self.turn_task is not None or self.fg_active
-
-    def can_steer(self) -> bool:
-        """Pesan susulan bisa langsung dikirim: giliran kita jalan dengan prompt aktif (bukan cek status goal)."""
-        return (self.fg_active and self.tui_turn and not self.quiet_turn and not self.waiting_bg
-                and self.client is not None and self.pump_error is None)
-
-    def submit_while_busy(self, text: str) -> None:
-        """Enter saat Claude bekerja. Pesan biasa langsung dikirim - Claude Code menyisipkannya begitu tool call
-        yang sedang jalan selesai ("steering", persis Claude Code). Perintah ringan (/tasks, /help, …) dijalankan
-        saat itu juga; sisanya (/clear, !command, # catatan, …) antre sampai giliran selesai. Begitu ada yang antre,
-        ketikan berikutnya ikut antre supaya urutannya tetap seperti yang diketik."""
-        if text == "?":
-            text = "/help"
-        word = text.split()[0] if text.startswith("/") else ""
-        plain = not text.startswith(("/", "!", "#")) or text.startswith("##")
-        if not self.prompt.queue and word in IMMEDIATE_COMMANDS:
-            asyncio.ensure_future(self.run_local(text))
-        elif plain and not self.prompt.queue and self.can_steer():
-            asyncio.ensure_future(self.steer(text))
-        else:
-            self.prompt.queue.append(text)
-
-    async def run_local(self, text: str) -> None:
-        """Perintah ringan saat Claude bekerja: dijalankan di atas prompt saat itu juga. Panggilan ke mesin Claude
-        (/stop, /mode) dijadwalkan terpisah supaya pembaca pesan tidak ikut menunggu di balik prompt."""
-        name, _, arg = text.partition(" ")
-        arg = arg.strip()
-        client = self.client
-
-        async def job() -> None:
-            self.show_user(text, gap=False)
-            if name == "/stop":
-                targets = stop_targets(self, arg)
-                for t in targets:
-                    console.print(f"[yellow]⏹ Menghentikan #{t.num} {clip(oneline(t.desc), 60)}…[/]")
-                if targets and client is not None:
-                    asyncio.ensure_future(stop_bg(client, self, targets))
-            elif name == "/mode" and arg in MODES:
-                prev, self.args.mode = self.args.mode, arg
-
-                async def apply_mode() -> None:  # mesin bisa menolak (mis. bypassPermissions tanpa --yolo)
-                    try:
-                        await client.set_permission_mode(arg)  # type: ignore[union-attr]
-                    except Exception as e:  # pesan sama dengan jalur biasa (loop prompt): "✗ /mode gagal: …"
-                        self.args.mode = prev
-                        self.note(f"[red]✗ /mode gagal: {rich_escape(clip(oneline(str(e) or type(e).__name__), 300))}[/]")
-                        return
-                    self.note(f"[green]✓ Mode izin diganti ke {arg}[/]")  # baru setelah mesin menerimanya
-
-                if client is not None:
-                    asyncio.ensure_future(apply_mode())
-                else:
-                    console.print(f"[green]✓ Mode izin diganti ke {arg}[/]")
-            elif client is not None:
-                await handle_command(text, client, self)
-
-        try:
-            await self.prompt.above(job)
-        except Exception as e:
-            self.note(f"[red]✗ {name} gagal: {e}[/]")
-
-    async def steer(self, text: str) -> None:
-        """Pesan susulan: dikirim sekarang juga. Claude Code menyisipkannya setelah tool call yang sedang jalan
-        selesai; kalau giliran keburu selesai (atau dihentikan), pesan ini otomatis jadi giliran berikutnya
-        (lihat continue_turn). Gemanya ("› …") dicetak begitu Claude benar-benar membacanya."""
-        entry: list[Any] = [None, text]  # dicatat dulu: kalau hasil giliran datang duluan, giliran dianggap berlanjut
-        self.sent_pending.append(entry)
-        try:
-            to_send = await self.prompt.above(lambda: compose(self, text))
-            entry[0] = to_send
-            if self.client is None:
-                raise ClaudeSDKError("mesin Claude tidak aktif")
-            await self.client.query(to_send)
-        except Exception as e:
-            with contextlib.suppress(ValueError):
-                self.sent_pending.remove(entry)
-            self.note(f"[red]✗ Gagal mengirim pesan susulan: {e}[/]")
-
-    def take_sent(self, content: str) -> str | None:
-        """Gema pesan user dari mesin Claude: cocokkan dengan pesan susulan yang menunggu -> labelnya."""
-        for entry in list(self.sent_pending):
-            sent, label = entry
-            if sent is not None and sent.strip() == content.strip():
-                self.sent_pending.remove(entry)
-                return label
-        return None
-
-    def interrupt_turn(self) -> bool:
-        """Esc / Ctrl+C saat Claude bekerja: hentikan giliran kita (atau giliran otomatis).
-        True kalau ada yang dihentikan."""
-        if self.fg_active:
-            if self.stopping:
-                return False
-            self.stopping = True
-            fut = self.turn_future
-            lead = "" if self.tui_turn else "\n"  # tanpa prompt: spinner Live baru saja dihapus, mulai di baris baru
-            if self.quiet_turn:  # cek status goal: cukup berhenti menunggu; jangan hentikan giliran Claude yang mungkin jalan
-                self.goal_late = True
-                self.spin_stop()
-                self.note(f"{lead}[dim]cek status goal dilewati[/]")
-                if fut is not None and not fut.done():
-                    fut.set_result(None)
-                return True
-            self.interrupted = True
-            self.spin_stop()
-            self.note(f"{lead}[yellow]⏹ Menghentikan Claude…[/]")
-            if self.client:
-                asyncio.ensure_future(self._call(self.client.interrupt()))
-            return True
-        if self.auto_running() and not self.auto_interrupted:
-            self.interrupt_auto()
-            return True
-        return False
-
-    async def confirm_exit_above(self) -> None:
-        """Ctrl+D saat Claude bekerja: tanya dulu di atas prompt; kalau ya, prompt ditutup (loop utama keluar)."""
-        if await self.prompt.above(lambda: confirm_drop_tasks(self, "keluar")):
-            self.exit_confirmed = True
-            self.prompt.abort(EOFError())
-
-    def on_turn_finished(self) -> None:
-        """Task giliran selesai: proses antrean (kalau ada) lewat prompt, atau cukup segarkan toolbar."""
-        self.turn_task = None
-        self.prompt.drain()
-
-    def continue_turn(self) -> None:
-        """Hasil giliran datang padahal masih ada pesan susulan yang belum dibaca Claude: Claude Code langsung
-        memulai giliran baru untuk pesan itu, jadi giliran kita (spinner, Esc, antrean) tetap dianggap jalan."""
-        sent, label = self.sent_pending[0]
-        self.begin_turn(label)
-        self.quiet_turn, self.turn_prompt = False, sent or ""
-        self.cont_seq += 1
-        asyncio.get_running_loop().call_later(10, self._continuation_check, self.turn_future, self.cont_seq)
-
-    def _continuation_check(self, fut: asyncio.Future, seq: int) -> None:
-        if seq != self.cont_seq or fut is not self.turn_future or fut.done() or self.cli_busy:
-            return
-        for _, label in list(self.sent_pending):  # mesin tidak memulai giliran untuk pesan ini: jangan menunggu selamanya
-            self.note(f"[yellow]⚠ Pesan susulan tidak diproses Claude:[/] {rich_escape(clip(oneline(label), 80))}")
-        self.sent_pending.clear()
-        fut.set_result(self.last_result)
+class UIViewMixin:
+    """Bagian UI: format tampilan tool (diff, todo, ringkasan hasil), tampilan pesan, dan event tugas background.
+    Digabung ke class UI (30_ui.py); WebUI menimpa sebagian method-nya untuk browser."""
 
     # ---------- format tampilan tool ----------
     def rel(self, p: str) -> str:
@@ -3422,366 +3023,9 @@ class UI:
         console.print(line)
         self.spin_start(self.current_tool)
 
-    # ---------- pesan dari SDK ----------
-    def render(self, msg: Any) -> None:
-        if isinstance(msg, StreamEvent):
-            self.on_stream(msg)
-            return
-        if isinstance(msg, RateLimitEvent):
-            self.on_rate_limit(msg.rate_limit_info)
-            return
-        if isinstance(msg, ConversationResetMessage):
-            self.on_reconnect()  # total biaya proses di-reset oleh CLI; simpan yang lama
-            return
-        if TASK_EVENTS and isinstance(msg, TASK_EVENTS):
-            self.on_task_event(msg)
-            return
-        if isinstance(msg, SystemMessage):
-            if msg.subtype == "init":
-                self.on_init(msg.data)
-                if self.auto_header:  # CLI memulai giliran sendiri (mis. tugas background selesai)
-                    self.print_auto_header()
-            elif msg.subtype == "background_tasks_changed":
-                self.on_bg_changed(msg.data.get("tasks") or [])
-            elif msg.subtype == "compact_boundary":
-                console.print("[dim]✻ Konteks percakapan dipadatkan (compact)[/]")
-            elif msg.subtype == "notification":
-                self.on_notification(msg.data)
-            return
 
-        parent_id = getattr(msg, "parent_tool_use_id", None)
-        nested = bool(parent_id)
-        task = self.task_by_tool.get(parent_id) if parent_id else None
-        if task is not None and task.background:  # pesan dari agent background
-            self.render_bg(task, msg)
-            return
-
-        if isinstance(msg, AssistantMessage):
-            if msg.error:
-                console.print(f"[red]⚠ Error dari API: {msg.error}[/]")
-            if msg.error or getattr(msg, "model", "") == "<synthetic>":  # pesan error buatan mesin ("API Error: ...")
-                text = " ".join(b.text for b in msg.content if isinstance(b, TextBlock))
-                if msg.error or text.startswith("API Error"):
-                    self.api_error = (str(msg.error or ""), text)
-            usage = getattr(msg, "usage", None) or {}
-            if usage.get("output_tokens"):
-                key = getattr(msg, "message_id", None) or str(id(msg))
-                self.out_tokens[key] = usage["output_tokens"]
-            if self.goal and not nested and getattr(msg, "stop_reason", None) == "end_turn":
-                self.goal_note = "🎯 pemeriksa menilai goal…"  # Claude selesai bicara -> Stop hook (pemeriksa) jalan
-            for b in msg.content:
-                if isinstance(b, TextBlock) and b.text.strip():
-                    self.spin_stop()
-                    if nested:
-                        console.print(Padding(Text(clip(b.text, 400), style="dim"), (0, 0, 0, 4)))
-                    elif self.on_goal_reply(b.text):
-                        self.printed_text = True  # jawaban lokal /goal dari Claude Code -> versi Indonesia
-                    else:
-                        self.printed_text = True
-                        self.show_text(b.text)
-                elif isinstance(b, ThinkingBlock) and b.thinking.strip():
-                    self.spin_stop()
-                    self.show_thinking(b.thinking.strip())
-                elif isinstance(b, ToolUseBlock):
-                    self.spin_stop()
-                    self.tool_names[b.id] = b.name
-                    path = (b.input or {}).get("file_path") if b.name in ("Write", "Edit", "MultiEdit") else None
-                    if path and Path(str(path)).parent.name == "plans" and str(path).endswith(".md"):
-                        self.plan_file = str(path)
-                    self.print_tool_use(b, nested)
-                    self.current_tool = b.name
-                    if task is not None:  # sub-agent foreground: catat untuk spinner & /tasks
-                        summary, _ = self.describe_tool(b.name, b.input or {})
-                        task.activity = TOOL_LABEL.get(b.name, b.name) + (f"({clip(oneline(summary), 80)})" if summary else "")
-                        task.note(task.activity)
-            self.spin_start(self.current_tool)
-        elif isinstance(msg, UserMessage):
-            self.goal_note = ""
-            if self.auto_header and not nested:  # giliran otomatis yang baru terdeteksi (lihat classify)
-                self.print_auto_header()
-            blocks = msg.content if isinstance(msg.content, list) else []
-            results = [b for b in blocks if isinstance(b, ToolResultBlock)]
-            if results:
-                self.spin_stop()
-                for b in results:
-                    self.print_tool_result(b, nested)
-                self.spin_start()
-            elif (not nested and blocks and isinstance(blocks[0], TextBlock)
-                  and blocks[0].text.startswith("Stop hook feedback:")):
-                self.on_stop_feedback(blocks[0].text)  # pemeriksa goal: "belum terpenuhi" + alasannya
-            elif not nested and isinstance(msg.content, str) and is_ours(getattr(msg, "origin", None)):
-                label = self.take_sent(msg.content)
-                if label is not None:  # pesan susulan baru dibaca Claude -> tampilkan di titik ini
-                    self.spin_stop()
-                    self.show_user(label)
-                    self.checkpoint_label = label
-                    self.spin_start(self.current_tool)
-                if msg.uuid and self.checkpoint_label is not None:
-                    # Gema dari prompt user sendiri (bukan notifikasi otomatis) -> titik untuk /rewind dan /edit
-                    self.checkpoints.append((msg.uuid, self.checkpoint_label))
-                    self.on_checkpoint(msg.uuid, self.checkpoint_label)
-                    self.checkpoint_label = None
-        elif isinstance(msg, ResultMessage):
-            self.on_result(msg)
-
-    # ---------- limit API ----------
-    def on_rate_limit(self, info: Any) -> None:
-        """rate_limit_event dari mesin: "rejected" = limit tercapai (dipakai saat giliran berhenti), "allowed_warning" =
-        hampir habis (diberi tahu sekali per jendela limit)."""
-        status, reset = getattr(info, "status", ""), getattr(info, "resets_at", None)
-        kind = {"five_hour": "limit 5 jam", "seven_day": "limit mingguan", "seven_day_opus": "limit mingguan Opus",
-                "seven_day_sonnet": "limit mingguan Sonnet"}.get(getattr(info, "rate_limit_type", None) or "", "batas pemakaian")
-        if status == "rejected":
-            self.limit_event = (float(reset), kind) if reset else (time.time() + LIMIT_DEFAULT_WAIT, kind)
-        elif status == "allowed_warning" and reset and float(reset) != self.limit_warned:
-            self.limit_warned = float(reset)
-            used = getattr(info, "utilization", None)
-            pct = f" ({used * 100:.0f}% terpakai)" if isinstance(used, (int, float)) else ""
-            console.print(f"[yellow]⚠ Mendekati {kind}{pct}[/] [dim]· reset {fmt_clock(float(reset))} · "
-                          f"kalau kena: {LIMIT_MODES[self.limit_mode]} (/limit)[/]")
-
-    def note_limit(self, msg: ResultMessage) -> bool:
-        """Giliran gagal: kalau penyebabnya limit, catat jam reset-nya dan (mode interaktif) mulai menunggu."""
-        if self.interrupted:
-            return False
-        kind, text = self.api_error or ("", "")
-        hit = parse_limit(f"{msg.result or ''}\n{text}", kind) or self.limit_event
-        if hit is None:
-            return False
-        self.limit_hit = hit
-        if not self.args.print and (self.prompt.interactive or getattr(self, "gui", False)):
-            old = self.limit_task
-            if old is not None and not old.done():
-                old.cancel()
-            self.limit_task = asyncio.ensure_future(limit_flow(self, *hit))
-        return True
-
-    def limit_label(self) -> str:
-        left = fmt_dur(self.limit_at - time.time())
-        return f"limit · lanjut otomatis {left}" if self.limit_auto else f"limit reset {left}"
-
-    def on_checkpoint(self, uuid: str, label: str) -> None:
-        """Prompt user tercatat (uuid-nya diketahui). GUI: tombol "Edit dari sini" di gelembungnya."""
-
-    def notify_done(self, text: str) -> None:
-        """Kejadian di latar (mis. CI selesai): terminal berbunyi sekali (GUI: notifikasi browser)."""
-        if not (os.environ.get("CCMINI_NO_BELL") or self.args.print or not is_terminal(sys.stdout)):
-            console.bell()
-
-    def print_auto_header(self) -> None:
-        self.auto_header = False
-        console.print()
-        if self.bg_finished:
-            console.print("[cyan]✻ Tugas background selesai — Claude menanggapi hasilnya[/] [dim](esc untuk menghentikan)[/]")
-        elif self.goal:
-            console.print("[cyan]✻ Claude melanjutkan goal secara otomatis[/] [dim](esc untuk menghentikan)[/]")
-        else:
-            console.print("[cyan]✻ Claude melanjutkan secara otomatis[/]")
-        self.bg_finished = False
-
-    def begin_auto_turn(self) -> None:
-        """Giliran otomatis (dimulai CLI sendiri) baru saja mulai: status per giliran dari nol."""
-        self.auto_start = time.monotonic()
-        self.auto_header = not self.goal_late  # jawaban /goal yang terlambat bukan giliran baru
-        self.auto_interrupted = False
-        self.printed_text = False
-        self.turn_checks = 0
-        self.turn_capped = False
-        self.goal_note = ""
-        if self.goal:  # giliran otomatis sedang jalan -> goal tidak lagi "menunggu user"
-            self.goal.paused, self.goal.pause_cause = False, ""
-
-    # ---------- pembaca pesan (jalan terus selama sesi) ----------
-    def classify(self, msg: Any) -> None:
-        """Catat giliran siapa yang sedang jalan / selesai, sebelum pesannya ditampilkan."""
-        if isinstance(msg, SystemMessage) and not isinstance(msg, TASK_EVENTS) and msg.subtype == "init":
-            if self.turn_future is None and not self.cli_busy:  # giliran otomatis, bukan prompt kita
-                self.begin_auto_turn()
-            self.cli_busy = True
-        elif isinstance(msg, UserMessage) and not msg.parent_tool_use_id and isinstance(msg.content, str):
-            origin = getattr(msg, "origin", None)
-            if self.turn_future is not None and is_ours(origin):
-                self.echo_seen = True  # prompt kita sudah mulai diproses
-                if self.goal and self.goal.paused and not self.quiet_turn:
-                    self.goal.paused, self.goal.pause_cause = False, ""  # pesan user = melanjutkan goal yang dijeda
-            elif self.turn_future is not None and self.quiet_turn and not self.auto_during_quiet:
-                # Giliran otomatis (notifikasi tugas) ternyata mulai tepat saat cek status goal dikirim:
-                # tampilkan seperti giliran otomatis biasa; jawaban /goal datang setelahnya.
-                self.auto_during_quiet = True
-                self.begin_auto_turn()
-        elif isinstance(msg, ResultMessage):
-            fut = self.turn_future
-            ours = fut is not None and not fut.done() and (is_ours(msg.origin) or self.echo_seen or self.interrupted)
-            words = self.turn_prompt.split()
-            goal_local = words[:1] == ["/goal"] and (len(words) == 1 or (len(words) == 2 and words[1].lower() in GOAL_CLEAR_WORDS))
-            if ours and self.goal_late and msg.num_turns == 0 and not self.echo_seen and not goal_local:
-                ours = False  # jawaban "/goal" yang terlambat, bukan hasil prompt user yang sedang ditunggu
-            self.result_ours = bool(ours)
-
-    async def dispatch(self, msg: Any) -> None:
-        self.classify(msg)
-        if self.prompt.active():  # user sedang di prompt: cetak di atas prompt tanpa merusak ketikan
-            with console.capture() as cap:
-                self.safe_render(msg)
-            out = cap.get()
-            if out:
-                await self.prompt.run_above(lambda: write_raw(out))
-        else:
-            self.safe_render(msg)
-        if isinstance(msg, ResultMessage):
-            self.cli_busy = False
-            fut = self.turn_future
-            if fut is not None and not fut.done():
-                if self.result_ours and self.sent_pending:  # pesan susulan belum dibaca: giliran berlanjut
-                    self.continue_turn()
-                elif self.result_ours:
-                    fut.set_result(msg)
-                else:  # pengaman: prompt kita ternyata tidak pernah diproses
-                    asyncio.get_running_loop().call_later(15, self._stale_check, fut)
-            if not self.result_ours and self.client:
-                asyncio.ensure_future(self.refresh_context(self.client, warn=False))
-
-    def _stale_check(self, fut: asyncio.Future) -> None:
-        if not fut.done() and not self.cli_busy:
-            fut.set_result(None)
-
-    def safe_render(self, msg: Any) -> None:
-        try:
-            self.render(msg)
-        except WrongAuthSource:
-            raise
-        except Exception as e:  # bug tampilan jangan sampai memutus sesi
-            console.print(Text(f"⚠ Gagal menampilkan {type(msg).__name__}: {e}", style="dim"))
-
-    def on_pump_error(self, err: BaseException) -> None:
-        self.pump_error = err
-        self.cli_busy = False
-        fut = self.turn_future
-        if fut is not None and not fut.done():
-            fut.set_exception(err)
-        else:
-            self.prompt.abort(err)
-
-    def on_init(self, data: dict[str, Any]) -> None:
-        source = data.get("apiKeySource", "?")
-        if source != "ANTHROPIC_API_KEY":
-            raise WrongAuthSource(source)
-        self.auth_source = source
-        self.cli_version = data.get("claude_code_version", self.cli_version)
-        self.session_id = data.get("session_id") or self.session_id
-        for c in data.get("slash_commands", []) or []:
-            self.prompt.commands.setdefault("/" + str(c).lstrip("/"), "")
-        if self.header_shown:
-            return
-        self.header_shown = True
-        console.print(
-            f"[dim]✓ Terhubung · model [bold]{data.get('model', '?')}[/bold] · "
-            f"mode {data.get('permissionMode', '?')} · auth: {source} · "
-            f"{len(data.get('tools', []))} tool tersedia[/]"
-        )
-        tools = data.get("tools") or []
-        if "PowerShell" in tools and "Bash" not in tools:  # Windows tanpa Git Bash
-            console.print("[dim]  Command dijalankan lewat PowerShell (Git Bash tidak ditemukan · "
-                          "pasang Git for Windows untuk memakai Bash: winget install -e --id Git.Git)[/]")
-
-    def on_result(self, msg: ResultMessage) -> None:
-        self.spin_stop()
-        self.session_id = msg.session_id or self.session_id
-        self.failures = 0
-        # total_cost_usd kumulatif per percakapan: saat percakapan dilanjutkan (--resume, -c, /resume, sambung ulang),
-        # mesin memulihkan biaya lamanya (lastCost). Hasil pertama proses seperti itu selalu cek /goal lokal tanpa
-        # panggilan API (num_turns 0), jadi angkanya = biaya yang dipulihkan -> titik nol, bukan pengeluaran baru.
-        total = msg.total_cost_usd or 0.0
-        if not self.cost_seen:
-            self.cost_seen = True
-            if msg.num_turns == 0 and total > 0:
-                self.cost_offset = total
-        spent = max(total - self.cost_offset, 0.0)
-        turn_cost = max(spent - self.cost_proc, 0.0)
-        self.cost_proc = max(spent, self.cost_proc)
-        log_cost(turn_cost, self.args.model, self.repo)
-
-        if self.result_ours:
-            self.last_result = msg
-            self.goal_cmd = self.goal_why = None  # jawaban /goal selalu datang di giliran kita sendiri
-        self.goal_note = ""
-        g = self.goal
-
-        if msg.stop_reason == "refusal":
-            console.print("[yellow]⚠ Claude menolak melanjutkan permintaan ini.[/]")
-        usage = msg.usage or {}
-        tokens = f" · ↓ {fmt_tokens(usage['output_tokens'])} token" if usage.get("output_tokens") else ""
-        checks = f" · 🎯 {self.turn_checks} cek" if self.turn_checks else ""
-        stats = (f"{msg.num_turns} langkah · {msg.duration_ms / 1000:.1f} detik{tokens}{checks} · "
-                 f"biaya: ${turn_cost:.4f} · total sesi: ${self.cost_total:.4f}")
-        # Jawaban perintah lokal Claude Code (/goal, /compact, ...): 0 langkah, tanpa panggilan API.
-        local = msg.num_turns == 0 and msg.subtype == "success" and not msg.is_error and not self.interrupted
-        if local:
-            self.goal_late = False
-        if not self.result_ours:  # giliran otomatis (mis. menanggapi tugas background)
-            if not self.printed_text and not msg.is_error and msg.result and msg.result.strip():
-                self.show_text(msg.result)
-            self.printed_text = False
-            if local:
-                self.auto_interrupted = False
-                return
-            if self.auto_interrupted:
-                head = "[yellow]⏹ Respons otomatis dihentikan[/]"
-            elif msg.is_error or msg.subtype != "success":
-                head = f"[red]✗ Respons otomatis berhenti ({msg.subtype})[/]"
-                self.auto_failed = True
-                self.note_limit(msg)
-            else:
-                head = "[green]✓ Respons otomatis selesai[/]"
-            console.print(f"{head}[dim]  ·  {stats}[/]")
-            if g:  # tidak bisa tanya Claude Code dari sini (jalur pembaca pesan) -> simpulkan dari alurnya
-                if self.auto_interrupted or msg.is_error or msg.subtype != "success":
-                    g.paused, g.pause_cause = True, ("dihentikan user" if self.auto_interrupted else "error")
-                    if not self.auto_interrupted:
-                        self.goal_auto_err = msg.subtype  # Claude Code mungkin menghapus goal-nya -> dicek sebelum prompt berikutnya
-                    console.print(f"[yellow]⏸ Goal dijeda · {g.pause_cause} · kirim pesan untuk melanjutkan, "
-                                  "/goal clear untuk membatalkan[/]")
-                elif self.turn_capped or self.running_bg():
-                    pass  # batas cek sudah dijelaskan / penilaian ditunda selama ada tugas background
-                else:
-                    self.goal_finish(inferred=True)
-            self.auto_interrupted = False
-            return
-        if local:
-            if not self.printed_text and msg.result and msg.result.strip():
-                self.show_text(msg.result)
-            if turn_cost > 0 or msg.duration_ms >= 1000:  # mis. /compact: ada biaya/waktu -> tetap tampilkan
-                console.print(f"[green]✓ Selesai[/][dim]  ·  {stats}[/]")
-            return  # jawaban seketika (/goal status, dll): tanpa "✓ Selesai · 0 langkah"
-        if self.interrupted and self.perm_unanswerable:
-            console.print("[yellow]⏹ Giliran dihentikan: ada izin yang tidak bisa ditanyakan (tanpa terminal)[/]", end="")
-        elif self.interrupted and self.sent_pending:  # pesan susulan menunggu: Claude Code lanjut ke pesan itu
-            console.print("[yellow]⏹ Dihentikan oleh user[/] [dim]· lanjut ke pesan susulan[/]", end="")
-        elif self.interrupted:
-            console.print("[yellow]⏹ Dihentikan oleh user[/] [dim]· ketik instruksi baru, atau 'lanjutkan'[/]", end="")
-        elif msg.subtype == "error_max_budget_usd":
-            console.print(f"[red]✗ Berhenti: batas budget ${self.args.budget} tercapai.[/]")
-        elif msg.is_error or msg.subtype != "success":
-            limited = self.note_limit(msg)
-            console.print(f"[red]✗ Berhenti ({'kena limit' if limited else msg.subtype})[/]")
-            if msg.result and not (self.api_error and msg.result.strip() == self.api_error[1].strip()):
-                console.print(f"[red]{rich_escape(clip(msg.result, 500))}[/]")
-        elif g and self.turn_capped:
-            console.print("[yellow]⏹ Giliran diakhiri paksa — goal dijeda[/]", end="")
-        else:
-            self.limit_streak = 0  # giliran berhasil: hitungan "lanjut otomatis tetap kena limit" mulai lagi
-            # Perintah slash yang diteruskan ke Claude (mis. /compact) kadang cuma kirim hasil akhir.
-            if not self.printed_text and msg.result and msg.result.strip():
-                self.show_text(msg.result)
-            console.print("[green]✓ Selesai[/]", end="")
-        console.print(f"[dim]  ·  {stats}[/]")
-        self.bell()
-        n = len(self.running_bg())
-        if n:
-            console.print(f"[yellow]⧗ {n} tugas background masih berjalan[/] [dim]— progresnya tampil live di bawah "
-                          "prompt, detail: /tasks. Claude otomatis menanggapi begitu selesai"
-                          + (" · penilaian goal ditunda sampai tugas selesai, lalu Claude lanjut otomatis" if g else "")
-                          + ".[/]")
+class UIGoalMixin:
+    """Bagian UI: /goal (jawaban Claude Code diterjemahkan, umpan balik pemeriksa, jeda) dan notifikasi mesin."""
 
     # ---------- goal (/goal) ----------
     def goal_line(self, text: str, style: str = "cyan") -> None:
@@ -3983,6 +3227,10 @@ class UI:
             return
         if warn and self.ctx_pct >= 80:
             await self.say(f"[yellow]⚠ Konteks sudah {self.ctx_pct:.0f}% terpakai. Ketik /compact untuk meringkas.[/]")
+
+
+class UIPermissionMixin:
+    """Bagian UI: izin tool (can_use_tool), AskUserQuestion, dan persetujuan rencana (mode plan)."""
 
     # ---------- izin tool ----------
     @staticmethod
@@ -4242,6 +3490,10 @@ class UI:
             )
         return PermissionResultDeny(message=why or "User belum setuju dengan rencana ini. Tanyakan apa yang perlu diubah.")
 
+
+class UIInputMixin:
+    """Bagian UI: !command, # catatan, lampiran (gambar ditempel, file diseret) dan @mention."""
+
     # ---------- fitur input ala Claude Code ----------
     def run_shell(self, cmd: str) -> None:
         """'!command': jalankan langsung di folder repo, output-nya dikirim ke Claude di pesan berikutnya."""
@@ -4441,6 +3693,1066 @@ class UI:
             return prompt
         return (prompt + "\n\nFile/folder yang disebut user dengan @ (sudah dilampirkan, tidak perlu dibaca ulang):\n"
                 + "\n".join(blocks))
+
+
+class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
+    """UI terminal. Method-nya dibagi ke beberapa file: 24_ui_view, 26_ui_goal, 27_ui_perms, 28_ui_input (mixin)."""
+
+    def __init__(self, repo: Path, args: argparse.Namespace):
+        self.repo = repo
+        self.args = args
+        self.client: ClaudeSDKClient | None = None
+        self.spinner = Spinner(SPINNER_NAME, style="red")  # detak jantung: Claude sedang bekerja
+        self.live: Live | None = None  # spinner + baris progres tugas background di bawahnya
+        self.spinning = False
+        self.session_allow: set[str] = set()
+        self.extra_dirs: list[str] = []  # /add-dir: folder tambahan untuk Claude (ikut dipakai saat menyambung ulang)
+        self.flag_settings: dict[str, Any] = {}  # pengaturan sesi yang dikirim lewat apply_flag_settings
+        self.keys = KeyWatcher()
+        self.prompt = PromptInput(self)
+        self.pending_context: list[str] = []
+        self.shell_proc: Any = None  # !command yang sedang jalan (GUI: bisa dihentikan dengan Stop)
+        self.shell_stopped = False
+        self.attachments: dict[int, Path] = {}  # lampiran yang ditempel/diseret: nomor di token "[Gambar #N]" -> file
+        self.att_seq = 0
+        self.last_ctrl_c = 0.0
+        self.auth_source = "(muncul setelah pesan pertama)"
+        self.cli_version = ""
+        self.bg_log = True  # tampilkan log aktivitas agent background di layar (/tasks log)
+        self.goal_explained = False  # penjelasan panjang /goal cuma untuk goal pertama di run ini
+        self.exit_code = 0
+        self.perm_unanswerable = False  # izin ditolak otomatis karena tidak ada terminal (mis. -p di CI)
+        self.exit_confirmed = False  # Ctrl+D saat Claude bekerja sudah dikonfirmasi (jangan tanya lagi di loop utama)
+        # untuk /copy: jawaban Claude terakhir dan semua blok kodenya (nomor urut sesi, tetap sama walau /clear)
+        self.answers: list[str] = []
+        self.code_blocks: list[str] = []
+        # Git (diadopsi dari T3 Code): perubahan giliran terakhir (/diff turn) + lencana branch di toolbar
+        self.git_top: Path | None | bool = False  # False = belum dicek; None = bukan repo git
+        self.last_turn: tuple[str, str, str] | None = None  # (tree sebelum, tree sesudah, label prompt)
+        self.git_badge_text = ""
+        self.git_badge_info: dict[str, Any] = {}
+        self.git_badge_at = 0.0
+        self.git_badge_busy = False
+        # sesi ini jalan di worktree (--worktree): {"name", "branch", "base", "top"}
+        self.worktree: dict[str, str] | None = getattr(args, "worktree_info", None)
+        self.ci_status = ""  # /pr watch: "#12 jalan" / "#12 gagal" / "#12 hijau"
+        # Kena limit API: lanjut otomatis saat reset atau manual (/limit, --on-limit)
+        self.limit_mode = limit_mode_default(getattr(args, "on_limit", None))
+        self.limit_task: asyncio.Task | None = None  # menunggu limit reset
+        self.limit_at = 0.0  # jam reset yang sedang ditunggu (epoch; 0 = tidak menunggu)
+        self.limit_kind = ""
+        self.limit_auto = False  # saat reset: kirim "lanjutkan" sendiri
+        self.limit_streak = 0  # lanjut otomatis berturut-turut yang kena limit lagi
+        self.limit_warned = 0.0  # peringatan "mendekati limit" terakhir (jam reset-nya)
+        self.turn_seq = 0  # nomor giliran user; berubah = user sudah melanjutkan sendiri
+        sl = statusline_setting(args)  # /statusline atau statusLine di ~/.claude/settings.json (--user-settings)
+        self.statusline: StatusLine | None = StatusLine(sl[0], repo) if sl else None
+        self.memory_watch: tuple[Path, bytes] | None = None  # /memory edit tanpa menunggu editor (GUI, open -t)
+        self.begin_turn(None)
+        self.reset()
+        self.attach(None)
+
+    def attach(self, client: ClaudeSDKClient | None) -> None:
+        """Proses Claude baru (awal, /clear, /resume, auto-recovery): status giliran & tugas mulai dari nol."""
+        self.client = client
+        self.flag_settings = {}  # proses baru: effort & folder tambahan sudah ikut lewat opsi saat menyambung
+        self.fg_active = False  # giliran yang kita kirim sedang berjalan (spinner + Esc aktif)
+        self.cli_busy = False  # mesin Claude sedang memproses giliran apa pun (punya kita / otomatis)
+        self.turn_future: asyncio.Future | None = None
+        self.echo_seen = False
+        self.result_ours = False
+        self.auto_start = 0.0
+        self.auto_interrupted = False
+        self.auto_header = False
+        self.bg_finished = False
+        self.pump_error: BaseException | None = None
+        self.tasks: dict[str, BgTask] = {}
+        self.task_by_tool: dict[str, BgTask] = {}
+        self.task_seq = 0
+        self.goal_cmd: str | None = None  # jawaban /goal yang sedang ditunggu: "set" | "status" | "clear"
+        self.goal_why: str | None = None  # None = diketik user; "after_turn" | "after_error" | "startup" | "recovered" | "print"
+        self.goal_late = False  # cek status goal kehabisan waktu; jawabannya mungkin datang terlambat
+        self.goal_err = ""  # subtype hasil giliran yang gagal, untuk pesan "dihapus otomatis setelah error"
+        self.goal_auto_err = ""  # giliran otomatis berakhir error saat goal aktif -> cek ke Claude Code sebelum prompt berikutnya
+        self.goal_dirty = False  # ada umpan balik Stop hook berkurung yang tidak cocok dengan goal lokal -> cek statusnya
+        self.goal_refused = False  # /goal <kondisi> ditolak Claude Code (untuk exit code -p)
+        self.goal_failed = False  # goal dihapus Claude Code setelah error (untuk exit code -p)
+        self.quiet_turn = False  # giliran yang sedang jalan = cek status goal (bukan prompt user)
+        self.auto_during_quiet = False  # giliran otomatis ternyata jalan saat cek status goal dikirim
+        self.turn_prompt = ""
+        self.turn_task: asyncio.Task | None = None  # giliran user yang jalan sebagai task (prompt tetap aktif)
+        self.turn_error: BaseException | None = None  # error dari task giliran, dilempar oleh prompt.read()
+        self.sent_pending: deque[list[Any]] = deque()  # [isi terkirim, label] pesan susulan yang belum dibaca Claude
+        self.tui_turn = False  # giliran kita jalan dengan prompt aktif: spinner & Esc lewat prompt, bukan Live/KeyWatcher
+        self.cont_seq = 0  # nomor urut giliran lanjutan (continue_turn), untuk pengaman waktunya
+        # Biaya yang dipulihkan mesin untuk percakapan lanjutan (--resume, -c, /resume, sambung ulang): total_cost_usd
+        # proses baru langsung membawa biaya lama percakapan itu. Angka itu titik nol, bukan pengeluaran run ini.
+        self.cost_offset = 0.0
+        self.cost_seen = False  # hasil pertama proses ini sudah diterima
+
+    def reset(self) -> None:
+        """Mulai percakapan baru dari nol (awal script, /clear, /resume)."""
+        self.tool_names: dict[str, str] = {}
+        self.cost_base = 0.0  # biaya dari proses sebelumnya (sebelum auto-recovery / /resume)
+        self.cost_proc = 0.0  # pengeluaran proses yang sedang jalan (total_cost_usd - cost_offset, kumulatif)
+        self.header_shown = False
+        self.session_id: str | None = None
+        self.failures = 0
+        self.checkpoints: list[tuple[str, str]] = []  # (uuid pesan user, isi prompt) untuk /rewind
+        self.ctx_pct: float | None = None
+        self.goal: Goal | None = None  # goal aktif (/goal); hilang saat /clear & /resume, tetap saat sambung ulang
+        self.last_goal: Goal | None = None
+        self.plan_file: str | None = None  # file rencana yang terakhir ditulis Claude di plan mode (~/.claude/plans/…)
+
+    def on_reconnect(self) -> None:
+        """Proses baru setelah error (atau CLI me-reset hitungannya): biaya proses lama disimpan, hitungan baru dari 0."""
+        self.cost_base += self.cost_proc
+        self.cost_proc = 0.0
+        self.cost_offset = 0.0
+        self.cost_seen = False
+
+    @property
+    def cost_total(self) -> float:
+        return self.cost_base + self.cost_proc
+
+    def bell(self) -> None:
+        """Bunyi bel terminal (Claude selesai / menunggu jawaban) kalau gilirannya sudah lama: kemungkinan user
+        sedang di jendela lain. Hanya di terminal interaktif; matikan dengan CCMINI_NO_BELL=1."""
+        if (getattr(self, "gui", False) or self.args.print or os.environ.get("CCMINI_NO_BELL")
+                or not is_terminal(sys.stdout)):
+            return
+        if time.monotonic() - getattr(self, "turn_start", time.monotonic()) >= BELL_AFTER:
+            console.bell()
+
+    # ---------- spinner + status kerja ----------
+    def begin_turn(self, label: str | None) -> None:
+        self.turn_start = time.monotonic()
+        self.verb = random.choice(SPINNER_VERBS)
+        self.current_tool: str | None = None
+        self.out_tokens: dict[str, int] = {}
+        self.printed_text = False
+        self.checkpoint_label = label
+        self.interrupted = False
+        self.stopping = False  # Esc / Ctrl+C sudah ditekan untuk giliran ini
+        self.waiting_bg = False
+        self.turn_checks = 0  # cek goal (penolakan pemeriksa) di giliran ini
+        self.turn_capped = False  # batas Stop hook tercapai di giliran ini
+        self.goal_note = ""  # teks spinner sementara, mis. "pemeriksa menilai goal…"
+        self.last_result: ResultMessage | None = None
+        self.api_error: tuple[str, str] | None = None  # (jenis, teks) error API terakhir di giliran ini
+        self.limit_event: tuple[float, str] | None = None  # rate_limit_event "rejected": (jam reset, jenis)
+        self.limit_hit: tuple[float, str] | None = None  # giliran ini berhenti karena limit: (jam reset, jenis)
+        # (goal.paused sengaja TIDAK di-reset di sini: giliran "/goal" (status) harus tetap melihatnya;
+        #  jeda dicabut di classify() begitu prompt user benar-benar diproses Claude)
+
+    def status_text(self) -> Text:
+        bits = [fmt_dur(time.monotonic() - self.turn_start)]
+        tokens = sum(list(self.out_tokens.values()))
+        if tokens:
+            bits.append(f"↓ {fmt_tokens(tokens)} token")
+        if self.goal:
+            bits.append(self.goal_note or f"🎯 goal · {self.goal.checks} cek")
+        bits.append("esc untuk berhenti")
+        t = Text()
+        if self.waiting_bg:
+            n = len(self.running_bg())
+            t.append(f"Menunggu {n} tugas background selesai…" if n else "Menunggu Claude menanggapi…", style="cyan")
+        else:
+            t.append(f"{self.verb}…", style="cyan")
+            agent = self.active_fg_agent()
+            if agent:  # sub-agent foreground sedang bekerja -> tampilkan progresnya
+                t.append(f" Agent: {clip(agent.desc, 40)}", style="bold")
+                prog = [f"{agent.tool_uses} tool"] if agent.tool_uses else []
+                if agent.tokens:
+                    prog.append(f"{fmt_tokens(agent.tokens)} token")
+                if agent.activity:
+                    prog.append(clip(agent.activity, 50))
+                if prog:
+                    t.append(" · " + " · ".join(prog))
+            elif self.current_tool:
+                t.append(f" {self.current_tool}", style="bold")
+        t.append(f" ({' · '.join(bits)})", style="dim")
+        return t
+
+    def live_view(self) -> Any:
+        """Isi area live saat Claude bekerja: spinner + progres tugas background (dipanggil tiap refresh)."""
+        try:
+            self.spinner.update(text=self.status_text())
+            rows: list[Any] = [self.spinner]
+            rows += self.task_rows(max(console.width - 1, 20))
+            return Group(*rows)
+        except Exception:  # jangan sampai thread refresh mati gara-gara data sedang berubah
+            return self.spinner
+
+    def spin_start(self, tool: str | None = None) -> None:
+        self.current_tool = tool
+        if not self.fg_active or self.tui_turn:  # Live cuma saat giliran jalan tanpa prompt (-p); selain itu spinner ada di toolbar
+            return
+        if not self.spinning:
+            # Live baru tiap kali: Live lama "ingat" tinggi areanya dan akan menghapus baris yang baru dicetak.
+            self.live = Live(console=console, get_renderable=self.live_view, refresh_per_second=8, transient=True)
+            self.live.start()
+            self.spinning = True
+
+    def spin_stop(self) -> None:
+        if self.spinning and self.live is not None:
+            self.live.stop()
+        self.spinning = False
+
+    # ---------- status tugas background ----------
+    def running_bg(self) -> list[BgTask]:
+        return [t for t in list(self.tasks.values()) if t.detached and t.status == "running"]
+
+    def active_fg_agent(self) -> BgTask | None:
+        for t in reversed(list(self.tasks.values())):
+            if t.kind == "agent" and not t.background and t.status == "running":
+                return t
+        return None
+
+    def auto_running(self) -> bool:
+        """Claude sedang menjalankan giliran otomatis (mis. menanggapi tugas background yang selesai)."""
+        return self.cli_busy and not self.fg_active and self.turn_future is None
+
+    def task_line(self, t: BgTask, width: int) -> Text:
+        icon, style, _ = STATUS_VIEW.get(t.status, ("•", "dim", t.status))
+        line = Text("  ")
+        line.append(f"{icon} ", style=style)
+        line.append(f"#{t.num} ", style="bold")
+        line.append(clip(oneline(t.desc), 40) or t.label, style="bold")
+        line.append(" · " + " · ".join([t.kind] + t.stats()), style="dim")
+        latest = t.latest()
+        if latest:
+            line.append(" · " + oneline(latest), style="dim italic")
+        line.truncate(width, overflow="ellipsis")
+        return line
+
+    def task_rows(self, width: int) -> list[Text]:
+        running = self.running_bg()
+        rows = [self.task_line(t, width) for t in running[:MAX_TASK_LINES]]
+        if len(running) > MAX_TASK_LINES:
+            rows.append(Text(f"    … +{len(running) - MAX_TASK_LINES} tugas background lagi · /tasks", style="dim"))
+        return rows
+
+    def footer(self) -> Text:
+        mode = self.args.mode
+        t = Text("  ")
+        t.append(MODE_LABEL.get(mode, mode), style="bold red" if mode == "bypassPermissions" else "magenta")
+        if mode in MODE_CYCLE:
+            t.append(" (shift+tab)", style="dim")
+        vim = vim_insert_mode()
+        if vim is not None:
+            t.append("  ·  " + ("-- INSERT --" if vim else "-- NORMAL --"), style="green" if vim else "bold yellow")
+        extra = [self.args.model.replace("claude-", "") + (f" · effort {self.args.effort}" if self.args.effort else "")]
+        if self.ctx_pct is not None:
+            extra.append(f"konteks {self.ctx_pct:.0f}%")
+        extra.append(f"${self.cost_total:.4f}")
+        t.append("  ·  " + " · ".join(extra), style="dim")
+        g = self.goal
+        if g:
+            t.append(f"  ·  🎯 goal · {fmt_dur(time.monotonic() - g.set_at)} · {g.checks} cek" + (" ⏸" if g.paused else ""),
+                     style="yellow" if g.paused else "cyan")
+            t.append(" (/goal)", style="dim")
+        runs = [r for r in PARALLEL_RUNS if r.proc.poll() is None]
+        if runs:
+            t.append(f"  ·  ⧉ {len(runs)} paralel", style="cyan")
+            t.append(" (/paralel)", style="dim")
+        n = len(self.running_bg())
+        if n:
+            t.append(f"  ·  ⧗ {n} background", style="yellow")
+            t.append(" (/tasks)", style="dim")
+        elif not g:
+            t.append(" · ? untuk bantuan", style="dim")
+        if self.ci_status:
+            t.append(f"  ·  CI {self.ci_status}", style="red" if "gagal" in self.ci_status else "cyan")
+        if self.limit_at:
+            t.append(f"  ·  ⏸ {self.limit_label()}", style="yellow")
+            t.append(" (/limit)", style="dim")
+        badge = self.git_badge()
+        if badge:
+            t.append(f"  ·  {badge}", style="green" if "±" not in badge else "yellow")
+        return t
+
+    # ---------- git: lencana branch (⎇ main ±3 ↑1) ----------
+    def git_root(self) -> Path | None:
+        if self.git_top is False:
+            self.git_top = git_toplevel(self.repo)
+        return self.git_top  # type: ignore[return-value]
+
+    def git_badge(self, force: bool = False) -> str:
+        """Teks lencana git dari cache; disegarkan di thread latar (toolbar tidak boleh menunggu git)."""
+        if self.git_top is None:
+            return ""
+        now = time.monotonic()
+        if (force or now - self.git_badge_at > 8) and not self.git_badge_busy:
+            self.git_badge_busy, self.git_badge_at = True, now
+            threading.Thread(target=self._refresh_git_badge, daemon=True).start()
+        return self.git_badge_text
+
+    def _refresh_git_badge(self) -> None:
+        try:
+            if self.git_root() is None:
+                self.git_badge_text, self.git_badge_info = "", {}
+                return
+            info = git_status_info(self.repo)
+            self.git_badge_info = info
+            self.git_badge_text = git_badge_text(info) if info else ""
+        except Exception:
+            pass
+        finally:
+            self.git_badge_busy = False
+
+    async def show_turn_changes(self, files: list[dict[str, Any]]) -> None:
+        """Ringkasan file yang diubah giliran ini (seperti "Turn changes" T3 Code)."""
+        add = sum(f["add"] for f in files)
+        dele = sum(f["del"] for f in files)
+        names = ", ".join(Path(f["path"]).name for f in files[:4]) + (f", +{len(files) - 4} lagi" if len(files) > 4 else "")
+        await self.say(f"[cyan]📝 {len(files)} file berubah[/] [green]+{add}[/] [red]−{dele}[/] "
+                       f"[dim]· {rich_escape(names)} · /diff turn untuk detail · /commit untuk commit[/]")
+
+    def queue_rows(self) -> list[Text]:
+        """Pesan susulan yang belum dibaca Claude + ketikan yang antre sampai giliran selesai (toolbar)."""
+        rows: list[Text] = []
+        pending = [label for _, label in list(self.sent_pending)]
+        queued = list(self.prompt.queue)
+        for what, items in (("dibaca Claude setelah langkah ini", pending), ("setelah giliran selesai", queued)):
+            for text in items[:2]:
+                rows.append(Text.assemble(("  ⏳ ", "yellow"), (f"{what}: ", "dim"), (clip(oneline(text), 70), "")))
+            if len(items) > 2:
+                rows.append(Text(f"     … +{len(items) - 2} lagi", style="dim"))
+        if queued:
+            rows[-1].append("  (↑ di kolom kosong = ambil kembali)", style="dim")
+        return rows
+
+    def toolbar(self) -> Any:
+        """Toolbar di bawah prompt: mode/model/biaya, spinner saat Claude bekerja, pesan yang antre,
+        progres live tugas background."""
+        try:
+            width = max(shutil.get_terminal_size().columns - 1, 20)
+            lines = [self.footer()]
+            if self.statusline is not None:
+                custom = self.statusline.get(lambda: statusline_payload(self))
+                if custom:
+                    lines.append(Text("  ") + Text.from_ansi(custom))
+            if self.fg_active:  # giliran kita jalan dengan prompt aktif: spinner di sini (bukan Live)
+                self.spinner.update(text=self.status_text())
+                lines.append(self.spinner.render(time.monotonic()))  # type: ignore[arg-type]
+            elif self.auto_running():
+                lines.append(Text(f"  ✻ Claude menanggapi tugas background… ({fmt_dur(time.monotonic() - self.auto_start)}"
+                                  " · esc untuk berhenti)", style="cyan"))
+            lines += self.queue_rows()
+            lines += self.task_rows(width)
+            for line in lines:
+                line.truncate(width, overflow="ellipsis")
+            return ANSI(to_ansi(Text("\n").join(lines), width + 1))
+        except Exception:
+            return ""
+
+    def cycle_mode(self) -> None:
+        """Shift+Tab: default -> acceptEdits -> plan (dari mode lain balik ke default)."""
+        cur = self.args.mode
+        new = MODE_CYCLE[(MODE_CYCLE.index(cur) + 1) % len(MODE_CYCLE)] if cur in MODE_CYCLE else "default"
+        self.args.mode = new
+        if self.client:
+            asyncio.ensure_future(self._call(self.client.set_permission_mode(new)))
+
+    @staticmethod
+    async def _call(coro: Any) -> None:
+        with contextlib.suppress(Exception):
+            await coro
+
+    def interrupt_auto(self) -> None:
+        if not self.client or not self.cli_busy or self.auto_interrupted:
+            return
+        self.auto_interrupted = True
+        asyncio.ensure_future(self._call(self.client.interrupt()))
+        asyncio.ensure_future(self.say("[yellow]⏹ Menghentikan respons otomatis Claude…[/]"))
+
+    async def say(self, *objs: Any, **kw: Any) -> None:
+        """console.print yang aman dipakai kapan saja (kalau prompt aktif, dicetak di atas prompt)."""
+        if self.prompt.active():
+            with console.capture() as cap:
+                console.print(*objs, **kw)
+            out = cap.get()
+            await self.prompt.run_above(lambda: write_raw(out))
+        else:
+            console.print(*objs, **kw)
+
+    def note(self, *objs: Any, **kw: Any) -> None:
+        """Versi sinkron say(): aman dipanggil dari key binding / callback."""
+        if self.prompt.active():
+            asyncio.ensure_future(self.say(*objs, **kw))
+        else:
+            console.print(*objs, **kw)
+
+    # ---------- kolom chat saat Claude bekerja ----------
+    def busy(self) -> bool:
+        """Giliran user (yang kita kirim) sedang jalan -> Enter di prompt = pesan susulan / antrean."""
+        return self.turn_task is not None or self.fg_active
+
+    def can_steer(self) -> bool:
+        """Pesan susulan bisa langsung dikirim: giliran kita jalan dengan prompt aktif (bukan cek status goal)."""
+        return (self.fg_active and self.tui_turn and not self.quiet_turn and not self.waiting_bg
+                and self.client is not None and self.pump_error is None)
+
+    def submit_while_busy(self, text: str) -> None:
+        """Enter saat Claude bekerja. Pesan biasa langsung dikirim - Claude Code menyisipkannya begitu tool call
+        yang sedang jalan selesai ("steering", persis Claude Code). Perintah ringan (/tasks, /help, …) dijalankan
+        saat itu juga; sisanya (/clear, !command, # catatan, …) antre sampai giliran selesai. Begitu ada yang antre,
+        ketikan berikutnya ikut antre supaya urutannya tetap seperti yang diketik."""
+        if text == "?":
+            text = "/help"
+        word = text.split()[0] if text.startswith("/") else ""
+        plain = not text.startswith(("/", "!", "#")) or text.startswith("##")
+        if not self.prompt.queue and word in IMMEDIATE_COMMANDS:
+            asyncio.ensure_future(self.run_local(text))
+        elif plain and not self.prompt.queue and self.can_steer():
+            asyncio.ensure_future(self.steer(text))
+        else:
+            self.prompt.queue.append(text)
+
+    async def run_local(self, text: str) -> None:
+        """Perintah ringan saat Claude bekerja: dijalankan di atas prompt saat itu juga. Panggilan ke mesin Claude
+        (/stop, /mode) dijadwalkan terpisah supaya pembaca pesan tidak ikut menunggu di balik prompt."""
+        name, _, arg = text.partition(" ")
+        arg = arg.strip()
+        client = self.client
+
+        async def job() -> None:
+            self.show_user(text, gap=False)
+            if name == "/stop":
+                targets = stop_targets(self, arg)
+                for t in targets:
+                    console.print(f"[yellow]⏹ Menghentikan #{t.num} {clip(oneline(t.desc), 60)}…[/]")
+                if targets and client is not None:
+                    asyncio.ensure_future(stop_bg(client, self, targets))
+            elif name == "/mode" and arg in MODES:
+                prev, self.args.mode = self.args.mode, arg
+
+                async def apply_mode() -> None:  # mesin bisa menolak (mis. bypassPermissions tanpa --yolo)
+                    try:
+                        await client.set_permission_mode(arg)  # type: ignore[union-attr]
+                    except Exception as e:  # pesan sama dengan jalur biasa (loop prompt): "✗ /mode gagal: …"
+                        self.args.mode = prev
+                        self.note(f"[red]✗ /mode gagal: {rich_escape(clip(oneline(str(e) or type(e).__name__), 300))}[/]")
+                        return
+                    self.note(f"[green]✓ Mode izin diganti ke {arg}[/]")  # baru setelah mesin menerimanya
+
+                if client is not None:
+                    asyncio.ensure_future(apply_mode())
+                else:
+                    console.print(f"[green]✓ Mode izin diganti ke {arg}[/]")
+            elif client is not None:
+                await handle_command(text, client, self)
+
+        try:
+            await self.prompt.above(job)
+        except Exception as e:
+            self.note(f"[red]✗ {name} gagal: {e}[/]")
+
+    async def steer(self, text: str) -> None:
+        """Pesan susulan: dikirim sekarang juga. Claude Code menyisipkannya setelah tool call yang sedang jalan
+        selesai; kalau giliran keburu selesai (atau dihentikan), pesan ini otomatis jadi giliran berikutnya
+        (lihat continue_turn). Gemanya ("› …") dicetak begitu Claude benar-benar membacanya."""
+        entry: list[Any] = [None, text]  # dicatat dulu: kalau hasil giliran datang duluan, giliran dianggap berlanjut
+        self.sent_pending.append(entry)
+        try:
+            to_send = await self.prompt.above(lambda: compose(self, text))
+            entry[0] = to_send
+            if self.client is None:
+                raise ClaudeSDKError("mesin Claude tidak aktif")
+            await self.client.query(to_send)
+        except Exception as e:
+            with contextlib.suppress(ValueError):
+                self.sent_pending.remove(entry)
+            self.note(f"[red]✗ Gagal mengirim pesan susulan: {e}[/]")
+
+    def take_sent(self, content: str) -> str | None:
+        """Gema pesan user dari mesin Claude: cocokkan dengan pesan susulan yang menunggu -> labelnya."""
+        for entry in list(self.sent_pending):
+            sent, label = entry
+            if sent is not None and sent.strip() == content.strip():
+                self.sent_pending.remove(entry)
+                return label
+        return None
+
+    def interrupt_turn(self) -> bool:
+        """Esc / Ctrl+C saat Claude bekerja: hentikan giliran kita (atau giliran otomatis).
+        True kalau ada yang dihentikan."""
+        if self.fg_active:
+            if self.stopping:
+                return False
+            self.stopping = True
+            fut = self.turn_future
+            lead = "" if self.tui_turn else "\n"  # tanpa prompt: spinner Live baru saja dihapus, mulai di baris baru
+            if self.quiet_turn:  # cek status goal: cukup berhenti menunggu; jangan hentikan giliran Claude yang mungkin jalan
+                self.goal_late = True
+                self.spin_stop()
+                self.note(f"{lead}[dim]cek status goal dilewati[/]")
+                if fut is not None and not fut.done():
+                    fut.set_result(None)
+                return True
+            self.interrupted = True
+            self.spin_stop()
+            self.note(f"{lead}[yellow]⏹ Menghentikan Claude…[/]")
+            if self.client:
+                asyncio.ensure_future(self._call(self.client.interrupt()))
+            return True
+        if self.auto_running() and not self.auto_interrupted:
+            self.interrupt_auto()
+            return True
+        return False
+
+    async def confirm_exit_above(self) -> None:
+        """Ctrl+D saat Claude bekerja: tanya dulu di atas prompt; kalau ya, prompt ditutup (loop utama keluar)."""
+        if await self.prompt.above(lambda: confirm_drop_tasks(self, "keluar")):
+            self.exit_confirmed = True
+            self.prompt.abort(EOFError())
+
+    def on_turn_finished(self) -> None:
+        """Task giliran selesai: proses antrean (kalau ada) lewat prompt, atau cukup segarkan toolbar."""
+        self.turn_task = None
+        self.prompt.drain()
+
+    def continue_turn(self) -> None:
+        """Hasil giliran datang padahal masih ada pesan susulan yang belum dibaca Claude: Claude Code langsung
+        memulai giliran baru untuk pesan itu, jadi giliran kita (spinner, Esc, antrean) tetap dianggap jalan."""
+        sent, label = self.sent_pending[0]
+        self.begin_turn(label)
+        self.quiet_turn, self.turn_prompt = False, sent or ""
+        self.cont_seq += 1
+        asyncio.get_running_loop().call_later(10, self._continuation_check, self.turn_future, self.cont_seq)
+
+    def _continuation_check(self, fut: asyncio.Future, seq: int) -> None:
+        if seq != self.cont_seq or fut is not self.turn_future or fut.done() or self.cli_busy:
+            return
+        for _, label in list(self.sent_pending):  # mesin tidak memulai giliran untuk pesan ini: jangan menunggu selamanya
+            self.note(f"[yellow]⚠ Pesan susulan tidak diproses Claude:[/] {rich_escape(clip(oneline(label), 80))}")
+        self.sent_pending.clear()
+        fut.set_result(self.last_result)
+
+    # ---------- pesan dari SDK ----------
+    def render(self, msg: Any) -> None:
+        if isinstance(msg, StreamEvent):
+            self.on_stream(msg)
+            return
+        if isinstance(msg, RateLimitEvent):
+            self.on_rate_limit(msg.rate_limit_info)
+            return
+        if isinstance(msg, ConversationResetMessage):
+            self.on_reconnect()  # total biaya proses di-reset oleh CLI; simpan yang lama
+            return
+        if TASK_EVENTS and isinstance(msg, TASK_EVENTS):
+            self.on_task_event(msg)
+            return
+        if isinstance(msg, SystemMessage):
+            if msg.subtype == "init":
+                self.on_init(msg.data)
+                if self.auto_header:  # CLI memulai giliran sendiri (mis. tugas background selesai)
+                    self.print_auto_header()
+            elif msg.subtype == "background_tasks_changed":
+                self.on_bg_changed(msg.data.get("tasks") or [])
+            elif msg.subtype == "compact_boundary":
+                console.print("[dim]✻ Konteks percakapan dipadatkan (compact)[/]")
+            elif msg.subtype == "notification":
+                self.on_notification(msg.data)
+            return
+
+        parent_id = getattr(msg, "parent_tool_use_id", None)
+        nested = bool(parent_id)
+        task = self.task_by_tool.get(parent_id) if parent_id else None
+        if task is not None and task.background:  # pesan dari agent background
+            self.render_bg(task, msg)
+            return
+
+        if isinstance(msg, AssistantMessage):
+            if msg.error:
+                console.print(f"[red]⚠ Error dari API: {msg.error}[/]")
+            if msg.error or getattr(msg, "model", "") == "<synthetic>":  # pesan error buatan mesin ("API Error: ...")
+                text = " ".join(b.text for b in msg.content if isinstance(b, TextBlock))
+                if msg.error or text.startswith("API Error"):
+                    self.api_error = (str(msg.error or ""), text)
+            usage = getattr(msg, "usage", None) or {}
+            if usage.get("output_tokens"):
+                key = getattr(msg, "message_id", None) or str(id(msg))
+                self.out_tokens[key] = usage["output_tokens"]
+            if self.goal and not nested and getattr(msg, "stop_reason", None) == "end_turn":
+                self.goal_note = "🎯 pemeriksa menilai goal…"  # Claude selesai bicara -> Stop hook (pemeriksa) jalan
+            for b in msg.content:
+                if isinstance(b, TextBlock) and b.text.strip():
+                    self.spin_stop()
+                    if nested:
+                        console.print(Padding(Text(clip(b.text, 400), style="dim"), (0, 0, 0, 4)))
+                    elif self.on_goal_reply(b.text):
+                        self.printed_text = True  # jawaban lokal /goal dari Claude Code -> versi Indonesia
+                    else:
+                        self.printed_text = True
+                        self.show_text(b.text)
+                elif isinstance(b, ThinkingBlock) and b.thinking.strip():
+                    self.spin_stop()
+                    self.show_thinking(b.thinking.strip())
+                elif isinstance(b, ToolUseBlock):
+                    self.spin_stop()
+                    self.tool_names[b.id] = b.name
+                    path = (b.input or {}).get("file_path") if b.name in ("Write", "Edit", "MultiEdit") else None
+                    if path and Path(str(path)).parent.name == "plans" and str(path).endswith(".md"):
+                        self.plan_file = str(path)
+                    self.print_tool_use(b, nested)
+                    self.current_tool = b.name
+                    if task is not None:  # sub-agent foreground: catat untuk spinner & /tasks
+                        summary, _ = self.describe_tool(b.name, b.input or {})
+                        task.activity = TOOL_LABEL.get(b.name, b.name) + (f"({clip(oneline(summary), 80)})" if summary else "")
+                        task.note(task.activity)
+            self.spin_start(self.current_tool)
+        elif isinstance(msg, UserMessage):
+            self.goal_note = ""
+            if self.auto_header and not nested:  # giliran otomatis yang baru terdeteksi (lihat classify)
+                self.print_auto_header()
+            blocks = msg.content if isinstance(msg.content, list) else []
+            results = [b for b in blocks if isinstance(b, ToolResultBlock)]
+            if results:
+                self.spin_stop()
+                for b in results:
+                    self.print_tool_result(b, nested)
+                self.spin_start()
+            elif (not nested and blocks and isinstance(blocks[0], TextBlock)
+                  and blocks[0].text.startswith("Stop hook feedback:")):
+                self.on_stop_feedback(blocks[0].text)  # pemeriksa goal: "belum terpenuhi" + alasannya
+            elif not nested and isinstance(msg.content, str) and is_ours(getattr(msg, "origin", None)):
+                label = self.take_sent(msg.content)
+                if label is not None:  # pesan susulan baru dibaca Claude -> tampilkan di titik ini
+                    self.spin_stop()
+                    self.show_user(label)
+                    self.checkpoint_label = label
+                    self.spin_start(self.current_tool)
+                if msg.uuid and self.checkpoint_label is not None:
+                    # Gema dari prompt user sendiri (bukan notifikasi otomatis) -> titik untuk /rewind dan /edit
+                    self.checkpoints.append((msg.uuid, self.checkpoint_label))
+                    self.on_checkpoint(msg.uuid, self.checkpoint_label)
+                    self.checkpoint_label = None
+        elif isinstance(msg, ResultMessage):
+            self.on_result(msg)
+
+    # ---------- limit API ----------
+    def on_rate_limit(self, info: Any) -> None:
+        """rate_limit_event dari mesin: "rejected" = limit tercapai (dipakai saat giliran berhenti), "allowed_warning" =
+        hampir habis (diberi tahu sekali per jendela limit)."""
+        status, reset = getattr(info, "status", ""), getattr(info, "resets_at", None)
+        kind = {"five_hour": "limit 5 jam", "seven_day": "limit mingguan", "seven_day_opus": "limit mingguan Opus",
+                "seven_day_sonnet": "limit mingguan Sonnet"}.get(getattr(info, "rate_limit_type", None) or "", "batas pemakaian")
+        if status == "rejected":
+            LOG.warning("kena %s, reset %s", kind, reset)
+            self.limit_event = (float(reset), kind) if reset else (time.time() + LIMIT_DEFAULT_WAIT, kind)
+        elif status == "allowed_warning" and reset and float(reset) != self.limit_warned:
+            self.limit_warned = float(reset)
+            used = getattr(info, "utilization", None)
+            pct = f" ({used * 100:.0f}% terpakai)" if isinstance(used, (int, float)) else ""
+            console.print(f"[yellow]⚠ Mendekati {kind}{pct}[/] [dim]· reset {fmt_clock(float(reset))} · "
+                          f"kalau kena: {LIMIT_MODES[self.limit_mode]} (/limit)[/]")
+
+    def note_limit(self, msg: ResultMessage) -> bool:
+        """Giliran gagal: kalau penyebabnya limit, catat jam reset-nya dan (mode interaktif) mulai menunggu."""
+        if self.interrupted:
+            return False
+        kind, text = self.api_error or ("", "")
+        hit = parse_limit(f"{msg.result or ''}\n{text}", kind) or self.limit_event
+        if hit is None:
+            return False
+        self.limit_hit = hit
+        if not self.args.print and (self.prompt.interactive or getattr(self, "gui", False)):
+            old = self.limit_task
+            if old is not None and not old.done():
+                old.cancel()
+            self.limit_task = asyncio.ensure_future(limit_flow(self, *hit))
+        return True
+
+    def limit_label(self) -> str:
+        left = fmt_dur(self.limit_at - time.time())
+        return f"limit · lanjut otomatis {left}" if self.limit_auto else f"limit reset {left}"
+
+    def on_checkpoint(self, uuid: str, label: str) -> None:
+        """Prompt user tercatat (uuid-nya diketahui). GUI: tombol "Edit dari sini" di gelembungnya."""
+
+    def notify_done(self, text: str) -> None:
+        """Kejadian di latar (mis. CI selesai): terminal berbunyi sekali (GUI: notifikasi browser)."""
+        if not (os.environ.get("CCMINI_NO_BELL") or self.args.print or not is_terminal(sys.stdout)):
+            console.bell()
+
+    def print_auto_header(self) -> None:
+        self.auto_header = False
+        console.print()
+        if self.bg_finished:
+            console.print("[cyan]✻ Tugas background selesai — Claude menanggapi hasilnya[/] [dim](esc untuk menghentikan)[/]")
+        elif self.goal:
+            console.print("[cyan]✻ Claude melanjutkan goal secara otomatis[/] [dim](esc untuk menghentikan)[/]")
+        else:
+            console.print("[cyan]✻ Claude melanjutkan secara otomatis[/]")
+        self.bg_finished = False
+
+    def begin_auto_turn(self) -> None:
+        """Giliran otomatis (dimulai CLI sendiri) baru saja mulai: status per giliran dari nol."""
+        self.auto_start = time.monotonic()
+        self.auto_header = not self.goal_late  # jawaban /goal yang terlambat bukan giliran baru
+        self.auto_interrupted = False
+        self.printed_text = False
+        self.turn_checks = 0
+        self.turn_capped = False
+        self.goal_note = ""
+        if self.goal:  # giliran otomatis sedang jalan -> goal tidak lagi "menunggu user"
+            self.goal.paused, self.goal.pause_cause = False, ""
+
+    # ---------- pembaca pesan (jalan terus selama sesi) ----------
+    def classify(self, msg: Any) -> None:
+        """Catat giliran siapa yang sedang jalan / selesai, sebelum pesannya ditampilkan."""
+        if isinstance(msg, SystemMessage) and not isinstance(msg, TASK_EVENTS) and msg.subtype == "init":
+            if self.turn_future is None and not self.cli_busy:  # giliran otomatis, bukan prompt kita
+                self.begin_auto_turn()
+            self.cli_busy = True
+        elif isinstance(msg, UserMessage) and not msg.parent_tool_use_id and isinstance(msg.content, str):
+            origin = getattr(msg, "origin", None)
+            if self.turn_future is not None and is_ours(origin):
+                self.echo_seen = True  # prompt kita sudah mulai diproses
+                if self.goal and self.goal.paused and not self.quiet_turn:
+                    self.goal.paused, self.goal.pause_cause = False, ""  # pesan user = melanjutkan goal yang dijeda
+            elif self.turn_future is not None and self.quiet_turn and not self.auto_during_quiet:
+                # Giliran otomatis (notifikasi tugas) ternyata mulai tepat saat cek status goal dikirim:
+                # tampilkan seperti giliran otomatis biasa; jawaban /goal datang setelahnya.
+                self.auto_during_quiet = True
+                self.begin_auto_turn()
+        elif isinstance(msg, ResultMessage):
+            fut = self.turn_future
+            ours = fut is not None and not fut.done() and (is_ours(msg.origin) or self.echo_seen or self.interrupted)
+            words = self.turn_prompt.split()
+            goal_local = words[:1] == ["/goal"] and (len(words) == 1 or (len(words) == 2 and words[1].lower() in GOAL_CLEAR_WORDS))
+            if ours and self.goal_late and msg.num_turns == 0 and not self.echo_seen and not goal_local:
+                ours = False  # jawaban "/goal" yang terlambat, bukan hasil prompt user yang sedang ditunggu
+            self.result_ours = bool(ours)
+
+    async def dispatch(self, msg: Any) -> None:
+        self.classify(msg)
+        if self.prompt.active():  # user sedang di prompt: cetak di atas prompt tanpa merusak ketikan
+            with console.capture() as cap:
+                self.safe_render(msg)
+            out = cap.get()
+            if out:
+                await self.prompt.run_above(lambda: write_raw(out))
+        else:
+            self.safe_render(msg)
+        if isinstance(msg, ResultMessage):
+            self.cli_busy = False
+            fut = self.turn_future
+            if fut is not None and not fut.done():
+                if self.result_ours and self.sent_pending:  # pesan susulan belum dibaca: giliran berlanjut
+                    self.continue_turn()
+                elif self.result_ours:
+                    fut.set_result(msg)
+                else:  # pengaman: prompt kita ternyata tidak pernah diproses
+                    asyncio.get_running_loop().call_later(15, self._stale_check, fut)
+            if not self.result_ours and self.client:
+                asyncio.ensure_future(self.refresh_context(self.client, warn=False))
+
+    def _stale_check(self, fut: asyncio.Future) -> None:
+        if not fut.done() and not self.cli_busy:
+            fut.set_result(None)
+
+    def safe_render(self, msg: Any) -> None:
+        try:
+            self.render(msg)
+        except WrongAuthSource:
+            raise
+        except Exception as e:  # bug tampilan jangan sampai memutus sesi
+            console.print(Text(f"⚠ Gagal menampilkan {type(msg).__name__}: {e}", style="dim"))
+
+    def on_pump_error(self, err: BaseException) -> None:
+        LOG.error("pembaca pesan berhenti: %s: %s", type(err).__name__, err)
+        self.pump_error = err
+        self.cli_busy = False
+        fut = self.turn_future
+        if fut is not None and not fut.done():
+            fut.set_exception(err)
+        else:
+            self.prompt.abort(err)
+
+    def on_init(self, data: dict[str, Any]) -> None:
+        source = data.get("apiKeySource", "?")
+        if source != "ANTHROPIC_API_KEY":
+            raise WrongAuthSource(source)
+        self.auth_source = source
+        self.cli_version = data.get("claude_code_version", self.cli_version)
+        self.session_id = data.get("session_id") or self.session_id
+        for c in data.get("slash_commands", []) or []:
+            self.prompt.commands.setdefault("/" + str(c).lstrip("/"), "")
+        if self.header_shown:
+            return
+        self.header_shown = True
+        console.print(
+            f"[dim]✓ Terhubung · model [bold]{data.get('model', '?')}[/bold] · "
+            f"mode {data.get('permissionMode', '?')} · auth: {source} · "
+            f"{len(data.get('tools', []))} tool tersedia[/]"
+        )
+        tools = data.get("tools") or []
+        if "PowerShell" in tools and "Bash" not in tools:  # Windows tanpa Git Bash
+            console.print("[dim]  Command dijalankan lewat PowerShell (Git Bash tidak ditemukan · "
+                          "pasang Git for Windows untuk memakai Bash: winget install -e --id Git.Git)[/]")
+
+    def on_result(self, msg: ResultMessage) -> None:
+        self.spin_stop()
+        self.session_id = msg.session_id or self.session_id
+        self.failures = 0
+        # total_cost_usd kumulatif per percakapan: saat percakapan dilanjutkan (--resume, -c, /resume, sambung ulang),
+        # mesin memulihkan biaya lamanya (lastCost). Hasil pertama proses seperti itu selalu cek /goal lokal tanpa
+        # panggilan API (num_turns 0), jadi angkanya = biaya yang dipulihkan -> titik nol, bukan pengeluaran baru.
+        total = msg.total_cost_usd or 0.0
+        if not self.cost_seen:
+            self.cost_seen = True
+            if msg.num_turns == 0 and total > 0:
+                self.cost_offset = total
+        spent = max(total - self.cost_offset, 0.0)
+        turn_cost = max(spent - self.cost_proc, 0.0)
+        self.cost_proc = max(spent, self.cost_proc)
+        log_cost(turn_cost, self.args.model, self.repo)
+        LOG.info("giliran selesai: %s · %s langkah · %.1f dtk · $%.4f · model %s", msg.subtype, msg.num_turns,
+                 (msg.duration_ms or 0) / 1000, turn_cost, self.args.model)
+
+        if self.result_ours:
+            self.last_result = msg
+            self.goal_cmd = self.goal_why = None  # jawaban /goal selalu datang di giliran kita sendiri
+        self.goal_note = ""
+        g = self.goal
+
+        if msg.stop_reason == "refusal":
+            console.print("[yellow]⚠ Claude menolak melanjutkan permintaan ini.[/]")
+        usage = msg.usage or {}
+        tokens = f" · ↓ {fmt_tokens(usage['output_tokens'])} token" if usage.get("output_tokens") else ""
+        checks = f" · 🎯 {self.turn_checks} cek" if self.turn_checks else ""
+        stats = (f"{msg.num_turns} langkah · {msg.duration_ms / 1000:.1f} detik{tokens}{checks} · "
+                 f"biaya: ${turn_cost:.4f} · total sesi: ${self.cost_total:.4f}")
+        # Jawaban perintah lokal Claude Code (/goal, /compact, ...): 0 langkah, tanpa panggilan API.
+        local = msg.num_turns == 0 and msg.subtype == "success" and not msg.is_error and not self.interrupted
+        if local:
+            self.goal_late = False
+        if not self.result_ours:  # giliran otomatis (mis. menanggapi tugas background)
+            if not self.printed_text and not msg.is_error and msg.result and msg.result.strip():
+                self.show_text(msg.result)
+            self.printed_text = False
+            if local:
+                self.auto_interrupted = False
+                return
+            if self.auto_interrupted:
+                head = "[yellow]⏹ Respons otomatis dihentikan[/]"
+            elif msg.is_error or msg.subtype != "success":
+                head = f"[red]✗ Respons otomatis berhenti ({msg.subtype})[/]"
+                self.auto_failed = True
+                self.note_limit(msg)
+            else:
+                head = "[green]✓ Respons otomatis selesai[/]"
+            console.print(f"{head}[dim]  ·  {stats}[/]")
+            if g:  # tidak bisa tanya Claude Code dari sini (jalur pembaca pesan) -> simpulkan dari alurnya
+                if self.auto_interrupted or msg.is_error or msg.subtype != "success":
+                    g.paused, g.pause_cause = True, ("dihentikan user" if self.auto_interrupted else "error")
+                    if not self.auto_interrupted:
+                        self.goal_auto_err = msg.subtype  # Claude Code mungkin menghapus goal-nya -> dicek sebelum prompt berikutnya
+                    console.print(f"[yellow]⏸ Goal dijeda · {g.pause_cause} · kirim pesan untuk melanjutkan, "
+                                  "/goal clear untuk membatalkan[/]")
+                elif self.turn_capped or self.running_bg():
+                    pass  # batas cek sudah dijelaskan / penilaian ditunda selama ada tugas background
+                else:
+                    self.goal_finish(inferred=True)
+            self.auto_interrupted = False
+            return
+        if local:
+            if not self.printed_text and msg.result and msg.result.strip():
+                self.show_text(msg.result)
+            if turn_cost > 0 or msg.duration_ms >= 1000:  # mis. /compact: ada biaya/waktu -> tetap tampilkan
+                console.print(f"[green]✓ Selesai[/][dim]  ·  {stats}[/]")
+            return  # jawaban seketika (/goal status, dll): tanpa "✓ Selesai · 0 langkah"
+        if self.interrupted and self.perm_unanswerable:
+            console.print("[yellow]⏹ Giliran dihentikan: ada izin yang tidak bisa ditanyakan (tanpa terminal)[/]", end="")
+        elif self.interrupted and self.sent_pending:  # pesan susulan menunggu: Claude Code lanjut ke pesan itu
+            console.print("[yellow]⏹ Dihentikan oleh user[/] [dim]· lanjut ke pesan susulan[/]", end="")
+        elif self.interrupted:
+            console.print("[yellow]⏹ Dihentikan oleh user[/] [dim]· ketik instruksi baru, atau 'lanjutkan'[/]", end="")
+        elif msg.subtype == "error_max_budget_usd":
+            console.print(f"[red]✗ Berhenti: batas budget ${self.args.budget} tercapai.[/]")
+        elif msg.is_error or msg.subtype != "success":
+            limited = self.note_limit(msg)
+            console.print(f"[red]✗ Berhenti ({'kena limit' if limited else msg.subtype})[/]")
+            if msg.result and not (self.api_error and msg.result.strip() == self.api_error[1].strip()):
+                console.print(f"[red]{rich_escape(clip(msg.result, 500))}[/]")
+        elif g and self.turn_capped:
+            console.print("[yellow]⏹ Giliran diakhiri paksa — goal dijeda[/]", end="")
+        else:
+            self.limit_streak = 0  # giliran berhasil: hitungan "lanjut otomatis tetap kena limit" mulai lagi
+            # Perintah slash yang diteruskan ke Claude (mis. /compact) kadang cuma kirim hasil akhir.
+            if not self.printed_text and msg.result and msg.result.strip():
+                self.show_text(msg.result)
+            console.print("[green]✓ Selesai[/]", end="")
+        console.print(f"[dim]  ·  {stats}[/]")
+        self.bell()
+        n = len(self.running_bg())
+        if n:
+            console.print(f"[yellow]⧗ {n} tugas background masih berjalan[/] [dim]— progresnya tampil live di bawah "
+                          "prompt, detail: /tasks. Claude otomatis menanggapi begitu selesai"
+                          + (" · penilaian goal ditunda sampai tugas selesai, lalu Claude lanjut otomatis" if g else "")
+                          + ".[/]")
+
+
+# ---------------------------------------------------------------- setelan user (~/.claude), memori, status line, vim
+USER_CLAUDE_DIR = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+TRUE_WORDS = ("1", "true", "yes", "ya", "on")
+
+
+def user_settings_enabled(args: Any) -> bool:
+    """--user-settings atau CCMINI_USER_SETTINGS=1: muat juga ~/.claude (skill, agent, perintah, hook, MCP, CLAUDE.md
+    milik user). Bawaan mati: claude-code-mini hanya memakai setelan proyek, supaya hook / plugin dari instalasi
+    Claude Code biasa tidak ikut jalan (dan tidak ikut memakan biaya API) tanpa disengaja."""
+    return bool(getattr(args, "user_settings", False)) or \
+        os.environ.get("CCMINI_USER_SETTINGS", "").strip().lower() in TRUE_WORDS
+
+
+def setting_sources(args: Any) -> list[str]:
+    return ["user", "project", "local"] if user_settings_enabled(args) else ["project", "local"]
+
+
+# ---------- /memory: file CLAUDE.md yang dibaca Claude ----------
+def memory_files(repo: Path, user: bool) -> list[dict[str, Any]]:
+    """File memori yang dimuat Claude Code untuk folder ini, urut dari yang paling umum: memori user (~/.claude),
+    CLAUDE.md di folder induk, lalu milik proyek (CLAUDE.md, .claude/CLAUDE.md, CLAUDE.local.md).
+    Tiap item: path, label, loaded (False = ada tapi tidak dimuat), exists."""
+    out: list[dict[str, Any]] = []
+    upath = USER_CLAUDE_DIR / "CLAUDE.md"
+    if upath.is_file():
+        out.append({"path": upath, "label": "memori user (semua proyek)", "loaded": user, "exists": True})
+    try:
+        repo = repo.resolve()
+    except OSError:
+        pass
+    parents = [d for d in reversed(repo.parents) if d.parent != d]  # tanpa root "/"
+    for d in parents:
+        for name in ("CLAUDE.md", "CLAUDE.local.md"):
+            p = d / name
+            if p.is_file() and p != upath:
+                out.append({"path": p, "label": "folder induk", "loaded": True, "exists": True})
+    for rel, label in (("CLAUDE.md", "memori proyek (ikut di git)"), (".claude/CLAUDE.md", "memori proyek (ikut di git)"),
+                       ("CLAUDE.local.md", "memori lokal (hanya di komputer ini)")):
+        p = repo / rel
+        if p.is_file():
+            out.append({"path": p, "label": label, "loaded": True, "exists": True})
+    return out
+
+
+def editor_command(path: Path) -> tuple[list[str], bool] | None:
+    """Perintah untuk membuka path di editor: ($VISUAL/$EDITOR atau cadangan per OS, menunggu sampai editor ditutup?)."""
+    env = os.environ.get("VISUAL") or os.environ.get("EDITOR")
+    if env:
+        try:
+            parts = shlex.split(env, posix=not WINDOWS)
+        except ValueError:
+            parts = [env]
+        if parts:
+            return [*parts, str(path)], True
+    if WINDOWS:
+        return ["notepad", str(path)], True
+    for name in ("nano", "vim", "vi"):
+        if shutil.which(name):
+            return [name, str(path)], True
+    if sys.platform == "darwin":
+        return ["open", "-t", str(path)], False
+    return None
+
+
+# ---------- status line buatan sendiri (seperti statusLine di Claude Code) ----------
+STATUSLINE_INTERVAL = 2.0  # detik antar menjalankan ulang command-nya
+STATUSLINE_TIMEOUT = 3.0
+
+
+def statusline_setting(args: Any) -> tuple[str, str] | None:
+    """(command, sumber). Sengaja hanya dari setelan milik user sendiri: /statusline (prefs claude-code-mini) atau,
+    dengan --user-settings, statusLine di ~/.claude/settings.json. Setelan di repo (.claude/settings*.json) TIDAK
+    dipakai: repo hasil clone orang lain tidak boleh bisa menjalankan command di komputermu."""
+    pref = load_prefs().get("statusline")
+    if isinstance(pref, str) and pref.strip():
+        return pref.strip(), "/statusline"
+    if user_settings_enabled(args):
+        try:
+            data = json.loads((USER_CLAUDE_DIR / "settings.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}
+        sl = data.get("statusLine") if isinstance(data, dict) else None
+        if isinstance(sl, dict) and sl.get("type", "command") == "command" and str(sl.get("command") or "").strip():
+            return str(sl["command"]).strip(), "~/.claude/settings.json"
+    return None
+
+
+class StatusLine:
+    """Menjalankan command status line di latar (paling sering tiap STATUSLINE_INTERVAL detik) dengan info sesi
+    sebagai JSON di stdin (format yang sama dengan statusLine Claude Code); baris pertama output-nya tampil di
+    toolbar. Toolbar tidak pernah menunggu command-nya."""
+
+    def __init__(self, cmd: str, cwd: Path):
+        self.cmd, self.cwd = cmd, cwd
+        self.text = ""
+        self.error = ""
+        self.last = 0.0
+        self.running = False
+
+    def get(self, payload: Any) -> str:
+        now = time.monotonic()
+        if not self.running and now - self.last >= STATUSLINE_INTERVAL:
+            self.running, self.last = True, now
+            data = payload() if callable(payload) else payload
+            threading.Thread(target=self._run, args=(data,), daemon=True).start()
+        return self.text
+
+    def _run(self, data: dict[str, Any]) -> None:
+        try:
+            r = subprocess.run(shell_command(self.cmd), input=json.dumps(data), capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", timeout=STATUSLINE_TIMEOUT, cwd=str(self.cwd))
+            lines = (r.stdout or "").strip("\n").splitlines()
+            self.text = lines[0].rstrip() if lines else ""
+            err = (r.stderr or "").strip()
+            self.error = f"exit {r.returncode}: {clip(oneline(err), 200)}" if r.returncode and err else ""
+        except subprocess.TimeoutExpired:
+            self.error = f"lebih dari {STATUSLINE_TIMEOUT:.0f} detik"
+        except Exception as e:  # command tidak ada, dll.
+            self.text, self.error = "", str(e) or type(e).__name__
+        finally:
+            if self.error:
+                LOG.warning("status line: %s", self.error)
+            self.running = False
+
+
+def statusline_payload(ui: Any) -> dict[str, Any]:
+    a = ui.args
+    alias = getattr(a, "model_alias", None)
+    return {
+        "hook_event_name": "Status",
+        "session_id": ui.session_id or "",
+        "cwd": str(ui.repo),
+        "model": {"id": a.model, "display_name": (alias or a.model.replace("claude-", "")).capitalize()},
+        "workspace": {"current_dir": str(ui.repo), "project_dir": str(ui.repo)},
+        "version": ui.cli_version or "",
+        "cost": {"total_cost_usd": round(ui.cost_total, 6)},
+        "context_window": {"used_percentage": ui.ctx_pct},
+        "permission_mode": a.mode,
+        "effort": a.effort or "",
+        "app": "claude-code-mini",
+    }
+
+
+# ---------- mode vim di kolom ketik ----------
+def vim_enabled() -> bool:
+    return bool(load_prefs().get("vim"))
+
+
+def vim_insert_mode() -> bool | None:
+    """True = INSERT, False = NORMAL, None = mode vim tidak aktif / tidak ada prompt."""
+    try:
+        app = get_app()
+        if app.editing_mode != EditingMode.VI:
+            return None
+        return app.vi_state.input_mode != ViInputMode.NAVIGATION
+    except Exception:
+        return None
 
 
 # ---------- daftar & riwayat sesi lama ----------
@@ -5866,6 +6178,8 @@ async def parallel_command(ui: UI, arg: str) -> None:
     cmd = [sys.executable, str(Path(__file__).resolve()), str(repo), "-p", task, "--model", ui.args.model, "--mode", mode]
     if ui.args.effort:
         cmd += ["--effort", ui.args.effort]
+    if getattr(ui.args, "user_settings", False):
+        cmd.append("--user-settings")
     if ui.args.budget:
         left = ui.args.budget - ui.cost_total
         if left <= 0:
@@ -6349,203 +6663,317 @@ async def rename_current(ui: UI, arg: str) -> None:
     console.print(f"[green]✓ Percakapan ini sekarang bernama:[/] {rich_escape(title)}")
 
 
+# ---------------------------------------------------------------- registry slash command
+# Tiap perintah lokal punya satu handler async (client, ui, arg) -> hasil untuk loop sesi: None (selesai), "exit",
+# "clear", "forward" (kirim ke Claude), "prompt" (kirim sebagai pesan biasa), atau ("resume", id). Keterangannya
+# (untuk /help dan Tab) ada di LOCAL_COMMANDS, aliasnya di COMMAND_ALIASES (10_core.py); tes unit memastikan
+# ketiganya sinkron.
+COMMANDS: dict[str, Any] = {}
+
+
+def command(name: str) -> Any:
+    def register(fn: Any) -> Any:
+        COMMANDS[name] = fn
+        return fn
+    return register
+
+
 async def handle_command(cmd: str, client: ClaudeSDKClient, ui: UI) -> Any:
-    """Return None (selesai), "exit", "clear", "forward" (kirim ke Claude), atau ("resume", id)."""
+    """Return None (selesai), "exit", "clear", "forward" (kirim ke Claude), "prompt", atau ("resume", id)."""
     name, _, arg = cmd.partition(" ")
-    arg = arg.strip()
-    args = ui.args
-    if name in ("/exit", "/quit"):
-        return "exit" if confirm_drop_tasks(ui, "keluar") else None
-    if name == "/clear":
-        return "clear" if confirm_drop_tasks(ui, "/clear") else None
-    if name == "/tasks":
-        show_tasks(ui, arg)
-        return None
-    if name in ("/stop", "/kill"):
-        await stop_tasks(client, ui, arg)
-        return None
-    if name == "/help":
-        console.print("[bold]Perintah:[/]")
-        for c, desc in LOCAL_COMMANDS.items():
-            console.print(f"  [cyan]{c:<10}[/] {desc}")
-        forwarded = sorted(c for c in ui.prompt.commands if c not in LOCAL_COMMANDS)
-        if forwarded:
-            console.print("[bold]Perintah Claude Code / proyek[/] [dim](diteruskan ke Claude)[/]:")
-            console.print("  " + "  ".join(f"[cyan]{c}[/]" for c in forwarded))
-        console.print(GUI_SHORTCUTS_TEXT if getattr(ui, "gui", False) else SHORTCUTS_TEXT)
-    elif name == "/status":
-        console.print(
-            f"  📂 Folder       {ui.repo}\n"
-            f"  🤖 Model        {args.model}\n"
-            f"  🧠 Effort       {args.effort or 'bawaan model'}\n"
-            f"  🔐 Mode         {args.mode}\n"
-            f"  🔑 Auth         {ui.auth_source}\n"
-            f"  🧾 Session      {ui.session_id or '(belum ada)'}\n"
-            f"  ⚙️  Claude Code  {ui.cli_version or '(muncul setelah pesan pertama)'}\n"
-            f"  ⧗ Background   {len(ui.running_bg())} berjalan · {len(ui.tasks)} total di sesi ini (/tasks)\n"
-            f"  🎯 Goal         {goal_status_row(ui)}\n"
-            f"  💰 Biaya        ${ui.cost_total:.4f}" + (f" / budget ${args.budget}" if args.budget else "")
-        )
-    elif name == "/copy":
-        if getattr(ui, "gui", False):  # biasanya sudah ditangani browser; cadangan: browser yang menyalin
-            target = copy_target(ui, arg)
-            if target is not None:
-                ui.hub.emit("copy", {"text": target[0], "what": target[1]})
-        else:
-            copy_command(ui, arg)
-    elif name == "/cost":
-        if getattr(ui, "gui", False):
-            ui.hub.emit("open_usage", {})  # GUI: dashboard biaya dengan grafik
-        console.print(f"Total biaya sesi ini: [bold]${ui.cost_total:.4f}[/]"
-                      + (f" [dim](budget ${args.budget})[/]" if args.budget else ""))
-        show_cost_history()
-    elif name == "/context":
-        await show_context(client)
-    elif name == "/model":
-        if not arg:
-            console.print(f"Model sekarang: [bold]{args.model}[/]")
-            for k, v in MODEL_ALIASES.items():
-                desc = model_label(v)
-                console.print(f"  [cyan]{k:<7}[/] {v}" + (f" [dim]· {rich_escape(desc)}[/]" if desc else ""))
-            console.print("[dim]Ganti dengan /model <alias atau id lengkap>, mis. /model sonnet[/]")
-        else:
-            model = MODEL_ALIASES.get(arg.lower(), arg)
-            await client.set_model(model)
-            args.model = model
-            args.model_alias = arg.lower() if arg.lower() in MODEL_ALIASES else None
-            console.print(f"[green]✓ Model diganti ke {model}[/]"
-                          + (f" [dim]· {rich_escape(model_label(model))}[/]" if model_label(model) else ""))
-    elif name == "/export":
-        export_conversation(ui, arg)
-    elif name == "/mcp":
-        await show_mcp(client)
-    elif name == "/effort":
-        level = arg.lower()
-        if not level:
-            console.print(f"Effort sekarang: [bold]{args.effort or 'bawaan model'}[/]")
-            console.print(f"[dim]Pilihan: {', '.join(EFFORTS)}, atau auto (bawaan model)[/]")
-        elif level not in EFFORTS and level not in EFFORT_DEFAULT_WORDS:
-            console.print(f"[yellow]Effort tidak dikenal: {rich_escape(arg)}.[/] Pilihan: {', '.join(EFFORTS)}, auto")
-        else:
-            await set_effort(client, ui, "" if level in EFFORT_DEFAULT_WORDS else level)
-    elif name == "/mode":
-        if arg not in MODES:
-            console.print(f"Mode sekarang: [bold]{args.mode}[/]. Pilihan: {', '.join(MODES)}")
-        else:
-            await client.set_permission_mode(arg)
-            args.mode = arg
-            console.print(f"[green]✓ Mode izin diganti ke {arg}[/]")
-    elif name == "/permissions":
-        await show_permissions(ui, arg)
-    elif name == "/add-dir":
-        await add_dir(client, ui, arg)
-    elif name == "/rename":
-        await rename_current(ui, arg)
-    elif name == "/allow":
-        if arg == "reset":
-            ui.session_allow.clear()
-            console.print("[green]✓ Izin sesi dihapus[/] [dim](aturan di .claude/settings*.json tidak diubah)[/]")
-        else:
-            console.print(f"[bold]Otomatis:[/] {', '.join(AUTO_TOOLS)}")
-            console.print(f"[bold]Izin sesi:[/] {', '.join(sorted(ui.session_allow)) or '(belum ada)'}")
-            rules = settings_rules(ui.repo)
-            console.print("[bold]Aturan tersimpan:[/] " + ("\n  " + "\n  ".join(rules) if rules else "(belum ada)"))
-            if rules:
-                console.print("[dim]Mencabut aturan tersimpan: /permissions[/]")
-    elif name == "/resume":
-        if arg:  # /resume <session id>: dari sidebar riwayat di GUI, atau diketik langsung
-            sid = arg
-            if sid == ui.session_id:
-                console.print("[dim]Percakapan itu sedang dibuka.[/]")
-                sid = None
-            elif sid not in {s.session_id for s in session_infos(ui.repo, 500)}:
-                console.print(f"[yellow]Percakapan {rich_escape(clip(sid, 60))} tidak ada di folder ini.[/]")
-                sid = None
-        elif getattr(ui, "gui", False):
-            sid = await ui.pick_session(exclude=ui.session_id)
-        else:
-            sid = pick_session(ui.repo, exclude=ui.session_id)
-        if sid and confirm_drop_tasks(ui, "pindah percakapan"):
-            return ("resume", sid)
-    elif name == "/rewind":
-        if not ui.checkpoints:
-            console.print("[dim]Belum ada titik rewind di percakapan ini.[/]")
-            return None
-        recent = ui.checkpoints[-10:]
-        if getattr(ui, "gui", False):
-            pick = await ui.choose("Kembalikan file ke kondisi sebelum prompt:",
-                                   [clip(oneline(label), 90) for _, label in reversed(recent)])
-            ans = str(pick + 1) if pick is not None else ""
-        else:
-            console.print("[bold]Kembalikan file ke kondisi sebelum prompt:[/]")
-            ans = choose_menu([f"[bold]{i:>2}[/] {rich_escape(clip(oneline(label), 90))}" for i, (_, label) in enumerate(reversed(recent), 1)],
-                              "Pilih [dim](↑↓ lalu Enter, atau nomor · Esc batal)[/] › ").strip()
-        if not (ans.isdigit() and 1 <= int(ans) <= len(recent)):
-            return None
-        idx = len(ui.checkpoints) - int(ans)
-        uuid, label = ui.checkpoints[idx]
-        try:
-            await client.rewind_files(uuid)
-        except Exception as e:
-            console.print(f"[red]✗ Gagal rewind: {e}[/]")
-            return None
-        del ui.checkpoints[idx:]
-        console.print(f"[green]✓ File dikembalikan ke kondisi sebelum:[/] {clip(oneline(label), 80)}")
-        ui.pending_context.append(
-            f'(Catatan: user memakai /rewind. Semua perubahan file sejak pesan "{clip(oneline(label), 120)}" '
-            "sudah dibatalkan, jadi file kembali ke kondisi sebelum pesan itu.)"
-        )
-    elif name == "/diff":
-        await diff_command(ui, arg)
-    elif name == "/commit":
-        await commit_command(ui, arg)
-    elif name == "/pr":
-        if arg.split()[:1] in (["watch"], ["pantau"]):
-            await pr_watch_command(ui, arg.partition(" ")[2].strip())
-        else:
-            await pr_command(ui, arg)
-    elif name == "/edit":
-        return await edit_command(client, ui, arg)
-    elif name == "/run":
-        await run_action_command(ui, arg)
-    elif name in ("/paralel", "/parallel"):
-        await parallel_command(ui, arg)
-    elif name == "/worktree":
-        await worktree_command(ui, arg)
-    elif name == "/limit":
-        await limit_command(ui, arg)
-    elif name == "/goal":
-        # Dikerjakan Claude Code sendiri; kita cuma menandai jawaban apa yang ditunggu lalu meneruskannya
-        # lewat run_turn biasa (spinner, Esc, label /rewind ikut jalan). Jawabannya diterjemahkan di on_goal_reply.
-        word = arg.lower()
-        if not arg:
-            ui.goal_cmd, ui.goal_why = "status", None
-        elif word in GOAL_CLEAR_WORDS:
-            ui.goal_cmd, ui.goal_why = "clear", None
-            if ui.auto_running():  # Claude Code mengantre perintah sampai giliran yang sedang jalan selesai
-                ui.interrupt_auto()
-                console.print("[dim]⏹ Giliran otomatis dihentikan dulu supaya /goal clear tidak mengantre di belakangnya.[/]")
-        else:
-            if ui.goal:
-                console.print(f"[yellow]🎯 Goal sebelumnya akan diganti:[/] {rich_escape(ui.goal_cond(ui.goal.condition))} "
-                              f"[dim]({ui.goal.stats(ui.cost_total)})[/]")
-            if args.mode == "plan":
-                console.print("[yellow]⚠ Mode plan: Claude tidak bisa mengedit file, jadi goal ini mungkin tidak pernah "
-                              "terpenuhi (pemeriksa akan menolak terus sampai batasnya).[/]")
-            elif args.mode in ("default", "acceptEdits"):
-                what = "edit file & command" if args.mode == "default" else "command (Bash dll.)"
-                console.print(f"[yellow]⚠ Mode {args.mode}: {what} yang belum diizinkan tetap ditanya dulu, jadi goal bisa "
-                              "berhenti menunggu jawabanmu — jawab 2 (jangan tanya lagi) atau pakai --yolo kalau mau "
-                              "lepas tangan.[/]")
-            ui.goal_cmd, ui.goal_why = "set", None
-        return "forward"
-    elif name in ui.prompt.commands or (ui.repo / ".claude" / "commands" / f"{name[1:]}.md").exists():
+    name = COMMAND_ALIASES.get(name, name)
+    handler = COMMANDS.get(name)
+    if handler is not None:
+        return await handler(client, ui, arg.strip())
+    if name in ui.prompt.commands or (ui.repo / ".claude" / "commands" / f"{name[1:]}.md").exists():
         return "forward"  # /compact, /init, /review, perintah custom dari .claude/commands, skill, dll
-    elif "/" in name[1:] or "\\" in name[1:]:
+    if "/" in name[1:] or "\\" in name[1:]:
         return "prompt"  # path absolut (mis. file yang diseret ke terminal) di awal pesan: kirim sebagai pesan biasa
-    else:
-        console.print(f"[red]Perintah tidak dikenal: {rich_escape(name)}[/]. Ketik /help")
+    console.print(f"[red]Perintah tidak dikenal: {rich_escape(name)}[/]. Ketik /help")
     return None
+
+
+def command_aliases(name: str) -> list[str]:
+    return [a for a, target in COMMAND_ALIASES.items() if target == name]
+
+
+@command("/exit")
+async def cmd_exit(client: Any, ui: UI, arg: str) -> Any:
+    return "exit" if confirm_drop_tasks(ui, "keluar") else None
+
+
+@command("/clear")
+async def cmd_clear(client: Any, ui: UI, arg: str) -> Any:
+    return "clear" if confirm_drop_tasks(ui, "/clear") else None
+
+
+@command("/tasks")
+async def cmd_tasks(client: Any, ui: UI, arg: str) -> Any:
+    show_tasks(ui, arg)
+
+
+@command("/stop")
+async def cmd_stop(client: Any, ui: UI, arg: str) -> Any:
+    await stop_tasks(client, ui, arg)
+
+
+@command("/help")
+async def cmd_help(client: Any, ui: UI, arg: str) -> Any:
+    console.print("[bold]Perintah:[/]")
+    for c, desc in LOCAL_COMMANDS.items():
+        aliases = command_aliases(c)
+        also = f" [dim](juga {', '.join(aliases)})[/]" if aliases else ""
+        console.print(f"  [cyan]{c:<12}[/] {desc}{also}")
+    forwarded = sorted(c for c in ui.prompt.commands if c not in LOCAL_COMMANDS)
+    if forwarded:
+        console.print("[bold]Perintah Claude Code / proyek[/] [dim](diteruskan ke Claude)[/]:")
+        console.print("  " + "  ".join(f"[cyan]{c}[/]" for c in forwarded))
+    console.print(GUI_SHORTCUTS_TEXT if getattr(ui, "gui", False) else SHORTCUTS_TEXT)
+
+
+@command("/status")
+async def cmd_status(client: Any, ui: UI, arg: str) -> Any:
+    args = ui.args
+    console.print(
+        f"  📂 Folder       {ui.repo}\n"
+        f"  🤖 Model        {args.model}\n"
+        f"  🧠 Effort       {args.effort or 'bawaan model'}\n"
+        f"  🔐 Mode         {args.mode}\n"
+        f"  🔑 Auth         {ui.auth_source}\n"
+        f"  🧾 Session      {ui.session_id or '(belum ada)'}\n"
+        f"  ⚙️  Claude Code  {ui.cli_version or '(muncul setelah pesan pertama)'}\n"
+        f"  ⧗ Background   {len(ui.running_bg())} berjalan · {len(ui.tasks)} total di sesi ini (/tasks)\n"
+        f"  🎯 Goal         {goal_status_row(ui)}\n"
+        f"  🗂  Setelan      {' + '.join(setting_sources(args))}"
+        + ("" if user_settings_enabled(args) else " (~/.claude tidak dimuat: --user-settings)") + "\n"
+        f"  💰 Biaya        ${ui.cost_total:.4f}" + (f" / budget ${args.budget}" if args.budget else "")
+    )
+
+
+@command("/copy")
+async def cmd_copy(client: Any, ui: UI, arg: str) -> Any:
+    if getattr(ui, "gui", False):  # biasanya sudah ditangani browser; cadangan: browser yang menyalin
+        target = copy_target(ui, arg)
+        if target is not None:
+            ui.hub.emit("copy", {"text": target[0], "what": target[1]})
+    else:
+        copy_command(ui, arg)
+
+
+@command("/cost")
+async def cmd_cost(client: Any, ui: UI, arg: str) -> Any:
+    if getattr(ui, "gui", False):
+        ui.hub.emit("open_usage", {})  # GUI: dashboard biaya dengan grafik
+    console.print(f"Total biaya sesi ini: [bold]${ui.cost_total:.4f}[/]"
+                  + (f" [dim](budget ${ui.args.budget})[/]" if ui.args.budget else ""))
+    show_cost_history()
+
+
+@command("/context")
+async def cmd_context(client: Any, ui: UI, arg: str) -> Any:
+    await show_context(client)
+
+
+@command("/model")
+async def cmd_model(client: Any, ui: UI, arg: str) -> Any:
+    args = ui.args
+    if not arg:
+        console.print(f"Model sekarang: [bold]{args.model}[/]")
+        for k, v in MODEL_ALIASES.items():
+            desc = model_label(v)
+            console.print(f"  [cyan]{k:<7}[/] {v}" + (f" [dim]· {rich_escape(desc)}[/]" if desc else ""))
+        console.print("[dim]Ganti dengan /model <alias atau id lengkap>, mis. /model sonnet[/]")
+        return
+    model = MODEL_ALIASES.get(arg.lower(), arg)
+    await client.set_model(model)
+    args.model = model
+    args.model_alias = arg.lower() if arg.lower() in MODEL_ALIASES else None
+    console.print(f"[green]✓ Model diganti ke {model}[/]"
+                  + (f" [dim]· {rich_escape(model_label(model))}[/]" if model_label(model) else ""))
+
+
+@command("/export")
+async def cmd_export(client: Any, ui: UI, arg: str) -> Any:
+    export_conversation(ui, arg)
+
+
+@command("/mcp")
+async def cmd_mcp(client: Any, ui: UI, arg: str) -> Any:
+    await show_mcp(client)
+
+
+@command("/effort")
+async def cmd_effort(client: Any, ui: UI, arg: str) -> Any:
+    level = arg.lower()
+    if not level:
+        console.print(f"Effort sekarang: [bold]{ui.args.effort or 'bawaan model'}[/]")
+        console.print(f"[dim]Pilihan: {', '.join(EFFORTS)}, atau auto (bawaan model)[/]")
+    elif level not in EFFORTS and level not in EFFORT_DEFAULT_WORDS:
+        console.print(f"[yellow]Effort tidak dikenal: {rich_escape(arg)}.[/] Pilihan: {', '.join(EFFORTS)}, auto")
+    else:
+        await set_effort(client, ui, "" if level in EFFORT_DEFAULT_WORDS else level)
+
+
+@command("/mode")
+async def cmd_mode(client: Any, ui: UI, arg: str) -> Any:
+    if arg not in MODES:
+        console.print(f"Mode sekarang: [bold]{ui.args.mode}[/]. Pilihan: {', '.join(MODES)}")
+        return
+    await client.set_permission_mode(arg)
+    ui.args.mode = arg
+    console.print(f"[green]✓ Mode izin diganti ke {arg}[/]")
+
+
+@command("/permissions")
+async def cmd_permissions(client: Any, ui: UI, arg: str) -> Any:
+    await show_permissions(ui, arg)
+
+
+@command("/add-dir")
+async def cmd_add_dir(client: Any, ui: UI, arg: str) -> Any:
+    await add_dir(client, ui, arg)
+
+
+@command("/rename")
+async def cmd_rename(client: Any, ui: UI, arg: str) -> Any:
+    await rename_current(ui, arg)
+
+
+@command("/allow")
+async def cmd_allow(client: Any, ui: UI, arg: str) -> Any:
+    if arg == "reset":
+        ui.session_allow.clear()
+        console.print("[green]✓ Izin sesi dihapus[/] [dim](aturan di .claude/settings*.json tidak diubah)[/]")
+        return
+    console.print(f"[bold]Otomatis:[/] {', '.join(AUTO_TOOLS)}")
+    console.print(f"[bold]Izin sesi:[/] {', '.join(sorted(ui.session_allow)) or '(belum ada)'}")
+    rules = settings_rules(ui.repo)
+    console.print("[bold]Aturan tersimpan:[/] " + ("\n  " + "\n  ".join(rules) if rules else "(belum ada)"))
+    if rules:
+        console.print("[dim]Mencabut aturan tersimpan: /permissions[/]")
+
+
+@command("/resume")
+async def cmd_resume(client: Any, ui: UI, arg: str) -> Any:
+    if arg:  # /resume <session id>: dari sidebar riwayat di GUI, atau diketik langsung
+        sid: str | None = arg
+        if sid == ui.session_id:
+            console.print("[dim]Percakapan itu sedang dibuka.[/]")
+            sid = None
+        elif sid not in {s.session_id for s in session_infos(ui.repo, 500)}:
+            console.print(f"[yellow]Percakapan {rich_escape(clip(arg, 60))} tidak ada di folder ini.[/]")
+            sid = None
+    elif getattr(ui, "gui", False):
+        sid = await ui.pick_session(exclude=ui.session_id)
+    else:
+        sid = pick_session(ui.repo, exclude=ui.session_id)
+    if sid and confirm_drop_tasks(ui, "pindah percakapan"):
+        return ("resume", sid)
+    return None
+
+
+@command("/rewind")
+async def cmd_rewind(client: Any, ui: UI, arg: str) -> Any:
+    if not ui.checkpoints:
+        console.print("[dim]Belum ada titik rewind di percakapan ini.[/]")
+        return None
+    recent = ui.checkpoints[-10:]
+    if getattr(ui, "gui", False):
+        pick = await ui.choose("Kembalikan file ke kondisi sebelum prompt:",
+                               [clip(oneline(label), 90) for _, label in reversed(recent)])
+        ans = str(pick + 1) if pick is not None else ""
+    else:
+        console.print("[bold]Kembalikan file ke kondisi sebelum prompt:[/]")
+        ans = choose_menu([f"[bold]{i:>2}[/] {rich_escape(clip(oneline(label), 90))}" for i, (_, label) in enumerate(reversed(recent), 1)],
+                          "Pilih [dim](↑↓ lalu Enter, atau nomor · Esc batal)[/] › ").strip()
+    if not (ans.isdigit() and 1 <= int(ans) <= len(recent)):
+        return None
+    idx = len(ui.checkpoints) - int(ans)
+    uuid, label = ui.checkpoints[idx]
+    try:
+        await client.rewind_files(uuid)
+    except Exception as e:
+        console.print(f"[red]✗ Gagal rewind: {e}[/]")
+        return None
+    del ui.checkpoints[idx:]
+    console.print(f"[green]✓ File dikembalikan ke kondisi sebelum:[/] {clip(oneline(label), 80)}")
+    ui.pending_context.append(
+        f'(Catatan: user memakai /rewind. Semua perubahan file sejak pesan "{clip(oneline(label), 120)}" '
+        "sudah dibatalkan, jadi file kembali ke kondisi sebelum pesan itu.)"
+    )
+    return None
+
+
+@command("/diff")
+async def cmd_diff(client: Any, ui: UI, arg: str) -> Any:
+    await diff_command(ui, arg)
+
+
+@command("/commit")
+async def cmd_commit(client: Any, ui: UI, arg: str) -> Any:
+    await commit_command(ui, arg)
+
+
+@command("/pr")
+async def cmd_pr(client: Any, ui: UI, arg: str) -> Any:
+    if arg.split()[:1] in (["watch"], ["pantau"]):
+        await pr_watch_command(ui, arg.partition(" ")[2].strip())
+    else:
+        await pr_command(ui, arg)
+
+
+@command("/edit")
+async def cmd_edit(client: Any, ui: UI, arg: str) -> Any:
+    return await edit_command(client, ui, arg)
+
+
+@command("/run")
+async def cmd_run(client: Any, ui: UI, arg: str) -> Any:
+    await run_action_command(ui, arg)
+
+
+@command("/paralel")
+async def cmd_parallel(client: Any, ui: UI, arg: str) -> Any:
+    await parallel_command(ui, arg)
+
+
+@command("/worktree")
+async def cmd_worktree(client: Any, ui: UI, arg: str) -> Any:
+    await worktree_command(ui, arg)
+
+
+@command("/limit")
+async def cmd_limit(client: Any, ui: UI, arg: str) -> Any:
+    await limit_command(ui, arg)
+
+
+@command("/goal")
+async def cmd_goal(client: Any, ui: UI, arg: str) -> Any:
+    # Dikerjakan Claude Code sendiri; kita cuma menandai jawaban apa yang ditunggu lalu meneruskannya
+    # lewat run_turn biasa (spinner, Esc, label /rewind ikut jalan). Jawabannya diterjemahkan di on_goal_reply.
+    word = arg.lower()
+    if not arg:
+        ui.goal_cmd, ui.goal_why = "status", None
+    elif word in GOAL_CLEAR_WORDS:
+        ui.goal_cmd, ui.goal_why = "clear", None
+        if ui.auto_running():  # Claude Code mengantre perintah sampai giliran yang sedang jalan selesai
+            ui.interrupt_auto()
+            console.print("[dim]⏹ Giliran otomatis dihentikan dulu supaya /goal clear tidak mengantre di belakangnya.[/]")
+    else:
+        if ui.goal:
+            console.print(f"[yellow]🎯 Goal sebelumnya akan diganti:[/] {rich_escape(ui.goal_cond(ui.goal.condition))} "
+                          f"[dim]({ui.goal.stats(ui.cost_total)})[/]")
+        mode = ui.args.mode
+        if mode == "plan":
+            console.print("[yellow]⚠ Mode plan: Claude tidak bisa mengedit file, jadi goal ini mungkin tidak pernah "
+                          "terpenuhi (pemeriksa akan menolak terus sampai batasnya).[/]")
+        elif mode in ("default", "acceptEdits"):
+            what = "edit file & command" if mode == "default" else "command (Bash dll.)"
+            console.print(f"[yellow]⚠ Mode {mode}: {what} yang belum diizinkan tetap ditanya dulu, jadi goal bisa "
+                          "berhenti menunggu jawabanmu — jawab 2 (jangan tanya lagi) atau pakai --yolo kalau mau "
+                          "lepas tangan.[/]")
+        ui.goal_cmd, ui.goal_why = "set", None
+    return "forward"
 
 
 def goal_status_row(ui: UI) -> str:
@@ -6606,7 +7034,7 @@ def build_options(ui: UI, resume_id: str | None = None, continue_last: bool = Fa
         max_buffer_size=a.buffer_mb * 1024 * 1024,
         model=a.model,
         system_prompt={"type": "preset", "preset": "claude_code"},
-        setting_sources=["project", "local"],  # baca CLAUDE.md & .claude/settings*.json milik repo
+        setting_sources=setting_sources(a),  # CLAUDE.md & .claude/settings*.json repo (+ ~/.claude: --user-settings)
         allowed_tools=AUTO_TOOLS,
         disallowed_tools=BLOCKED_TOOLS,
         permission_mode=a.mode,
@@ -6652,6 +7080,7 @@ def explain_error(e: Exception, buffer_mb: int) -> str:
 
 def compose(ui: UI, prompt: str) -> str:
     """Gabungkan output '!command' / catatan yang tertunda + lampiran @file ke pesan user."""
+    check_memory_watch(ui)  # /memory edit tanpa menunggu editor: Claude diberi tahu kalau file-nya berubah
     prompt = ui.expand_mentions(prompt)
     prompt = ui.expand_attachments(prompt, getattr(ui, "mention_files", None))
     if ui.pending_context:
@@ -6709,6 +7138,200 @@ async def limit_command(ui: UI, arg: str) -> None:
         ui.prompt.drain()
         return
     console.print("[yellow]Pilihan /limit:[/] otomatis · manual · tanya · batal · sekarang")
+def open_with_system(path: Path) -> bool:
+    """Buka file dengan aplikasi bawaan sistem (dipakai GUI: tidak ada terminal untuk editor teks)."""
+    try:
+        if WINDOWS:
+            os.startfile(str(path))  # type: ignore[attr-defined]
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", "-t", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        elif shutil.which("xdg-open"):
+            subprocess.Popen(["xdg-open", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            return False
+    except OSError:
+        return False
+    return True
+
+
+def memory_target(ui: UI, files: list[dict[str, Any]], which: str) -> Path | None:
+    w = which.strip().lower()
+    if not w:
+        return ui.repo / "CLAUDE.md"
+    if w.isdigit():
+        n = int(w)
+        return files[n - 1]["path"] if 1 <= n <= len(files) else None
+    return {"proyek": ui.repo / "CLAUDE.md", "project": ui.repo / "CLAUDE.md",
+            "lokal": ui.repo / "CLAUDE.local.md", "local": ui.repo / "CLAUDE.local.md",
+            "user": USER_CLAUDE_DIR / "CLAUDE.md"}.get(w)
+
+
+async def memory_edit(ui: UI, files: list[dict[str, Any]], which: str) -> None:
+    path = memory_target(ui, files, which)
+    if path is None:
+        console.print(f"[yellow]Pilih nomor 1–{len(files)}, atau proyek · lokal · user[/] [dim](/memory untuk daftarnya)[/]")
+        return
+    created = not path.exists()
+    try:
+        before = path.read_bytes() if not created else b""
+        if created:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"# {path.name}\n\n", encoding="utf-8")
+            before = path.read_bytes()
+    except OSError as e:
+        console.print(f"[red]✗ {rich_escape(str(path))}: {rich_escape(str(e))}[/]")
+        return
+    shown = rich_escape(ui.rel(str(path)) if path.is_relative_to(ui.repo) else tilde(path))
+    if getattr(ui, "gui", False):
+        opened = open_with_system(path)
+        console.print((f"[green]✓ {shown} dibuka di editor teks komputer ini.[/]" if opened else
+                       f"File memori: [bold]{shown}[/]") +
+                      " [dim]Simpan, lalu kirim pesan: Claude diberi tahu kalau isinya berubah.[/]")
+        ui.memory_watch = (path, before)  # type: ignore[attr-defined]
+        return
+    cmd = editor_command(path)
+    if cmd is None:
+        console.print(f"[yellow]Tidak ada editor teks.[/] Set EDITOR (mis. export EDITOR=nano), atau buka sendiri: {shown}")
+        return
+    argv, waits = cmd
+    try:
+        if waits:
+            await asyncio.to_thread(subprocess.call, argv)
+        else:
+            subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as e:
+        console.print(f"[red]✗ Editor {rich_escape(argv[0])} tidak bisa dibuka: {rich_escape(str(e))}[/] "
+                      "[dim](set EDITOR ke editor lain)[/]")
+        return
+    if not waits:
+        console.print(f"[green]✓ {shown} dibuka di editor.[/] [dim]Simpan, lalu kirim pesan: Claude diberi tahu kalau "
+                      "isinya berubah.[/]")
+        ui.memory_watch = (path, before)  # type: ignore[attr-defined]
+        return
+    memory_changed(ui, path, before, created)
+
+
+def memory_changed(ui: UI, path: Path, before: bytes, created: bool = False) -> bool:
+    """Setelah diedit: kalau isinya berubah, Claude diberi tahu di pesan berikutnya. File baru yang tidak diisi dihapus."""
+    try:
+        after = path.read_bytes()
+    except OSError:
+        return False
+    shown = ui.rel(str(path)) if path.is_relative_to(ui.repo) else tilde(path)
+    if after == before:
+        if created:
+            with contextlib.suppress(OSError):
+                path.unlink()
+        console.print(f"[dim]{rich_escape(shown)} tidak berubah.[/]")
+        return False
+    console.print(f"[green]✓ {rich_escape(shown)} disimpan.[/] [dim]Claude membaca isi barunya di pesan berikutnya.[/]")
+    ui.pending_context.append(f"(User mengubah file memori {path}. Baca ulang file itu dan ikuti isinya mulai sekarang.)")
+    return True
+
+
+def check_memory_watch(ui: Any) -> None:
+    """GUI / editor yang tidak ditunggu: cek sekali sebelum pesan berikutnya dikirim."""
+    watch = getattr(ui, "memory_watch", None)
+    if watch:
+        ui.memory_watch = None
+        with contextlib.suppress(Exception):
+            memory_changed(ui, *watch)
+
+
+@command("/memory")
+async def cmd_memory(client: Any, ui: UI, arg: str) -> Any:
+    word, _, rest = arg.partition(" ")
+    w = word.lower()
+    user = user_settings_enabled(ui.args)
+    files = memory_files(ui.repo, user)
+    if w in ("add", "tambah"):
+        if rest.strip():
+            ui.add_memory(rest.strip())
+        else:
+            console.print("[yellow]Tulis catatannya, mis. /memory add pakai pytest, bukan unittest[/]")
+        return None
+    if w in ("edit", "ubah", "buka"):
+        await memory_edit(ui, files, rest)
+        return None
+    if w:
+        console.print("[yellow]Pilihan /memory:[/] (kosong) daftar · edit [nomor|proyek|lokal|user] · add <catatan>")
+        return None
+    if files:
+        console.print("[bold]Memori yang dibaca Claude di folder ini:[/]")
+        for i, f in enumerate(files, 1):
+            p: Path = f["path"]
+            try:
+                n = len(p.read_text(encoding="utf-8", errors="replace").splitlines())
+            except OSError:
+                n = 0
+            shown = ui.rel(str(p)) if p.is_relative_to(ui.repo) else tilde(p)
+            state = "" if f["loaded"] else " · [yellow]tidak dimuat[/] [dim](aktifkan dengan --user-settings)[/]"
+            console.print(f"  [bold]{i:>2}.[/] {rich_escape(shown)}  [dim]{f['label']} · {n} baris[/]{state}")
+    else:
+        console.print("Belum ada file memori (CLAUDE.md) untuk folder ini.")
+    if not any(f["path"] == ui.repo / "CLAUDE.md" for f in files):
+        console.print("[dim]/memory edit membuat CLAUDE.md baru · # catatan menambah satu baris[/]")
+    console.print("[dim]Buka di editor: /memory edit [nomor] · tambah catatan: /memory add <catatan> (atau # catatan)[/]")
+    return None
+
+
+@command("/statusline")
+async def cmd_statusline(client: Any, ui: UI, arg: str) -> Any:
+    word = arg.strip()
+    if getattr(ui, "gui", False) and word:
+        console.print("[dim]Catatan: status line hanya tampil di terminal (disimpan untuk sesi terminal berikutnya).[/]")
+    if not word:
+        cur = statusline_setting(ui.args)
+        if cur:
+            console.print(f"[bold]Status line:[/] {rich_escape(cur[0])} [dim](dari {cur[1]})[/]")
+            sl = getattr(ui, "statusline", None)
+            if sl is not None and sl.error:
+                console.print(f"  [red]✗ {rich_escape(sl.error)}[/]")
+            elif sl is not None and sl.text:
+                console.print(Text.assemble("  tampil: ", Text.from_ansi(sl.text)))
+        else:
+            console.print("Belum ada status line.")
+        console.print("[dim]Atur: /statusline <command> · matikan: /statusline off · command-nya menerima info sesi "
+                      "sebagai JSON di stdin (model, cwd, cost.total_cost_usd, context_window.used_percentage, …) dan "
+                      "baris pertama output-nya tampil di bawah prompt, mis.\n"
+                      "  /statusline jq -r '\"\\(.model.display_name) · $\\(.cost.total_cost_usd)\"'[/]")
+        return None
+    if word.lower() in ("off", "hapus", "mati", "reset"):
+        save_pref("statusline", None)
+        cur = statusline_setting(ui.args)
+        ui.statusline = StatusLine(cur[0], ui.repo) if cur else None
+        console.print("[green]✓ Status line dimatikan[/]" + (f" [dim](sekarang memakai {cur[1]})[/]" if cur else ""))
+        return None
+    save_pref("statusline", word)
+    ui.statusline = StatusLine(word, ui.repo)
+    console.print(f"[green]✓ Status line diatur:[/] {rich_escape(word)} [dim](tersimpan; tampil di bawah prompt, "
+                  "diperbarui tiap beberapa detik)[/]")
+    return None
+
+
+@command("/vim")
+async def cmd_vim(client: Any, ui: UI, arg: str) -> Any:
+    word = arg.strip().lower()
+    if getattr(ui, "gui", False):
+        console.print("[dim]Mode vim hanya untuk kolom ketik di terminal.[/]")
+        return None
+    if word in ("on", "nyala", "1"):
+        on = True
+    elif word in ("off", "mati", "0"):
+        on = False
+    elif not word:
+        on = not vim_enabled()
+    else:
+        console.print("[yellow]Pilihan /vim:[/] on · off (tanpa argumen = ganti)")
+        return None
+    save_pref("vim", on)
+    ui.prompt.set_vim(on)
+    console.print("[green]✓ Mode vim nyala[/] [dim](Esc = mode NORMAL, i = INSERT; Esc di mode NORMAL atau Ctrl+C "
+                  "menghentikan Claude; tersimpan untuk sesi berikutnya)[/]" if on else
+                  "[green]✓ Mode vim mati[/] [dim](kembali ke tombol biasa)[/]")
+    return None
+
+
 async def session(ui: UI, resume_id: str | None, continue_last: bool = False) -> Any:
     """Satu proses Claude. Return "exit", "clear", "recover" (error), atau ("resume", id)."""
     # asyncio.run (Python 3.11+) membatalkan seluruh sesi saat Ctrl+C; kita mau perilaku klasik:
@@ -6730,8 +7353,11 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
                 console.print(f"[yellow]⚠ Percakapan tidak bisa dikembalikan ke titik itu ({rich_escape(clip(str(e), 160))}); "
                               "dilanjutkan seperti biasa.[/]")
                 return ("resume", resume_id)
+            LOG.error("mesin gagal start: %s: %s", type(e).__name__, e)
             raise StartFailed(str(e) or type(e).__name__) from e
         ui.fork_used = False  # type: ignore[attr-defined]
+        LOG.info("mesin tersambung%s", f" (lanjut percakapan {resume_id})" if resume_id else
+                 " (lanjut percakapan terakhir)" if continue_last else "")
         ui.attach(client)
         reader = asyncio.ensure_future(pump(client, ui))
         await load_commands(client, ui)
@@ -6999,23 +7625,27 @@ GUI_HTML = r'''<!doctype html>
 <style>
 /* Sistem desain: aturan Part B dari github.com/imransetiadi/ai-design-skills (landing-page-design).
    Huruf Geist (satu keluarga; Geist Mono hanya untuk kode/data), skala teks Tailwind dengan gaya bernama,
-   spasi 2/4/8/12/16/24/32/40/48/64, radius Tailwind (+ rumus radius bertumpuk), latar datar tanpa gradien,
-   border selalu keliling, ikon Phosphor, gerak cubic-bezier(0.22,1,0.36,1) hanya pada transform/opacity. */
+   spasi 2/4/8/12/16/24/32/40/48/64, radius Tailwind (+ rumus radius bertumpuk), border selalu keliling, ikon
+   Phosphor, gerak cubic-bezier(0.22,1,0.36,1) hanya pada transform/opacity.
+   Tema gelap (bawaan) = "neon luar angkasa": latar ruang angkasa biru-hitam dengan bintang dan nebula, aksen biru
+   neon yang berpendar (glow) pada fokus, tombol utama, dan elemen aktif. Tema terang tetap datar. */
 @font-face { font-family: "Geist"; src: url("/font/geist.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
 @font-face { font-family: "Geist Mono"; src: url("/font/geist-mono.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
 :root {
   color-scheme: dark;
-  /* latar gelap: hanya #000000 #181818 #1F1F1F #272727 #313131 #131209 */
-  --bg:#000000; --panel:#181818; --raised:#1F1F1F; --hover:#272727; --active:#313131; --code:#131209;
-  --glass:rgba(24,24,24,.82);
-  --text:#EDEDED; --muted:#A1A1A1; --faint:#949494;
-  --border:rgba(255,255,255,.08); --border2:rgba(255,255,255,.14);
-  --accent:#8AB4FF; --accent-soft:rgba(138,180,255,.12); --accent-line:rgba(138,180,255,.55);
-  --primary:#EDEDED; --primary-fg:#000000;
-  --ok:#4ADE80; --err:#F87171; --warn:#FBBF24; --link:#8AB4FF;
-  --hero-from:#FFFFFF; --hero-to:#9B9B9B;
-  --shadow:0 16px 40px rgba(0,0,0,.55);
-  --c0:#EDEDED; --c1:#F87171; --c2:#4ADE80; --c3:#FBBF24; --c4:#60A5FA; --c5:#C084FC; --c6:#22D3EE; --c7:#A1A1A1; --c8:#737373; --c9:#FCA5A5; --c10:#86EFAC; --c11:#FDE68A; --c12:#93C5FD; --c13:#D8B4FE; --c14:#67E8F9; --c15:#FFFFFF;
+  /* luar angkasa: biru-hitam pekat, panel biru malam; semua teks lolos kontras WCAG AA di atas --raised */
+  --bg:#02040C; --panel:#091127; --raised:#0E1A38; --hover:#14244B; --active:#1A2F5E; --code:#050B1D;
+  --glass:rgba(5,10,28,.72);
+  --text:#E8F3FF; --muted:#9DB4D9; --faint:#8399C2;
+  --border:rgba(77,170,255,.16); --border2:rgba(77,170,255,.30);
+  --accent:#38BDFF; --accent-soft:rgba(56,189,255,.14); --accent-line:rgba(56,189,255,.62);
+  --primary:#2BA6FF; --primary-fg:#00101F;
+  --ok:#34F5C5; --err:#FF5C8A; --warn:#FFC857; --link:#6FD0FF;
+  --hero-from:#9AF6FF; --hero-to:#5B7CFF;
+  --shadow:0 16px 48px rgba(0,0,0,.65), 0 0 32px rgba(56,189,255,.08);
+  --glow:0 0 0 1px rgba(56,189,255,.40), 0 0 16px rgba(56,189,255,.40), 0 0 40px rgba(56,189,255,.16);
+  --glow-soft:0 0 0 1px rgba(56,189,255,.22), 0 0 20px rgba(56,189,255,.14);
+  --c0:#E8F3FF; --c1:#FF5C8A; --c2:#34F5C5; --c3:#FFC857; --c4:#38BDFF; --c5:#B794FF; --c6:#22E6FF; --c7:#9DB4D9; --c8:#6F84AD; --c9:#FF8FB0; --c10:#7DFADB; --c11:#FFE08A; --c12:#8AD8FF; --c13:#D2BDFF; --c14:#8AF3FF; --c15:#FFFFFF;
   --sans: "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "Geist Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, "Cascadia Mono", Consolas, "Liberation Mono", monospace;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
@@ -7033,6 +7663,7 @@ GUI_HTML = r'''<!doctype html>
   --ok:#166534; --err:#B91C1C; --warn:#92400E; --link:#1D4ED8;
   --hero-from:#000000; --hero-to:#666666;
   --shadow:0 12px 32px rgba(0,0,0,.12);
+  --glow:none; --glow-soft:none;
   --c0:#0A0A0A; --c1:#DC2626; --c2:#15803D; --c3:#B45309; --c4:#2563EB; --c5:#7E22CE; --c6:#0E7490; --c7:#52525B; --c8:#8A8A93; --c9:#EF4444; --c10:#16A34A; --c11:#CA8A04; --c12:#3B82F6; --c13:#9333EA; --c14:#0891B2; --c15:#0A0A0A;
 }
 * { box-sizing: border-box; }
@@ -7513,6 +8144,125 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
   header .repo { display: none; }
   .ask .opts button > small { flex-basis: 100%; padding-left: 28px; }
 }
+/* ================================================================ tema gelap: neon luar angkasa
+   Hanya berlaku di tema gelap. Latar: nebula (gradien radial) + dua lapis bintang yang bergeser sangat pelan dan
+   berkelip; semuanya di lapisan fixed di belakang isi (z-index -1), tanpa gambar eksternal (CSP 'self'). */
+:root:not([data-theme="light"]) body {
+  background:
+    radial-gradient(1100px 620px at 88% -12%, rgba(56,120,255,.22), transparent 62%),
+    radial-gradient(900px 560px at -8% 108%, rgba(34,230,255,.12), transparent 60%),
+    radial-gradient(700px 420px at 50% 120%, rgba(150,100,255,.10), transparent 65%),
+    radial-gradient(ellipse at 50% 40%, #060D24 0%, #02040C 72%);
+  background-attachment: fixed;
+}
+:root:not([data-theme="light"]) body::before,
+:root:not([data-theme="light"]) body::after {
+  content: ""; position: fixed; inset: -50% -50% -50% -50%; z-index: -1; pointer-events: none; will-change: transform, opacity;
+}
+:root:not([data-theme="light"]) body::before {  /* bintang kecil, rapat */
+  background-image:
+    radial-gradient(1px 1px at 23px 41px, rgba(255,255,255,.85), transparent 60%),
+    radial-gradient(1px 1px at 97px 163px, rgba(180,225,255,.75), transparent 60%),
+    radial-gradient(1px 1px at 151px 77px, rgba(255,255,255,.6), transparent 60%),
+    radial-gradient(1px 1px at 211px 199px, rgba(150,210,255,.7), transparent 60%),
+    radial-gradient(1px 1px at 61px 227px, rgba(255,255,255,.5), transparent 60%),
+    radial-gradient(1.5px 1.5px at 183px 23px, rgba(140,220,255,.9), transparent 60%);
+  background-size: 240px 240px;
+  animation: stars-drift 220s linear infinite, twinkle 7s ease-in-out infinite;
+}
+:root:not([data-theme="light"]) body::after {  /* bintang besar yang bercahaya, jarang */
+  background-image:
+    radial-gradient(2px 2px at 71px 113px, rgba(120,210,255,.95), transparent 60%),
+    radial-gradient(1.5px 1.5px at 333px 287px, rgba(255,255,255,.9), transparent 60%),
+    radial-gradient(2.5px 2.5px at 421px 61px, rgba(90,190,255,.8), transparent 60%),
+    radial-gradient(1.5px 1.5px at 197px 431px, rgba(200,180,255,.8), transparent 60%);
+  background-size: 520px 520px;
+  animation: stars-drift 420s linear infinite reverse, twinkle 11s ease-in-out infinite 2s;
+  opacity: .8;
+}
+@keyframes stars-drift { to { transform: translate3d(240px, 120px, 0); } }
+@keyframes twinkle { 50% { opacity: .55; } }
+
+:root:not([data-theme="light"]) ::selection { background: rgba(56,189,255,.32); color: #FFFFFF; }
+:root:not([data-theme="light"]) * { scrollbar-color: rgba(56,189,255,.35) transparent; }
+:root:not([data-theme="light"]) ::-webkit-scrollbar-thumb { background: rgba(56,189,255,.30); }
+:root:not([data-theme="light"]) ::-webkit-scrollbar-thumb:hover { background: rgba(56,189,255,.55); }
+:root:not([data-theme="light"]) :is(button, select, input, a, summary):focus-visible { box-shadow: var(--glow); }
+:root:not([data-theme="light"]) .composer textarea:focus-visible { box-shadow: none; }  /* composer-nya sendiri yang menyala */
+
+/* bar atas & dock: kaca gelap dengan garis neon tipis */
+:root:not([data-theme="light"]) header { border-bottom-color: rgba(56,189,255,.22); box-shadow: 0 1px 0 rgba(56,189,255,.10), 0 12px 32px rgba(0,8,30,.45); }
+:root:not([data-theme="light"]) #dock { border-top-color: rgba(56,189,255,.22); box-shadow: 0 -1px 0 rgba(56,189,255,.10), 0 -12px 32px rgba(0,8,30,.45); }
+:root:not([data-theme="light"]) .logo { filter: drop-shadow(0 0 6px rgba(56,189,255,.55)); }
+:root:not([data-theme="light"]) .brand .name { background: linear-gradient(90deg, #E8F3FF, #8AD8FF); -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+/* tombol: tombol utama = gradien neon yang berpendar */
+:root:not([data-theme="light"]) button.primary { background: linear-gradient(135deg, #22E6FF 0%, #2BA6FF 45%, #5B7CFF 100%); border-color: rgba(120,220,255,.7);
+  color: #00101F; box-shadow: var(--glow); }
+:root:not([data-theme="light"]) button.primary:hover:not(:disabled) { background: linear-gradient(135deg, #22E6FF 0%, #2BA6FF 45%, #5B7CFF 100%); opacity: 1;
+  box-shadow: 0 0 0 1px rgba(120,220,255,.6), 0 0 24px rgba(56,189,255,.6), 0 0 56px rgba(56,189,255,.25); }
+:root:not([data-theme="light"]) button:hover:not(:disabled):not(.primary) { border-color: var(--accent-line); }
+:root:not([data-theme="light"]) .iconbtn:hover:not(:disabled) { color: var(--accent); }
+:root:not([data-theme="light"]) .chg-tabs button.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-line); box-shadow: var(--glow-soft); }
+
+/* layar kosong: logo melayang dengan halo, judul gradien neon */
+:root:not([data-theme="light"]) .empty .big { position: relative; }
+:root:not([data-theme="light"]) .empty .big::before { content: ""; position: absolute; left: 50%; top: 50%; width: 160px; height: 160px; margin: -80px 0 0 -80px;
+  border-radius: 9999px; background: radial-gradient(circle, rgba(56,189,255,.35), rgba(91,124,255,.12) 45%, transparent 70%); animation: halo 6s var(--ease) infinite; }
+:root:not([data-theme="light"]) .empty .big .logo { position: relative; animation: float 6s var(--ease) infinite; filter: drop-shadow(0 0 14px rgba(56,189,255,.75)); }
+@keyframes float { 50% { transform: translateY(-6px); } }
+@keyframes halo { 50% { opacity: .55; transform: scale(1.08); } }
+:root:not([data-theme="light"]) .empty h2 { filter: drop-shadow(0 0 18px rgba(56,189,255,.35)); }
+:root:not([data-theme="light"]) .empty .ideas button { background: rgba(9,17,39,.72); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+:root:not([data-theme="light"]) .empty .ideas button:hover { border-color: var(--accent-line); box-shadow: var(--glow-soft); background: rgba(14,26,56,.85); }
+
+/* gelembung, kartu, dan panel: kaca biru malam di atas langit berbintang */
+:root:not([data-theme="light"]) .user { background: linear-gradient(135deg, rgba(43,166,255,.20), rgba(91,124,255,.16)); border-color: rgba(56,189,255,.42);
+  box-shadow: 0 0 24px rgba(56,189,255,.10); }
+:root:not([data-theme="light"]) .tool, :root:not([data-theme="light"]) details.thinking, :root:not([data-theme="light"]) .changes-card {
+  background: rgba(9,17,39,.78); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+:root:not([data-theme="light"]) .tool.run { box-shadow: var(--glow-soft); }
+:root:not([data-theme="light"]) .ask { background: rgba(9,17,39,.88); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 0 0 1px rgba(255,200,87,.25), 0 0 28px rgba(255,200,87,.12); }
+:root:not([data-theme="light"]) .ask.questions { box-shadow: var(--glow-soft); }
+:root:not([data-theme="light"]) .ask.done { box-shadow: none; }
+:root:not([data-theme="light"]) .ask .opts button.chosen { box-shadow: var(--glow-soft); }
+:root:not([data-theme="light"]) .md pre, :root:not([data-theme="light"]) .tool details pre { border-color: rgba(56,189,255,.18); box-shadow: inset 0 0 24px rgba(56,189,255,.05); }
+:root:not([data-theme="light"]) .md code { border-color: rgba(56,189,255,.22); color: #BFE8FF; }
+:root:not([data-theme="light"]) .md pre code { color: inherit; }
+:root:not([data-theme="light"]) .md a { text-shadow: 0 0 12px rgba(111,208,255,.45); }
+:root:not([data-theme="light"]) .convtitle::before, :root:not([data-theme="light"]) .convtitle::after {
+  background: linear-gradient(90deg, transparent, rgba(56,189,255,.45), transparent); }
+
+/* kolom pesan: menyala saat dipakai */
+:root:not([data-theme="light"]) .composer { background: rgba(9,17,39,.85); border-color: rgba(56,189,255,.30); }
+:root:not([data-theme="light"]) .composer:focus-within { border-color: rgba(120,220,255,.75); box-shadow: var(--glow); }
+:root:not([data-theme="light"]) #send:not(:disabled) { box-shadow: var(--glow); }
+:root:not([data-theme="light"]) #working .beat { filter: drop-shadow(0 0 4px rgba(255,92,138,.8)); }
+:root:not([data-theme="light"]) .rdot.rd-busy { box-shadow: 0 0 8px var(--accent); }
+:root:not([data-theme="light"]) #conn::before { box-shadow: 0 0 8px var(--ok); }
+:root:not([data-theme="light"]) #conn.lost::before { box-shadow: 0 0 8px var(--err); }
+:root:not([data-theme="light"]) footer select, :root:not([data-theme="light"]) footer .pill { background: rgba(14,26,56,.8); }
+:root:not([data-theme="light"]) .reply.draft .md::after { text-shadow: 0 0 8px var(--accent); }
+
+/* sidebar, panel Perubahan, menu, dialog */
+:root:not([data-theme="light"]) #side, :root:not([data-theme="light"]) #changes { background: rgba(6,12,30,.86); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); }
+:root:not([data-theme="light"]) .sess.on { background: var(--accent-soft); border-color: var(--accent-line); box-shadow: var(--glow-soft); }
+:root:not([data-theme="light"]) .menu, :root:not([data-theme="light"]) #sugg { background: rgba(9,17,39,.94); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  border-color: rgba(56,189,255,.32); }
+:root:not([data-theme="light"]) #usage, :root:not([data-theme="light"]) #choice { background: rgba(9,17,39,.94); border-color: rgba(56,189,255,.38);
+  box-shadow: var(--shadow), var(--glow-soft); }
+:root:not([data-theme="light"]) #usage::backdrop, :root:not([data-theme="light"]) #choice::backdrop { background: rgba(1,3,12,.7); backdrop-filter: blur(4px); }
+:root:not([data-theme="light"]) .kpi { background: rgba(14,26,56,.7); }
+:root:not([data-theme="light"]) .kpi .v { color: #FFFFFF; text-shadow: 0 0 16px rgba(56,189,255,.45); }
+:root:not([data-theme="light"]) .ucol .bar { filter: drop-shadow(0 0 4px rgba(56,189,255,.6)); }
+:root:not([data-theme="light"]) .hbar .fill { background: linear-gradient(90deg, #2BA6FF, #22E6FF); box-shadow: 0 0 10px rgba(56,189,255,.5); }
+:root:not([data-theme="light"]) .toast { background: rgba(9,17,39,.94); border-color: rgba(56,189,255,.38); box-shadow: var(--shadow), var(--glow-soft); }
+:root:not([data-theme="light"]) #tobottom { background: rgba(9,17,39,.9); box-shadow: var(--glow-soft); }
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-theme="light"]) body::before, :root:not([data-theme="light"]) body::after { animation: none !important; }
+}
+
 </style>
 </head>
 <body>
@@ -9055,10 +9805,12 @@ loadActions();
 GUI_LOCKED_HTML = r'''<!doctype html>
 <html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>claude-code-mini</title>
-<style>body{font:400 16px/24px system-ui,-apple-system,"Segoe UI",sans-serif;background:#000000;color:#EDEDED;display:flex;
+<style>body{font:400 16px/24px system-ui,-apple-system,"Segoe UI",sans-serif;color:#E8F3FF;display:flex;
+background:radial-gradient(900px 520px at 85% -10%,rgba(56,120,255,.22),transparent 62%),radial-gradient(ellipse at 50% 40%,#060D24 0%,#02040C 72%);
 align-items:center;justify-content:center;min-height:100vh;margin:0;padding:16px;box-sizing:border-box}
-div{max-width:560px;padding:24px;border:1px solid rgba(255,255,255,.14);border-radius:16px;background:#181818}
-b{color:#EDEDED;font-weight:600}code{font:400 14px/20px ui-monospace,Menlo,Consolas,monospace;color:#EDEDED}</style></head>
+div{max-width:560px;padding:24px;border:1px solid rgba(56,189,255,.38);border-radius:16px;background:rgba(9,17,39,.92);
+box-shadow:0 0 0 1px rgba(56,189,255,.12),0 0 32px rgba(56,189,255,.18)}
+b{color:#E8F3FF;font-weight:600}code{font:400 14px/20px ui-monospace,Menlo,Consolas,monospace;color:#BFE8FF}</style></head>
 <body><div><p><svg viewBox="0 0 256 256" width="24" height="24" aria-hidden="true" style="vertical-align:-5px;margin-right:8px"><mask id="lka" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256"><rect width="256" height="256" fill="#fff"/><g fill="#000"><circle cx="128" cy="43.2" r="22"/><circle cx="201.4" cy="170.4" r="22"/><circle cx="54.6" cy="170.4" r="22"/></g><path d="M252 128A124 30 0 0 1 4 128" fill="none" stroke="#000" stroke-width="29"/></mask><mask id="lkb" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256"><rect width="256" height="256" fill="#fff"/><g transform="translate(128 128) scale(0.8) translate(-128 -128)" fill="none" stroke="#000" stroke-width="37.5"><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(90 128 128)"/><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(30 128 128)"/><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(150 128 128)"/></g><g fill="#000"><circle cx="128" cy="128" r="30"/><circle cx="128" cy="43.2" r="22"/><circle cx="201.4" cy="170.4" r="22"/><circle cx="54.6" cy="170.4" r="22"/></g></mask><g mask="url(#lkb)"><path d="M252 128A124 30 0 0 0 4 128" fill="none" stroke="#8AB4FF" stroke-width="15" stroke-linecap="round"/></g><g mask="url(#lka)"><g transform="translate(128 128) scale(0.8) translate(-128 -128)" fill="none" stroke="#EDEDED" stroke-width="20"><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(90 128 128)"/><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(30 128 128)"/><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(150 128 128)"/></g></g><g fill="#8AB4FF"><circle cx="128" cy="128" r="23"/><circle cx="128" cy="43.2" r="15"/><circle cx="201.4" cy="170.4" r="15"/><circle cx="54.6" cy="170.4" r="15"/></g><path d="M252 128A124 30 0 0 1 4 128" fill="none" stroke="#8AB4FF" stroke-width="15" stroke-linecap="round"/></svg><b>claude-code-mini</b></p>
 <p>Halaman ini butuh token. Buka lewat URL lengkap yang dicetak di terminal saat menjalankan
 <code>claude-code-mini --gui</code> (alamat yang berakhiran <code>/?t=…</code>).</p></div></body></html>
@@ -10601,6 +11353,11 @@ def main() -> None:
                    help="simpan / ganti API key (rotate); key dicek dulu ke Anthropic dan tidak tampil di layar")
     p.add_argument("--doctor", action="store_true",
                    help="periksa instalasi: versi, library, perintah, PATH, API key, koneksi")
+    p.add_argument("--bundle", action="store_true",
+                   help="dengan --doctor: simpan hasilnya + log ke file zip untuk laporan bug (API key disensor)")
+    p.add_argument("--user-settings", action="store_true",
+                   help="muat juga setelan user dari ~/.claude (skill, agent, perintah, hook, MCP, CLAUDE.md user); "
+                        "bawaan: hanya setelan proyek. Sama dengan CCMINI_USER_SETTINGS=1")
     p.add_argument("--version", action="store_true", help="tampilkan versi claude-code-mini, SDK, dan Claude Code")
     p.add_argument("--gui", action="store_true",
                    help="buka tampilan GUI di browser (server lokal di 127.0.0.1, tanpa library tambahan)")
@@ -10617,6 +11374,11 @@ def main() -> None:
                    help="kerjakan di git worktree terpisah (branch ccm/NAMA, folder kerja utama tidak tersentuh); "
                         "nama yang sudah ada = lanjutkan worktree itu")
     args = p.parse_args()
+    setup_logging()
+    with contextlib.suppress(Exception):
+        flags = sorted(a.split("=")[0] for a in sys.argv[1:] if a.startswith("-"))  # nama opsi saja, tanpa isi prompt
+        LOG.info("start %s · Python %s · %s · opsi: %s", blob_sha(Path(__file__).read_bytes())[:7],
+                 sys.version.split()[0], sys.platform, " ".join(flags) or "-")
     if args.update:  # biasanya sudah ditangani bootstrap()
         update_self()
     if args.output_format == "json" and args.print is None:
@@ -10637,11 +11399,15 @@ def main() -> None:
     try:
         _run(args, p, ui_ref)
     except SystemExit as e:
+        if e.code not in (None, 0):
+            LOG.info("keluar dengan kode %s", e.code if isinstance(e.code, int) else 1)
         code = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
         error = e.code if isinstance(e.code, str) else None
         raise
     except BaseException as e:
         code, error = 1, f"{type(e).__name__}: {e}"
+        if not isinstance(e, KeyboardInterrupt):
+            LOG.exception("berhenti karena error tak terduga")
         raise
     finally:
         if json_out is not None:
@@ -10773,6 +11539,7 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
 
     if ui is None:
         return
+    LOG.info("selesai · biaya $%.4f%s", ui.cost_total, f" · kode keluar {ui.exit_code}" if ui.exit_code else "")
     report = os.environ.get("CCMINI_SESSION_FILE")  # /paralel: proses induk perlu tahu session id run ini
     if report and ui.session_id:
         with contextlib.suppress(OSError):
