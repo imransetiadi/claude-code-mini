@@ -9,6 +9,7 @@ import contextlib
 import http.client
 import json
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -217,6 +218,18 @@ def test_flow(g):
     g.turn_done(m)
     check("G8 kartu edit dengan diff berwarna", "return a / b" in tool["detail"] and 'class="c2"' in tool["detail"]
           and "return a / b" in (REPO / "kalkulator.py").read_text(encoding="utf-8"), tool["detail"][:300])
+    if shutil.which("git"):  # perubahan per giliran (diadopsi dari T3 Code): kartu + panel Perubahan + aksi proyek
+        chg = g.wait(lambda e: e["type"] == "changes", 20, m)
+        data = g.api("changes", {"view": "turn"})
+        status = g.wait(lambda e: e["type"] == "status" and e.get("is_git"), 20)
+        (REPO / ".claude-code-mini.json").write_text(json.dumps({"scripts": [{"name": "Tes", "command": "echo ok"}]}),
+                                                     encoding="utf-8")
+        acts = g.api("actions", {})
+        check("G25 giliran yang mengubah file: kartu 'file berubah', diff giliran di panel, lencana git, menu Aksi",
+              chg and [f["path"] for f in chg["files"]] == ["kalkulator.py"] and data.get("ok")
+              and "+    return a / b" in data.get("diff", "") and status and acts.get("items", [{}])[0].get("name") == "Tes",
+              json.dumps([chg, data, acts])[:600])
+        (REPO / ".claude-code-mini.json").unlink()
 
     # plan mode -> persetujuan rencana (isi rencana dari file rencana)
     g.api("mode", {"mode": "plan"})

@@ -704,4 +704,87 @@ for key, val in (("CCMINI_CLIPBOARD_IMAGE", saved_y[3]), ("CCMINI_CLIPBOARD", sa
         os.environ[key] = val
 print("\nFAILS (paste/preview/models/cost):", fails or "none")
 
+# ============ Z) git: perubahan per giliran, /diff, /commit, /run, worktree, tempelan besar (diadopsi dari T3 Code) ============
+import shutil as _sh, subprocess as _sp
+nfails = len(fails)
+if _sh.which("git"):
+    gd = Path(tempfile.mkdtemp()) / "proyek"; gd.mkdir()
+    def g(*a): return _sp.run(["git", *a], cwd=gd, check=True, capture_output=True, text=True).stdout
+    g("init", "-q", "-b", "main"); g("config", "user.email", "t@t"); g("config", "user.name", "Tes"); g("config", "commit.gpgsign", "false")
+    (gd / "a.txt").write_text("satu\n"); g("add", "-A"); g("commit", "-qm", "awal")
+    ui = ng.UI(gd, argparse.Namespace(mode="acceptEdits", model="claude-haiku-5-5", budget=None, effort=None, print=None, buffer_mb=64, cont=False, resume=None))
+    ui.client = FakeClient()
+    before = ng.git_snapshot(gd)
+    (gd / "a.txt").write_text("satu\ndua\n"); (gd / "baru.py").write_text("x = 1\n")
+    out = capture(lambda: run(ng.record_turn_changes(ui, before, "tambah dua")))
+    check("Z1 giliran yang mengubah file: ringkasan + /diff turn tersedia, index git tidak disentuh",
+          ui.last_turn and ui.last_turn[2] == "tambah dua" and "2 file berubah" in out and "+2" in out
+          and g("diff", "--cached", "--name-only") == "", out)
+    out = capture(lambda: run(ng.handle_command("/diff turn", ui.client, ui)))
+    check("Z2 /diff turn: daftar file + baris diff berwarna", "giliran terakhir" in out and "A baru.py" in out and "+dua" in out, out)
+    out = capture(lambda: run(ng.handle_command("/diff stat", ui.client, ui)))
+    check("Z3 /diff stat: ringkasan tanpa isi diff", "belum di-commit" in out and "M a.txt" in out and "+dua" not in out, out)
+    check("Z4 parse_diff_arg: kata Indonesia + file", ng.parse_diff_arg("cabang stat a.txt") == ("branch", ["a.txt"], True)
+          and ng.parse_diff_arg("giliran")[0] == "turn" and ng.parse_diff_arg("x.py") == ("uncommitted", ["x.py"], False))
+    info = ng.git_status_info(gd)
+    check("Z5 lencana git: branch + jumlah file berubah", info.get("branch") == "main" and info.get("dirty") == 2
+          and ng.git_badge_text(info) == "⎇ main ±2", repr(info))
+    async def fake_quick(ui_, prompt, system): return "Tambah baris dua dan baru.py" if "Diff:" in prompt else None
+    saved_q, saved_ask = ng.quick_text, ng.ask
+    ng.quick_text, ng.ask = fake_quick, (lambda q, raw=False: "")
+    try:
+        out = capture(lambda: run(ng.handle_command("/commit", ui.client, ui)))
+    finally:
+        ng.quick_text, ng.ask = saved_q, saved_ask
+    check("Z6 /commit tanpa pesan: pesan dari Claude, disetujui, semua file ter-commit",
+          g("log", "-1", "--format=%s").strip() == "Tambah baris dua dan baru.py" and g("status", "--porcelain") == ""
+          and "✓ Commit" in out and "meng-commit" in ui.pending_context[-1], out)
+    out = capture(lambda: run(ng.handle_command("/commit", ui.client, ui)))
+    check("Z7 /commit tanpa perubahan: tidak membuat commit kosong", "Tidak ada perubahan" in out, out)
+    (gd / "c.txt").write_text("c\n")
+    ng.quick_text, ng.ask = fake_quick, (lambda q, raw=False: "n")
+    try:
+        out = capture(lambda: run(ng.handle_command("/commit", ui.client, ui)))
+    finally:
+        ng.quick_text, ng.ask = saved_q, saved_ask
+    check("Z8 /commit dibatalkan (n): tidak ada commit", "dibatalkan" in out and "c.txt" in g("status", "--porcelain"), out)
+    out = capture(lambda: run(ng.handle_command("/commit tulis c manual", ui.client, ui)))
+    check("Z9 /commit <pesan>: langsung commit dengan pesan itu", g("log", "-1", "--format=%s").strip() == "tulis c manual", out)
+    (gd / ".claude-code-mini.json").write_text(_json.dumps({"scripts": [
+        {"name": "Halo", "command": "echo halo-dari-aksi"},
+        {"name": "Setup", "command": "echo siap > siap.txt", "runOnWorktreeCreate": True}, {"name": "", "command": "x"}]}))
+    acts, src = ng.load_actions(gd)
+    check("Z10 aksi proyek: dibaca dari .claude-code-mini.json, entri tanpa nama dilewati",
+          src == ".claude-code-mini.json" and [a["name"] for a in acts] == ["Halo", "Setup"]
+          and ng.find_action(acts, "halo")["name"] == "Halo" and ng.find_action(acts, "2")["name"] == "Setup" and ng.find_action(acts, "zzz") is None)
+    out = capture(lambda: run(ng.handle_command("/run", ui.client, ui)))
+    check("Z11 /run: daftar aksi", "Halo" in out and "echo siap" in out, out)
+    ui.pending_context.clear()
+    out = capture(lambda: run(ng.handle_command("/run halo", ui.client, ui)))
+    check("Z12 /run halo: command jalan, output ikut ke Claude", any("halo-dari-aksi" in c for c in ui.pending_context), out)
+    g("add", "-A"); g("commit", "-qm", "aksi")
+    ng.WORKTREE_DIR = gd.parent / "wt"
+    path, winfo = ng.setup_worktree(gd, "Fitur Baru")
+    capture(lambda: ng.run_worktree_setup(path))
+    check("Z13 --worktree: folder & branch ccm/<nama>, aksi runOnWorktreeCreate jalan sekali, repo utama tidak tersentuh",
+          path.is_dir() and winfo["branch"] == "ccm/fitur-baru" and winfo["created"] and (path / "siap.txt").exists()
+          and not (gd / "siap.txt").exists() and "ccm/fitur-baru" in g("branch", "--list", "ccm/*"), repr(winfo))
+    path2, winfo2 = ng.setup_worktree(gd, "fitur-baru")
+    check("Z14 --worktree nama yang sama: dipakai lagi (tidak dibuat ulang)", path2 == path and not winfo2["created"])
+    nogit = Path(tempfile.mkdtemp())
+    ui2 = mkui(); ui2.repo = nogit; ui2.git_top = False
+    out = capture(lambda: run(ng.handle_command("/diff", FakeClient(), ui2)))
+    check("Z15 /diff di folder tanpa git: pesan jelas", "bukan repo git" in out and ui2.git_badge() == "", out)
+else:
+    print("skip Z (git tidak ada)")
+ng.UPLOAD_DIR = Path(tempfile.mkdtemp())
+ui = mkui()
+big = "baris log\n" * 4000
+tok = None
+capture(lambda: globals().__setitem__("tok", ui.paste_big_text(big)))  # console tes (cp1252 di Windows) tidak dipakai
+check("Z16 tempelan teks >= 32 KB jadi lampiran .txt; yang kecil tetap teks",
+      tok and tok.startswith("[Lampiran #") and ui.paste_big_text("pendek") is None
+      and ui.attachments[ui.att_seq].read_text() == big and ui.attachments[ui.att_seq].suffix == ".txt", repr(tok))
+print("\nFAILS (git/T3 additions):", fails[nfails:] or "none")
+
 sys.exit(1 if fails else 0)
