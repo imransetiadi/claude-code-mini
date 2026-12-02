@@ -16,8 +16,10 @@ except ImportError:
 SPINNER_NAME = "dots"
 with contextlib.suppress(Exception):
     from rich._spinners import SPINNERS as _RICH_SPINNERS
-    _RICH_SPINNERS.setdefault("heartbeat", {"interval": 140, "frames": ["♥", "♡", "♥", "♡", "♡", "♡", "♡", "♡"]})
-    SPINNER_NAME = "heartbeat"
+    # garis grafik detak jantung (EKG) yang berjalan: datar, naik-turun tajam, datar lagi
+    _ECG = "────╱╲╱──"
+    _RICH_SPINNERS.setdefault("ecg", {"interval": 110, "frames": [(_ECG * 2)[i:i + 5] for i in range(len(_ECG))]})
+    SPINNER_NAME = "ecg"
 
 try:
     from prompt_toolkit import PromptSession

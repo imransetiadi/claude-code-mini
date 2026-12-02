@@ -469,8 +469,9 @@ zero, then run all the tests", and a follow-up, "pakai assertRaises ya" ("use as
 
 1. **The prompt stays at the bottom** with the hint `ketik pesan susulan… Enter = kirim (dibaca Claude setelah
    langkah ini) · Esc = hentikan`: "type a follow-up… Enter = send (Claude reads it after this step) · Esc = stop".
-2. **The spinner line** shows that Claude is working: a beating heart (`♥`) and a word such as `Merenung…`
-   ("pondering"; the word changes), for how long, and the tokens so far. The GUI shows the same heartbeat icon.
+2. **The spinner line** shows that Claude is working: a red heartbeat trace (`─╱╲╱─`, like a heart
+   monitor) and a word such as `Merenung…` ("pondering"; the word changes), for how long, and the tokens so far. The
+   GUI shows the same red trace.
    Esc or Ctrl+C stops the turn; the conversation is kept.
 3. **`⏳ dibaca Claude setelah langkah ini: …`** ("Claude reads it after this step"): a plain message is sent to
    Claude right away and read as soon as the running tool call finishes, so you can correct course without

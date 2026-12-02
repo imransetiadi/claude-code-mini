@@ -56,7 +56,7 @@ header { position: relative; display: flex; align-items: center; gap: 12px; padd
 /* Title 4: 14/20 medium */
 .brand { font: 600 14px/20px var(--sans); display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 /* logo atom: orbit mengikuti warna teks, inti & elektron warna aksen */
-.logo { display: block; flex: none; color: var(--text); } .logo .lo { fill: none; stroke: currentColor; } .logo .la { fill: var(--accent); }
+.logo { display: block; flex: none; color: var(--text); } .logo .lo { fill: none; stroke: currentColor; } .logo .la { fill: var(--accent); } .logo .lr { fill: none; stroke: var(--accent); }
 .brand .logo { width: 20px; height: 20px; }
 .repo { color: var(--muted); font: 400 12px/16px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
 .actions { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
@@ -326,8 +326,12 @@ pre.log { padding: 0 2px; color: var(--muted); }
 #working { display: flex; align-items: center; gap: 12px; padding: 0 0 8px; }
 /* status bekerja: batang yang berdenyut (bukan spinner bulat) */
 /* detak jantung saat Claude bekerja: dua denyut (lub-dub) lalu jeda; hanya transform */
-#working .beat { width: 20px; height: 20px; flex: none; color: var(--accent); transform-origin: center; animation: heartbeat 1.2s var(--ease) infinite; }
-@keyframes heartbeat { 0%, 100% { transform: scale(1); } 12% { transform: scale(1.22); } 24% { transform: scale(1); } 36% { transform: scale(1.14); } 52% { transform: scale(1); } }
+#working .beat { width: 32px; height: 16px; flex: none; color: var(--err); overflow: visible; }
+#working .beat polyline { fill: none; stroke: currentColor; stroke-width: 12; stroke-linecap: round; stroke-linejoin: round; }
+#working .beat .trace { opacity: .6; }
+#working .beat .pulse { stroke-dasharray: 22 100; stroke-dashoffset: 22; animation: ecg 1.3s linear infinite; }
+@keyframes ecg { from { stroke-dashoffset: 22; } to { stroke-dashoffset: -100; } }
+@media (prefers-reduced-motion: reduce) { #working .beat .pulse { animation: none; stroke-dasharray: none; } }
 #working .txt { flex: 1; min-width: 0; font: 400 12px/16px var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #working button { padding: 4px 12px; font: 600 12px/16px var(--sans); }
 .rows { font: 400 12px/16px var(--mono); color: var(--muted); padding: 0 2px 8px; }
