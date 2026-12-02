@@ -1,4 +1,68 @@
+STDIN_MAX = 1_000_000  # batas isi pipe yang ikut dikirim ke Claude di mode -p (karakter)
+
+
+def read_piped_stdin() -> str:
+    """Isi stdin kalau berupa pipe atau file (`git diff | claude-code-mini -p …`, `… -p "…" < log.txt`).
+    Terminal dan /dev/null (NUL) dilewati, jadi -p biasa tidak pernah menunggu ketikan."""
+    import stat
+
+    if is_terminal(sys.stdin):
+        return ""
+    try:
+        mode = os.fstat(sys.stdin.fileno()).st_mode
+    except (OSError, ValueError, AttributeError):
+        return ""
+    if not (stat.S_ISFIFO(mode) or stat.S_ISREG(mode)):
+        return ""
+    try:
+        data = sys.stdin.buffer.read(STDIN_MAX * 4 + 1)
+    except (OSError, ValueError):
+        return ""
+    return data.decode("utf-8", "replace").replace("\r\n", "\n")
+
+
+def print_json_result(out: Any, ui: Any, code: int, error: str | None, started: float) -> None:
+    """--output-format json: satu objek JSON di stdout (semua tampilan lain ke stderr)."""
+    res = getattr(ui, "last_result", None) if ui is not None else None
+    usage = getattr(res, "usage", None) or {}
+    data = {
+        "type": "result",
+        "is_error": code != 0,
+        "exit_code": code,
+        "result": (getattr(res, "result", None) or "") if res is not None else "",
+        "session_id": (getattr(ui, "session_id", None) or "") if ui is not None else "",
+        "model": getattr(getattr(ui, "args", None), "model", "") if ui is not None else "",
+        "num_turns": getattr(res, "num_turns", 0) if res is not None else 0,
+        "duration_ms": int((time.monotonic() - started) * 1000),
+        "cost_usd": round(getattr(ui, "cost_total", 0.0), 6) if ui is not None else 0.0,
+        "usage": {k: usage.get(k, 0) for k in ("input_tokens", "output_tokens", "cache_read_input_tokens",
+                                               "cache_creation_input_tokens")} if isinstance(usage, dict) else {},
+        "error": error,
+    }
+    out.write(json.dumps(data, ensure_ascii=False) + "\n")
+    out.flush()
+
+
+def json_error_reason(ui: Any, code: int) -> str:
+    """Alasan singkat untuk "error" di output JSON (detailnya tetap di stderr)."""
+    if ui is None:
+        return "claude-code-mini berhenti sebelum Claude mulai bekerja (mis. API key belum di-set); lihat stderr"
+    if code == 3:
+        return "goal belum selesai, ditolak, atau dibatalkan"
+    if code == 130:
+        return "dihentikan dengan Ctrl+C"
+    if getattr(ui, "perm_unanswerable", False):
+        return "ada izin yang tidak bisa ditanyakan tanpa terminal; siapkan aturan izin atau pakai --yolo di sandbox"
+    if getattr(ui, "bg_timed_out", False):
+        return "tugas background belum selesai saat batas waktu (CCMINI_BG_TIMEOUT) habis"
+    res = getattr(ui, "last_result", None)
+    if res is not None and getattr(res, "subtype", "success") != "success":
+        return f"giliran berhenti: {res.subtype}"
+    return "giliran gagal; lihat stderr"
+
+
 def main() -> None:
+    started = time.monotonic()
     if "--setup" in sys.argv[1:]:  # biasanya sudah ditangani bootstrap(); ini cadangan kalau main() dipanggil langsung
         setup()
         return
@@ -19,6 +83,9 @@ def main() -> None:
                    help="lanjutkan percakapan lama (tanpa ID = pilih dari daftar)")
     p.add_argument("-p", "--print", metavar="PROMPT",
                    help="jalankan satu prompt lalu keluar (exit code: 0 sukses, 1 error, 3 goal belum selesai)")
+    p.add_argument("--output-format", choices=["text", "json"], default="text",
+                   help="mode -p: text (bawaan) atau json (satu objek JSON di stdout: jawaban, biaya, session id, exit "
+                        "code; tampilan lain ke stderr)")
     p.add_argument("--buffer-mb", type=int, default=DEFAULT_BUFFER_MB,
                    help=f"batas ukuran output tool dalam MB (default: {DEFAULT_BUFFER_MB})")
     p.add_argument("--setup", action="store_true",
@@ -47,8 +114,41 @@ def main() -> None:
     args = p.parse_args()
     if args.update:  # biasanya sudah ditangani bootstrap()
         update_self()
+    if args.output_format == "json" and args.print is None:
+        p.error("--output-format json hanya untuk -p")
+    args.stdin_text = ""
+    if args.print is not None:
+        piped = read_piped_stdin()
+        if args.print.strip() in ("", "-"):  # `… | claude-code-mini -p -`: seluruh prompt dari pipe
+            args.print, piped = piped.strip(), ""
+        args.stdin_text = piped if piped.strip() else ""
     if args.print is not None and not args.print.strip():
-        p.error("-p butuh isi prompt, mis. -p \"jalankan test\"")
+        p.error("-p butuh isi prompt, mis. -p \"jalankan test\" (atau -p - untuk membaca prompt dari pipe)")
+    json_out = None
+    if args.output_format == "json":  # stdout hanya untuk JSON; tampilan biasa (rich, peringatan) ke stderr
+        json_out, sys.stdout = sys.stdout, sys.stderr
+    ui_ref: list[Any] = []
+    code, error = 0, None
+    try:
+        _run(args, p, ui_ref)
+    except SystemExit as e:
+        code = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
+        error = e.code if isinstance(e.code, str) else None
+        raise
+    except BaseException as e:
+        code, error = 1, f"{type(e).__name__}: {e}"
+        raise
+    finally:
+        if json_out is not None:
+            ui = ui_ref[0] if ui_ref else None
+            if ui is not None and not code:
+                code = ui.exit_code or 0
+            if error is None and code:
+                error = json_error_reason(ui, code)
+            print_json_result(json_out, ui, code, error, started)
+
+
+def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]) -> None:
     if args.gui and args.print:
         p.error("--gui tidak bisa digabung dengan -p")
     if (args.host or args.allow_host) and not args.gui:
@@ -132,6 +232,7 @@ def main() -> None:
             ui = run_gui(repo, args, resume_id, continue_last)
         else:
             ui = UI(repo, args)
+            ui_ref.append(ui)
             if resume_id:
                 show_history(resume_id, repo)
             while True:

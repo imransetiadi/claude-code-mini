@@ -113,7 +113,8 @@ multiplies, fixes it, and runs the tests again. The last line sums up which file
   your API key, the connection) and says how to fix what is wrong.
 - **Input shortcuts**: `!command` runs a shell command and hands the output to Claude, `@path` attaches files or
   folders, `# note` saves a note to `CLAUDE.md`.
-- **Scriptable**: `-p` one-shot mode with meaningful exit codes for scripts and CI.
+- **Scriptable**: `-p` one-shot mode with meaningful exit codes for scripts and CI; pipe input into it
+  (`git diff | claude-code-mini -p "review"`) and get the result as JSON with `--output-format json`.
 - **Billing safety**: it refuses to run unless it is authenticated with `ANTHROPIC_API_KEY`, so it never draws on a
   Claude Pro/Max subscription. An optional `--budget` caps what a session can spend.
 - **One-command install** on macOS, Linux and Windows 11: the installer sets up Python if needed, asks for your API
@@ -721,6 +722,9 @@ Anthropic console.
 | `/resume`, `/clear` | Switch to an older conversation (`/resume ID` goes straight to one), or start a fresh one |
 | `/model`, `/mode`, `/status`, `/cost`, `/context` | Model (with a list of models and prices), permission mode, session info, cost (this session, today, 7 and 30 days), context usage |
 | `/mcp` | The MCP servers of this project (from `.mcp.json`) and their status |
+| `/permissions`, `/permissions hapus 2` | The saved permission rules, numbered; revoke rule 2 ("hapus" = remove) and Claude is asked again |
+| `/add-dir ../shared-lib` | Let Claude work in another folder too, until claude-code-mini is closed |
+| `/rename Fix login` | Rename this conversation (the name shown by `/resume` and in the GUI sidebar) |
 | Ctrl+D, `/exit` (or Ctrl+C twice) | Quit |
 
 Other Claude Code commands, such as `/compact` and `/init`, and your own `.claude/commands/*.md` are passed through
@@ -826,7 +830,18 @@ remembered per project in `.claude/settings.local.json`.
 
 ### Scripts and CI
 
-`-p` runs one prompt and exits. A permission question it cannot ask (no terminal) counts as "no". Exit codes:
+`-p` runs one prompt and exits. A permission question it cannot ask (no terminal) counts as "no".
+
+Piped input is sent after the prompt, and `--output-format json` prints one JSON object on stdout (the answer,
+cost, session ID, exit code and, on failure, the reason) while Claude's activity goes to stderr:
+
+```bash
+git diff | claude-code-mini . -p "review these changes"
+cat task.txt | claude-code-mini . -p -
+claude-code-mini . -p "summarize the README" --output-format json | jq -r .result
+```
+
+Exit codes:
 
 | Code | Meaning |
 |---|---|

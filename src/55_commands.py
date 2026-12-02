@@ -26,21 +26,150 @@ async def show_mcp(client: Any) -> None:
             console.print(f"      [red]{rich_escape(clip(oneline(str(sv['error'])), 300))}[/]")
 
 
-async def set_effort(client: Any, ui: UI, level: str) -> bool:
-    """Ganti effort di tengah sesi lewat control request "apply_flag_settings" (belum ada method-nya di SDK
-    Python). Hanya untuk sesi ini: tidak ada pengaturan yang ditulis ke file. level "" = bawaan model."""
+async def apply_flags(client: Any, ui: UI, **changes: Any) -> None:
+    """Pengaturan sesi lewat control request "apply_flag_settings" (belum ada method-nya di SDK Python): hanya untuk
+    sesi ini, tidak ada yang ditulis ke file. Yang dikirim selalu gabungan semua pengaturan sesi sejauh ini."""
     query = getattr(client, "_query", None)
+    if query is None or not hasattr(query, "_send_control_request"):
+        raise RuntimeError("SDK ini belum mendukung pengaturan di tengah sesi")
+    merged = {**ui.flag_settings, **changes}
+    await asyncio.wait_for(query._send_control_request({"subtype": "apply_flag_settings", "settings": merged}), 10)
+    ui.flag_settings = merged
+
+
+async def set_effort(client: Any, ui: UI, level: str) -> bool:
+    """Ganti effort di tengah sesi (berlaku mulai permintaan berikutnya). level "" = bawaan model."""
     try:
-        if query is None or not hasattr(query, "_send_control_request"):
-            raise RuntimeError("SDK ini belum mendukung ganti effort di tengah sesi; jalankan ulang dengan --effort")
-        await asyncio.wait_for(query._send_control_request(
-            {"subtype": "apply_flag_settings", "settings": {"effortLevel": level or None}}), 10)
+        await apply_flags(client, ui, effortLevel=level or None)
     except Exception as e:
         console.print(f"[red]✗ Gagal mengganti effort: {rich_escape(str(e) or type(e).__name__)}[/]")
         return False
     ui.args.effort = level or None
     console.print(f"[green]✓ Effort diganti ke {level or 'bawaan model'}[/] [dim](mulai permintaan berikutnya)[/]")
     return True
+
+
+SETTINGS_FILES = ((".claude/settings.local.json", "hanya di komputer ini"),
+                  (".claude/settings.json", "ikut di git, dipakai semua orang di proyek ini"))
+
+
+def permission_rules(repo: Path) -> list[dict[str, str]]:
+    """Aturan izin tersimpan di proyek ini, berurutan: [{rule, kind (allow/deny/ask), file, note}]."""
+    out = []
+    for rel, note in SETTINGS_FILES:
+        try:
+            perms = json.loads((repo / rel).read_text(encoding="utf-8")).get("permissions") or {}
+        except (OSError, ValueError, AttributeError):
+            continue
+        for kind in ("allow", "ask", "deny"):
+            rules = perms.get(kind) if isinstance(perms, dict) else None
+            for r in rules if isinstance(rules, list) else []:
+                if isinstance(r, str):
+                    out.append({"rule": r, "kind": kind, "file": rel, "note": note})
+    return out
+
+
+SETTINGS_RELOAD_WAIT = 2.5  # detik: mesin Claude Code membaca ulang file settings sekitar 1,5 detik setelah berubah
+
+
+def remove_permission_rule(repo: Path, item: dict[str, str]) -> None:
+    """Hapus satu aturan dari file settings-nya (isi lain file itu tidak berubah). Mesin Claude Code membaca ulang
+    file ini sendiri, sekitar 1,5 detik kemudian."""
+    path = repo / item["file"]
+    data = json.loads(path.read_text(encoding="utf-8"))
+    rules = data["permissions"][item["kind"]]
+    rules.remove(item["rule"])
+    tmp = path.with_name(f".{path.name}.claude-code-mini.new")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+async def show_permissions(ui: UI, arg: str) -> None:
+    """/permissions: aturan izin tersimpan, bernomor; /permissions hapus N mencabut aturan nomor N."""
+    items = permission_rules(ui.repo)
+    word, _, rest = arg.partition(" ")
+    if word.lower() in ("hapus", "remove", "rm", "delete", "cabut"):
+        if not rest.strip().isdigit() or not 1 <= int(rest) <= len(items):
+            console.print(f"[yellow]Tulis nomornya, mis. /permissions hapus 1[/] [dim](ada {len(items)} aturan)[/]")
+            return
+        item = items[int(rest) - 1]
+        try:
+            remove_permission_rule(ui.repo, item)
+        except (OSError, ValueError, KeyError) as e:
+            console.print(f"[red]✗ Gagal mengubah {rich_escape(item['file'])}: {rich_escape(str(e))}[/]")
+            return
+        if ui.client is not None:  # tunggu mesin membaca ulang file, supaya pesan berikutnya sudah memakai aturan baru
+            console.print("[dim]  menunggu Claude Code memuat ulang aturan izin…[/]")
+            await asyncio.sleep(SETTINGS_RELOAD_WAIT)
+        console.print(f"[green]✓ Aturan dicabut:[/] {rich_escape(item['rule'])} [dim]({item['kind']}, dari "
+                      f"{rich_escape(item['file'])}; Claude akan ditanya lagi mulai sekarang)[/]")
+        return
+    labels = {"allow": "boleh tanpa tanya", "ask": "selalu tanya", "deny": "dilarang"}
+    if items:
+        console.print("[bold]Aturan izin tersimpan di proyek ini:[/]")
+        for i, it in enumerate(items, 1):
+            console.print(f"  [bold]{i:>2}.[/] {rich_escape(it['rule'])}  [dim]{labels[it['kind']]} · {it['file']} "
+                          f"({it['note']})[/]")
+        console.print("[dim]Cabut satu aturan: /permissions hapus <nomor>[/]")
+    else:
+        console.print("Belum ada aturan izin tersimpan di proyek ini.\n[dim]Aturan dibuat saat kamu memilih "
+                      "\"Ya, dan jangan tanya lagi\" di pertanyaan izin.[/]")
+    if ui.session_allow:
+        console.print(f"[bold]Izin sesi ini:[/] {rich_escape(', '.join(sorted(ui.session_allow)))} "
+                      "[dim](hilang saat claude-code-mini ditutup · /allow reset untuk mencabutnya sekarang)[/]")
+
+
+async def add_dir(client: Any, ui: UI, arg: str) -> None:
+    """/add-dir <folder>: Claude boleh membaca dan mengedit di folder itu juga, sampai sesi ditutup."""
+    if not arg:
+        if ui.extra_dirs:
+            console.print("[bold]Folder tambahan sesi ini:[/]\n  " + "\n  ".join(rich_escape(d) for d in ui.extra_dirs))
+        else:
+            console.print("Belum ada folder tambahan. [dim]Contoh: /add-dir ../lib-bersama[/]")
+        return
+    path = ui.abs_path(arg.strip().strip('"').strip("'"))
+    try:
+        path = path.resolve()
+    except OSError:
+        pass
+    if not path.is_dir():
+        console.print(f"[yellow]Folder tidak ditemukan: {rich_escape(str(path))}[/]")
+        return
+    if str(path) in ui.extra_dirs or path == ui.repo.resolve():
+        console.print(f"[dim]{rich_escape(str(path))} sudah bisa dipakai Claude.[/]")
+        return
+    dirs = ui.extra_dirs + [str(path)]
+    try:
+        await apply_flags(client, ui, permissions={"additionalDirectories": [str(UPLOAD_DIR), *dirs]})
+    except Exception as e:
+        console.print(f"[red]✗ Folder tidak bisa ditambahkan: {rich_escape(str(e) or type(e).__name__)}[/]")
+        return
+    ui.extra_dirs = dirs
+    console.print(f"[green]✓ Claude sekarang boleh bekerja di {rich_escape(str(path))} juga[/] [dim](sampai "
+                  "claude-code-mini ditutup; di mode acceptEdits, edit di sana langsung diterapkan)[/]")
+
+
+async def rename_current(ui: UI, arg: str) -> None:
+    """/rename <judul>: ganti nama percakapan ini (nama yang tampil di /resume dan sidebar GUI)."""
+    title = oneline(arg)[:100]
+    sid = ui.session_id
+    if not sid:
+        console.print("[yellow]Belum ada percakapan untuk diberi nama: kirim pesan pertama dulu.[/]")
+        return
+    if not title:
+        now = next((session_title(s) for s in session_infos(ui.repo, 200) if s.session_id == sid), "")
+        console.print(f"Nama percakapan ini: [bold]{rich_escape(now or '(belum ada)')}[/]\n[dim]Ganti dengan: "
+                      "/rename <judul baru>[/]")
+        return
+    if rename_session is None:
+        console.print("[red]SDK ini belum mendukung ganti nama. Update dengan: claude-code-mini --update[/]")
+        return
+    try:
+        await asyncio.to_thread(rename_session, sid, title, str(ui.repo))
+    except Exception as e:
+        console.print(f"[red]✗ Gagal mengganti nama: {rich_escape(str(e))}[/]")
+        return
+    console.print(f"[green]✓ Percakapan ini sekarang bernama:[/] {rich_escape(title)}")
 
 
 async def handle_command(cmd: str, client: ClaudeSDKClient, ui: UI) -> Any:
@@ -129,6 +258,12 @@ async def handle_command(cmd: str, client: ClaudeSDKClient, ui: UI) -> Any:
             await client.set_permission_mode(arg)
             args.mode = arg
             console.print(f"[green]✓ Mode izin diganti ke {arg}[/]")
+    elif name == "/permissions":
+        await show_permissions(ui, arg)
+    elif name == "/add-dir":
+        await add_dir(client, ui, arg)
+    elif name == "/rename":
+        await rename_current(ui, arg)
     elif name == "/allow":
         if arg == "reset":
             ui.session_allow.clear()
@@ -138,6 +273,8 @@ async def handle_command(cmd: str, client: ClaudeSDKClient, ui: UI) -> Any:
             console.print(f"[bold]Izin sesi:[/] {', '.join(sorted(ui.session_allow)) or '(belum ada)'}")
             rules = settings_rules(ui.repo)
             console.print("[bold]Aturan tersimpan:[/] " + ("\n  " + "\n  ".join(rules) if rules else "(belum ada)"))
+            if rules:
+                console.print("[dim]Mencabut aturan tersimpan: /permissions[/]")
     elif name == "/resume":
         if arg:  # /resume <session id>: dari sidebar riwayat di GUI, atau diketik langsung
             sid = arg
@@ -306,6 +443,7 @@ def build_options(ui: UI, resume_id: str | None = None, continue_last: bool = Fa
     with contextlib.suppress(OSError):
         UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
         kwargs["add_dirs"] = [str(UPLOAD_DIR)]  # lampiran (GUI, atau gambar yang ditempel di terminal) boleh dibaca Claude
+    kwargs["add_dirs"] = [*kwargs.get("add_dirs", []), *ui.extra_dirs]  # /add-dir tetap berlaku saat menyambung ulang
     if getattr(ui, "gui", False):
         kwargs["include_partial_messages"] = True  # jawaban mengalir di browser saat ditulis
     if a.effort:

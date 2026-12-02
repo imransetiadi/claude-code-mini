@@ -636,7 +636,19 @@ container/VM sekali pakai, ada jalan pintas: `IS_SANDBOX=1 claude-code-mini . --
 
 - `/allow` menampilkan tool yang otomatis diizinkan, izin sesi, dan aturan yang tersimpan di `.claude/settings*.json`.
 - `/allow reset` menghapus izin sesi (file aturan tidak diubah).
-- Aturan permanen dicabut dengan mengedit `.claude/settings.local.json` di proyek (bagian `permissions.allow`).
+- `/permissions` menampilkan aturan izin yang tersimpan, bernomor, lengkap dengan file asalnya. `/permissions hapus 2`
+  mencabut aturan nomor 2 dari filenya; Claude akan ditanya lagi mulai pesan berikutnya.
+
+```text
+› /permissions
+Aturan izin tersimpan di proyek ini:
+   1. Bash(npm test)  boleh tanpa tanya · .claude/settings.local.json (hanya di komputer ini)
+   2. WebFetch(domain:docs.python.org)  boleh tanpa tanya · .claude/settings.json (ikut di git, …)
+Cabut satu aturan: /permissions hapus <nomor>
+```
+
+- `/add-dir ../lib-bersama` memberi Claude izin bekerja di folder lain juga, sampai claude-code-mini ditutup. Di mode
+  `acceptEdits`, edit di folder itu langsung diterapkan, sama seperti di folder proyek.
 
 ### 6.7 Claude bertanya (pilihan ganda)
 
@@ -1054,6 +1066,24 @@ claude-code-mini . --budget 3 -p "/goal semua test lulus (pytest -q exit 0), mak
 
 - Banner tidak ditampilkan; aktivitas dan jawaban Claude dicetak sebagai teks biasa.
 - Prompt yang diawali `/` dikirim apa adanya, misalnya `-p "/compact"` atau `-p "/goal …"`.
+- **Input dari pipe** ikut dikirim di belakang prompt (maksimal 1 juta karakter), misalnya
+  `git diff | claude-code-mini . -p "review perubahan ini"` atau `claude-code-mini . -p "kenapa gagal?" < build.log`.
+  Pakai `-p -` kalau seluruh prompt-nya berasal dari pipe: `cat tugas.txt | claude-code-mini . -p -`.
+- **`--output-format json`** mencetak satu objek JSON di stdout, sementara aktivitas Claude tetap tampil di stderr.
+  Cocok untuk skrip dan CI:
+
+  ```bash
+  claude-code-mini . -p "ringkas README" --output-format json > hasil.json
+  ```
+
+  ```json
+  {"type": "result", "is_error": false, "exit_code": 0, "result": "…jawaban Claude…",
+   "session_id": "9f09…", "model": "claude-sonnet-5-5", "num_turns": 1, "duration_ms": 4210,
+   "cost_usd": 0.0123, "usage": {"input_tokens": 1200, "output_tokens": 310, …}, "error": null}
+  ```
+
+  Saat gagal, `is_error` bernilai `true`, `exit_code` sama dengan exit code proses, dan `error` berisi alasannya
+  (misalnya izin yang tidak bisa ditanyakan tanpa terminal). Ambil jawabannya dengan `jq -r .result hasil.json`.
 - claude-code-mini menunggu tugas background selesai sebelum keluar, paling lama 30 menit (atur dengan
   `CCMINI_BG_TIMEOUT`, dalam detik; `0` = tanpa batas). Kalau batasnya terlewati, exit code-nya 1.
 - Kalau goal belum selesai, perintah untuk melanjutkannya ikut ditampilkan:
@@ -1463,10 +1493,12 @@ dihentikan dan pesan baru ditolak.
 usage: claude-code-mini [-h] [--model MODEL]
                         [--mode {default,acceptEdits,plan,auto,bypassPermissions,dontAsk}]
                         [--effort {low,medium,high,xhigh,max}]
-                        [--budget BUDGET] [--yolo] [-c] [-r [SESSION_ID]]
-                        [-p PROMPT] [--buffer-mb BUFFER_MB] [--setup]
-                        [--update] [--set-key] [--doctor] [--version] [--gui]
-                        [--port PORT] [--no-browser] [-w [NAMA]]
+                        [--budget BUDGET] [--on-limit {otomatis,manual,tanya}]
+                        [--yolo] [-c] [-r [SESSION_ID]] [-p PROMPT]
+                        [--output-format {text,json}] [--buffer-mb BUFFER_MB]
+                        [--setup] [--update] [--set-key] [--doctor]
+                        [--version] [--gui] [--port PORT] [--no-browser]
+                        [--host ALAMAT] [--allow-host NAMA] [-w [NAMA]]
                         [repo]
 ```
 
@@ -1481,7 +1513,8 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `--yolo` | semua tool tanpa tanya (`bypassPermissions`) |
 | `-c`, `--continue` | lanjutkan percakapan terakhir |
 | `-r`, `--resume [ID]` | lanjutkan percakapan lama (tanpa ID: pilih dari daftar) |
-| `-p`, `--print PROMPT` | sekali jalan lalu keluar (exit code di bagian 13) |
+| `-p`, `--print PROMPT` | sekali jalan lalu keluar (exit code di bagian 13); `-p -` = prompt dari pipe |
+| `--output-format json` | mode `-p`: hasil sebagai satu objek JSON di stdout (bagian 13) |
 | `--buffer-mb MB` | batas ukuran output tool (bawaan: 64) |
 | `--setup` | pasang/update library dan perintah `claude-code-mini` |
 | `--update` | unduh versi terbaru dari GitHub, lalu perbarui library (bagian 17) |
@@ -1509,6 +1542,9 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `/export [file]` | simpan percakapan ke file Markdown (bagian 9) |
 | `/mode [nama]` | lihat atau ganti mode izin |
 | `/allow` / `/allow reset` | lihat izin / hapus izin sesi |
+| `/permissions` / `/permissions hapus N` | aturan izin tersimpan, bernomor / cabut aturan nomor N (bagian 6.6) |
+| `/add-dir [folder]` | izinkan Claude bekerja di folder lain juga, sampai sesi ditutup (bagian 6.6) |
+| `/rename [judul]` | lihat atau ganti nama percakapan ini |
 | `/tasks` / `/tasks <no>` / `/tasks log` | daftar tugas background / detail / log on-off |
 | `/stop <no>` / `/stop all` | hentikan tugas background (alias `/kill`) |
 | `/goal [kondisi]` / `/goal clear` | set goal atau lihat status / batalkan goal |
