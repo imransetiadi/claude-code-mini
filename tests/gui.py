@@ -251,7 +251,7 @@ def test_flow(g):
           and 'id="sr" class="sr-only" role="status" aria-live="polite"' in page_html
           and 'aria-autocomplete="list" aria-controls="sugg"' in page_html and 'id="sugg" role="listbox"' in page_html
           and 'id="errtoast" class="toast on" role="alert"' in page_html and "e.isComposing || e.keyCode === 229" in page_html
-          and "--faint:#949494" in page_html and "--faint:#6B6B73" in page_html, "atribut aksesibilitas hilang")
+          and "--faint:#8399C2" in page_html and "--faint:#6B6B73" in page_html, "atribut aksesibilitas hilang")
     check("G29 logo atom bercincin: favicon SVG (3 orbit + inti + elektron + cincin), tanda di bar atas dan layar kosong",
           icon and icon.group(1).count("%3Cellipse") >= 3 and icon.group(1).count("%3Ccircle") >= 4
           and icon.group(1).count("%3Cpath") >= 2 and 'class="lr"' in page_html

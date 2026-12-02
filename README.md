@@ -94,7 +94,7 @@ multiplies, fixes it, and runs the tests again. The last line sums up which file
   reconnect after a crash.
 - **Copy answers and commands**: every code block in Claude's answers gets a number (`📋 /copy 2` in the terminal,
   a copy button in the GUI). `/copy` copies the last answer and `/copy 2` that code block, also over SSH.
-- **A GUI that feels like a chat app**: a calm, flat design (dark, light, or following your system) built on the visual rules of [ai-design-skills](https://github.com/imransetiadi/ai-design-skills): the Geist typeface, Phosphor icons, one spacing and type scale; answers
+- **A GUI that feels like a chat app**: a "neon space" dark theme (a starry deep-navy background with glowing neon-blue accents), plus a flat light theme or following your system, built on the visual rules of [ai-design-skills](https://github.com/imransetiadi/ai-design-skills): the Geist typeface, Phosphor icons, one spacing and type scale; answers
   stream in as Claude writes them; a history sidebar lists the conversations in the project folder, grouped by day,
   with search, rename and delete; attach files and images with 📎, drag and drop, or paste, with previews in the
   chat; a soft chime and a browser notification when Claude finishes or needs your permission while you are in

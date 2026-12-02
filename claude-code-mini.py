@@ -7625,23 +7625,27 @@ GUI_HTML = r'''<!doctype html>
 <style>
 /* Sistem desain: aturan Part B dari github.com/imransetiadi/ai-design-skills (landing-page-design).
    Huruf Geist (satu keluarga; Geist Mono hanya untuk kode/data), skala teks Tailwind dengan gaya bernama,
-   spasi 2/4/8/12/16/24/32/40/48/64, radius Tailwind (+ rumus radius bertumpuk), latar datar tanpa gradien,
-   border selalu keliling, ikon Phosphor, gerak cubic-bezier(0.22,1,0.36,1) hanya pada transform/opacity. */
+   spasi 2/4/8/12/16/24/32/40/48/64, radius Tailwind (+ rumus radius bertumpuk), border selalu keliling, ikon
+   Phosphor, gerak cubic-bezier(0.22,1,0.36,1) hanya pada transform/opacity.
+   Tema gelap (bawaan) = "neon luar angkasa": latar ruang angkasa biru-hitam dengan bintang dan nebula, aksen biru
+   neon yang berpendar (glow) pada fokus, tombol utama, dan elemen aktif. Tema terang tetap datar. */
 @font-face { font-family: "Geist"; src: url("/font/geist.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
 @font-face { font-family: "Geist Mono"; src: url("/font/geist-mono.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
 :root {
   color-scheme: dark;
-  /* latar gelap: hanya #000000 #181818 #1F1F1F #272727 #313131 #131209 */
-  --bg:#000000; --panel:#181818; --raised:#1F1F1F; --hover:#272727; --active:#313131; --code:#131209;
-  --glass:rgba(24,24,24,.82);
-  --text:#EDEDED; --muted:#A1A1A1; --faint:#949494;
-  --border:rgba(255,255,255,.08); --border2:rgba(255,255,255,.14);
-  --accent:#8AB4FF; --accent-soft:rgba(138,180,255,.12); --accent-line:rgba(138,180,255,.55);
-  --primary:#EDEDED; --primary-fg:#000000;
-  --ok:#4ADE80; --err:#F87171; --warn:#FBBF24; --link:#8AB4FF;
-  --hero-from:#FFFFFF; --hero-to:#9B9B9B;
-  --shadow:0 16px 40px rgba(0,0,0,.55);
-  --c0:#EDEDED; --c1:#F87171; --c2:#4ADE80; --c3:#FBBF24; --c4:#60A5FA; --c5:#C084FC; --c6:#22D3EE; --c7:#A1A1A1; --c8:#737373; --c9:#FCA5A5; --c10:#86EFAC; --c11:#FDE68A; --c12:#93C5FD; --c13:#D8B4FE; --c14:#67E8F9; --c15:#FFFFFF;
+  /* luar angkasa: biru-hitam pekat, panel biru malam; semua teks lolos kontras WCAG AA di atas --raised */
+  --bg:#02040C; --panel:#091127; --raised:#0E1A38; --hover:#14244B; --active:#1A2F5E; --code:#050B1D;
+  --glass:rgba(5,10,28,.72);
+  --text:#E8F3FF; --muted:#9DB4D9; --faint:#8399C2;
+  --border:rgba(77,170,255,.16); --border2:rgba(77,170,255,.30);
+  --accent:#38BDFF; --accent-soft:rgba(56,189,255,.14); --accent-line:rgba(56,189,255,.62);
+  --primary:#2BA6FF; --primary-fg:#00101F;
+  --ok:#34F5C5; --err:#FF5C8A; --warn:#FFC857; --link:#6FD0FF;
+  --hero-from:#9AF6FF; --hero-to:#5B7CFF;
+  --shadow:0 16px 48px rgba(0,0,0,.65), 0 0 32px rgba(56,189,255,.08);
+  --glow:0 0 0 1px rgba(56,189,255,.40), 0 0 16px rgba(56,189,255,.40), 0 0 40px rgba(56,189,255,.16);
+  --glow-soft:0 0 0 1px rgba(56,189,255,.22), 0 0 20px rgba(56,189,255,.14);
+  --c0:#E8F3FF; --c1:#FF5C8A; --c2:#34F5C5; --c3:#FFC857; --c4:#38BDFF; --c5:#B794FF; --c6:#22E6FF; --c7:#9DB4D9; --c8:#6F84AD; --c9:#FF8FB0; --c10:#7DFADB; --c11:#FFE08A; --c12:#8AD8FF; --c13:#D2BDFF; --c14:#8AF3FF; --c15:#FFFFFF;
   --sans: "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "Geist Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, "Cascadia Mono", Consolas, "Liberation Mono", monospace;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
@@ -7659,6 +7663,7 @@ GUI_HTML = r'''<!doctype html>
   --ok:#166534; --err:#B91C1C; --warn:#92400E; --link:#1D4ED8;
   --hero-from:#000000; --hero-to:#666666;
   --shadow:0 12px 32px rgba(0,0,0,.12);
+  --glow:none; --glow-soft:none;
   --c0:#0A0A0A; --c1:#DC2626; --c2:#15803D; --c3:#B45309; --c4:#2563EB; --c5:#7E22CE; --c6:#0E7490; --c7:#52525B; --c8:#8A8A93; --c9:#EF4444; --c10:#16A34A; --c11:#CA8A04; --c12:#3B82F6; --c13:#9333EA; --c14:#0891B2; --c15:#0A0A0A;
 }
 * { box-sizing: border-box; }
@@ -8139,6 +8144,125 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
   header .repo { display: none; }
   .ask .opts button > small { flex-basis: 100%; padding-left: 28px; }
 }
+/* ================================================================ tema gelap: neon luar angkasa
+   Hanya berlaku di tema gelap. Latar: nebula (gradien radial) + dua lapis bintang yang bergeser sangat pelan dan
+   berkelip; semuanya di lapisan fixed di belakang isi (z-index -1), tanpa gambar eksternal (CSP 'self'). */
+:root:not([data-theme="light"]) body {
+  background:
+    radial-gradient(1100px 620px at 88% -12%, rgba(56,120,255,.22), transparent 62%),
+    radial-gradient(900px 560px at -8% 108%, rgba(34,230,255,.12), transparent 60%),
+    radial-gradient(700px 420px at 50% 120%, rgba(150,100,255,.10), transparent 65%),
+    radial-gradient(ellipse at 50% 40%, #060D24 0%, #02040C 72%);
+  background-attachment: fixed;
+}
+:root:not([data-theme="light"]) body::before,
+:root:not([data-theme="light"]) body::after {
+  content: ""; position: fixed; inset: -50% -50% -50% -50%; z-index: -1; pointer-events: none; will-change: transform, opacity;
+}
+:root:not([data-theme="light"]) body::before {  /* bintang kecil, rapat */
+  background-image:
+    radial-gradient(1px 1px at 23px 41px, rgba(255,255,255,.85), transparent 60%),
+    radial-gradient(1px 1px at 97px 163px, rgba(180,225,255,.75), transparent 60%),
+    radial-gradient(1px 1px at 151px 77px, rgba(255,255,255,.6), transparent 60%),
+    radial-gradient(1px 1px at 211px 199px, rgba(150,210,255,.7), transparent 60%),
+    radial-gradient(1px 1px at 61px 227px, rgba(255,255,255,.5), transparent 60%),
+    radial-gradient(1.5px 1.5px at 183px 23px, rgba(140,220,255,.9), transparent 60%);
+  background-size: 240px 240px;
+  animation: stars-drift 220s linear infinite, twinkle 7s ease-in-out infinite;
+}
+:root:not([data-theme="light"]) body::after {  /* bintang besar yang bercahaya, jarang */
+  background-image:
+    radial-gradient(2px 2px at 71px 113px, rgba(120,210,255,.95), transparent 60%),
+    radial-gradient(1.5px 1.5px at 333px 287px, rgba(255,255,255,.9), transparent 60%),
+    radial-gradient(2.5px 2.5px at 421px 61px, rgba(90,190,255,.8), transparent 60%),
+    radial-gradient(1.5px 1.5px at 197px 431px, rgba(200,180,255,.8), transparent 60%);
+  background-size: 520px 520px;
+  animation: stars-drift 420s linear infinite reverse, twinkle 11s ease-in-out infinite 2s;
+  opacity: .8;
+}
+@keyframes stars-drift { to { transform: translate3d(240px, 120px, 0); } }
+@keyframes twinkle { 50% { opacity: .55; } }
+
+:root:not([data-theme="light"]) ::selection { background: rgba(56,189,255,.32); color: #FFFFFF; }
+:root:not([data-theme="light"]) * { scrollbar-color: rgba(56,189,255,.35) transparent; }
+:root:not([data-theme="light"]) ::-webkit-scrollbar-thumb { background: rgba(56,189,255,.30); }
+:root:not([data-theme="light"]) ::-webkit-scrollbar-thumb:hover { background: rgba(56,189,255,.55); }
+:root:not([data-theme="light"]) :is(button, select, input, a, summary):focus-visible { box-shadow: var(--glow); }
+:root:not([data-theme="light"]) .composer textarea:focus-visible { box-shadow: none; }  /* composer-nya sendiri yang menyala */
+
+/* bar atas & dock: kaca gelap dengan garis neon tipis */
+:root:not([data-theme="light"]) header { border-bottom-color: rgba(56,189,255,.22); box-shadow: 0 1px 0 rgba(56,189,255,.10), 0 12px 32px rgba(0,8,30,.45); }
+:root:not([data-theme="light"]) #dock { border-top-color: rgba(56,189,255,.22); box-shadow: 0 -1px 0 rgba(56,189,255,.10), 0 -12px 32px rgba(0,8,30,.45); }
+:root:not([data-theme="light"]) .logo { filter: drop-shadow(0 0 6px rgba(56,189,255,.55)); }
+:root:not([data-theme="light"]) .brand .name { background: linear-gradient(90deg, #E8F3FF, #8AD8FF); -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+/* tombol: tombol utama = gradien neon yang berpendar */
+:root:not([data-theme="light"]) button.primary { background: linear-gradient(135deg, #22E6FF 0%, #2BA6FF 45%, #5B7CFF 100%); border-color: rgba(120,220,255,.7);
+  color: #00101F; box-shadow: var(--glow); }
+:root:not([data-theme="light"]) button.primary:hover:not(:disabled) { background: linear-gradient(135deg, #22E6FF 0%, #2BA6FF 45%, #5B7CFF 100%); opacity: 1;
+  box-shadow: 0 0 0 1px rgba(120,220,255,.6), 0 0 24px rgba(56,189,255,.6), 0 0 56px rgba(56,189,255,.25); }
+:root:not([data-theme="light"]) button:hover:not(:disabled):not(.primary) { border-color: var(--accent-line); }
+:root:not([data-theme="light"]) .iconbtn:hover:not(:disabled) { color: var(--accent); }
+:root:not([data-theme="light"]) .chg-tabs button.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-line); box-shadow: var(--glow-soft); }
+
+/* layar kosong: logo melayang dengan halo, judul gradien neon */
+:root:not([data-theme="light"]) .empty .big { position: relative; }
+:root:not([data-theme="light"]) .empty .big::before { content: ""; position: absolute; left: 50%; top: 50%; width: 160px; height: 160px; margin: -80px 0 0 -80px;
+  border-radius: 9999px; background: radial-gradient(circle, rgba(56,189,255,.35), rgba(91,124,255,.12) 45%, transparent 70%); animation: halo 6s var(--ease) infinite; }
+:root:not([data-theme="light"]) .empty .big .logo { position: relative; animation: float 6s var(--ease) infinite; filter: drop-shadow(0 0 14px rgba(56,189,255,.75)); }
+@keyframes float { 50% { transform: translateY(-6px); } }
+@keyframes halo { 50% { opacity: .55; transform: scale(1.08); } }
+:root:not([data-theme="light"]) .empty h2 { filter: drop-shadow(0 0 18px rgba(56,189,255,.35)); }
+:root:not([data-theme="light"]) .empty .ideas button { background: rgba(9,17,39,.72); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+:root:not([data-theme="light"]) .empty .ideas button:hover { border-color: var(--accent-line); box-shadow: var(--glow-soft); background: rgba(14,26,56,.85); }
+
+/* gelembung, kartu, dan panel: kaca biru malam di atas langit berbintang */
+:root:not([data-theme="light"]) .user { background: linear-gradient(135deg, rgba(43,166,255,.20), rgba(91,124,255,.16)); border-color: rgba(56,189,255,.42);
+  box-shadow: 0 0 24px rgba(56,189,255,.10); }
+:root:not([data-theme="light"]) .tool, :root:not([data-theme="light"]) details.thinking, :root:not([data-theme="light"]) .changes-card {
+  background: rgba(9,17,39,.78); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+:root:not([data-theme="light"]) .tool.run { box-shadow: var(--glow-soft); }
+:root:not([data-theme="light"]) .ask { background: rgba(9,17,39,.88); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 0 0 1px rgba(255,200,87,.25), 0 0 28px rgba(255,200,87,.12); }
+:root:not([data-theme="light"]) .ask.questions { box-shadow: var(--glow-soft); }
+:root:not([data-theme="light"]) .ask.done { box-shadow: none; }
+:root:not([data-theme="light"]) .ask .opts button.chosen { box-shadow: var(--glow-soft); }
+:root:not([data-theme="light"]) .md pre, :root:not([data-theme="light"]) .tool details pre { border-color: rgba(56,189,255,.18); box-shadow: inset 0 0 24px rgba(56,189,255,.05); }
+:root:not([data-theme="light"]) .md code { border-color: rgba(56,189,255,.22); color: #BFE8FF; }
+:root:not([data-theme="light"]) .md pre code { color: inherit; }
+:root:not([data-theme="light"]) .md a { text-shadow: 0 0 12px rgba(111,208,255,.45); }
+:root:not([data-theme="light"]) .convtitle::before, :root:not([data-theme="light"]) .convtitle::after {
+  background: linear-gradient(90deg, transparent, rgba(56,189,255,.45), transparent); }
+
+/* kolom pesan: menyala saat dipakai */
+:root:not([data-theme="light"]) .composer { background: rgba(9,17,39,.85); border-color: rgba(56,189,255,.30); }
+:root:not([data-theme="light"]) .composer:focus-within { border-color: rgba(120,220,255,.75); box-shadow: var(--glow); }
+:root:not([data-theme="light"]) #send:not(:disabled) { box-shadow: var(--glow); }
+:root:not([data-theme="light"]) #working .beat { filter: drop-shadow(0 0 4px rgba(255,92,138,.8)); }
+:root:not([data-theme="light"]) .rdot.rd-busy { box-shadow: 0 0 8px var(--accent); }
+:root:not([data-theme="light"]) #conn::before { box-shadow: 0 0 8px var(--ok); }
+:root:not([data-theme="light"]) #conn.lost::before { box-shadow: 0 0 8px var(--err); }
+:root:not([data-theme="light"]) footer select, :root:not([data-theme="light"]) footer .pill { background: rgba(14,26,56,.8); }
+:root:not([data-theme="light"]) .reply.draft .md::after { text-shadow: 0 0 8px var(--accent); }
+
+/* sidebar, panel Perubahan, menu, dialog */
+:root:not([data-theme="light"]) #side, :root:not([data-theme="light"]) #changes { background: rgba(6,12,30,.86); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); }
+:root:not([data-theme="light"]) .sess.on { background: var(--accent-soft); border-color: var(--accent-line); box-shadow: var(--glow-soft); }
+:root:not([data-theme="light"]) .menu, :root:not([data-theme="light"]) #sugg { background: rgba(9,17,39,.94); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  border-color: rgba(56,189,255,.32); }
+:root:not([data-theme="light"]) #usage, :root:not([data-theme="light"]) #choice { background: rgba(9,17,39,.94); border-color: rgba(56,189,255,.38);
+  box-shadow: var(--shadow), var(--glow-soft); }
+:root:not([data-theme="light"]) #usage::backdrop, :root:not([data-theme="light"]) #choice::backdrop { background: rgba(1,3,12,.7); backdrop-filter: blur(4px); }
+:root:not([data-theme="light"]) .kpi { background: rgba(14,26,56,.7); }
+:root:not([data-theme="light"]) .kpi .v { color: #FFFFFF; text-shadow: 0 0 16px rgba(56,189,255,.45); }
+:root:not([data-theme="light"]) .ucol .bar { filter: drop-shadow(0 0 4px rgba(56,189,255,.6)); }
+:root:not([data-theme="light"]) .hbar .fill { background: linear-gradient(90deg, #2BA6FF, #22E6FF); box-shadow: 0 0 10px rgba(56,189,255,.5); }
+:root:not([data-theme="light"]) .toast { background: rgba(9,17,39,.94); border-color: rgba(56,189,255,.38); box-shadow: var(--shadow), var(--glow-soft); }
+:root:not([data-theme="light"]) #tobottom { background: rgba(9,17,39,.9); box-shadow: var(--glow-soft); }
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-theme="light"]) body::before, :root:not([data-theme="light"]) body::after { animation: none !important; }
+}
+
 </style>
 </head>
 <body>
@@ -9681,10 +9805,12 @@ loadActions();
 GUI_LOCKED_HTML = r'''<!doctype html>
 <html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>claude-code-mini</title>
-<style>body{font:400 16px/24px system-ui,-apple-system,"Segoe UI",sans-serif;background:#000000;color:#EDEDED;display:flex;
+<style>body{font:400 16px/24px system-ui,-apple-system,"Segoe UI",sans-serif;color:#E8F3FF;display:flex;
+background:radial-gradient(900px 520px at 85% -10%,rgba(56,120,255,.22),transparent 62%),radial-gradient(ellipse at 50% 40%,#060D24 0%,#02040C 72%);
 align-items:center;justify-content:center;min-height:100vh;margin:0;padding:16px;box-sizing:border-box}
-div{max-width:560px;padding:24px;border:1px solid rgba(255,255,255,.14);border-radius:16px;background:#181818}
-b{color:#EDEDED;font-weight:600}code{font:400 14px/20px ui-monospace,Menlo,Consolas,monospace;color:#EDEDED}</style></head>
+div{max-width:560px;padding:24px;border:1px solid rgba(56,189,255,.38);border-radius:16px;background:rgba(9,17,39,.92);
+box-shadow:0 0 0 1px rgba(56,189,255,.12),0 0 32px rgba(56,189,255,.18)}
+b{color:#E8F3FF;font-weight:600}code{font:400 14px/20px ui-monospace,Menlo,Consolas,monospace;color:#BFE8FF}</style></head>
 <body><div><p><svg viewBox="0 0 256 256" width="24" height="24" aria-hidden="true" style="vertical-align:-5px;margin-right:8px"><mask id="lka" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256"><rect width="256" height="256" fill="#fff"/><g fill="#000"><circle cx="128" cy="43.2" r="22"/><circle cx="201.4" cy="170.4" r="22"/><circle cx="54.6" cy="170.4" r="22"/></g><path d="M252 128A124 30 0 0 1 4 128" fill="none" stroke="#000" stroke-width="29"/></mask><mask id="lkb" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256"><rect width="256" height="256" fill="#fff"/><g transform="translate(128 128) scale(0.8) translate(-128 -128)" fill="none" stroke="#000" stroke-width="37.5"><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(90 128 128)"/><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(30 128 128)"/><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(150 128 128)"/></g><g fill="#000"><circle cx="128" cy="128" r="30"/><circle cx="128" cy="43.2" r="22"/><circle cx="201.4" cy="170.4" r="22"/><circle cx="54.6" cy="170.4" r="22"/></g></mask><g mask="url(#lkb)"><path d="M252 128A124 30 0 0 0 4 128" fill="none" stroke="#8AB4FF" stroke-width="15" stroke-linecap="round"/></g><g mask="url(#lka)"><g transform="translate(128 128) scale(0.8) translate(-128 -128)" fill="none" stroke="#EDEDED" stroke-width="20"><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(90 128 128)"/><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(30 128 128)"/><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(150 128 128)"/></g></g><g fill="#8AB4FF"><circle cx="128" cy="128" r="23"/><circle cx="128" cy="43.2" r="15"/><circle cx="201.4" cy="170.4" r="15"/><circle cx="54.6" cy="170.4" r="15"/></g><path d="M252 128A124 30 0 0 1 4 128" fill="none" stroke="#8AB4FF" stroke-width="15" stroke-linecap="round"/></svg><b>claude-code-mini</b></p>
 <p>Halaman ini butuh token. Buka lewat URL lengkap yang dicetak di terminal saat menjalankan
 <code>claude-code-mini --gui</code> (alamat yang berakhiran <code>/?t=…</code>).</p></div></body></html>

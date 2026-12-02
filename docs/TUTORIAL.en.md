@@ -430,7 +430,10 @@ browser. The terminal stays open and shows the address:
 ("The browser is open. Keep this terminal open; Ctrl+C (or /exit in the GUI) to stop.") Everything works as in the
 terminal; only the presentation differs:
 
-- **Theme.** The GUI has a flat design (Geist type, Phosphor icons): dark by default, with a light variant. The
+- **Theme.** The default is a "neon space" dark theme: a starry deep-navy background with a faint nebula and neon-blue
+  accents that glow on the main buttons, the message field in use and active choices (Geist type, Phosphor icons); a
+  flat light variant is there too. The stars drift very slowly and stay still when your system asks for reduced
+  motion. The
   moon/sun button in the top bar switches between dark, light and "follow my system"; the choice is remembered.
 - **Start page.** A new conversation opens with four starter prompts you can click (explain the project, find
   bugs, write tests, summarize changes); the text lands in the message box, where you can edit it first.

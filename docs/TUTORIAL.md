@@ -416,7 +416,9 @@ bawaan. Terminalnya tetap terbuka dan menampilkan alamatnya:
 
 Isinya sama dengan versi terminal, hanya tampilannya berbeda:
 
-- **Tema.** Tampilannya datar dan tenang (huruf Geist, ikon Phosphor): gelap sebagai bawaan, dengan varian terang.
+- **Tema.** Tema bawaan "neon luar angkasa": latar biru-hitam berbintang dengan nebula samar, aksen biru neon yang
+  berpendar di tombol utama, kolom ketik yang sedang dipakai, dan pilihan aktif (huruf Geist, ikon Phosphor); ada juga
+  varian terang yang datar. Bintangnya bergerak sangat pelan dan diam kalau sistem diatur "kurangi gerakan".
   Tombol bulan/matahari di bar atas berganti antara gelap, terang, dan "ikuti sistem"; pilihannya diingat.
 - **Halaman awal.** Percakapan baru dibuka dengan empat saran pembuka yang bisa diklik (jelaskan proyek, cari bug,
   tulis test, ringkas perubahan); teksnya masuk ke kolom pesan dan bisa kamu ubah dulu.
