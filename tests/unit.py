@@ -1102,6 +1102,74 @@ check("M27 perm_reason: alasan generik disembunyikan, yang dikenal diterjemahkan
       and ng.perm_reason("This command contains multiple operations.") == "command ini berisi beberapa operasi"
       and ng.perm_reason("Matched rule Bash(rm:*)") == "Matched rule Bash(rm:*)")
 
+# ============ A) ikon aplikasi (--setup) dan --app ============
+import struct as _struct, shutil as _sh2
+from pathlib import PurePosixPath as _PP  # path Linux/macOS contoh, juga saat tes jalan di Windows
+appdir = Path(_tf.mkdtemp())
+try:
+    ico = ng.ico_bytes(); png256 = ng._icon_bytes(256); png512 = ng._icon_bytes(512)
+    check("A1 ikon PNG 256/512 tertanam dan valid",
+          png256[:8] == b"\x89PNG\r\n\x1a\n" and _struct.unpack(">II", png256[16:24]) == (256, 256)
+          and _struct.unpack(">II", png512[16:24]) == (512, 512))
+    check("A2 .ico: header benar, satu gambar PNG di offset 22",
+          ico[:6] == b"\0\0\1\0\1\0" and _struct.unpack("<II", ico[14:22]) == (len(png256), 22) and ico[22:] == png256)
+    icns = ng.icns_bytes()
+    check("A3 .icns: magic + panjang total + ic08/ic09", icns[:4] == b"icns"
+          and _struct.unpack(">I", icns[4:8])[0] == len(icns) and icns[8:12] == b"ic08" and b"ic09" in icns)
+    check("A4 Exec= .desktop: path dengan spasi/$ dikutip dan di-escape",
+          ng.desktop_exec_arg("/usr/bin/x") == "/usr/bin/x" and ng.desktop_exec_arg("/home/a b/x") == '"/home/a b/x"'
+          and ng.desktop_exec_arg('/h/a$b"c') == '"/h/a\\$b\\"c"' and ng.desktop_exec_arg("/h/50%") == '"/h/50%%"')
+    entry = appdir / "apps" / "claude-code-mini.desktop"
+    made = ng.install_linux_app(_PP("/home/a b/.local/bin/claude-code-mini"), entry, appdir / "icons")
+    txt = entry.read_text(encoding="utf-8")
+    check("A5 Linux: file .desktop (Terminal=true, --app %f, aksi GUI) + ikon PNG",
+          made == [entry] and 'Exec="/home/a b/.local/bin/claude-code-mini" --app %f' in txt and "Terminal=true" in txt
+          and "--app --gui" in txt and f"Icon={appdir / 'icons' / 'claude-code-mini.png'}" in txt
+          and (appdir / "icons" / "claude-code-mini.png").read_bytes() == png512, txt)
+    script = ng.mac_applescript(_PP('/Users/a "b"/.local/bin/claude-code-mini'))
+    check("A6 macOS: skrip applet memanggil launcher --app (path di-escape), ada pilihan GUI dan seret-folder",
+          '"\'/Users/a \\"b\\"/.local/bin/claude-code-mini\'"' in script and '" --app "' in script
+          and "on open dropped" in script and '" --gui"' in script, script[:400])
+    if sys.platform == "darwin":
+        app = appdir / "Applications" / "Claude Code Mini.app"
+        made = ng.install_mac_app(Path("/x/claude-code-mini"), app)
+        again = ng.install_mac_app(Path("/x/claude-code-mini"), app)  # --setup berikutnya: diganti, bukan gagal
+        res = app / "Contents" / "Resources"
+        check("A7 macOS: .app dibuat osacompile, ikon diganti, bundle id kita, bisa dibuat ulang",
+              made == again == [app] and ng._ours_mac(app) and not (res / "Assets.car").exists()
+              and any(p.read_bytes() == icns for p in res.glob("*.icns")), str(list(res.iterdir())))
+        other = appdir / "Applications" / "Other.app"; (other / "Contents").mkdir(parents=True)
+        try:
+            ng.install_mac_app(Path("/x"), other); clobber = True
+        except OSError:
+            clobber = False
+        check("A8 macOS: .app lain dengan nama yang sama tidak ditimpa", not clobber and other.exists())
+    saved_cfg2 = ng.CONFIG_FILE
+    ng.CONFIG_FILE = appdir / "cfg" / "config.json"; ng.CONFIG_FILE.parent.mkdir()
+    try:
+        (appdir / "proj").mkdir(); (appdir / "proj" / "f.txt").write_text("x")
+        a = argparse.Namespace(repo=str(appdir / "proj" / "f.txt"))
+        ng.prepare_app_launch(a)
+        check("A9 --app dengan file (diseret ke ikon): foldernya dipakai dan diingat di config.json",
+              a.repo == str((appdir / "proj").resolve()) and ng.read_config().get("app_folder") == a.repo, a.repo)
+        ng.pick_folder_native = lambda start: None  # jendela pilih folder ditutup (Batal)
+        try:
+            ng.prepare_app_launch(argparse.Namespace(repo=".")); cancelled = None
+        except SystemExit as e:
+            cancelled = e.code
+        check("A10 --app tanpa folder, jendela pilih folder dibatalkan: keluar dengan kode 0", cancelled in (0, None),
+              repr(cancelled))
+        seen = []
+        ng.pick_folder_native = lambda start: (seen.append(start), appdir / "proj")[1]
+        a = argparse.Namespace(repo="."); ng.prepare_app_launch(a)
+        check("A11 --app tanpa folder: jendela dibuka di folder terakhir, pilihan dipakai",
+              seen == [(appdir / "proj").resolve()] and a.repo == str((appdir / "proj").resolve()), repr(seen))
+    finally:
+        ng.CONFIG_FILE = saved_cfg2
+        ng._APP_EXIT[:] = []
+finally:
+    _sh2.rmtree(appdir, ignore_errors=True)
+
 # ============ L) bahasa: Inggris bawaan, Indonesia pilihan (/language, --lang, CCMINI_LANG, config.json) ============
 saved_cfg, saved_argv, saved_env = ng.CONFIG_FILE, sys.argv[:], os.environ.get("CCMINI_LANG")
 cfgdir = Path(_tf.mkdtemp())

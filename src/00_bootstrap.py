@@ -876,6 +876,7 @@ def setup() -> None:
     _say("✓", T(f"Libraries installed ({VENV_DIR})", f"Library terpasang ({VENV_DIR})"), "green")
     _say("✓", T(f"Created the claude-code-mini command ({LAUNCHER} → {dst})",
                 f"Perintah claude-code-mini dibuat ({LAUNCHER} → {dst})"), "green")
+    setup_desktop_app()  # ikon aplikasi (05_desktop_app.py)
     if WINDOWS:
         windows_engine_notes()
     if os.environ.get("CCMINI_INSTALLER"):  # install.sh / install.ps1 mengurus PATH, API key dan pesan penutupnya
@@ -1149,7 +1150,13 @@ def doctor() -> None:
         row("✗", T("Command", "Perintah"), T("the claude-code-mini command hasn't been created",
                                              "perintah claude-code-mini belum dibuat"),
             f"{PY_CMD} {quote_arg(os.path.abspath(__file__))} --setup")
-    env_key, stored = os.environ.get("ANTHROPIC_API_KEY", "").strip(), saved_key()
+    apps = desktop_app_paths()
+    if apps:
+        row("✓", T("App icon", "Ikon aplikasi"), ", ".join(tilde(p) for p in apps))
+    elif WINDOWS or sys.platform == "darwin" or linux_has_desktop():
+        row("!", T("App icon", "Ikon aplikasi"), T("not installed", "belum terpasang"),
+            f"{PY_CMD} {quote_arg(os.path.abspath(__file__))} --setup")
+    env_key, stored =os.environ.get("ANTHROPIC_API_KEY", "").strip(), saved_key()
     key = stored if stored and (not env_key or key_hash(env_key) in rotated_hashes()) else env_key
     if not key:
         row("✗", "API key", T("not set", "belum ada"), key_hint())
@@ -1219,6 +1226,8 @@ def bootstrap() -> None:
         sys.exit(0)
     if "--update" in sys.argv[1:]:
         update_self()
+    if "--remove-app" in sys.argv[1:]:
+        remove_desktop_app()
     if "--set-key" in sys.argv[1:]:  # cuma library bawaan: tetap jalan walau library belum terpasang
         set_key()
     if "--doctor" in sys.argv[1:]:
@@ -1259,6 +1268,3 @@ def bootstrap() -> None:
         sys.exit(1)
     _reexec_in_venv()
 
-
-if __name__ == "__main__":
-    bootstrap()

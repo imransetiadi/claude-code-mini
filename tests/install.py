@@ -45,6 +45,13 @@ MARK = "# >>> claude-code-mini >>>"
 BIN = HOMEDIR / ".local" / "bin"
 LAUNCHER = BIN / ("claude-code-mini.exe" if WIN else "claude-code-mini")
 KEY_FILE = HOMEDIR / ".config" / "claude-code-mini" / "api_key"
+if WIN:
+    _MENU = HOMEDIR / "AppData" / "Roaming" / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+    APP_ICONS = [_MENU / "Claude Code Mini.lnk", _MENU / "Claude Code Mini (GUI).lnk"]
+elif sys.platform == "darwin":
+    APP_ICONS = [HOMEDIR / "Applications" / "Claude Code Mini.app" / "Contents" / "Info.plist"]
+else:
+    APP_ICONS = [HOMEDIR / ".local" / "share" / "applications" / "claude-code-mini.desktop"]
 
 
 # ---------------------------------------------------------------- environment variable user (Windows)
@@ -86,9 +93,13 @@ def inst_env(**extra):
                                 if not re.search(r"[\\/]\.local[\\/]bin[\\/]?$", p))
     if WIN:
         e["USERPROFILE"] = str(HOMEDIR)
+        e["APPDATA"] = str(HOMEDIR / "AppData" / "Roaming")  # shortcut Start Menu masuk ke HOME tes
+        e["CCMINI_NO_DESKTOP_ICON"] = "1"  # Desktop dicari Windows lewat registry, bukan USERPROFILE
     else:
         e["HOME"] = str(HOMEDIR)
         e["SHELL"] = SHELL
+        if sys.platform != "darwin":
+            e["XDG_CURRENT_DESKTOP"] = "test"  # runner CI tanpa desktop: ikon aplikasi tetap dipasang dan dicek
         if (Path.home() / ".pyenv").is_dir():  # shim pyenv mencari Python-nya di $HOME/.pyenv
             e.setdefault("PYENV_ROOT", str(Path.home() / ".pyenv"))
     e.update(extra)
@@ -159,6 +170,21 @@ def test_interactive():
               KEY_FILE.exists() and KEY_FILE.read_text().strip() == KEY_OK and mode == 0o600, oct(mode))
         rc = RC.read_text() if RC.exists() else ""
         check(f"N6 blok PATH + API key di ~/{RC.name}", rc.count(MARK) == 1, rc[-600:])
+    check("N20 ikon aplikasi dipasang (macOS .app, Linux .desktop, Windows Start Menu)",
+          all(p.exists() for p in APP_ICONS), str([(str(p), p.exists()) for p in APP_ICONS]) + out[-800:])
+    if not WIN:
+        made = APP_ICONS[0].read_text(encoding="utf-8") if sys.platform != "darwin" else ""
+        check("N21 .desktop menjalankan perintah yang terpasang dengan --app",
+              sys.platform == "darwin" or f"Exec={LAUNCHER} --app %f" in made, made)
+    e2e.make_repo()
+    r = subprocess.run([str(LAUNCHER), "--app", str(e2e.REPO), "--model", "haiku", "-p", "[[say:halo dari ikon]]"],
+                       env=inst_env(ANTHROPIC_API_KEY=KEY_OK), stdin=subprocess.DEVNULL, capture_output=True,
+                       timeout=300)
+    o = (r.stdout + r.stderr).decode("utf-8", "replace")
+    cfg = HOMEDIR / ".config" / "claude-code-mini" / "config.json"
+    check("N22 --app <folder> (perintah dari ikon) jalan dan mengingat foldernya",
+          r.returncode == 0 and "halo dari ikon" in o and cfg.exists()
+          and json.loads(cfg.read_text(encoding="utf-8")).get("app_folder") == str(e2e.REPO.resolve()), o[-800:])
     rc, out = run_installed("[[say:halo dari installer]]")
     check("N7 perintah terpasang jalan dengan PATH dan key dari installer (-p)",
           rc == 0 and "halo dari installer" in out, out[-800:])

@@ -17,9 +17,11 @@ SRC = ROOT / "src"
 OUT = ROOT / "claude-code-mini.py"
 
 # Urutan bagian. "GUI" = string GUI_HTML dari src/gui/ (page.html dengan {{STYLE}} dan {{SCRIPT}} diganti isi
-# style.css dan app.js).
+# style.css dan app.js). "ICONS" = ikon aplikasi dari src/app/icon-*.png sebagai string base64.
 PARTS = [
     "00_bootstrap.py",
+    "ICONS",  # APP_ICON_256 / APP_ICON_512: PNG dari src/app/ sebagai base64 (dibuat ulang: python tools/app_icon.py)
+    "05_desktop_app.py",  # ikon aplikasi (--setup) + --app; di akhirnya bootstrap() dipanggil
     "10_core.py",
     "20_input.py",
     "24_ui_view.py",  # class UI dibagi ke beberapa mixin, digabung di 30_ui.py
@@ -60,8 +62,20 @@ def gui_html() -> str:
     return GUI_OPEN + page + GUI_CLOSE
 
 
+def icons() -> str:
+    import base64
+    import textwrap
+
+    out = ["\n# ---------- ikon aplikasi (src/app/icon-*.png, dirakit tools/build.py; jangan diedit di sini) ----------\n"]
+    for size in (256, 512):
+        data = base64.b64encode((SRC / "app" / f"icon-{size}.png").read_bytes()).decode()
+        out.append(f'APP_ICON_{size} = """\n' + "\n".join(textwrap.wrap(data, 116)) + '\n"""\n')
+    return "".join(out) + "\n"
+
+
 def build() -> str:
-    return "".join(gui_html() if part == "GUI" else read(SRC / part) for part in PARTS)
+    parts = {"GUI": gui_html, "ICONS": icons}
+    return "".join(parts[part]() if part in parts else read(SRC / part) for part in PARTS)
 
 
 def main() -> None:
