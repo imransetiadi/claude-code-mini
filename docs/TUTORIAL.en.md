@@ -17,6 +17,7 @@ and CI. The examples come from real sessions on macOS and Ubuntu 26.04. Windows 
 2. [Prerequisites](#2-prerequisites)
 3. [Installation](#3-installation)
    - [3.6 Language](#36-language)
+   - [3.7 The desktop app](#37-the-desktop-app-a-clickable-icon)
 4. [Your first session](#4-your-first-session)
 5. [Reading the screen](#5-reading-the-screen)
 6. [Permissions and permission modes](#6-permissions-and-permission-modes)
@@ -360,6 +361,28 @@ $env:CCMINI_LANG = "id"; irm https://raw.githubusercontent.com/imransetiadi/clau
 ```
 
 The interface language doesn't change Claude's language: Claude answers in whatever language you write in.
+
+### 3.7 The desktop app: a clickable icon
+
+The installer (and every `--setup`) also adds a **Claude Code Mini** app icon, so you can start claude-code-mini
+without typing a command:
+
+| System | Where the icon is | Clicking it |
+|---|---|---|
+| macOS | `~/Applications/Claude Code Mini.app`: Launchpad, Spotlight, and you can keep it in the Dock | Pick a project folder, then **Terminal** or **GUI (browser)**; Terminal opens with claude-code-mini running. You can also drop a folder on the icon |
+| Linux (GNOME, KDE, …) | The app menu (`~/.local/share/applications/claude-code-mini.desktop`) | A folder picker (zenity / kdialog), then claude-code-mini in your terminal. Right-click the icon for **Open in the browser (GUI)** |
+| Windows | Start menu (**Claude Code Mini** and **Claude Code Mini (GUI)**) and the desktop | A folder picker, then claude-code-mini in a terminal window |
+
+The last folder is remembered for next time. If no API key is saved yet, the app asks for it (hidden, as with
+`--set-key`) and carries on. If something goes wrong, the window stays open until you press Enter.
+
+The icon runs `claude-code-mini --app`, which you can type yourself too: `--app` without a folder opens the folder
+picker, `--app ~/projects/my-app` starts right there. On Linux the icon is only added on a desktop, not on a server
+over SSH. Skip it with `CCMINI_NO_APP=1`, remove it with `claude-code-mini --remove-app` (the command stays).
+`claude-code-mini --doctor` shows whether it's installed.
+
+The first time on macOS, the system asks whether **Claude Code Mini** may control **Terminal**: click **OK**, since
+that is how the app opens Terminal.
 
 ## 4. Your first session
 
@@ -1637,6 +1660,8 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `--user-settings` | also load your user settings from `~/.claude` (skills, agents, commands, hooks, MCP, `CLAUDE.md`; section 15) |
 | `--version` | the versions of claude-code-mini, the SDK and Claude Code |
 | `--gui` | open the GUI in your browser (section 4.1) |
+| `--app` | pick the folder in a window first; what the app icon runs (section 3.7) |
+| `--remove-app` | remove the app icon (section 3.7) |
 | `--port PORT` | GUI port (default: 8765; if it is taken, the next free one is used) |
 | `--no-browser` | GUI: don't open a browser (e.g. on a server, section 16.1) |
 | `--host ADDRESS` | GUI: reachable from a phone/other computer: `tailscale`, an IP, or `0.0.0.0` (section 16.2) |
@@ -1728,6 +1753,7 @@ If `XDG_DATA_HOME` is set, the data folder moves to `$XDG_DATA_HOME/claude-code-
 |---|---|
 | `ANTHROPIC_API_KEY` | the API key (required) |
 | `CCMINI_LANG=id` | the interface language (`en` or `id`); the installers read it too (section 3.6) |
+| `CCMINI_NO_APP=1` | `--setup` / the installer don't add the app icon (section 3.7) |
 | `CCMINI_NO_CAFFEINATE=1` | macOS/Windows: don't keep the computer awake |
 | `CCMINI_NO_BELL=1` | don't ring the terminal bell when Claude finishes or asks (section 8.4) |
 | `CCMINI_ON_LIMIT=auto` | the default on an API limit: `auto`, `manual`, or `ask` (section 8.5) |

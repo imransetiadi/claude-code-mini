@@ -135,6 +135,14 @@ def main() -> None:
     p.add_argument("--version", action="store_true",
                    help=T("show the versions of claude-code-mini, the SDK, and Claude Code",
                           "tampilkan versi claude-code-mini, SDK, dan Claude Code"))
+    p.add_argument("--app", action="store_true",
+                   help=T("started from the app icon: pick a folder in a window if none is given, keep the window "
+                          "open on errors",
+                          "dijalankan dari ikon aplikasi: pilih folder lewat jendela kalau belum diberikan, jendela "
+                          "tetap terbuka kalau error"))
+    p.add_argument("--remove-app", action="store_true",
+                   help=T("remove the app icon made by --setup (the command stays)",
+                          "hapus ikon aplikasi buatan --setup (perintahnya tetap ada)"))
     p.add_argument("--gui", action="store_true",
                    help=T("open the GUI in the browser (local server on 127.0.0.1, no extra libraries)",
                           "buka tampilan GUI di browser (server lokal di 127.0.0.1, tanpa library tambahan)"))
@@ -165,6 +173,10 @@ def main() -> None:
                  sys.version.split()[0], sys.platform, " ".join(flags) or "-")
     if args.update:  # biasanya sudah ditangani bootstrap()
         update_self()
+    if args.remove_app:  # biasanya sudah ditangani bootstrap()
+        remove_desktop_app()
+    if args.app:
+        prepare_app_launch(args)
     if args.output_format == "json" and args.print is None:
         p.error(T("--output-format json only works with -p", "--output-format json hanya untuk -p"))
     args.stdin_text = ""
@@ -195,6 +207,7 @@ def main() -> None:
             LOG.exception("berhenti karena error tak terduga")
         raise
     finally:
+        _APP_EXIT[:] = [130 if isinstance(sys.exc_info()[1], KeyboardInterrupt) else code]
         if json_out is not None:
             ui = ui_ref[0] if ui_ref else None
             if ui is not None and not code:
@@ -233,6 +246,10 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
             run_worktree_setup(repo)
 
     key_note = resolve_api_key()
+    if not os.environ.get("ANTHROPIC_API_KEY") and args.app and is_terminal(sys.stdin):
+        # dibuka dari ikon: belum ada key -> langsung tanya di jendela ini (seperti --set-key), lalu lanjut
+        subprocess.call([sys.executable, os.path.abspath(__file__), "--set-key"], env={**os.environ, "CCMINI_LANG": LANG})
+        key_note = resolve_api_key()
     if not os.environ.get("ANTHROPIC_API_KEY"):
         console.print(T(
             "[red]ANTHROPIC_API_KEY is not set.[/] This script deliberately runs on an API key only "

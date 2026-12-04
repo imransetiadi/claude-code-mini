@@ -348,6 +348,29 @@ bahasa Indonesia; tutorial ini memakai tampilan bahasa Indonesia. Cara memilihny
 
 Bahasa tampilan tidak mengubah bahasa Claude: Claude menjawab dalam bahasa yang kamu pakai saat mengetik.
 
+### 3.7 Aplikasi desktop: ikon yang tinggal diklik
+
+Installer (dan setiap `--setup`) juga memasang ikon aplikasi **Claude Code Mini**, jadi claude-code-mini bisa dibuka
+tanpa mengetik perintah:
+
+| Sistem | Letak ikonnya | Saat diklik |
+|---|---|---|
+| macOS | `~/Applications/Claude Code Mini.app`: Launchpad, Spotlight, bisa ditaruh di Dock | Pilih folder proyek, lalu **Terminal** atau **GUI (browser)**; Terminal terbuka dengan claude-code-mini sudah jalan. Folder juga bisa diseret ke ikonnya |
+| Linux (GNOME, KDE, …) | Menu aplikasi (`~/.local/share/applications/claude-code-mini.desktop`) | Jendela pilih folder (zenity / kdialog), lalu claude-code-mini di terminal. Klik kanan ikonnya untuk **Buka di browser (GUI)** |
+| Windows | Start Menu (**Claude Code Mini** dan **Claude Code Mini (GUI)**) dan Desktop | Jendela pilih folder, lalu claude-code-mini di jendela terminal |
+
+Folder terakhir diingat untuk berikutnya. Kalau API key belum tersimpan, aplikasinya langsung menanyakan key (tidak
+tampil di layar, seperti `--set-key`) lalu lanjut. Kalau ada error, jendelanya tidak langsung tertutup: tekan Enter
+setelah membaca pesannya.
+
+Ikon itu menjalankan `claude-code-mini --app`, yang bisa juga diketik sendiri: `--app` tanpa folder membuka jendela
+pilih folder, `--app ~/proyek/aplikasiku` langsung mulai di sana. Di Linux ikon hanya dipasang kalau ada desktop
+(bukan server lewat SSH). Lewati dengan `CCMINI_NO_APP=1`, hapus dengan `claude-code-mini --remove-app` (perintahnya
+tetap ada). `claude-code-mini --doctor` menampilkan apakah ikonnya terpasang.
+
+Pertama kali di macOS, sistem bertanya apakah **Claude Code Mini** boleh mengendalikan **Terminal**: klik **OK**,
+karena dengan itulah aplikasinya membuka Terminal.
+
 ## 4. Sesi pertama
 
 Masuk ke folder proyek, lalu jalankan:
@@ -1608,6 +1631,8 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `--lang en\|id` | bahasa tampilan untuk jalan ini (bagian 3.6) |
 | `--version` | versi claude-code-mini, SDK, dan Claude Code |
 | `--gui` | buka tampilan GUI di browser (bagian 4.1) |
+| `--app` | pilih folder lewat jendela dulu; yang dijalankan ikon aplikasi (bagian 3.7) |
+| `--remove-app` | hapus ikon aplikasi (bagian 3.7) |
 | `--port PORT` | port GUI (bawaan: 8765; kalau terpakai, dipilih port berikutnya) |
 | `--no-browser` | GUI: jangan buka browser otomatis (mis. di server, bagian 16.1) |
 | `--host ALAMAT` | GUI: bisa dibuka dari HP/komputer lain: `tailscale`, IP, atau `0.0.0.0` (bagian 16.2) |
@@ -1699,6 +1724,7 @@ Kalau `XDG_DATA_HOME` di-set, folder data pindah ke `$XDG_DATA_HOME/claude-code-
 |---|---|
 | `ANTHROPIC_API_KEY` | API key (wajib) |
 | `CCMINI_LANG=id` | bahasa tampilan (`en` atau `id`); juga dipakai installer (bagian 3.6) |
+| `CCMINI_NO_APP=1` | `--setup` / installer tidak memasang ikon aplikasi (bagian 3.7) |
 | `CCMINI_NO_CAFFEINATE=1` | macOS/Windows: jangan cegah komputer tidur |
 | `CCMINI_NO_BELL=1` | jangan bunyikan bel terminal saat Claude selesai / bertanya (bagian 8.4) |
 | `CCMINI_ON_LIMIT=otomatis` | pilihan bawaan saat kena limit API: `otomatis`, `manual`, atau `tanya` (bagian 8.5) |

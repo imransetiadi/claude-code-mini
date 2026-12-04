@@ -36,6 +36,7 @@ turn changed. Every part of the screen is explained in [Your first session](#you
 - [Your first session](#your-first-session), with screenshots
 - [The browser GUI](#the-browser-gui), with screenshots ·
   [parallel conversations](#parallel-conversations)
+- [The desktop app](#the-desktop-app): a clickable icon on macOS, Linux and Windows
 - [Everyday use](#everyday-use) ·
   [Git: review, commit, pull request](#git-review-commit-pull-request)
 - [Language](#language) (English or Indonesian)
@@ -696,6 +697,29 @@ turns, a daily chart (point at or Tab to a day for its cost and turns), and the 
 folder, with a table view. It reads the local cost log on this computer, so the official bill is still the
 Anthropic console.
 
+## The desktop app
+
+The installer (and every `--setup`) also adds a **Claude Code Mini** app icon, so you can start without typing a
+command:
+
+| System | Where the icon is | Clicking it |
+|---|---|---|
+| macOS | `~/Applications/Claude Code Mini.app`: Launchpad, Spotlight, and you can keep it in the Dock | Pick a project folder, then **Terminal** or **GUI (browser)**; Terminal opens with claude-code-mini running. You can also drop a folder on the icon |
+| Linux (GNOME, KDE, …) | The app menu (`~/.local/share/applications/claude-code-mini.desktop`) | A folder picker (zenity / kdialog), then claude-code-mini in your terminal. Right-click the icon for **Open in the browser (GUI)** |
+| Windows | Start menu (**Claude Code Mini** and **Claude Code Mini (GUI)**) and the desktop | A folder picker, then claude-code-mini in a terminal window |
+
+The last folder you picked is remembered for next time. If no API key is saved yet, the app asks for it (hidden, as
+with `--set-key`) and carries on. If something goes wrong, the window stays open until you press Enter so you can read
+the message.
+
+The icon runs `claude-code-mini --app`, which you can also type yourself: `--app` without a folder opens the folder
+picker, `--app ~/projects/my-app` starts right there. On Linux the icon is only added on a desktop, not on a server
+over SSH. Skip it with `CCMINI_NO_APP=1`, and remove it with `claude-code-mini --remove-app` (the command stays).
+`claude-code-mini --doctor` shows whether it's installed.
+
+The first time on macOS, the system asks whether **Claude Code Mini** may control **Terminal**: click **OK**, since
+that is how the app opens Terminal.
+
 ## Everyday use
 
 ### Starting it
@@ -714,6 +738,7 @@ Anthropic console.
 | `claude-code-mini -p "explain this repo"` | One-shot: answer, then exit (for scripts and CI) |
 | `claude-code-mini -p "/goal all tests pass (pytest -q exits 0), at most 20 turns"` | Keep working until the condition is met |
 | `claude-code-mini --gui` | The same, in your browser |
+| `claude-code-mini --app` | Pick the folder in a window first (what the [desktop app](#the-desktop-app) runs) |
 | `claude-code-mini --lang id` | Indonesian interface for this run (see [Language](#language)) |
 | `claude-code-mini --user-settings` | Also load your `~/.claude` skills, agents, commands, hooks, MCP servers and `CLAUDE.md` (same as `CCMINI_USER_SETTINGS=1`) |
 | `claude-code-mini --buffer-mb 128` | Allow larger tool output from the engine (default 64 MB) |
@@ -987,7 +1012,13 @@ git pull; py claude-code-mini.py --setup
 `claude-code-mini --setup` on its own only updates the libraries, for example to get the newest Claude Code engine
 bundled with `claude-agent-sdk`.
 
-To uninstall on macOS and Linux:
+To uninstall, remove the [app icon](#the-desktop-app) first (while the command still exists):
+
+```bash
+claude-code-mini --remove-app
+```
+
+Then on macOS and Linux:
 
 ```bash
 rm -f ~/.local/bin/claude-code-mini ~/.claude-code-mini_history

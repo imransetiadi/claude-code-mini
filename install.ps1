@@ -321,6 +321,7 @@
         else { Write-Host (T '  In this window (or a new one), go to your project folder, then type:' '  Di jendela ini (atau jendela baru), masuk ke folder proyekmu, lalu ketik:') }
         Write-Host (T '    claude-code-mini           (in the terminal)' '    claude-code-mini           (di terminal)')
         Write-Host (T '    claude-code-mini --gui     (in the browser)' '    claude-code-mini --gui     (di browser)')
+        Write-Host (T '  Or click "Claude Code Mini" in the Start menu or on the desktop.' '  Atau klik "Claude Code Mini" di Start Menu atau di Desktop.')
         if ($keyState -eq 'missing') { Write-Host (T '  No API key yet: run this installer again to enter it.' '  Belum ada API key: jalankan installer ini lagi untuk memasukkannya.') }
         Write-Host (T "  Update to the latest version: claude-code-mini --update (or run again  $InstallCmd )" "  Update ke versi terbaru: claude-code-mini --update (atau jalankan lagi  $InstallCmd )")
         Write-Host (T '  Change the API key (rotate): claude-code-mini --set-key' '  Ganti API key (rotate): claude-code-mini --set-key')

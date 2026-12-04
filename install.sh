@@ -475,6 +475,13 @@ finish() {
     printf "$(t '    %sclaude-code-mini%s          (in the terminal)\n' '    %sclaude-code-mini%s          (di terminal)\n')" "$C_B" "$C_0"
     # shellcheck disable=SC2059
     printf "$(t '    %sclaude-code-mini --gui%s    (in the browser)\n' '    %sclaude-code-mini --gui%s    (di browser)\n')" "$C_B" "$C_0"
+    if [ "$(uname -s)" = "Darwin" ]; then
+        printf '%s\n' "$(t '  Or click the "Claude Code Mini" app (Launchpad / Spotlight / ~/Applications).' \
+            '  Atau klik aplikasi "Claude Code Mini" (Launchpad / Spotlight / ~/Applications).')"
+    elif [ -f "${XDG_DATA_HOME:-$HOME/.local/share}/applications/claude-code-mini.desktop" ]; then
+        printf '%s\n' "$(t '  Or open "Claude Code Mini" from the app menu.' \
+            '  Atau buka "Claude Code Mini" dari menu aplikasi.')"
+    fi
     if [ "$KEY_STATE" = missing ]; then
         printf '%s\n' "$(t '  No API key yet: run this installer again to enter it.' \
             '  Belum ada API key: jalankan installer ini lagi untuk memasukkannya.')"
