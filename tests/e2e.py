@@ -499,7 +499,7 @@ def test_paste_and_tools():
     r = subprocess.run(APP + ["--version"], env=env(), stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
     out = (r.stdout + r.stderr).decode("utf-8", "replace")
     check("V6 --version: versi script, Python, SDK, dan Claude Code dalam satu baris",
-          r.returncode == 0 and re.search(r"^claude-code-mini [0-9a-f]{7} · Python \d+\.\d+", out, re.M) is not None
+          r.returncode == 0 and re.search(r"^claude-code-mini \d+\.\d+\.\d+ \([0-9a-f]{7}\) · Python \d+\.\d+", out, re.M) is not None
           and "claude-agent-sdk" in out and "Claude Code" in out, out[-300:])
     r = subprocess.run(APP + ["--doctor"], env=env(), stdin=subprocess.DEVNULL, capture_output=True, timeout=180)
     out = (r.stdout + r.stderr).decode("utf-8", "replace")
