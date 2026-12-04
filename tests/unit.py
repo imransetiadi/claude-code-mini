@@ -1104,6 +1104,7 @@ check("M27 perm_reason: alasan generik disembunyikan, yang dikenal diterjemahkan
 
 # ============ A) ikon aplikasi (--setup) dan --app ============
 import struct as _struct, shutil as _sh2
+from pathlib import PurePosixPath as _PP  # path Linux/macOS contoh, juga saat tes jalan di Windows
 appdir = Path(_tf.mkdtemp())
 try:
     ico = ng.ico_bytes(); png256 = ng._icon_bytes(256); png512 = ng._icon_bytes(512)
@@ -1119,13 +1120,13 @@ try:
           ng.desktop_exec_arg("/usr/bin/x") == "/usr/bin/x" and ng.desktop_exec_arg("/home/a b/x") == '"/home/a b/x"'
           and ng.desktop_exec_arg('/h/a$b"c') == '"/h/a\\$b\\"c"' and ng.desktop_exec_arg("/h/50%") == '"/h/50%%"')
     entry = appdir / "apps" / "claude-code-mini.desktop"
-    made = ng.install_linux_app(Path("/home/a b/.local/bin/claude-code-mini"), entry, appdir / "icons")
+    made = ng.install_linux_app(_PP("/home/a b/.local/bin/claude-code-mini"), entry, appdir / "icons")
     txt = entry.read_text(encoding="utf-8")
     check("A5 Linux: file .desktop (Terminal=true, --app %f, aksi GUI) + ikon PNG",
           made == [entry] and 'Exec="/home/a b/.local/bin/claude-code-mini" --app %f' in txt and "Terminal=true" in txt
           and "--app --gui" in txt and f"Icon={appdir / 'icons' / 'claude-code-mini.png'}" in txt
           and (appdir / "icons" / "claude-code-mini.png").read_bytes() == png512, txt)
-    script = ng.mac_applescript(Path('/Users/a "b"/.local/bin/claude-code-mini'))
+    script = ng.mac_applescript(_PP('/Users/a "b"/.local/bin/claude-code-mini'))
     check("A6 macOS: skrip applet memanggil launcher --app (path di-escape), ada pilihan GUI dan seret-folder",
           '"\'/Users/a \\"b\\"/.local/bin/claude-code-mini\'"' in script and '" --app "' in script
           and "on open dropped" in script and '" --gui"' in script, script[:400])
