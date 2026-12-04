@@ -1,0 +1,78 @@
+"""Catatan rilis GitHub untuk satu versi: bagian CHANGELOG.md versi itu + cara memasang versi tersebut.
+
+    python tools/release_notes.py v1.0.0            # cetak ke stdout (dipakai .github/workflows/release.yml)
+    python tools/release_notes.py v1.0.0 --check    # hanya cek: tag == VERSION di claude-code-mini.py, ada di CHANGELOG
+"""
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+REPO = "imransetiadi/claude-code-mini"
+
+
+def script_version() -> str:
+    m = re.search(r'^VERSION = "([^"]+)"', (ROOT / "claude-code-mini.py").read_text(encoding="utf-8"), re.M)
+    if not m:
+        sys.exit("VERSION tidak ditemukan di claude-code-mini.py")
+    return m.group(1)
+
+
+def changelog_section(version: str) -> str:
+    text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    m = re.search(rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|^\[[^\]]+\]: |\Z)", text, re.M | re.S)
+    if not m or not m.group(1).strip():
+        sys.exit(f"CHANGELOG.md belum punya bagian '## [{version}]'")
+    return m.group(1).strip()
+
+
+def main() -> None:
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
+    tag = sys.argv[1]
+    version = tag[1:] if tag.startswith("v") else tag
+    if script_version() != version:
+        sys.exit(f"tag {tag} tidak sama dengan VERSION = \"{script_version()}\" di claude-code-mini.py")
+    body = changelog_section(version)
+    if "--check" in sys.argv[2:]:
+        print(f"ok: {tag} = VERSION, ada di CHANGELOG.md")
+        return
+    raw = f"https://raw.githubusercontent.com/{REPO}/{tag}"
+    print(f"""{body}
+
+## Install
+
+macOS / Linux (Terminal):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/{REPO}/main/install.sh | bash
+```
+
+Windows 11 (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/{REPO}/main/install.ps1 | iex
+```
+
+Already installed? `claude-code-mini --update`. Step by step, screenshots and every option:
+[README](https://github.com/{REPO}#readme).
+
+<details><summary>Install exactly this version ({tag})</summary>
+
+```bash
+curl -fsSL {raw}/install.sh | CCMINI_REF={tag} bash
+```
+
+```powershell
+$env:CCMINI_REF = "{tag}"; irm {raw}/install.ps1 | iex
+```
+
+Or download `claude-code-mini.py` below and run `python3 claude-code-mini.py --setup` (Windows:
+`py claude-code-mini.py --setup`). Note that `--update` moves you to the newest `main` again.
+</details>
+
+Full history: [CHANGELOG.md](https://github.com/{REPO}/blob/{tag}/CHANGELOG.md)""")
+
+
+if __name__ == "__main__":
+    main()

@@ -912,6 +912,9 @@ def setup() -> None:
                 f"\nCoba: claude-code-mini {example}  ·  library sudah diperbarui"))
 
 
+# Versi rilis (GitHub Releases, tag vX.Y.Z, CHANGELOG.md). Dinaikkan saat rilis; workflow release memastikan tag dan
+# angka ini sama. --update tetap membandingkan isi file (sha), jadi perbaikan di main juga sampai ke user.
+VERSION = "1.0.0"
 GITHUB_REPO = "imransetiadi/claude-code-mini"
 UPDATE_FILE = DATA_DIR / "update-check.json"
 
@@ -1055,7 +1058,7 @@ def install_facts() -> dict[str, str]:
 
 def show_version() -> None:
     f = install_facts()
-    print(f"claude-code-mini {f['script'] or '?'} · Python {sys.version.split()[0]}"
+    print(f"claude-code-mini {VERSION} ({f['script'] or '?'}) · Python {sys.version.split()[0]}"
           + (f" · claude-agent-sdk {f['sdk']}" if f["sdk"] else "")
           + (f" · Claude Code {f['engine']}" if f["engine"] else ""))
     sys.exit(0)
@@ -1114,11 +1117,11 @@ def doctor() -> None:
             remote = str(json.load(r).get("sha") or "")
     where = tilde(Path(__file__).resolve())
     if remote and f["script"] and not remote.startswith(f["script"]):
-        row("!", T("Version", "Versi"), T(f"{f['script']} ({where}) · a newer version is on GitHub",
-                                          f"{f['script']} ({where}) · ada versi lebih baru di GitHub"),
+        row("!", T("Version", "Versi"), T(f"{VERSION} ({f['script']}, {where}) · a newer version is on GitHub",
+                                          f"{VERSION} ({f['script']}, {where}) · ada versi lebih baru di GitHub"),
             "claude-code-mini --update")
     else:
-        row("✓", T("Version", "Versi"), f"{f['script'] or '?'} ({where})"
+        row("✓", T("Version", "Versi"), f"{VERSION} ({f['script'] or '?'}, {where})"
             + (T(" · same as GitHub", " · sama dengan GitHub") if remote else
                T(" · couldn't compare with GitHub", " · belum bisa dibandingkan dengan GitHub")))
     row("✓", T("System", "Sistem"), f"{platform.system()} {platform.release()} · {platform.machine()} · Python "

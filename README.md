@@ -5,11 +5,17 @@
 # claude-code-mini
 
 [![tests](https://github.com/imransetiadi/claude-code-mini/actions/workflows/tests.yml/badge.svg)](https://github.com/imransetiadi/claude-code-mini/actions/workflows/tests.yml)
+[![release](https://img.shields.io/github/v/release/imransetiadi/claude-code-mini)](https://github.com/imransetiadi/claude-code-mini/releases/latest)
+[![license](https://img.shields.io/github/license/imransetiadi/claude-code-mini)](LICENSE)
+![python](https://img.shields.io/badge/python-3.10%2B-blue)
+![platforms](https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows%2011-lightgrey)
 
 A Claude Code–style coding assistant for your terminal, or your browser, that runs on an **Anthropic API key**
 through the [Claude Agent SDK](https://pypi.org/project/claude-agent-sdk/). It is a single Python file that runs on
 macOS, Linux and Windows 11, installs without sudo or admin rights, and its interface is in English by default, with
-Bahasa Indonesia one command away ([Language](#language)).
+Bahasa Indonesia one command away ([Language](#language)). After installing, a **Claude Code Mini** app icon starts
+it with a click ([The desktop app](#the-desktop-app)). What's new: [Releases](https://github.com/imransetiadi/claude-code-mini/releases)
+and [CHANGELOG.md](CHANGELOG.md).
 
 > Unofficial community project, not affiliated with or endorsed by Anthropic. "Claude" and "Claude Code" are
 > trademarks of Anthropic.
@@ -1117,8 +1123,8 @@ you ─▶ claude-code-mini ─▶ Claude Agent SDK ─▶ Claude Code engine �
 It only reads project-level settings (`CLAUDE.md`, `.claude/settings.json`, `.claude/settings.local.json` and
 `.claude/commands/`). Claude Code stores the conversations in `~/.claude/projects/`.
 
-Used on macOS and Ubuntu 26.04 (Python 3.13 and 3.14) with claude-agent-sdk 0.2.178 and 0.2.179 (Claude Code engine
-2.1.318 and 2.1.319). The automated tests also run on Windows Server 2025, which shares its build with Windows 11
+Used on macOS and Ubuntu 26.04 (Python 3.13 and 3.14) with claude-agent-sdk 0.2.178 to 0.2.189 (Claude Code engine
+2.1.318 to 2.1.332). The automated tests also run on Windows Server 2025, which shares its build with Windows 11
 24H2 (see [Tests](#tests)).
 
 ## Developing
@@ -1134,7 +1140,8 @@ python tools/build.py --check   # what CI runs: fails when claude-code-mini.py a
 
 | Part | Contents |
 |---|---|
-| `00_bootstrap.py` | the language layer (`T("English", "Indonesian")`, `config.json`), installing dependencies, `--setup`, `--update`, `--set-key`, `--doctor` |
+| `00_bootstrap.py` | `VERSION`, the language layer (`T("English", "Indonesian")`, `config.json`), installing dependencies, `--setup`, `--update`, `--set-key`, `--doctor` |
+| `05_desktop_app.py`, `app/` | the app icon (`.app`, `.desktop`, Start menu shortcuts) and `--app`; the icon PNGs come from `tools/app_icon.py` and are embedded by the build |
 | `10_core.py`, `20_input.py` | imports and constants, update check, copying, `/goal`, background tasks; arrow-key menus and the prompt |
 | `24_ui_view.py`, `26_ui_goal.py`, `27_ui_perms.py`, `28_ui_input.py`, `30_ui.py` | the terminal UI: `class UI` in `30_ui.py` (rendering SDK messages, toolbar, typing while Claude works) built from mixins for tool views, `/goal`, permissions and questions, and input features |
 | `32_settings.py` | `--user-settings`, the memory files for `/memory`, the custom status line, vim mode |
@@ -1143,6 +1150,17 @@ python tools/build.py --check   # what CI runs: fails when claude-code-mini.py a
 | `70_gui_head.py`, `71_gui_fonts.py`, `gui/` | the GUI's fonts, page, styles and script |
 | `80_gui_render.py`, `81_gui_web.py`, `82_gui_server.py` | the GUI in Python: HTML rendering, attachments and clipboard; `WebUI` and the event stream; the HTTP server, parallel conversations and `run_gui` |
 | `90_main.py` | command-line options and `main()` |
+
+### Releases
+
+Versions are [GitHub releases](https://github.com/imransetiadi/claude-code-mini/releases) with the notes from
+[CHANGELOG.md](CHANGELOG.md). To make one: bump `VERSION` in `src/00_bootstrap.py`, add a `## [X.Y.Z]` section to the
+changelog, rebuild, merge, then tag `main`:
+
+```bash
+python tools/release_notes.py vX.Y.Z --check   # tag = VERSION, section present
+git tag vX.Y.Z && git push origin vX.Y.Z          # .github/workflows/release.yml publishes the release
+```
 
 ## Tests
 
