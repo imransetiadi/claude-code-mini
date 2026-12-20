@@ -40,6 +40,14 @@ def git_run(repo: Path, *args: str, env: dict[str, str] | None = None, timeout: 
                           stdin=None if stdin is not None else subprocess.DEVNULL)
 
 
+def git_bytes(repo: Path, *args: str, stdin: bytes | None = None, timeout: float = 60) -> subprocess.CompletedProcess:
+    """git dengan stdin/stdout sebagai byte apa adanya, untuk patch: mode teks mengubah akhir baris di Windows
+    (\\n -> \\r\\n saat menulis ke stdin), dan patch yang begitu tidak lagi cocok dengan filenya."""
+    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
+    return subprocess.run(["git", *args], cwd=repo, capture_output=True, env=env, timeout=timeout, input=stdin,
+                          stdin=None if stdin is not None else subprocess.DEVNULL)
+
+
 def git_out(repo: Path, *args: str, **kw: Any) -> str | None:
     """stdout git kalau berhasil, None kalau gagal / git tidak ada / kelamaan."""
     try:

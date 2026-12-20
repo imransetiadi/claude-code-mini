@@ -7954,6 +7954,14 @@ def git_run(repo: Path, *args: str, env: dict[str, str] | None = None, timeout: 
                           stdin=None if stdin is not None else subprocess.DEVNULL)
 
 
+def git_bytes(repo: Path, *args: str, stdin: bytes | None = None, timeout: float = 60) -> subprocess.CompletedProcess:
+    """git dengan stdin/stdout sebagai byte apa adanya, untuk patch: mode teks mengubah akhir baris di Windows
+    (\\n -> \\r\\n saat menulis ke stdin), dan patch yang begitu tidak lagi cocok dengan filenya."""
+    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
+    return subprocess.run(["git", *args], cwd=repo, capture_output=True, env=env, timeout=timeout, input=stdin,
+                          stdin=None if stdin is not None else subprocess.DEVNULL)
+
+
 def git_out(repo: Path, *args: str, **kw: Any) -> str | None:
     """stdout git kalau berhasil, None kalau gagal / git tidak ada / kelamaan."""
     try:
@@ -11155,8 +11163,11 @@ async def compare_command(ui: UI, arg: str) -> None:
             console.print(T("[dim]That run changed no files.[/]", "[dim]Proses itu tidak mengubah file apa pun.[/]"))
             return
         top = ui.git_root() or ui.repo
-        patch = await asyncio.to_thread(git_out, top, "diff", "--binary", "--no-renames", cmp["base"], row["tree"])
-        r = await asyncio.to_thread(git_run, top, "apply", "--3way", "--whitespace=nowarn", "-", stdin=patch or "") if patch else None
+        made = await asyncio.to_thread(git_bytes, top, "diff", "--binary", "--no-renames", cmp["base"], row["tree"])
+        patch = made.stdout if made.returncode == 0 else b""
+        r = await asyncio.to_thread(git_bytes, top, "apply", "--3way", "--whitespace=nowarn", "-", stdin=patch) if patch else None
+        if r is not None:  # pesan git untuk ditampilkan
+            r.stdout, r.stderr = (x.decode("utf-8", "replace") for x in (r.stdout, r.stderr))
         ui.git_badge(force=True)
         if r is None or r.returncode:
             console.print(T(f"[red]✗ Couldn't apply those changes here:[/] {rich_escape(clip(((r.stderr or r.stdout) if r else '').strip(), 600))}\n"
@@ -16557,28 +16568,30 @@ def view_file(repo: Path, raw: str) -> dict[str, Any]:
         return {"ok": False, "error": T("This is a binary file; it can't be shown as text.",
                                         "Ini file biner; tidak bisa ditampilkan sebagai teks.")}
     cut = len(data) > VIEW_MAX_BYTES
-    text = data[:VIEW_MAX_BYTES].decode("utf-8", errors="replace")
+    text = data[:VIEW_MAX_BYTES].decode("utf-8", errors="replace").replace("\r\n", "\n")
     if cut:
         text = text.rsplit("\n", 1)[0]
     return {"ok": True, "path": rel.as_posix(), "text": text, "truncated": cut, "size": size}
 
 
-def patch_for(top: Path, a: str, b: str, path: str, hunk: int | None = None) -> str | None:
-    """Patch satu file antara dua pohon; hunk=N: hanya potongan ke-N (dari 0). None kalau tidak ada / di luar jangkauan."""
+def patch_for(top: Path, a: str, b: str, path: str, hunk: int | None = None) -> bytes | None:
+    """Patch satu file antara dua pohon (byte, persis seperti dari git); hunk=N: hanya potongan ke-N (dari 0).
+    None kalau tidak ada / di luar jangkauan."""
     try:
-        r = git_run(top, "diff", "--no-color", "--no-ext-diff", "--no-renames", "--binary", a, b, "--", path)
+        r = git_bytes(top, "diff", "--no-color", "--no-ext-diff", "--no-renames", "--binary", a, b, "--", path)
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
     if r.returncode or not r.stdout.strip():
         return None
     if hunk is None:
         return r.stdout
-    lines = r.stdout.splitlines(keepends=True)
-    starts = [i for i, line in enumerate(lines) if line.startswith("@@")]
+    lines = r.stdout.split(b"\n")  # akhir baris \r\n milik isi file tetap utuh
+    starts = [i for i, line in enumerate(lines) if line.startswith(b"@@")]
     if not starts or not 0 <= hunk < len(starts):
         return None
     end = starts[hunk + 1] if hunk + 1 < len(starts) else len(lines)
-    return "".join(lines[:starts[0]] + lines[starts[hunk]:end])
+    part = b"\n".join(lines[:starts[0]] + lines[starts[hunk]:end])
+    return part if part.endswith(b"\n") else part + b"\n"
 
 
 def discard_change(ui: UI, view: str, path: str, hunk: int | None = None) -> str:
@@ -16598,7 +16611,7 @@ def discard_change(ui: UI, view: str, path: str, hunk: int | None = None) -> str
     if patch is None:
         return T("Couldn't build the patch for that change.", "Patch untuk perubahan itu tidak bisa dibuat.")
     try:
-        r = git_run(top, "apply", "-R", "--whitespace=nowarn", "-", stdin=patch, timeout=60)
+        r = git_bytes(top, "apply", "-R", "--whitespace=nowarn", "-", stdin=patch, timeout=60)
     except (OSError, subprocess.SubprocessError, ValueError) as e:
         return str(e)
     if r.returncode:

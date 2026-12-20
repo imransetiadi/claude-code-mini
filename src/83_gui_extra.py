@@ -62,28 +62,30 @@ def view_file(repo: Path, raw: str) -> dict[str, Any]:
         return {"ok": False, "error": T("This is a binary file; it can't be shown as text.",
                                         "Ini file biner; tidak bisa ditampilkan sebagai teks.")}
     cut = len(data) > VIEW_MAX_BYTES
-    text = data[:VIEW_MAX_BYTES].decode("utf-8", errors="replace")
+    text = data[:VIEW_MAX_BYTES].decode("utf-8", errors="replace").replace("\r\n", "\n")
     if cut:
         text = text.rsplit("\n", 1)[0]
     return {"ok": True, "path": rel.as_posix(), "text": text, "truncated": cut, "size": size}
 
 
-def patch_for(top: Path, a: str, b: str, path: str, hunk: int | None = None) -> str | None:
-    """Patch satu file antara dua pohon; hunk=N: hanya potongan ke-N (dari 0). None kalau tidak ada / di luar jangkauan."""
+def patch_for(top: Path, a: str, b: str, path: str, hunk: int | None = None) -> bytes | None:
+    """Patch satu file antara dua pohon (byte, persis seperti dari git); hunk=N: hanya potongan ke-N (dari 0).
+    None kalau tidak ada / di luar jangkauan."""
     try:
-        r = git_run(top, "diff", "--no-color", "--no-ext-diff", "--no-renames", "--binary", a, b, "--", path)
+        r = git_bytes(top, "diff", "--no-color", "--no-ext-diff", "--no-renames", "--binary", a, b, "--", path)
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
     if r.returncode or not r.stdout.strip():
         return None
     if hunk is None:
         return r.stdout
-    lines = r.stdout.splitlines(keepends=True)
-    starts = [i for i, line in enumerate(lines) if line.startswith("@@")]
+    lines = r.stdout.split(b"\n")  # akhir baris \r\n milik isi file tetap utuh
+    starts = [i for i, line in enumerate(lines) if line.startswith(b"@@")]
     if not starts or not 0 <= hunk < len(starts):
         return None
     end = starts[hunk + 1] if hunk + 1 < len(starts) else len(lines)
-    return "".join(lines[:starts[0]] + lines[starts[hunk]:end])
+    part = b"\n".join(lines[:starts[0]] + lines[starts[hunk]:end])
+    return part if part.endswith(b"\n") else part + b"\n"
 
 
 def discard_change(ui: UI, view: str, path: str, hunk: int | None = None) -> str:
@@ -103,7 +105,7 @@ def discard_change(ui: UI, view: str, path: str, hunk: int | None = None) -> str
     if patch is None:
         return T("Couldn't build the patch for that change.", "Patch untuk perubahan itu tidak bisa dibuat.")
     try:
-        r = git_run(top, "apply", "-R", "--whitespace=nowarn", "-", stdin=patch, timeout=60)
+        r = git_bytes(top, "apply", "-R", "--whitespace=nowarn", "-", stdin=patch, timeout=60)
     except (OSError, subprocess.SubprocessError, ValueError) as e:
         return str(e)
     if r.returncode:

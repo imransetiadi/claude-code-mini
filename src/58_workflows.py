@@ -585,8 +585,11 @@ async def compare_command(ui: UI, arg: str) -> None:
             console.print(T("[dim]That run changed no files.[/]", "[dim]Proses itu tidak mengubah file apa pun.[/]"))
             return
         top = ui.git_root() or ui.repo
-        patch = await asyncio.to_thread(git_out, top, "diff", "--binary", "--no-renames", cmp["base"], row["tree"])
-        r = await asyncio.to_thread(git_run, top, "apply", "--3way", "--whitespace=nowarn", "-", stdin=patch or "") if patch else None
+        made = await asyncio.to_thread(git_bytes, top, "diff", "--binary", "--no-renames", cmp["base"], row["tree"])
+        patch = made.stdout if made.returncode == 0 else b""
+        r = await asyncio.to_thread(git_bytes, top, "apply", "--3way", "--whitespace=nowarn", "-", stdin=patch) if patch else None
+        if r is not None:  # pesan git untuk ditampilkan
+            r.stdout, r.stderr = (x.decode("utf-8", "replace") for x in (r.stdout, r.stderr))
         ui.git_badge(force=True)
         if r is None or r.returncode:
             console.print(T(f"[red]✗ Couldn't apply those changes here:[/] {rich_escape(clip(((r.stderr or r.stdout) if r else '').strip(), 600))}\n"

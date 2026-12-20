@@ -13,7 +13,7 @@ _spec = importlib.util.spec_from_file_location("ccm", os.environ.get("CCMINI_SCR
 ng = importlib.util.module_from_spec(_spec); sys.modules["ccm"] = ng; _spec.loader.exec_module(ng)
 from claude_agent_sdk._internal.message_parser import parse_message
 from rich.console import Console
-ng.console = ng.Console(file=open(os.devnull, "w"), force_terminal=False, width=200, highlight=False)  # dummy; replaced per check
+ng.console = ng.Console(file=open(os.devnull, "w", encoding="utf-8"), force_terminal=False, width=200, highlight=False)  # dummy; replaced per check
 import tempfile as _tf
 ng.COST_LOG = Path(_tf.mkdtemp()) / "usage.jsonl"  # tes tidak boleh menulis ke catatan biaya asli user (/cost)
 ng.PREFS_FILE = Path(_tf.mkdtemp()) / "prefs.json"  # ... dan tidak boleh mengubah pilihan /limit user
@@ -1669,16 +1669,16 @@ ng.start_parallel, ng.forge_run = _sp0, _fr
 
 # ---- GUI extras: file viewer, discard a change, pins, recent projects, snapshot right after a commit ----
 _vd = Path(_tf.mkdtemp())
-(_vd / "a.py").write_text("x = 1\n", encoding="utf-8")
+(_vd / "a.py").write_bytes(b"x = 1\r\n")  # akhir baris Windows: ditampilkan sebagai \n
 (_vd / "b.bin").write_bytes(b"\0\1\2")
 _v = ng.view_file(_vd, "a.py")
 check("GV1 view_file: isi + path relatif; di luar folder, biner, tidak ada -> ditolak",
-      _v == {"ok": True, "path": "a.py", "text": "x = 1\n", "truncated": False, "size": 6}
+      _v == {"ok": True, "path": "a.py", "text": "x = 1\n", "truncated": False, "size": 7}
       and not ng.view_file(_vd, "../x")["ok"] and not ng.view_file(_vd, "b.bin")["ok"] and not ng.view_file(_vd, "tidak-ada")["ok"]
       and ng.view_file(_vd, str(_vd / "a.py"))["ok"], repr(_v))
 _keep = ng.VIEW_MAX_BYTES
 ng.VIEW_MAX_BYTES = 20
-(_vd / "besar.txt").write_text("baris satu\nbaris dua\nbaris tiga\n", encoding="utf-8")
+(_vd / "besar.txt").write_bytes(b"baris satu\nbaris dua\nbaris tiga\n")
 _v = ng.view_file(_vd, "besar.txt")
 check("GV2 view_file: file besar dipotong di batas baris", _v["truncated"] and _v["text"] == "baris satu", repr(_v))
 ng.VIEW_MAX_BYTES = _keep
@@ -1694,8 +1694,8 @@ if _sh.which("git"):
     _head, _snap = ng.git_head(_gr), ng.git_snapshot(_gr)
     _p0, _p1 = ng.patch_for(_gr, _head, _snap, "f.txt", 0), ng.patch_for(_gr, _head, _snap, "f.txt", 1)
     check("GV3 patch_for: satu potongan saja (kepala patch + hunk itu); di luar jangkauan -> None",
-          _p0 and _p1 and "DUA" in _p0 and "TIGA LIMA" not in _p0 and "TIGA LIMA" in _p1 and "DUA" not in _p1
-          and _p0.startswith("diff --git") and ng.patch_for(_gr, _head, _snap, "f.txt", 2) is None
+          _p0 and _p1 and b"DUA" in _p0 and b"TIGA LIMA" not in _p0 and b"TIGA LIMA" in _p1 and b"DUA" not in _p1
+          and _p0.startswith(b"diff --git") and _p0.endswith(b"\n") and ng.patch_for(_gr, _head, _snap, "f.txt", 2) is None
           and ng.patch_for(_gr, _head, _snap, "tidak-ada.txt") is None, repr(_p0)[:200])
     _e1 = ng.discard_change(ui, "uncommitted", "f.txt", 0)
     _mid = (_gr / "f.txt").read_text(encoding="utf-8")
