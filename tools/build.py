@@ -32,9 +32,12 @@ PARTS = [
     "32_settings.py",  # --user-settings, /memory, /statusline, /vim
     "40_sessions.py",
     "45_turns.py",
+    "46_extras.py",  # batas biaya harian/bulanan, notifikasi ponsel, token cache, kode QR
     "50_git.py",
     "55_commands.py",
     "56_commands_more.py",  # /memory, /statusline, /vim
+    "57_commands_extra.py",  # /budget, /notify, /search, /prompts, /mcp add, /export .html
+    "58_workflows.py",  # GitHub or GitLab, /issue, /pr review, /queue, /compare
     "60_session.py",
     "70_gui_head.py",
     "71_gui_fonts.py",
@@ -42,6 +45,7 @@ PARTS = [
     "80_gui_render.py",  # HTML dari rich/Markdown, lampiran, clipboard, WebConsole
     "81_gui_web.py",  # WebHub (SSE), WebPrompt, WebUI
     "82_gui_server.py",  # server HTTP, GuiApp (percakapan paralel), run_gui
+    "83_gui_extra.py",  # GUI: file viewer, discard a change, projects, pins, MCP panel, QR
     "90_main.py",
 ]
 GUI_OPEN, GUI_CLOSE = "GUI_HTML = r'''", "\n'''\n"

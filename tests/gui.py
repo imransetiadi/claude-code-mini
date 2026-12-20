@@ -562,6 +562,150 @@ def test_flow(g):
           and "Traceback" not in out, f"code={code} {out[-500:]}")
 
 
+def test_extras():
+    """Palet perintah, penampil file, tolak perubahan, commit file pilihan, sematan, proyek lain, MCP, QR."""
+    g = Gui()
+    try:
+        status, page = g.request("GET", "/?t=" + g.token)
+        conn = http.client.HTTPConnection("127.0.0.1", g.port, timeout=30)
+        conn.request("GET", "/?t=" + g.token)
+        policy = conn.getresponse().getheader("Permissions-Policy") or ""
+        conn.close()
+        check("GX1 halaman memuat palet perintah, tombol dikte, lembar penampil; mikrofon diizinkan hanya untuk halaman ini",
+              all(x in page for x in ('id="palette"', 'id="mic"', 'id="sheet"', "openPalette", "lineNav")) and "microphone=(self)" in policy,
+              policy)
+
+        (REPO / "lihat.py").write_text("satu\ndua\ntiga\n", encoding="utf-8")
+        (REPO / "biner.bin").write_bytes(b"\x00\x01\x02" * 20)
+        ok = g.api("file", {"path": "lihat.py"})
+        out = [g.api("file", {"path": p}) for p in ("../di-luar.txt", str(Path.home() / ".bashrc"), "tidak-ada.py", "biner.bin", "")]
+        check("GX2 penampil file: isi file proyek; di luar folder, tidak ada, biner, kosong -> ditolak dengan pesan",
+              ok.get("ok") and ok.get("text") == "satu\ndua\ntiga\n" and ok.get("path") == "lihat.py"
+              and all(not o.get("ok") and o.get("error") for o in out), json.dumps([ok, out], ensure_ascii=False)[:600])
+        (REPO / "biner.bin").unlink()
+
+        fake_id = "11111111-2222-3333-4444-555555555555"
+        on = g.api("pin", {"id": fake_id, "on": True})
+        off = g.api("pin", {"id": fake_id, "on": False})
+        bad = g.api("pin", {"id": "../../x", "on": True})
+        check("GX3 sematan percakapan: pasang, lepas; id aneh ditolak", on.get("ok") and fake_id in on.get("pinned", [])
+              and off.get("ok") and fake_id not in off.get("pinned", [fake_id]) and not bad.get("ok"), json.dumps([on, off, bad])[:300])
+
+        cfg = REPO / ".claude-code-mini.json"
+        before = cfg.read_text(encoding="utf-8") if cfg.exists() else None
+        data = json.loads(before) if before else {}
+        data["prompts"] = [{"name": "Rilis", "prompt": "Siapkan rilis.", "description": "cek changelog"}]
+        data["scripts"] = [{"name": "siapkan", "command": PY + " -c \"open('siap.txt','w').write('x')\"", "runOnWorktreeCreate": True}]
+        cfg.write_text(json.dumps(data), encoding="utf-8")
+        pr = g.api("prompts")
+        check("GX4 prompt siap pakai dari .claude-code-mini.json tampil untuk layar awal dan palet",
+              pr.get("ok") and any(x["name"] == "Rilis" and x["prompt"] == "Siapkan rilis." for x in pr.get("items", [])), json.dumps(pr)[:300])
+
+        sh, se, iss = g.api("share"), g.api("search", {"q": "kata-yang-tidak-ada-zz"}), g.api("issues")
+        check("GX5 share tanpa --host: tanpa alamat & QR; cari isi pesan dan daftar issue menjawab rapi",
+              sh.get("ok") and sh.get("urls") == [] and sh.get("qr") == [] and se.get("ok") and se.get("items") == []
+              and iss.get("ok") and isinstance(iss.get("items"), list), json.dumps([sh, se, iss])[:300])
+
+        add = g.api("mcp", {"op": "add", "name": "dok", "spec": "https://example.com/mcp"})
+        bad = g.api("mcp", {"op": "add", "name": "nama jelek", "spec": "x"})
+        rm = g.api("mcp", {"op": "remove", "name": "dok"})
+        check("GX6 panel MCP: tambah (tertulis di .mcp.json, berstatus baru), nama aneh ditolak, hapus",
+              add.get("ok") and any(x["name"] == "dok" and x["saved"] and x["what"] == "https://example.com/mcp" for x in add.get("items", []))
+              and not bad.get("ok") and rm.get("ok") and not any(x["name"] == "dok" for x in rm.get("items", [])),
+              json.dumps([add, bad, rm], ensure_ascii=False)[:500])
+        with contextlib.suppress(OSError):
+            (REPO / ".mcp.json").unlink()
+
+        other = OUT / "proyek-lain"
+        other.mkdir(exist_ok=True)
+        (other / "isi.txt").write_text("proyek lain\n", encoding="utf-8")
+        pj = g.api("projects")
+        sp = g.api("spawn", {"project": str(other)})
+        hello = next((e for e in g.replay(1.5, sp.get("slot", "")) if e["type"] == "hello"), {})
+        there = g.api("file", {"path": "isi.txt", "slot": sp.get("slot", "")})
+        items = g.api("slots").get("items", [])
+        nope = g.api("spawn", {"project": str(OUT / "tidak-ada-folder")})
+        check("GX7 ganti proyek: folder ini tercatat; percakapan baru jalan di folder lain; folder yang tidak ada ditolak",
+              any(x["path"] == str(REPO) and x["current"] for x in pj.get("items", [])) and sp.get("ok") and hello.get("repo") == str(other)
+              and there.get("text") == "proyek lain\n" and any(x["id"] == sp.get("slot") and x.get("folder") == "proyek-lain" for x in items)
+              and not nope.get("ok"), json.dumps([pj, sp, hello.get("repo"), there, nope], ensure_ascii=False)[:600])
+        g.api("close", {"id": sp.get("slot", "")})
+
+        if shutil.which("git"):
+            git = ["git", "-c", "user.email=t@t", "-c", "user.name=t"]
+            for key, val in (("user.email", "t@t"), ("user.name", "t")):  # /commit dari aplikasi butuh identitas git
+                subprocess.run(["git", "config", key, val], cwd=REPO, capture_output=True)
+            body = "".join(f"baris {i}\n" for i in range(40))
+            (REPO / "tolak.txt").write_text(body, encoding="utf-8")
+            (REPO / "ikut.txt").write_text("ikut\n", encoding="utf-8")
+            subprocess.run(["git", "add", "-A"], cwd=REPO, capture_output=True)
+            subprocess.run(git + ["commit", "-qm", "dasar ekstra"], cwd=REPO, capture_output=True)
+            (REPO / "tolak.txt").write_text(body.replace("baris 2\n", "BARIS DUA\n").replace("baris 35\n", "BARIS TIGA LIMA\n"), encoding="utf-8")
+            (REPO / "ikut.txt").write_text("ikut berubah\n", encoding="utf-8")
+            (REPO / "baru.txt").write_text("file baru\n", encoding="utf-8")
+            ch = g.api("changes", {"view": "uncommitted"})
+            d1 = g.api("discard", {"view": "uncommitted", "path": "tolak.txt", "hunk": 1})
+            mid = (REPO / "tolak.txt").read_text(encoding="utf-8")
+            wrong = [g.api("discard", {"view": "branch", "path": "tolak.txt"}), g.api("discard", {"view": "uncommitted", "path": "tidak-berubah.txt"}),
+                     g.api("discard", {"view": "uncommitted", "path": "tolak.txt", "hunk": 7})]
+            d2 = g.api("discard", {"view": "uncommitted", "path": "tolak.txt"})
+            d3 = g.api("discard", {"view": "uncommitted", "path": "baru.txt"})
+            check("GX8 tolak perubahan: satu potongan (yang lain tetap), seluruh file, file baru terhapus; permintaan keliru ditolak",
+                  {"tolak.txt", "ikut.txt", "baru.txt"} <= {f["path"] for f in ch.get("files", [])} and d1.get("ok")
+                  and "BARIS DUA" in mid and "BARIS TIGA LIMA" not in mid and "baris 35\n" in mid
+                  and all(not w.get("ok") and w.get("error") for w in wrong) and d2.get("ok")
+                  and (REPO / "tolak.txt").read_text(encoding="utf-8") == body and d3.get("ok") and not (REPO / "baru.txt").exists()
+                  and (REPO / "ikut.txt").read_text(encoding="utf-8") == "ikut berubah\n",
+                  json.dumps([d1, wrong, d2, d3], ensure_ascii=False)[:600])
+
+            (REPO / "tolak.txt").write_text(body + "tambahan\n", encoding="utf-8")
+            m = g.mark()
+            cm = g.api("commit", {"paths": ["ikut.txt"], "message": "hanya ikut"})
+            g.wait(is_type("log", html="hanya ikut"), 60, m)
+            for _ in range(40):
+                if "hanya ikut" in subprocess.run(["git", "log", "-1", "--format=%s"], cwd=REPO, capture_output=True, text=True).stdout:
+                    break
+                time.sleep(0.25)
+            shown = subprocess.run(["git", "show", "--stat", "--format=%s", "HEAD"], cwd=REPO, capture_output=True, text=True).stdout
+            left = subprocess.run(["git", "status", "--porcelain"], cwd=REPO, capture_output=True, text=True).stdout
+            none = g.api("commit", {"paths": []})
+            check("GX9 commit hanya file yang dicentang: file lain tetap belum masuk commit; tanpa file ditolak",
+                  cm.get("ok") and "hanya ikut" in shown and "ikut.txt" in shown and "tolak.txt" not in shown and "tolak.txt" in left
+                  and not none.get("ok"), shown[-300:] + left[-200:])
+            subprocess.run(["git", "checkout", "--", "tolak.txt"], cwd=REPO, capture_output=True)
+
+            subprocess.run(["git", "add", ".claude-code-mini.json"], cwd=REPO, capture_output=True)
+            subprocess.run(git + ["commit", "-qm", "aksi setup", "--", ".claude-code-mini.json"], cwd=REPO, capture_output=True)
+            n_before = len(g.api("slots").get("items", []))
+            ask = g.api("spawn", {"worktree": True, "name": "tes-setup"})
+            n_mid = len(g.api("slots").get("items", []))
+            skip = g.api("spawn", {"worktree": True, "name": "tes-setup", "setup": "skip"})
+            hello = next((e for e in g.replay(1.5, skip.get("slot", "")) if e["type"] == "hello"), {})
+            ran_skip = (Path(hello.get("repo") or OUT) / "siap.txt").exists()
+            g.api("close", {"id": skip.get("slot", "")})
+            once = g.api("spawn", {"worktree": True, "name": "tes-setup-2", "setup": "once"})
+            hello2 = next((e for e in g.replay(1.5, once.get("slot", "")) if e["type"] == "hello"), {})
+            ran_once = (Path(hello2.get("repo") or OUT) / "siap.txt").exists()
+            again = g.api("spawn", {"worktree": True, "name": "tes-setup-3"})
+            g.api("close", {"id": once.get("slot", "")})
+            check("GX10 worktree baru dari GUI: command runOnWorktreeCreate ditanyakan dulu (belum ada yang dibuat), 'lewati' tidak "
+                  "menjalankan, 'sekali' menjalankan dan berikutnya ditanya lagi",
+                  ask.get("confirm_setup") and not ask.get("ok") and any("siap.txt" in c["command"] for c in ask.get("commands", []))
+                  and [o["value"] for o in ask.get("options", [])] == ["trust", "once", "skip"] and n_mid == n_before
+                  and skip.get("ok") and not ran_skip and once.get("ok") and ran_once and again.get("confirm_setup"),
+                  json.dumps([ask, skip, ran_skip, once, ran_once, again], ensure_ascii=False)[:700])
+        if before is None:
+            cfg.unlink()
+        else:
+            cfg.write_text(before, encoding="utf-8")
+    except Exception as e:
+        check("GUI ekstra (exception)", False, str(e)[-1500:])
+    finally:
+        (OUT / "gui-extras-out.txt").write_text("".join(g.out), encoding="utf-8")
+        if g.proc.poll() is None:
+            g.proc.kill()
+
+
 def test_english():
     """Bahasa Inggris bawaan di GUI; menu bahasa (API "lang") mengganti semua teks ke Indonesia dan diingat."""
     cfg = e2e.APP_HOME / ".config" / "claude-code-mini" / "config.json"
@@ -640,6 +784,7 @@ def main():
             if g.proc.poll() is None:
                 g.proc.kill()
     try:
+        test_extras()
         test_english()
         test_ctrl_c()
     finally:

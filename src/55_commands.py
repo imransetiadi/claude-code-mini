@@ -350,7 +350,7 @@ async def cmd_export(client: Any, ui: UI, arg: str) -> Any:
 
 @command("/mcp")
 async def cmd_mcp(client: Any, ui: UI, arg: str) -> Any:
-    await show_mcp(client)
+    await mcp_command(client, ui, arg)
 
 
 @command("/effort")
@@ -484,6 +484,8 @@ async def cmd_commit(client: Any, ui: UI, arg: str) -> Any:
 async def cmd_pr(client: Any, ui: UI, arg: str) -> Any:
     if arg.split()[:1] in (["watch"], ["pantau"]):
         await pr_watch_command(ui, arg.partition(" ")[2].strip())
+    elif arg.split()[:1] in (["review"], ["tinjau"]):
+        return await pr_review_command(ui, arg.partition(" ")[2].strip())
     else:
         await pr_command(ui, arg)
 

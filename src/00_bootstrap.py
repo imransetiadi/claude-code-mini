@@ -939,7 +939,7 @@ def setup() -> None:
 
 # Versi rilis (GitHub Releases, tag vX.Y.Z, CHANGELOG.md). Dinaikkan saat rilis; workflow release memastikan tag dan
 # angka ini sama. --update tetap membandingkan isi file (sha), jadi perbaikan di main juga sampai ke user.
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 GITHUB_REPO = "imransetiadi/claude-code-mini"
 UPDATE_FILE = DATA_DIR / "update-check.json"
 
@@ -1005,7 +1005,10 @@ def write_doctor_bundle(report: str) -> Path | None:
             prefs = CONFIG_DIR / "prefs.json"
             if prefs.is_file():
                 with contextlib.suppress(OSError):
-                    z.writestr("prefs.json", redact(prefs.read_text(encoding="utf-8", errors="replace")))
+                    text = redact(prefs.read_text(encoding="utf-8", errors="replace"))
+                    # the notification address holds an ntfy topic or a bot token: never in a bug report
+                    text = re.sub(r'("notify_url"\s*:\s*)"[^"]*"', r'\1"(redacted)"', text)
+                    z.writestr("prefs.json", text)
     except OSError:
         return None
     return out

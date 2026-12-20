@@ -31,7 +31,8 @@ lihat bagian 2.3 dan 3.5.
 19. [FAQ](#19-faq)
 20. [Git: perubahan, commit, pull request, worktree](#20-git-perubahan-commit-pull-request-worktree)
 21. [Percakapan paralel (GUI dan terminal)](#21-percakapan-paralel-gui-dan-terminal)
-22. [Lampiran](#22-lampiran)
+22. [Alat tambahan: batas biaya, notifikasi, pencarian, issue, antrean](#22-alat-tambahan-batas-biaya-notifikasi-pencarian-issue-antrean)
+23. [Lampiran](#23-lampiran)
 
 ---
 
@@ -1594,7 +1595,136 @@ dashboard biaya dan `/cost`, tidak di total sesi pada toolbar.
 ditutup. Bar bawah menampilkan `biaya percakapan ini · semua $…`. Begitu totalnya habis, giliran yang sedang jalan
 dihentikan dan pesan baru ditolak.
 
-## 22. Lampiran
+## 22. Alat tambahan: batas biaya, notifikasi, pencarian, issue, antrean
+
+**Batas biaya per hari dan per bulan.** `--budget` membatasi satu sesi; `/budget` membatasi hari dan bulan untuk
+semua sesi di komputer ini:
+
+```text
+/budget day 5        maksimal $5 per hari
+/budget month 50     maksimal $50 per bulan kalender
+/budget              lihat batas yang dipasang dan pemakaiannya
+/budget day off      lepas batas
+```
+
+Kamu diberi peringatan di 80%. Di 100%, giliran yang sedang jalan diselesaikan, lalu pesan baru ditolak sampai hari
+atau bulan berikutnya (atau sampai batasnya kamu naikkan); ketikanmu dikembalikan ke kolom pesan. Angkanya dari
+catatan biaya lokal, jadi sifatnya perkiraan, dan tagihan resmi ada di Anthropic Console. `CCMINI_BUDGET_DAY` dan
+`CCMINI_BUDGET_MONTH` memasang batas yang sama lewat environment, cocok untuk skrip dan CI.
+
+**Notifikasi ke ponsel.** `/notify` mengirim pesan singkat saat Claude selesai mengerjakan giliran yang lama, butuh
+jawabanmu, atau batas biaya tercapai:
+
+```text
+/notify ntfy:topik-rahasiaku                    aplikasi ntfy gratis (langganan topik yang sama di ponsel)
+/notify telegram:<token bot>/<chat id>          bot Telegram
+/notify https://hooks.slack.com/services/...    Slack, Discord, atau URL webhook apa pun (menerima JSON)
+/notify test                                    kirim satu sekarang
+/notify off
+```
+
+Isinya hanya nama folder proyek, lama giliran, dan biayanya: tidak pernah prompt-mu atau jawaban Claude. Alamatnya
+bersifat rahasia (siapa pun yang tahu topik ntfy bisa membacanya), jadi disimpan di file yang hanya bisa kamu baca dan
+disamarkan di `--doctor --bundle`. `CCMINI_NOTIFY_URL` memasangnya lewat environment dan `CCMINI_NO_NOTIFY=1`
+mematikannya.
+
+**Cari percakapan lama dari isinya.** `/search bug login` menampilkan percakapan di folder ini yang memuat semua kata
+itu, lengkap dengan barisnya; `/search --all bug login` mencari di semua folder proyek. Buka salah satunya dengan
+`/resume`. Di GUI, ketik tiga huruf atau lebih di kotak cari sidebar: yang cocok di isi pesan muncul di bawah
+**Di isi pesan**.
+
+**Prompt siap pakai.** `/prompts` menampilkan daftarnya, `/prompts 2` (atau namanya) mengirim salah satunya, dan
+`/prompts save review: Periksa perubahan terakhir, cari bug dan edge case` menyimpan milikmu sendiri
+(`/prompts remove review` menghapusnya). Proyek bisa membawa prompt-nya sendiri di `.claude-code-mini.json`:
+
+```json
+{ "prompts": [ { "name": "Catatan rilis", "prompt": "Tulis catatan rilis dari commit sejak tag terakhir.",
+                 "description": "dari git log" } ] }
+```
+
+Di GUI, empat yang pertama tampil di layar awal di samping ide bawaan, dan semuanya ada di palet perintah.
+
+**Kerjakan issue, tinjau pull request.** Dengan GitHub CLI (`gh`) yang sudah login:
+
+| Perintah | Fungsinya |
+|---|---|
+| `/issue` | Daftar issue yang terbuka |
+| `/issue 12` | Membuat branch `ccm/issue-12-<judul>` (kalau kamu sedang di branch utama) dan menyerahkan issue itu, beserta komentarnya, ke Claude sebagai tugas. `/pr` sesudahnya menambahkan `Closes #12` |
+| `/pr review 34` | Claude meninjau pull request 34 (deskripsi, diff, komentar) dan melaporkan temuannya. Tanpa nomor: pull request branch ini |
+| `/pr review post` | Mengirim tinjauan itu sebagai komentar di pull request, setelah teksnya kamu setujui |
+
+**GitLab.** Kalau remote `origin` mengarah ke GitLab, `/pr`, `/pr watch`, `/pr review`, dan `/issue` memakai GitLab
+CLI (`glab`) dan merge request. `CCMINI_FORGE=gitlab` (atau `github`) memaksa pilihannya, untuk server sendiri yang
+alamatnya tidak memuat "gitlab". Dukungan GitLab diuji dengan tiruan `glab`, bukan dengan server GitLab sungguhan,
+jadi tolong laporkan kalau ada yang berperilaku lain.
+
+**Antrean tugas yang jalan tanpa ditunggui.** Tugas dijalankan satu per satu di latar, masing-masing sebagai proses
+Claude sendiri, sementara kamu tetap bekerja:
+
+```text
+/queue add perbarui dependency lalu jalankan tes
+/queue add tulis tes untuk parser
+/queue load tugas.txt        satu tugas per baris; baris kosong dan komentar # dilewati
+/queue run                   mulai (tambahkan --worktree supaya tiap tugas punya worktree sendiri)
+/queue                       yang menunggu, berjalan, dan selesai, beserta biayanya
+/queue stop · /queue clear
+```
+
+Tanpa sesi sama sekali: `claude-code-mini --queue tugas.txt` menjalankan tiap baris sebagai `-p` dan keluar dengan
+kode 0 kalau semuanya berhasil. Tugas di antrean tidak bisa bertanya, jadi jalan dalam mode `acceptEdits` kecuali kamu
+memberi `--mode` lain; batas harian dan bulanan tetap berlaku.
+
+**Bandingkan dua model untuk satu tugas.** `/compare sonnet opus perbaiki tes login yang kadang gagal` menjalankan
+tugas itu dua kali, tiap model di worktree sendiri. `/compare` menampilkan kedua hasil berdampingan (waktu, biaya, file
+yang berubah), `/compare diff 2` menampilkan perubahan milik yang kedua, dan `/compare pick 2` membawa versi itu ke
+foldermu. Kedua proses sama-sama berbiaya.
+
+**Server MCP.** `/mcp` menampilkan server proyek dan statusnya.
+`/mcp add docs https://example.com/mcp` atau `/mcp add files npx -y @modelcontextprotocol/server-filesystem .`
+menuliskannya ke `.mcp.json` (dimuat mulai percakapan berikutnya), `/mcp remove docs` menghapusnya, dan
+`/mcp off docs`, `/mcp on docs`, `/mcp reconnect docs` langsung bekerja pada server yang sedang jalan.
+
+**Ekspor sebagai halaman web.** `/export catatan.html` menyimpan percakapan sebagai satu file HTML mandiri yang bisa
+dibuka di browser mana pun dan rapi saat dicetak; `/export catatan.md` tetap Markdown.
+
+**Command setup dikonfirmasi dulu.** Aksi dengan `"runOnWorktreeCreate": true` berasal dari file di dalam repo, jadi
+sebelum dijalankan di worktree baru, command-nya ditampilkan dan kamu ditanya: jalankan dan jangan tanya lagi untuk
+repo ini, jalankan kali ini saja, atau jangan jalankan. Kamu ditanya lagi kalau command-nya berubah. Kalau tidak ada
+yang bisa ditanya (`-p`, `--queue`), command itu tidak dijalankan. `CCMINI_TRUST_SETUP=1` melewati pertanyaannya, untuk
+otomasi di repo yang kamu percaya.
+
+**Catatan biaya tetap kecil.** `usage.jsonl` dipangkas otomatis begitu melewati 2 MB: entri yang lebih tua dari 400
+hari dibuang dulu. Sekarang jumlah token juga dicatat, jadi `/cost` dan dashboard GUI menunjukkan berapa banyak input
+yang dibaca dari cache prompt dan kira-kira penghematannya.
+
+**Tambahan di GUI.**
+
+- **Palet perintah**: Ctrl+K (⌘K di Mac) membuka kotak cari untuk semuanya: aksi, perintah slash, percakapan,
+  prompt simpanan, aksi proyek, tema. **Buka file…**, **Ganti proyek…**, dan **Kerjakan issue…** berlanjut di kotak
+  yang sama. Ada juga di menu **⋯**.
+- **Terima atau tolak perubahan**: di panel **Perubahan**, tiap file punya kotak centang, ikon mata (buka file), dan
+  tombol buang, dan tiap potongan diff (hunk) punya tombol **Buang** sendiri. **Commit** hanya meng-commit file yang
+  dicentang. Membuang mengembalikan file seperti semula dan tidak bisa dibatalkan; berlaku di tab **Giliran terakhir**
+  dan **Belum masuk commit**.
+- **Penampil file**: klik nama file di jawaban Claude (misalnya `src/app.py:42`) untuk membaca file itu dengan nomor
+  baris, langsung di baris tersebut. Klik nomor baris untuk merujuknya di pesan. Hanya file di dalam folder proyek
+  yang bisa dibuka.
+- **Nomor baris lewat keyboard**: di diff atau penampil file, Tab ke nomor baris, pindah dengan ↑/↓ (Page Up/Down,
+  Home, End), lalu Enter untuk merujuk baris itu.
+- **Input suara**: tombol mikrofon mendikte ke kolom pesan, dalam bahasa antarmuka. Yang dipakai adalah pengenalan
+  suara milik browser (Chrome, Edge, Safari), yang bisa mengirim audionya ke server pembuat browser (Chrome
+  mengirimnya ke Google), dan butuh `localhost` atau https. Tombolnya disembunyikan kalau browser tidak mendukung.
+- **Ganti proyek, sematkan percakapan**: **⋯ → Ganti proyek** membuka percakapan baru di folder lain yang pernah
+  kamu pakai (atau path yang kamu ketik) tanpa menghentikan yang lain. Bintang pada percakapan di sidebar
+  menyematkannya di atas.
+- **Server MCP** dan **Buka di ponsel** di menu **⋯**: tambah, matikan, atau hapus server MCP; dan dengan `--host`,
+  kode QR alamatnya untuk dipindai ponsel. Kode QR yang sama dicetak di terminal saat mulai (`CCMINI_NO_QR=1`
+  mematikannya).
+- **Dashboard biaya**: juga menampilkan batas harian dan bulananmu serta penghematan dari cache prompt.
+
+---
+
+## 23. Lampiran
 
 ### A. Opsi baris perintah
 
@@ -1608,7 +1738,7 @@ usage: claude-code-mini [-h] [--model MODEL]
                         [--setup] [--update] [--set-key] [--doctor] [--bundle]
                         [--user-settings] [--version] [--gui] [--port PORT]
                         [--no-browser] [--host ALAMAT] [--allow-host NAMA]
-                        [-w [NAMA]]
+                        [-w [NAMA]] [--queue FILE]
                         [repo]
 ```
 
@@ -1642,6 +1772,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `--host ALAMAT` | GUI: bisa dibuka dari HP/komputer lain: `tailscale`, IP, atau `0.0.0.0` (bagian 16.2) |
 | `--allow-host NAMA` | GUI dengan `--host`: nama host tambahan yang diterima |
 | `-w`, `--worktree [NAMA]` | kerjakan di git worktree terpisah, branch `ccm/NAMA` (bagian 20) |
+| `--queue FILE` | jalankan tiap baris FILE sebagai tugas sekali jalan, satu per satu (bagian 22) |
 
 ### B. Perintah di dalam sesi
 
@@ -1679,6 +1810,15 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `/worktree [remove <nama>\|prune]` | daftar / hapus / bersihkan worktree |
 | `/limit [otomatis\|manual\|tanya\|batal\|sekarang]` | apa yang terjadi saat kena limit API (bagian 8.5) |
 | `/paralel <tugas>` / `/paralel` / `/paralel 2` | tugas lain di latar / daftar / hasil (bagian 21) |
+| `/budget [day\|month <jumlah\|off>]` | batas biaya harian dan bulanan (bagian 22) |
+| `/notify [<alamat>\|test\|off]` | notifikasi ke ponsel (bagian 22) |
+| `/search [--all] <kata>` | cari percakapan lama dari isinya (bagian 22) |
+| `/prompts [nama\|nomor]` / `/prompts save <nama>: <teks>` | prompt siap pakai (bagian 22) |
+| `/issue [nomor]` | issue terbuka / kerjakan salah satunya di branch sendiri (bagian 22) |
+| `/pr review [nomor]` / `/pr review post` | Claude meninjau pull request / kirim tinjauannya (bagian 22) |
+| `/queue [add <tugas>\|load <file>\|run\|stop\|clear]` | tugas dijalankan satu per satu di latar (bagian 22) |
+| `/compare <model> <model> <tugas>` / `/compare diff <n>` / `/compare pick <n>` | satu tugas, dua model (bagian 22) |
+| `/mcp [add\|remove\|on\|off\|reconnect] …` | server MCP dan statusnya (bagian 22) |
 | `/clear` | mulai percakapan baru |
 | `/exit` (atau `/quit`) | keluar |
 
@@ -1742,6 +1882,11 @@ Kalau `XDG_DATA_HOME` di-set, folder data pindah ke `$XDG_DATA_HOME/claude-code-
 | `XDG_DATA_HOME` | lokasi folder data (bawaan: `~/.local/share`) |
 | `CCMINI_NO_ARROWS=1` | pakai prompt ketik biasa, tanpa menu panah |
 | `CCMINI_NO_TURN_DIFF=1` | matikan ringkasan perubahan per giliran (bagian 20) |
+| `CCMINI_BUDGET_DAY`, `CCMINI_BUDGET_MONTH` | batas biaya harian dan bulanan dalam dolar (bagian 22) |
+| `CCMINI_NOTIFY_URL` | tujuan notifikasi ponsel; `CCMINI_NO_NOTIFY=1` mematikannya (bagian 22) |
+| `CCMINI_FORGE=gitlab` | pakai GitLab (`glab`) atau `github` (`gh`) untuk `/pr` dan `/issue`, apa pun bentuk remote-nya |
+| `CCMINI_TRUST_SETUP=1` | jalankan command `runOnWorktreeCreate` tanpa bertanya (bagian 22) |
+| `CCMINI_NO_QR=1` | jangan cetak kode QR di terminal saat `--gui --host` |
 
 ## Lisensi
 

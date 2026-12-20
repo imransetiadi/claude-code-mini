@@ -293,6 +293,9 @@ class WebUI(UI):
         self.waiters[qid] = fut
         opts = [{"value": o[0], "label": o[1], "note": o[2] if len(o) > 2 else ""} for o in options]
         self.hub.emit("ask", {"id": qid, "kind": kind, "title": title, "body": body, "options": opts, "reason": reason})
+        if kind in ("permission", "plan"):
+            phone_notify(self, "ask", T("Claude needs your permission.", "Claude butuh izinmu.") if kind == "permission"
+                         else T("Claude's plan is waiting for your approval.", "Rencana Claude menunggu persetujuanmu."))
         try:
             value, why = await fut
         except BaseException:  # mesin Claude mati / sesi disambung ulang saat kartu terbuka: tutup kartunya
@@ -340,6 +343,7 @@ class WebUI(UI):
         self.waiters[qid] = fut
         self.hub.emit("ask", {"id": qid, "kind": "questions", "title": T("❓ Claude asks", "❓ Claude bertanya"), "body": "",
                               "options": [], "questions": qs, "reason": None})
+        phone_notify(self, "ask", T("Claude has a question for you.", "Claude punya pertanyaan untukmu."))
         try:
             value, _ = await fut
         except BaseException:
@@ -461,6 +465,7 @@ class WebUI(UI):
         self.hub.emit("checkpoint", {"uuid": uuid, "text": label})
 
     def notify_done(self, text: str) -> None:
+        phone_notify(self, "event", text)
         self.hub.emit("notice", {"text": text})
 
     def hello(self) -> dict[str, Any]:
@@ -567,11 +572,14 @@ class WebUI(UI):
             return await asyncio.to_thread(save_upload, str(body.get("name") or ""), str(body.get("data") or ""))
         elif action == "sessions":  # sidebar riwayat: percakapan di folder ini, terbaru dulu
             infos = await asyncio.to_thread(session_infos, self.repo, 60)
+            pins = set(await asyncio.to_thread(pinned_sessions))
             return {"current": self.session_id or "", "items": [
                 {"id": s.session_id, "title": clip(session_title(s), 120), "when": ago(s.last_modified),
-                 "ts": epoch_seconds(s.last_modified), "branch": s.git_branch or ""} for s in infos]}
+                 "ts": epoch_seconds(s.last_modified), "branch": s.git_branch or "", "pinned": s.session_id in pins}
+                for s in infos]}
         else:
-            return {"ok": False, "error": "unknown action"}
+            extra = await gui_extra_api(self, action, body)
+            return extra if extra is not None else {"ok": False, "error": "unknown action"}
         return {"ok": True}
 
 

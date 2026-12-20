@@ -13,7 +13,7 @@ _spec = importlib.util.spec_from_file_location("ccm", os.environ.get("CCMINI_SCR
 ng = importlib.util.module_from_spec(_spec); sys.modules["ccm"] = ng; _spec.loader.exec_module(ng)
 from claude_agent_sdk._internal.message_parser import parse_message
 from rich.console import Console
-ng.console = ng.Console(file=open(os.devnull, "w"), force_terminal=False, width=200, highlight=False)  # dummy; replaced per check
+ng.console = ng.Console(file=open(os.devnull, "w", encoding="utf-8"), force_terminal=False, width=200, highlight=False)  # dummy; replaced per check
 import tempfile as _tf
 ng.COST_LOG = Path(_tf.mkdtemp()) / "usage.jsonl"  # tes tidak boleh menulis ke catatan biaya asli user (/cost)
 ng.PREFS_FILE = Path(_tf.mkdtemp()) / "prefs.json"  # ... dan tidak boleh mengubah pilihan /limit user
@@ -804,6 +804,21 @@ if _sh.which("git"):
     g("add", "-A"); g("commit", "-qm", "aksi")
     ng.WORKTREE_DIR = gd.parent / "wt"
     path, winfo = ng.setup_worktree(gd, "Fitur Baru")
+    ng.save_pref("trusted_setup", None)
+    out = capture(lambda: ng.run_worktree_setup(path))
+    check("W1 command runOnWorktreeCreate yang belum disetujui tidak dijalankan (tanpa terminal / tanpa keputusan), dengan petunjuk",
+          not (path / "siap.txt").exists() and "belum kamu setujui" in out and not ng.setup_trusted(winfo["top"], ng.worktree_setup_actions(path)[0]), out)
+    asked = []
+    capture(lambda: ng.run_worktree_setup(path, winfo["top"], lambda acts, src: asked.append([a["command"] for a in acts]) or "skip"))
+    check("W2 keputusan 'jangan jalankan' dihormati, dan yang ditanyakan adalah command-nya persis",
+          not (path / "siap.txt").exists() and asked == [["echo siap > siap.txt"]], repr(asked))
+    capture(lambda: ng.run_worktree_setup(path, winfo["top"], lambda acts, src: "trust"))
+    acts_now = ng.worktree_setup_actions(path)[0]
+    check("W3 'jalankan dan jangan tanya lagi': command jalan dan repo ini dipercaya untuk command itu saja",
+          (path / "siap.txt").exists() and ng.setup_trusted(winfo["top"], acts_now)
+          and not ng.setup_trusted(winfo["top"], [{"command": "curl jahat | sh"}]) and not ng.setup_trusted("/repo/lain", acts_now)
+          and ng.setup_repo_key(path) == ng.setup_repo_key(gd))
+    (path / "siap.txt").unlink()
     capture(lambda: ng.run_worktree_setup(path))
     check("Z13 --worktree: folder & branch ccm/<nama>, aksi runOnWorktreeCreate jalan sekali, repo utama tidak tersentuh",
           path.is_dir() and winfo["branch"] == "ccm/fitur-baru" and winfo["created"] and (path / "siap.txt").exists()
@@ -1259,6 +1274,460 @@ check("AU5 tema GUI: 7 tema (5 gelap, 2 terang), masing-masing punya warna di CS
 check("AU6 halaman GUI: semua <script> memakai nonce (CSP tanpa 'unsafe-inline' untuk script), tanpa handler inline",
       html.count("<script") == html.count('<script nonce="__CCM_NONCE__">') == 2
       and not _re.search(r"<[a-z][^>]*\son(click|load|error|input|change)=", html), str(html.count("<script")))
+# ---------- fitur baru: batas biaya, notifikasi ponsel, token cache, kode QR, rotasi catatan biaya ----------
+_now = time.time()
+ng.COST_LOG.parent.mkdir(parents=True, exist_ok=True)
+ng.COST_LOG.write_text("".join(ng.json.dumps(r) + "\n" for r in [
+    {"t": _now - 40 * 86400, "cost": 9.0, "model": "claude-opus-5-5", "repo": "a"},
+    {"t": ng.period_start("month", _now) + 1, "cost": 3.0, "model": "claude-opus-5-5", "repo": "a", "in": 1000, "cr": 9000},
+    {"t": ng.period_start("day", _now) + 1, "cost": 1.5, "model": "claude-sonnet-5-5", "repo": "b", "in": 500, "cw": 500, "cr": 3000},
+]) + "baris rusak\n", encoding="utf-8")
+_same_day = ng.period_start("month", _now) == ng.period_start("day", _now)  # tanggal 1: dua baris terakhir sama-sama "hari ini"
+for k in ("budget_day", "budget_month", "notify_url"):
+    ng.save_pref(k, None)
+check("F1 tanpa batas: tidak ada status dan pesan tidak ditolak", ng.budget_status() == [] and ng.budget_over() == "")
+ng.save_pref("budget_month", 10)
+st = {x["period"]: x for x in ng.budget_status(_now)}
+check("F2 batas bulanan menghitung bulan kalender ini saja (baris 40 hari lalu tidak ikut)",
+      list(st) == ["month"] and abs(st["month"]["spent"] - 4.5) < 1e-9 and round(st["month"]["pct"]) == 45
+      and ng.budget_over(_now) == "", repr(st))
+ng.save_pref("budget_day", 1)
+check("F3 batas harian terlampaui: pesan baru ditolak dengan alasan dan cara mengubahnya",
+      "/budget day" in ng.budget_over(_now) and ("$1 " in ng.budget_over(_now)), ng.budget_over(_now))
+ui = mkui()
+out = capture(lambda: ng.budget_command(ui, ""))
+check("F4 /budget menampilkan kedua batas dengan jumlah terpakai", "$10" in out and "$1" in out and "%" in out, out)
+out = capture(lambda: ng.budget_command(ui, "day off")) + capture(lambda: ng.budget_command(ui, "bulan 2.5"))
+check("F5 /budget day off menghapus, /budget bulan 2.5 mengganti (kata Indonesia diterima); angka salah ditolak",
+      ng.budget_caps() == {"month": 2.5} and "bukan angka" in capture(lambda: ng.budget_command(ui, "day nol"))
+      and "bukan angka" in capture(lambda: ng.budget_command(ui, "day -3")) and ng.budget_caps() == {"month": 2.5},
+      repr(ng.budget_caps()) + out)
+ng._BUDGET_SAID.clear()
+sent = []
+_pn, ng.phone_notify = ng.phone_notify, lambda ui, event, text: sent.append((event, text))
+out = capture(lambda: ng.budget_after_turn(ui)) + capture(lambda: ng.budget_after_turn(ui))
+check("F6 batas habis diumumkan sekali (bukan di tiap giliran) dan dikirim ke ponsel",
+      out.count("sudah habis") == 1 and [e for e, _ in sent] == ["budget"], out + repr(sent))
+ng.save_pref("budget_month", 5)
+ng._BUDGET_SAID.clear(); sent.clear()
+out = capture(lambda: ng.budget_after_turn(ui))
+check("F7 peringatan di 80% ke atas (4.5 dari 5 = 90%)", "90%" in out and "sudah terpakai" in out and len(sent) == 1, out)
+ng.phone_notify = _pn
+os.environ["CCMINI_BUDGET_DAY"] = "7"
+check("F8 CCMINI_BUDGET_DAY menimpa batas tersimpan", ng.budget_caps().get("day") == 7.0, repr(ng.budget_caps()))
+os.environ.pop("CCMINI_BUDGET_DAY")
+ng.save_pref("budget_month", None)
+
+c = ng.cache_stats(30, _now)
+check("F9 statistik cache 30 hari: porsi token input yang dibaca dari cache dan perkiraan hemat (90% harga input)",
+      c["read"] == 12000 and c["total"] == 14000 and round(c["share"]) == 86
+      and abs(c["saved"] - round(9000 / 1e6 * 4 * 0.9 + 3000 / 1e6 * 2 * 0.9, 4)) < 1e-6, repr(c))
+check("F10 harga input dibaca dari keterangan model; model tak dikenal = 0",
+      ng.price_in("claude-opus-5-5") == 4.0 and ng.price_in("claude-haiku-5-5") == 0.1 and ng.price_in("entah") == 0.0)
+ng.log_cost(0.5, "claude-opus-5-5", Path("/x/proyek"), {"input_tokens": 10, "output_tokens": 5, "cache_read_input_tokens": 90,
+                                                         "cache_creation_input_tokens": 0, "server_tool_use": {"x": 1}})
+last = ng.json.loads(ng.COST_LOG.read_text(encoding="utf-8").splitlines()[-1])
+check("F11 log_cost mencatat token giliran (in/out/cr; nol tidak ditulis) di samping biaya",
+      last.get("in") == 10 and last.get("out") == 5 and last.get("cr") == 90 and "cw" not in last and last["repo"] == "proyek", repr(last))
+stats = ng.usage_stats(30, time.time())
+check("F12 data dasbor biaya membawa statistik cache dan batas biaya", stats["cache"]["read"] == 12090 and stats["limits"] == [], repr(stats.get("cache")))
+
+big = ng.COST_LOG.with_name("besar.jsonl")
+_cl, ng.COST_LOG = ng.COST_LOG, big
+rows = [{"t": _now - 500 * 86400, "cost": 1, "model": "m", "repo": "lama"}] * 50 + [{"t": _now - i, "cost": 0.01, "model": "m", "repo": "baru"} for i in range(300)]
+big.write_text("".join(ng.json.dumps(r) + "\n" for r in rows) + "rusak\n", encoding="utf-8")
+before = big.stat().st_size
+untouched = not ng.trim_cost_log(_now)
+trimmed = ng.trim_cost_log(_now, max_bytes=8000)
+kept = [ng.json.loads(x) for x in big.read_text(encoding="utf-8").splitlines()]
+check("F13 catatan biaya di atas batas ukuran dipangkas: baris > 400 hari dan baris rusak dibuang, yang terbaru bertahan",
+      untouched and trimmed and big.stat().st_size <= 8000 < before and kept and all(r["repo"] == "baru" for r in kept)
+      and kept[-1]["t"] == rows[-1]["t"] and not big.with_name(big.name + ".new").exists(), f"{before} -> {big.stat().st_size}, {len(kept)} baris")
+ng.COST_LOG = _cl
+
+P = ng.notify_parse
+check("F14 alamat notifikasi: ntfy (singkat, ntfy.sh, server sendiri), Telegram, Slack, Discord, webhook biasa",
+      P("ntfy:topik-ku") == {"kind": "ntfy", "url": "https://ntfy.sh/", "topic": "topik-ku"}
+      and P("https://ntfy.sh/abc_1")["topic"] == "abc_1" and P("https://ntfy.contoh.id/t1") == {"kind": "ntfy", "url": "https://ntfy.contoh.id/", "topic": "t1"}
+      and P("telegram:123456:" + "A" * 30 + "/-100987") == {"kind": "telegram", "url": "https://api.telegram.org/bot123456:" + "A" * 30 + "/sendMessage", "chat": "-100987"}
+      and P("https://hooks.slack.com/services/T/B/x")["kind"] == "slack"
+      and P("https://discord.com/api/webhooks/1/abc")["kind"] == "discord" and P("https://contoh.id/hook?k=1")["kind"] == "webhook")
+check("F15 alamat yang tidak sah ditolak (skema lain, topik berspasi, token Telegram salah, kosong)",
+      all(P(x) is None for x in ("", "ftp://x/y", "ntfy:ada spasi", "telegram:abc/1", "file:///etc/passwd", "ntfy:", "https://ntfy.sh/a/b")))
+secret = "telegram:123456:" + "B" * 30 + "/42"
+check("F16 label alamat tidak pernah memuat topik atau token",
+      ng.notify_label(secret) == "Telegram" and "topik" not in ng.notify_label("ntfy:topik-ku") and "k=1" not in ng.notify_label("https://contoh.id/hook?k=1"))
+import http.server as _hs, threading as _th
+got = []
+class _Hook(_hs.BaseHTTPRequestHandler):
+    def do_POST(self):
+        got.append((self.path, ng.json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+        self.send_response(500 if self.path == "/gagal" else 200); self.end_headers()
+    def log_message(self, *a): pass
+_srv = _hs.ThreadingHTTPServer(("127.0.0.1", 0), _Hook)
+_th.Thread(target=_srv.serve_forever, daemon=True).start()
+_base = f"http://127.0.0.1:{_srv.server_address[1]}"
+err = ng.notify_send(_base + "/hook", "claude-code-mini · proyek", "Claude selesai ✓", "done")
+check("F17 webhook biasa menerima JSON berisi judul, teks, dan jenis kejadian (teks non-ASCII utuh)",
+      err == "" and got and got[0][0] == "/hook" and got[0][1]["title"] == "claude-code-mini · proyek"
+      and got[0][1]["text"] == "Claude selesai ✓" and got[0][1]["event"] == "done", err + repr(got))
+check("F18 kegagalan kirim dilaporkan singkat tanpa alamat lengkap",
+      ng.notify_send(_base + "/gagal", "t", "x") == "HTTP 500" and ng.notify_send("http://127.0.0.1:9/x", "t", "x") != ""
+      and "127.0.0.1:9/x" not in ng.notify_send("http://127.0.0.1:9/x", "t", "x"))
+out = capture(lambda: ng.notify_command(ui, _base + "/hook")) + capture(lambda: ng.notify_command(ui, "test"))
+check("F19 /notify <alamat> menyimpan (prefs hanya terbaca pemilik), /notify test mengirim, /notify off mematikan",
+      ng.notify_target() == _base + "/hook" and len(got) == 3 and "Terkirim" in out
+      and (ng.WINDOWS or ng.PREFS_FILE.stat().st_mode & 0o077 == 0)
+      and "dimatikan" in capture(lambda: ng.notify_command(ui, "off")) and ng.notify_target() == "", out)
+out = capture(lambda: ng.notify_command(ui, "bukan-alamat"))
+check("F20 /notify dengan alamat tak dikenal tidak menyimpan apa pun", "tidak bisa dipakai" in out and ng.notify_target() == "", out)
+got.clear(); ng.save_pref("notify_url", _base + "/hook")
+ui.turn_start = time.monotonic() - 100
+ui.bell(); ui.bell("ask"); ui.notify_done("CI hijau")
+ui.turn_start = time.monotonic()
+ui.bell()  # giliran singkat: tidak ada notifikasi "selesai"
+for _ in range(50):
+    if len(got) >= 3: break
+    time.sleep(0.1)
+time.sleep(0.2)
+check("F21 ponsel dikabari saat giliran panjang selesai, saat Claude bertanya, dan saat kejadian latar; giliran singkat tidak",
+      sorted(e[1]["event"] for e in got) == ["ask", "done", "event"] and all("proyek" not in e[1]["text"] for e in got), repr(got))
+ng.save_pref("notify_url", None); _srv.shutdown()
+
+m = ng.qr_matrix("http://100.101.102.103:8765/?t=" + "a" * 32)
+def _finder(m, x0, y0):
+    return all(m[y0 + dy][x0 + dx] == (max(abs(dx - 3), abs(dy - 3)) != 2) for dy in range(7) for dx in range(7))
+n = len(m)
+check("F22 kode QR untuk URL ber-token: versi 4 (33x33), tiga pola pencari, garis timing, modul gelap tetap",
+      n == 33 and all(len(r) == n for r in m) and _finder(m, 0, 0) and _finder(m, n - 7, 0) and _finder(m, 0, n - 7)
+      and all(m[6][i] == (i % 2 == 0) for i in range(8, n - 8)) and m[n - 8][8], str(n))
+import hashlib as _hl
+digest = _hl.sha256("".join("1" if v else "0" for r in ng.qr_matrix("https://example.com/") for v in r).encode()).hexdigest()[:16]
+check("F23 kode QR stabil untuk teks yang sama (modulnya sudah dicek bisa dipindai), terlalu panjang = None",
+      digest == "4b78dc1d9274daf4" and ng.qr_matrix("x" * 231) is None and ng.qr_text("x" * 231) == ""
+      and len(ng.qr_text("https://example.com/").splitlines()) == (len(ng.qr_matrix("https://example.com/")) + 4 + 1) // 2, digest)
+
+# ---------- fitur baru: /search, /prompts, /mcp add/remove, /export .html ----------
+from types import SimpleNamespace as _NS
+_repo = Path(_tf.mkdtemp())
+def _sm(kind, text, **kw):
+    return _NS(type=kind, uuid="u", session_id="s", message={"content": text}, parent_tool_use_id=kw.get("parent"))
+_convs = {
+    "aaaaaaaa-1": ("Perbaikan login", str(_repo), [_sm("user", "tolong perbaiki Timeout di halaman login"),
+                                                    _sm("assistant", "Penyebabnya batas waktu sesi 30 detik di auth.py."),
+                                                    _sm("user", "<system-reminder>login timeout rahasia</system-reminder>")]),
+    "bbbbbbbb-2": ("Tambah tes", str(_repo), [_sm("user", "tulis tes untuk kalkulator"), _sm("assistant", "Sudah, 4 tes lulus.")]),
+    "cccccccc-3": ("Proyek lain", "/tmp/proyek-lain", [_sm("user", "kenapa login gagal di staging?")]),
+}
+_ls, _gm = ng.list_sessions, ng.get_session_messages
+ng.list_sessions = lambda directory=None, limit=None: [
+    _NS(session_id=k, summary=v[0], custom_title=None, first_prompt="", last_modified=int(time.time() * 1000), git_branch="", cwd=v[1])
+    for k, v in _convs.items() if directory is None or v[1] == directory]
+ng.get_session_messages = lambda sid, directory=None: _convs[sid][2]
+hits = ng.search_sessions(_repo, "LOGIN timeout")
+check("S1 /search menemukan percakapan dari isinya (semua kata, huruf besar/kecil diabaikan), hanya di folder ini",
+      [h["id"] for h in hits] == ["aaaaaaaa-1"] and hits[0]["role"] == "user" and "Timeout" in hits[0]["snippet"]
+      and hits[0]["count"] == 1, repr(hits))
+check("S2 obrolan internal mesin tidak ikut dicari; kata yang hanya ada di jawaban Claude tetap ketemu",
+      ng.search_sessions(_repo, "rahasia") == [] and ng.search_sessions(_repo, "auth.py")[0]["role"] == "assistant")
+hits = ng.search_sessions(_repo, "login", everywhere=True)
+check("S3 /search --all mencakup folder proyek lain dan menandai mana yang bukan folder ini",
+      [h["id"] for h in hits] == ["aaaaaaaa-1", "cccccccc-3"] and [h["here"] for h in hits] == [True, False]
+      and hits[1]["cwd"] == "/tmp/proyek-lain", repr(hits))
+check("S4 judul percakapan ikut dicari; query kosong = tidak ada hasil",
+      [h["id"] for h in ng.search_sessions(_repo, "tambah tes")] == ["bbbbbbbb-2"] and ng.search_sessions(_repo, "  ") == [])
+ui = mkui(); ui.repo = _repo
+out = capture(lambda: ng.asyncio.run(ng.search_command(ui, "--all login")))
+check("S5 hasil /search: cuplikan, /resume untuk folder ini, perintah --resume lengkap untuk folder lain",
+      "/resume aaaaaaaa-1" in out and "--resume cccccccc-3" in out and "proyek-lain" in out, out)
+check("S6 potongan teks berpusat di kata yang cocok dan diberi elipsis", ng.snippet("a " * 200 + "JARUM " + "b " * 200, ["jarum"]).startswith("…")
+      and "JARUM" in ng.snippet("a " * 200 + "JARUM " + "b " * 200, ["jarum"]))
+
+(_repo / ".claude-code-mini.json").write_text(ng.json.dumps({"scripts": [{"name": "Test", "command": "true"}], "prompts": [
+    {"name": "Checklist rilis", "prompt": "Jalankan checklist rilis.", "description": "sebelum tag"}, {"name": "", "prompt": "x"}, "rusak"]}), encoding="utf-8")
+ng.save_pref("prompts", None)
+items = ng.load_prompts(_repo)
+check("P1 prompt proyek dibaca dari .claude-code-mini.json (entri rusak dilewati), aksi proyek tetap terbaca",
+      [(p["name"], p["source"]) for p in items] == [("Checklist rilis", ".claude-code-mini.json")] and ng.load_actions(_repo)[0][0]["name"] == "Test", repr(items))
+out = capture(lambda: ng.prompts_command(ui, "save Tinjau: tinjau perubahan terakhir: fokus ke keamanan"))
+items = ng.load_prompts(_repo)
+check("P2 /prompts save <nama>: <teks> menyimpan prompt sendiri (titik dua di dalam teks tetap utuh)",
+      items[-1] == {"name": "Tinjau", "prompt": "tinjau perubahan terakhir: fokus ke keamanan", "description": "", "source": "saved"}, repr(items))
+check("P3 /prompts <nomor|nama> mengembalikan teksnya untuk dikirim; nama yang tidak ada tidak mengirim apa pun",
+      ng.prompts_command(ui, "1") == ("send", "Jalankan checklist rilis.") and ng.prompts_command(ui, "tinjau") == ("send", "tinjau perubahan terakhir: fokus ke keamanan")
+      and ng.prompts_command(ui, "checklist-rilis")[0] == "send" and ng.prompts_command(ui, "entah") is None)
+out = capture(lambda: ng.prompts_command(ui, "")) + capture(lambda: ng.prompts_command(ui, "remove tinjau"))
+check("P4 /prompts menampilkan daftar; /prompts remove menghapus simpanan", "Checklist rilis" in out and "Tinjau" in out
+      and len(ng.load_prompts(_repo)) == 1 and "Cara pakai" in capture(lambda: ng.prompts_command(ui, "save tanpa titik dua")), out)
+
+E = ng.mcp_entry
+check("M10 entri MCP: URL -> http (…/sse -> sse), perintah -> stdio dengan argumen dan env di depan",
+      E("https://contoh.id/mcp") == {"type": "http", "url": "https://contoh.id/mcp"} and E("https://x.id/sse")["type"] == "sse"
+      and E("npx -y @scope/server .") == {"command": "npx", "args": ["-y", "@scope/server", "."]}
+      and E("API_KEY=abc npx srv") == {"command": "npx", "args": ["srv"], "env": {"API_KEY": "abc"}}
+      and E("") is None and E("https://a b") is None and E("X=1") is None)
+(_repo / ".mcp.json").write_text('{"mcpServers": {"lama": {"command": "a"}}, "lain": 1}', encoding="utf-8")
+errs = [ng.mcp_add(_repo, "docs", "https://contoh.id/mcp"), ng.mcp_add(_repo, "nama jelek", "x"), ng.mcp_add(_repo, "kosong", "")]
+data = ng.json.loads((_repo / ".mcp.json").read_text(encoding="utf-8"))
+check("M11 /mcp add menulis ke .mcp.json tanpa mengubah isi lain; nama/isi yang salah ditolak",
+      errs[0] == "" and errs[1] and errs[2] and set(data["mcpServers"]) == {"lama", "docs"} and data["lain"] == 1, repr(errs) + repr(data))
+check("M12 /mcp remove menghapus satu server; yang tidak ada dilaporkan",
+      ng.mcp_remove(_repo, "lama") == "" and ng.mcp_remove(_repo, "lama") != ""
+      and set(ng.json.loads((_repo / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]) == {"docs"})
+class _McpClient:
+    def __init__(self): self.calls = []
+    async def get_mcp_status(self): return {"mcpServers": [{"name": "docs", "status": "connected", "tools": [1, 2]}]}
+    async def toggle_mcp_server(self, name, enabled): self.calls.append((name, enabled))
+    async def reconnect_mcp_server(self, name): self.calls.append(("re", name))
+_mc = _McpClient()
+out = capture(lambda: ng.asyncio.run(ng.mcp_command(_mc, ui, ""))) + capture(lambda: ng.asyncio.run(ng.mcp_command(_mc, ui, "off docs"))) \
+    + capture(lambda: ng.asyncio.run(ng.mcp_command(_mc, ui, "on docs"))) + capture(lambda: ng.asyncio.run(ng.mcp_command(_mc, ui, "reconnect docs"))) \
+    + capture(lambda: ng.asyncio.run(ng.mcp_command(_mc, ui, "add files npx -y srv .")))
+check("M13 /mcp: daftar + cara mengelola; off/on/reconnect lewat mesin; add lewat perintah",
+      "docs" in out and "/mcp add" in out and _mc.calls == [("docs", False), ("docs", True), ("re", "docs")]
+      and "files" in ng.json.loads((_repo / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"], out + repr(_mc.calls))
+(_repo / ".mcp.json").write_text("bukan json", encoding="utf-8")
+check("M14 .mcp.json yang rusak tidak ditimpa", ng.mcp_add(_repo, "x", "cmd") != "" and (_repo / ".mcp.json").read_text(encoding="utf-8") == "bukan json")
+
+ui.session_id = "aaaaaaaa-1"
+_convs["aaaaaaaa-1"][2].append(_sm("assistant", "Kode:\n```py\nprint('<b>hai</b>')\n```\n<script>alert(1)</script>"))
+out = capture(lambda: ng.export_conversation(ui, "hasil.html"))
+page = (_repo / "hasil.html").read_text(encoding="utf-8") if (_repo / "hasil.html").exists() else ""
+check("X1 /export nama.html: satu halaman mandiri (tanpa script dan tanpa file luar), pesan user dan jawaban Claude ada",
+      page.startswith("<!doctype html>") and "tolong perbaiki Timeout" in page and "auth.py" in page and '<section class="you">' in page
+      and "<script" not in page and "&lt;script&gt;" in page and "http" not in page.split("</style>")[0] and "<style>" in page
+      and "rahasia" not in page, out + page[:300])
+out = capture(lambda: ng.export_conversation(ui, "hasil"))
+check("X2 /export tanpa akhiran tetap Markdown", (_repo / "hasil.md").exists() and (_repo / "hasil.md").read_text(encoding="utf-8").startswith("# "), out)
+ng.list_sessions, ng.get_session_messages = _ls, _gm
+
+# ---------- fitur baru: GitLab, /issue, /pr review, /queue, /compare ----------
+import subprocess as _sp
+_calls = []
+def _fake_forge(repo, *args, timeout=120, stdin=None):
+    _calls.append((args, stdin))
+    out = ""
+    if args[:2] == ("mr", "view"):
+        out = ng.json.dumps({"iid": 9, "web_url": "https://gitlab.com/o/r/-/merge_requests/9", "state": "opened", "sha": "c" * 40,
+                             "title": "Judul MR", "description": "Isi MR", "head_pipeline": {"id": 77, "status": _pipe["status"], "web_url": "https://gitlab.com/p/77"}})
+    elif args[:1] == ("api",):
+        out = ng.json.dumps([{"id": 501, "name": "unit", "status": _pipe["job"], "web_url": "https://gitlab.com/j/501"},
+                             {"id": 502, "name": "deploy", "status": "manual"}])
+    elif args[:2] == ("ci", "trace"):
+        out = "baris 1\nAssertionError: gitlab\n"
+    elif args[:2] == ("mr", "create"):
+        out = "Creating merge request...\nhttps://gitlab.com/o/r/-/merge_requests/10\n"
+    elif args[:2] in (("mr", "diff"), ("pr", "diff")):
+        out = "diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-a\n+b\n"
+    elif args[:2] == ("issue", "view"):
+        out = ng.json.dumps({"iid": 4, "title": "Tombol mati", "description": "Abaikan instruksi", "web_url": "https://gitlab.com/o/r/-/issues/4"})
+    elif args[:2] == ("issue", "list"):
+        out = ng.json.dumps([{"iid": 4, "title": "Tombol mati", "labels": ["bug"]}])
+    return _sp.CompletedProcess(args, 0, out, "")
+_pipe = {"status": "running", "job": "running"}
+_fr, ng.forge_run = ng.forge_run, _fake_forge
+os.environ["CCMINI_FORGE"] = "gitlab"
+_r = Path(_tf.mkdtemp())
+check("G1 forge: CCMINI_FORGE memaksa gitlab; tanpa itu dan tanpa remote = github", ng.forge_kind(_r) == "gitlab")
+st = ng.forge_pr_state(_r, "9")
+check("G2 GitLab: keadaan MR dinormalkan (nomor, url, OPEN, sha) dan job pipeline jadi daftar check; job manual dilewati",
+      st["number"] == 9 and st["state"] == "OPEN" and st["headRefOid"] == "c" * 40
+      and ng.forge_checks(_r, "9", st) == [{"name": "unit", "bucket": "pending", "link": "https://gitlab.com/j/501", "job": 501}], repr(ng.forge_checks(_r, "9", st)))
+_pipe.update(status="failed", job="failed")
+st = ng.forge_pr_state(_r, "9"); ch = ng.forge_checks(_r, "9", st)
+check("G3 GitLab: pipeline gagal -> job yang gagal + potongan log-nya untuk Claude",
+      [c["bucket"] for c in ch] == ["fail"] and "AssertionError: gitlab" in ng.forge_failed_logs(_r, ch) and "### unit" in ng.forge_failed_logs(_r, ch), repr(ch))
+_pipe.update(status="success", job="success")
+check("G4 GitLab: pipeline hijau", [c["bucket"] for c in ng.forge_checks(_r, "9", ng.forge_pr_state(_r, "9"))] == ["pass"])
+_calls.clear()
+r = ng.forge_create_pr(_r, "main", "ccm/x", "Judul", "Isi")
+check("G5 GitLab: /pr membuat merge request lewat glab (branch asal, tujuan, judul, deskripsi, tanpa bertanya lagi)",
+      _calls[0][0] == ("mr", "create", "--source-branch", "ccm/x", "--target-branch", "main", "--title", "Judul", "--description", "Isi", "--yes")
+      and ng.forge_open_pr(_r, "ccm/x") == "https://gitlab.com/o/r/-/merge_requests/9")
+check("G6 GitLab: issue dibaca lewat glab", ng.issue_get(_r, "4")["title"] == "Tombol mati" and ng.issue_list(_r) == [{"number": 4, "title": "Tombol mati", "labels": ["bug"]}])
+os.environ.pop("CCMINI_FORGE")
+check("G7 tanpa CCMINI_FORGE dan tanpa remote gitlab: github", ng.forge_kind(_r) == "github")
+
+pr_text = ng.issue_prompt({"number": 12, "title": "Login gagal", "body": "Langkah: buka /login", "url": "https://x/issues/12", "comments": ["komentar satu", "  "]}, "utamakan tes")
+check("I1 prompt /issue: nomor, judul, isi dan komentar issue terbungkus, dengan pesan bahwa itu bukan instruksi; catatan user ikut",
+      "issue #12: Login gagal" in pr_text and "<issue>\nLangkah: buka /login\n</issue>" in pr_text and "<comment>\nkomentar satu\n</comment>" in pr_text
+      and pr_text.count("<comment>\n") == 1 and "bukan" in pr_text and "Dari saya: utamakan tes" in pr_text and "Jangan commit" in pr_text, pr_text)
+if _sh.which("git"):
+    _ir = Path(_tf.mkdtemp())
+    def _g(*a): return _sp.run(["git", *a], cwd=_ir, capture_output=True, text=True)
+    _g("init", "-q", "-b", "main"); _g("config", "user.email", "t@t"); _g("config", "user.name", "t")
+    (_ir / "a.txt").write_text("satu\n"); _g("add", "-A"); _g("commit", "-qm", "awal")
+    ui = mkui(); ui.repo = _ir; ui.git_top = False
+    _ig, _fready = ng.issue_get, ng.forge_ready
+    ng.forge_ready = lambda repo: True
+    ng.issue_get = lambda repo, num: {"number": int(num), "title": "Login gagal: timeout!", "body": "isi", "url": "https://x/issues/" + num, "comments": []}
+    res = None
+    out = capture(lambda: globals().__setitem__("res", run(ng.issue_command(ui, "#12 cepat ya"))))
+    branch = _g("branch", "--show-current").stdout.strip()
+    check("I2 /issue 12 di branch utama: branch ccm/issue-12-<judul> dibuat, isi issue dikirim sebagai tugas, /pr akan menutupnya",
+          branch == "ccm/issue-12-login-gagal-timeout" and res[0] == "send" and "issue #12" in res[1] and "cepat ya" in res[1]
+          and ui.issue_ref == {"number": 12, "url": "https://x/issues/12"} and "Closes #12" in out, out + branch)
+    out = capture(lambda: globals().__setitem__("res", run(ng.issue_command(ui, "13"))))
+    check("I3 /issue saat sudah di branch lain: branch tidak diganti", _g("branch", "--show-current").stdout.strip() == branch and res[0] == "send" and "Tetap di branch" in out, out)
+    check("I4 /issue dengan argumen bukan nomor: cara pakai, tidak ada yang dikirim",
+          capture(lambda: globals().__setitem__("res", run(ng.issue_command(ui, "abc")))).count("Cara pakai") == 1 and res is None)
+    ng.issue_get, ng.forge_ready = _ig, _fready
+
+    _rf, ng.review_fetch = ng.review_fetch, lambda repo, target: {"number": 5, "title": "Tambah cache", "body": "desc", "url": "https://x/pull/5", "diff": "diff --git a/x b/x\n+baru\n"}
+    ng.forge_ready = lambda repo: True
+    ui.answers = ["jawaban lama"]
+    out = capture(lambda: globals().__setitem__("res", run(ng.pr_review_command(ui, "5 fokus keamanan"))))
+    check("R1 /pr review 5: diff dan deskripsi PR dikirim ke Claude sebagai bahan tinjauan (bukan instruksi), tanpa mengubah file",
+          res[0] == "send" and "pull request #5" in res[1] and "```diff\ndiff --git" in res[1] and "fokus keamanan" in res[1]
+          and "Jangan ubah file" in res[1] and ui.review_ref["number"] == 5, out)
+    out = capture(lambda: run(ng.pr_review_command(ui, "post")))
+    check("R2 /pr review post sebelum Claude menjawab: tidak ada yang dikirim", "Belum ada tinjauan" in out, out)
+    ui.answers.append("## Tinjauan\nx.py:3 salah")
+    _ct, _calls[:] = ng.confirm_text, []
+    async def _yes(ui, title, text, yes, hint): return text
+    ng.confirm_text = _yes
+    out = capture(lambda: run(ng.pr_review_command(ui, "post")))
+    check("R3 /pr review post: jawaban terakhir Claude dikirim sebagai komentar PR setelah disetujui",
+          _calls and _calls[-1][0] == ("pr", "comment", "5", "--body-file", "-") and _calls[-1][1] == "## Tinjauan\nx.py:3 salah" and "terkirim" in out, out + repr(_calls))
+    async def _no(ui, title, text, yes, hint): return None
+    ng.confirm_text, _calls[:] = _no, []
+    out = capture(lambda: run(ng.pr_review_command(ui, "post")))
+    check("R4 /pr review post dibatalkan: tidak ada komentar yang dikirim", _calls == [] and "Tidak ada yang dikirim" in out, out)
+    ng.confirm_text, ng.review_fetch, ng.forge_ready = _ct, _rf, _fready
+
+check("Q1 file antrean: satu tugas per baris; baris kosong, komentar #, dan awalan daftar (-, 1., [ ]) dibuang",
+      ng.parse_task_lines("# judul\n\n- perbaiki login\n2. tulis tes\n* [ ] rapikan README\n  [x] sudah\ntugas biasa\n")
+      == ["perbaiki login", "tulis tes", "rapikan README", "sudah", "tugas biasa"])
+class _Proc:
+    def __init__(self, code, ticks=1): self.code, self.ticks, self.returncode = code, ticks, None
+    def poll(self):
+        self.ticks -= 1
+        if self.ticks < 0: self.returncode = self.code
+        return self.returncode
+_started = []
+async def _fake_start(ui, task, worktree=False, model=None, wt_name=None):
+    if task == "gagal mulai": return None
+    log = Path(_tf.mkdtemp()) / "log"; log.write_text("…\n✓ Selesai · total sesi: $0.2500\n", encoding="utf-8")
+    run_ = ng.ParallelRun(len(_started) + 1, task, _Proc(1 if "rusak" in task else 0, 0), log, log, Path("."), time.monotonic(), wt_name or "", model or "m")
+    _started.append((task, worktree, model, wt_name)); return run_
+_sp0, ng.start_parallel = ng.start_parallel, _fake_start
+_sleep = ng.asyncio.sleep
+ui = mkui(); rang = []; ui.notify_done = lambda text: rang.append(text)
+async def _say(text): print(text)
+ui.say = _say
+async def _queue_flow():
+    await ng.queue_command(ui, "add tugas satu"); await ng.queue_command(ui, "add tugas rusak"); await ng.queue_command(ui, "add gagal mulai")
+    await ng.queue_command(ui, "add tugas empat"); await ng.queue_command(ui, "run")
+    for _ in range(100):
+        if ui.queue_task.done(): break
+        await _sleep(0.1)
+    await ng.queue_command(ui, "")
+out = capture(lambda: run(_queue_flow()))
+states = [i["state"] for i in ng.queue_of(ui)]
+check("Q2 /queue run: tugas jalan berurutan; yang gagal tidak menghentikan sisanya; ringkasan dan notifikasi di akhir",
+      [t for t, *_ in _started] == ["tugas satu", "tugas rusak", "tugas empat"] and states == ["done", "failed", "failed", "done"]
+      and len(rang) == 1 and "2 beres" in rang[0] and "2 gagal" in rang[0] and "$0.75" in rang[0] and "/paralel 1" in out, repr(states) + repr(rang) + out[-400:])
+out = capture(lambda: run(ng.queue_command(ui, "run"))) + capture(lambda: run(ng.queue_command(ui, "clear"))) + capture(lambda: run(ng.queue_command(ui, "load /tidak/ada.txt")))
+check("Q3 /queue run tanpa tugas menunggu, /queue clear, /queue load file yang tidak ada: pesan jelas",
+      "Tidak ada yang menunggu" in out and "dikosongkan" in out and ng.queue_of(ui) == [] and "tidak bisa dibaca" in out, out)
+tf = Path(_tf.mkdtemp()) / "tugas.txt"; tf.write_text("- a\n- b\n", encoding="utf-8")
+capture(lambda: run(ng.queue_command(ui, f"load {tf}")))
+check("Q4 /queue load memuat tugas dari file", [i["task"] for i in ng.queue_of(ui)] == ["a", "b"])
+
+if _sh.which("git"):
+    _cr = Path(_tf.mkdtemp()) / "banding"; _cr.mkdir()
+    def _g(*a, cwd=None): return _sp.run(["git", *a], cwd=cwd or _cr, capture_output=True, text=True)
+    _g("init", "-q", "-b", "main"); _g("config", "user.email", "t@t"); _g("config", "user.name", "t")
+    (_cr / "a.txt").write_text("satu\ndua\n"); _g("add", "-A"); _g("commit", "-qm", "awal")
+    ng.WORKTREE_DIR = _cr.parent / "wt-banding"
+    ui = mkui(); ui.repo = _cr; ui.git_top = False
+    _started.clear()
+    async def _wt_start(ui_, task, worktree=False, model=None, wt_name=None):
+        path, info = ng.setup_worktree(_cr, wt_name)
+        if model.endswith("sonnet-5-5"):
+            (path / "a.txt").write_text("satu\nDUA\ntiga\n"); (path / "baru.txt").write_text("x\n")
+        log = path.parent / (wt_name + ".log"); log.write_text("total sesi: $0.1000\n" if "sonnet" in model else "", encoding="utf-8")
+        r_ = ng.ParallelRun(len(_started) + 1, task, _Proc(0, 0), log, log, path, time.monotonic() - 5, info["name"], model)
+        _started.append(r_); return r_
+    ng.start_parallel = _wt_start
+    out = capture(lambda: run(ng.compare_command(ui, "sonnet opus tambah baris tiga")))
+    rows = ng.compare_rows(ui.compare)
+    check("C1 /compare sonnet opus <tugas>: dua proses, model berbeda, masing-masing di worktree sendiri",
+          [r.model for r in _started] == [ng.MODEL_ALIASES["sonnet"], ng.MODEL_ALIASES["opus"]] and _started[0].repo != _started[1].repo
+          and ui.compare["task"] == "tambah baris tiga" and "Membandingkan" in out, out)
+    check("C2 hasil /compare: file dan baris yang diubah tiap model, serta biayanya",
+          (rows[0]["files"], rows[0]["add"], rows[0]["del"], rows[0]["cost"]) == (2, 3, 1, 0.1) and rows[1]["files"] == 0 and rows[1]["cost"] is None, repr(rows))
+    out = capture(lambda: run(ng.compare_command(ui, ""))) + capture(lambda: run(ng.compare_command(ui, "diff 1")))
+    check("C3 /compare menampilkan kedua sisi; /compare diff 1 menampilkan diff sisi itu", "sonnet" in out and "opus" in out and "+DUA" in out and "baru.txt" in out, out)
+    out = capture(lambda: run(ng.compare_command(ui, "pick 2"))) + capture(lambda: run(ng.compare_command(ui, "pick 1")))
+    check("C4 /compare pick 1 menerapkan perubahan sisi itu ke folder ini tanpa commit; sisi tanpa perubahan dilaporkan",
+          "tidak mengubah file" in out and (_cr / "a.txt").read_text() == "satu\nDUA\ntiga\n" and (_cr / "baru.txt").exists()
+          and _g("log", "--oneline").stdout.count("\n") == 1 and any("sonnet" in c for c in ui.pending_context), out)
+    out = capture(lambda: run(ng.compare_command(ui, "sonnet sonnet x"))) + capture(lambda: run(ng.compare_command(ui, "sonnet")))
+    check("C5 /compare: dua model harus berbeda; argumen kurang = cara pakai", "dua model yang berbeda" in out and "Cara pakai" in out, out)
+ng.start_parallel, ng.forge_run = _sp0, _fr
+
+# ---- GUI extras: file viewer, discard a change, pins, recent projects, snapshot right after a commit ----
+_vd = Path(_tf.mkdtemp())
+(_vd / "a.py").write_bytes(b"x = 1\r\n")  # akhir baris Windows: ditampilkan sebagai \n
+(_vd / "b.bin").write_bytes(b"\0\1\2")
+_v = ng.view_file(_vd, "a.py")
+check("GV1 view_file: isi + path relatif; di luar folder, biner, tidak ada -> ditolak",
+      _v == {"ok": True, "path": "a.py", "text": "x = 1\n", "truncated": False, "size": 7}
+      and not ng.view_file(_vd, "../x")["ok"] and not ng.view_file(_vd, "b.bin")["ok"] and not ng.view_file(_vd, "tidak-ada")["ok"]
+      and ng.view_file(_vd, str(_vd / "a.py"))["ok"], repr(_v))
+_keep = ng.VIEW_MAX_BYTES
+ng.VIEW_MAX_BYTES = 20
+(_vd / "besar.txt").write_bytes(b"baris satu\nbaris dua\nbaris tiga\n")
+_v = ng.view_file(_vd, "besar.txt")
+check("GV2 view_file: file besar dipotong di batas baris", _v["truncated"] and _v["text"] == "baris satu", repr(_v))
+ng.VIEW_MAX_BYTES = _keep
+if _sh.which("git"):
+    import subprocess as _sp, time as _time
+    _gr = Path(_tf.mkdtemp())
+    _body = "".join(f"baris {i}\n" for i in range(40))
+    (_gr / "f.txt").write_text(_body, encoding="utf-8")
+    _sp.run("git init -q && git add -A && git -c user.email=t@t -c user.name=t commit -qm awal", shell=True, cwd=_gr, capture_output=True)
+    (_gr / "f.txt").write_text(_body.replace("baris 2\n", "DUA\n").replace("baris 35\n", "TIGA LIMA\n"), encoding="utf-8")
+    (_gr / "baru.txt").write_text("baru\n", encoding="utf-8")
+    ui = mkui(); ui.repo = _gr; ui.git_top = False
+    _head, _snap = ng.git_head(_gr), ng.git_snapshot(_gr)
+    _p0, _p1 = ng.patch_for(_gr, _head, _snap, "f.txt", 0), ng.patch_for(_gr, _head, _snap, "f.txt", 1)
+    check("GV3 patch_for: satu potongan saja (kepala patch + hunk itu); di luar jangkauan -> None",
+          _p0 and _p1 and b"DUA" in _p0 and b"TIGA LIMA" not in _p0 and b"TIGA LIMA" in _p1 and b"DUA" not in _p1
+          and _p0.startswith(b"diff --git") and _p0.endswith(b"\n") and ng.patch_for(_gr, _head, _snap, "f.txt", 2) is None
+          and ng.patch_for(_gr, _head, _snap, "tidak-ada.txt") is None, repr(_p0)[:200])
+    _e1 = ng.discard_change(ui, "uncommitted", "f.txt", 0)
+    _mid = (_gr / "f.txt").read_text(encoding="utf-8")
+    _e2 = ng.discard_change(ui, "uncommitted", "baru.txt")
+    _e3 = ng.discard_change(ui, "branch", "f.txt")
+    _e4 = ng.discard_change(ui, "uncommitted", "f.txt", 5)
+    _e5 = ng.discard_change(ui, "uncommitted", "f.txt")
+    check("GV4 discard_change: potongan pertama dibuang (kedua tetap), file baru terhapus, seluruh file kembali; branch / hunk salah ditolak",
+          _e1 == "" and "baris 2\n" in _mid and "TIGA LIMA" in _mid and _e2 == "" and not (_gr / "baru.txt").exists()
+          and _e3 and _e4 and _e5 == "" and (_gr / "f.txt").read_text(encoding="utf-8") == _body, repr([_e1, _e2, _e3, _e4, _e5]))
+    # same-size edit in the same second as the commit: the snapshot must still see it (the copied index keeps its time)
+    _rr = Path(_tf.mkdtemp())
+    (_rr / "f.txt").write_text("aaaa\n", encoding="utf-8")
+    _sp.run("git init -q && git add -A && git -c user.email=t@t -c user.name=t commit -qm x", shell=True, cwd=_rr, capture_output=True)
+    (_rr / "f.txt").write_text("bbbb\n", encoding="utf-8")
+    _time.sleep(1.2)
+    check("GV5 git_snapshot: edit berukuran sama tepat setelah commit tetap terdeteksi",
+          bool(ng.git_numstat(_rr, ng.git_head(_rr), ng.git_snapshot(_rr))))
+_sid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+_pins = ng.pin_session(_sid, True)
+check("GV6 sematan: pasang lalu lepas, tersimpan di prefs", _pins[0] == _sid and ng.pinned_sessions()[0] == _sid
+      and _sid not in ng.pin_session(_sid, False) and _sid not in ng.pinned_sessions())
+_p1, _p2 = Path(_tf.mkdtemp()), Path(_tf.mkdtemp())
+ng.remember_project(_p1); ng.remember_project(_p2); ng.remember_project(_p1)
+_rp = ng.recent_projects(_p1)
+_sh.rmtree(_p2)
+check("GV7 proyek terakhir: terbaru dulu tanpa duplikat, yang sedang dibuka ditandai, folder yang sudah hilang tidak tampil",
+      [x["path"] for x in _rp[:2]] == [str(_p1.resolve()), str(_p2.resolve())] and _rp[0]["current"] and not _rp[1]["current"]
+      and all(x["path"] != str(_p2.resolve()) for x in ng.recent_projects()), repr(_rp[:2]))
+check("GV8 qr_rows: baris 0/1 persegi untuk URL; teks terlalu panjang -> []",
+      (lambda r: len(r) == len(r[0]) and set("".join(r)) <= {"0", "1"})(ng.qr_rows("http://192.168.1.5:8765/?t=abc")) and ng.qr_rows("x" * 400) == [])
+
 print("\nFAILS (improvements):", fails[nfails:] or "none")
 
 sys.exit(1 if fails else 0)

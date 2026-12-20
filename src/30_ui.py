@@ -118,9 +118,29 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
     def cost_total(self) -> float:
         return self.cost_base + self.cost_proc
 
-    def bell(self) -> None:
+    def turn_usage(self, usage: Any) -> dict[str, int]:
+        """Token giliran ini (mesin melaporkan usage per giliran, tidak kumulatif seperti total_cost_usd), sebagai
+        bilangan bulat; angka yang tidak terbaca = 0."""
+        keys = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+        now = {}
+        for k in keys:
+            try:
+                now[k] = int((usage or {}).get(k) or 0)
+            except (TypeError, ValueError, AttributeError):
+                now[k] = 0
+        return now
+
+    def bell(self, kind: str = "done") -> None:
         """Bunyi bel terminal (Claude selesai / menunggu jawaban) kalau gilirannya sudah lama: kemungkinan user
-        sedang di jendela lain. Hanya di terminal interaktif; matikan dengan CCMINI_NO_BELL=1."""
+        sedang di jendela lain. Hanya di terminal interaktif; matikan dengan CCMINI_NO_BELL=1. Notifikasi ponsel
+        (/notify) ikut dikirim dari sini, juga di GUI dan mode -p."""
+        long_turn = time.monotonic() - getattr(self, "turn_start", time.monotonic()) >= BELL_AFTER
+        if kind == "ask":
+            phone_notify(self, "ask", T("Claude needs your answer.", "Claude butuh jawabanmu."))
+        elif long_turn:
+            dur = fmt_dur(time.monotonic() - self.turn_start)
+            phone_notify(self, "done", T(f"Claude finished after {dur} · session ${self.cost_total:.2f}",
+                                         f"Claude selesai setelah {dur} · sesi ${self.cost_total:.2f}"))
         if (getattr(self, "gui", False) or self.args.print or os.environ.get("CCMINI_NO_BELL")
                 or not is_terminal(sys.stdout)):
             return
@@ -696,6 +716,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
 
     def notify_done(self, text: str) -> None:
         """Kejadian di latar (mis. CI selesai): terminal berbunyi sekali (GUI: notifikasi browser)."""
+        phone_notify(self, "event", text)
         if not (os.environ.get("CCMINI_NO_BELL") or self.args.print or not is_terminal(sys.stdout)):
             console.bell()
 
@@ -841,7 +862,8 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         spent = max(total - self.cost_offset, 0.0)
         turn_cost = max(spent - self.cost_proc, 0.0)
         self.cost_proc = max(spent, self.cost_proc)
-        log_cost(turn_cost, self.args.model, self.repo)
+        log_cost(turn_cost, self.args.model, self.repo, self.turn_usage(msg.usage))
+        budget_after_turn(self)
         LOG.info("giliran selesai: %s · %s langkah · %.1f dtk · $%.4f · model %s", msg.subtype, msg.num_turns,
                  (msg.duration_ms or 0) / 1000, turn_cost, self.args.model)
 

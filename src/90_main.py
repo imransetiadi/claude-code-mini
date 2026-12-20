@@ -131,6 +131,11 @@ def main() -> None:
     p.add_argument("-p", "--print", metavar="PROMPT",
                    help=T("run one prompt and exit (exit code: 0 success, 1 error, 3 goal not finished)",
                           "jalankan satu prompt lalu keluar (exit code: 0 sukses, 1 error, 3 goal belum selesai)"))
+    p.add_argument("--queue", metavar="FILE",
+                   help=T("run every task in FILE (one per line) with -p, one after another, then print a summary; "
+                          "with --worktree each task gets its own branch",
+                          "jalankan tiap tugas di FILE (satu per baris) dengan -p, satu per satu, lalu cetak ringkasannya; "
+                          "dengan --worktree tiap tugas dapat branch sendiri"))
     p.add_argument("--output-format", choices=["text", "json"], default="text",
                    help=T("-p mode: text (default) or json (one JSON object on stdout: answer, cost, session id, exit "
                           "code; everything else to stderr)",
@@ -258,6 +263,12 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
     repo = Path(args.repo).expanduser().resolve()
     if not repo.is_dir():
         sys.exit(T(f"Folder not found: {repo}", f"Folder tidak ditemukan: {repo}"))
+    remember_project(repo)
+    if args.queue:  # --queue FILE: every line runs as its own -p process, one after another
+        if args.print is not None or args.gui:
+            sys.exit(T("--queue can't be combined with -p or --gui.", "--queue tidak bisa digabung dengan -p atau --gui."))
+        resolve_api_key()
+        sys.exit(run_queue_file(args, repo))
     args.worktree_info = None
     if args.worktree is not None:
         if not shutil.which("git"):
@@ -270,8 +281,8 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
                         f"[green]🌿 Worktree {'baru ' if info['created'] else ''}{rich_escape(info['name'])}[/] · branch "
                         f"[cyan]{rich_escape(info['branch'])}[/] [dim](dari {rich_escape(info['base'])})[/]\n"
                         f"[dim]   📂 {rich_escape(str(repo))}[/]"))
-        if info["created"]:
-            run_worktree_setup(repo)
+        if info["created"]:  # setup commands come from a file in the repository: ask before the first run
+            run_worktree_setup(repo, info.get("top", ""), None if args.print else ask_setup_terminal)
 
     key_note = resolve_api_key()
     if not os.environ.get("ANTHROPIC_API_KEY") and args.app and is_terminal(sys.stdin):

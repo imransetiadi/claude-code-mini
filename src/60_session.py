@@ -68,6 +68,11 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
                                     + (", dipotong" if cut else "") + ")[/]"))
                     to_send += T(f"\n\nPiped input (stdin):\n<stdin>\n{piped.rstrip()}\n</stdin>",
                                  f"\n\nInput dari pipe (stdin):\n<stdin>\n{piped.rstrip()}\n</stdin>")
+            over = budget_over()
+            if over:  # daily / monthly limit (/budget): unattended runs stop here too
+                console.print(f"[red]✗ {rich_escape(over)}[/]")
+                ui.exit_code = 1
+                return "exit"
             await run_turn(client, ui, to_send, raw)
             await print_limit_retry(client, ui)
             main_result, main_interrupted = ui.last_result, ui.interrupted  # dicek ulang di bawah untuk exit code
@@ -175,6 +180,11 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
                                     f"[red]✗ {rich_escape(prompt.split()[0])} gagal: "
                                     f"{rich_escape(clip(oneline(str(e) or type(e).__name__), 300))}[/]"))
                     continue
+                if isinstance(action, tuple) and action[0] == "send":  # the command produced a message (/prompts, /issue)
+                    prompt = action[1]
+                    if getattr(ui, "gui", False):
+                        ui.show_user(prompt)
+                    action = "prompt"
                 if action not in ("forward", "prompt"):
                     if action is not None:
                         return action
@@ -187,6 +197,14 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
                     console.print(T(f"[red]✗ Couldn't prepare the message: {rich_escape(str(e) or type(e).__name__)}[/]",
                                     f"[red]✗ Pesan tidak bisa disiapkan: {rich_escape(str(e) or type(e).__name__)}[/]"))
                     continue
+            over = budget_over()
+            if over:  # daily / monthly limit (/budget) is used up: nothing is sent, the message goes back to the box
+                console.print(f"[red]✗ {rich_escape(over)}[/]")
+                if getattr(ui, "gui", False):
+                    ui.hub.emit("prefill", {"text": prompt})
+                else:
+                    prefill = prompt
+                continue
             if ui.prompt.interactive:
                 # Giliran jalan sebagai task: prompt langsung aktif lagi, jadi user bisa mengirim pesan susulan
                 # atau mengantrekan perintah selagi Claude bekerja (seperti Claude Code).
