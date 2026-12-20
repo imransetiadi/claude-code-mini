@@ -939,7 +939,7 @@ def setup() -> None:
 
 # Versi rilis (GitHub Releases, tag vX.Y.Z, CHANGELOG.md). Dinaikkan saat rilis; workflow release memastikan tag dan
 # angka ini sama. --update tetap membandingkan isi file (sha), jadi perbaikan di main juga sampai ke user.
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 GITHUB_REPO = "imransetiadi/claude-code-mini"
 UPDATE_FILE = DATA_DIR / "update-check.json"
 
@@ -12475,6 +12475,60 @@ code.fileref:hover, code.fileref:focus-visible { color: var(--accent); text-deco
 :root[data-fx="neon"] #sheet, :root[data-fx="neon"] #palette { background: rgba(var(--fx-panel),.94); border-color: rgba(var(--fx),.38); }
 :root[data-fx="neon"] #sheet::backdrop, :root[data-fx="neon"] #palette::backdrop { background: rgba(1,3,12,.7); backdrop-filter: blur(4px); }
 
+/* ================================================================ design pass: tables, edges, cards, icons
+   Found by rendering every screen in every theme at phone, tablet and desktop widths. */
+/* Markdown tables: one rounded frame with hairlines inside (no doubled outer border), header left-aligned unless the
+   Markdown says otherwise, and words never broken in the middle: a table wider than the column scrolls sideways
+   (on a phone "Function" used to break into "Func" + "tion"). */
+.md table { display: block; width: fit-content; max-width: 100%; overflow-x: auto; border-collapse: separate; border-spacing: 0;
+  border: 1px solid var(--border2); border-radius: 8px; margin: 16px 0; font: 400 14px/20px var(--sans); }
+.md th, .md td { border: 0; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); padding: 8px 12px;
+  text-align: left; vertical-align: top; overflow-wrap: normal; word-break: normal; }
+.md th { font-weight: 600; white-space: nowrap; border-bottom-color: var(--border2); }
+.md :is(th, td):last-child { border-right: 0; }
+.md tbody tr:last-child td { border-bottom: 0; }
+.md td code, .md th code { white-space: nowrap; }
+/* quotes: the box hugs its text (the paragraph inside kept its own margins) and is as wide as code blocks */
+.md blockquote { margin: 16px 0; max-width: none; }
+.md blockquote > :first-child { margin-top: 0; } .md blockquote > :last-child { margin-bottom: 0; }
+/* the Copy / Retry row starts on the same edge as the answer above it */
+.reply .acts { margin-left: -8px; }
+/* touch screens: the edit button of a message sits on its own line under the bubble (it used to lie on top of the next line) */
+@media (hover: none) { .uacts { margin: -8px 0 0; } }
+/* one left edge per panel: title, search box, rows, tabs, summary and buttons line up */
+#sesssearch { margin: 0 8px 8px; }
+.chg-tabs { padding: 0 16px 8px; } .chg-sum { padding: 0 16px 8px; } .chg-sum .cnt { white-space: nowrap; }
+#chglist { padding: 0 16px 16px; } .chg-loading { padding: 0; } .chg-empty { padding: 12px 0; }
+.chg-foot { padding: 12px 16px 16px; }
+@media (max-width: 640px) { .chg-foot button { flex: 1 1 auto; justify-content: center; } }
+/* top bar and footer: controls in one row share one height */
+.actions button:not(.iconbtn) { min-height: 32px; }
+footer .pill { padding: 4px 8px; }
+/* the More menu shows all of its items (Quit was cut in half on a laptop screen) */
+#moremenu { max-height: calc(100vh - 72px); max-height: calc(100dvh - 72px); }
+/* settings panel: room for the longest label ("Language / Bahasa") on one line */
+.setpanel { min-width: 320px; } .setpanel label { grid-template-columns: 112px 1fr; }
+/* command palette: the key hint is a quiet footer, not a list item */
+#palhint { color: var(--faint); font: 400 12px/16px var(--sans); padding: 8px 12px 0; border-top: 1px solid var(--border); }
+/* start page: centred in the pane, ideas with an icon tile */
+#chat:has(> .empty) { min-height: 100%; justify-content: center; padding-bottom: 64px; }
+.empty { margin: 0 auto; width: 100%; }
+.empty .ideas button { display: grid; grid-template-columns: 32px minmax(0, 1fr); column-gap: 12px; row-gap: 2px; align-items: start; padding: 12px 16px 12px 12px; }
+.empty .ideas .ico { grid-row: 1 / span 2; width: 32px; height: 32px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center;
+  background: var(--accent-soft); color: var(--accent); }
+.empty .ideas .ico .ic { width: 16px; height: 16px; vertical-align: 0; }
+.empty .ideas b { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.empty .ideas span:not(.ico) { grid-column: 2; }
+@media (max-width: 640px) { .empty small { display: none; } #chat:has(> .empty) { padding-bottom: 24px; } }
+/* question cards: the buttons get air above them; keyboard hints only where there is a keyboard */
+.ask .qactions { margin-top: 12px; }
+@media (hover: none) { .ask .keyhint { display: none; } }
+/* a long placeholder stays on one line instead of being cut through its second line */
+textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* cost table: quiet header, no rule under the last row */
+#usage th { color: var(--muted); font-weight: 500; border-bottom-color: var(--border2); }
+#usage tbody tr:last-child td { border-bottom: 0; }
+
 </style>
 </head>
 <body>
@@ -12746,16 +12800,19 @@ function emptyState() {
   d.appendChild(mk("p", null, t("Claude works right in your project folder: reading, editing, and running commands.",
     "Claude bekerja langsung di folder proyekmu: membaca, mengedit, dan menjalankan command.")));
   const ideas = mk("div", "ideas");
-  const mine = (st.prompts || []).slice(0, 4).map(p => [p.name, p.description || clipText(p.prompt, 70), p.prompt]);  // /prompts save, or "prompts" in .claude-code-mini.json
-  mine.concat(IDEAS()).forEach(([head, sub, prompt]) => {
-    const b = mk("button"); b.type = "button";
+  const mine = (st.prompts || []).slice(0, 4).map(p => [p.name, p.description || clipText(p.prompt, 70), p.prompt, "file-text"]);  // /prompts save, or "prompts" in .claude-code-mini.json
+  const builtin = ["folder-simple", "magnifying-glass", "check-circle", "git-diff"];  // one icon per built-in idea, in order
+  mine.concat(IDEAS().map((it, i) => it.concat(builtin[i]))).forEach(([head, sub, prompt, ic]) => {
+    const b = mk("button"); b.type = "button"; b.title = sub;
+    const tile = mk("span", "ico"); tile.setAttribute("aria-hidden", "true"); tile.innerHTML = icon(ic || "file-text"); b.appendChild(tile);
     b.appendChild(mk("b", null, head)); b.appendChild(mk("span", null, sub));
     b.onclick = () => { input.value = prompt; autosize(); input.focus(); input.setSelectionRange(prompt.length, prompt.length); };
     ideas.appendChild(b);
   });
   d.appendChild(ideas);
   const tips = mk("small");
-  [["Enter", t(" send · ", " kirim · ")], ["/", t(" commands · ", " perintah · ")], ["@", t(" files · ", " file · ")], ["!", t(" shell · ", " command · ")],
+  // the keys for sending, commands and files are under the message box; here only what that line does not say
+  [[PAL_KEY, t(" every action and conversation · ", " semua aksi dan percakapan · ")],
    ["Ctrl+V", t(" paste an image, or drag files here", " tempel gambar, atau seret file ke sini")]]
     .forEach(([k, t]) => { tips.appendChild(mk("kbd", null, k)); tips.appendChild(document.createTextNode(t)); });
   d.appendChild(tips);
@@ -13481,7 +13538,10 @@ const H = {
     });
     const r = a.card.querySelector(".reason");
     if (r) r.remove();
-    a.card.appendChild(mk("div", "answer", "→ " + ev.label));
+    // the chosen option stays on the card, highlighted; the "→ answer" line is only added when it says more than that
+    // (a typed reason, "Let Claude decide", an answer given in another tab)
+    const shown = [...a.card.querySelectorAll(".opts button.chosen")].map(x => x.dataset.label || (x.querySelector("span:not(.tick)") || x).textContent);
+    if (!shown.length || shown.join(" · ") !== ev.label) a.card.appendChild(mk("div", "answer", "→ " + ev.label));
     if (document.activeElement === document.body || a.card.contains(document.activeElement)) input.focus({ preventScroll: true });
     title();
   },
@@ -14047,9 +14107,11 @@ async function loadChanges() {
     commitLabel();
     if (!r.ok) { sum.textContent = r.branch ? "⎇ " + r.branch : ""; list.appendChild(mk("div", "chg-empty", r.error || t("Couldn't read the changes.", "Tidak bisa membaca perubahan."))); return; }
     sum.textContent = "";
-    sum.appendChild(document.createTextNode((r.branch ? "⎇ " + r.branch + " · " : "") + r.label + " · " + r.files.length + t(r.files.length === 1 ? " file " : " files ", " file ")));
-    sum.appendChild(mk("span", "add", "+" + r.add)); sum.appendChild(document.createTextNode(" "));
-    sum.appendChild(mk("span", "del", "−" + r.del));
+    sum.appendChild(document.createTextNode((r.branch ? "⎇ " + r.branch + " · " : "") + r.label + " · "));
+    const cnt = mk("span", "cnt", r.files.length + t(r.files.length === 1 ? " file " : " files ", " file "));  // "1 file +3 −0" never splits across lines
+    cnt.appendChild(mk("span", "add", "+" + r.add)); cnt.appendChild(document.createTextNode(" "));
+    cnt.appendChild(mk("span", "del", "−" + r.del));
+    sum.appendChild(cnt);
     if (!r.files.length) { list.appendChild(mk("div", "chg-empty", t("No changes.", "Tidak ada perubahan."))); return; }
     const parts = splitDiff(r.diff, r.files);
     r.files.forEach((f, i) => {
@@ -14133,7 +14195,8 @@ const fmtTick = (v, max) => "$" + (max >= 10 ? Math.round(v) : max >= 1 ? v.toFi
 const SVGNS = "http://www.w3.org/2000/svg";
 const sv = (tag, attrs, text) => { const e = document.createElementNS(SVGNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; return e; };
 function dailyChart(days) {
-  const W = 640, H = 200, L = 48, R = 8, T = 20, B = 28, ih = H - T - B, n = days.length, band = (W - L - R) / n;
+  // drawn at the width it is shown at, so the axis text is a real 12px on a phone too (it used to be scaled down to 5px)
+  const W = Math.max(280, Math.min(712, $("usagebody").clientWidth || 640)), H = 200, L = 48, R = 8, T = 20, B = 28, ih = H - T - B, n = days.length, band = (W - L - R) / n;
   const bw = Math.min(24, band - 2), max = niceMax(Math.max(...days.map(d => d.cost)));
   const box = mk("div", "ucol"), tip = mk("div", "utip"); tip.hidden = true;
   const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": t("Cost per day, last 30 days", "Biaya per hari, 30 hari terakhir") });
@@ -14158,7 +14221,8 @@ function dailyChart(days) {
     if (h > 0) svg.appendChild(sv("path", { class: "bar", d: `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + bw - r}Q${x + bw},${y} ${x + bw},${y + r}V${y + h}Z` }));
     else svg.appendChild(sv("g", {}));
     if (i === peak && d.cost > 0) svg.appendChild(sv("text", { class: "vlab", x: x + bw / 2, y: y - 6, "text-anchor": "middle" }, fmtUsd(d.cost)));
-    if (i === 0 || i === n - 1 || i === Math.floor(n / 2)) svg.appendChild(sv("text", { class: "axis", x: x + bw / 2, y: H - 8, "text-anchor": "middle" }, fmtDay(d.date)));
+    if (i === 0 || i === n - 1 || i === Math.floor(n / 2)) svg.appendChild(sv("text", { class: "axis", x: i === 0 ? L : i === n - 1 ? W - R : x + bw / 2, y: H - 8,
+      "text-anchor": i === 0 ? "start" : i === n - 1 ? "end" : "middle" }, fmtDay(d.date)));  // first and last dates stay inside the chart
   });
   box.append(svg, tip);
   return box;
@@ -14400,6 +14464,8 @@ function popup(menu, btn, below) {  // menu melayang di dekat tombolnya: Esc / k
 }
 const ICON_PLUS = '<svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"/></svg>';
 const ICON_REWIND = '<svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M232,144a64.07,64.07,0,0,1-64,64H80a8,8,0,0,1,0-16h88a48,48,0,0,0,0-96H51.31l34.35,34.34a8,8,0,0,1-11.32,11.32l-48-48a8,8,0,0,1,0-11.32l48-48A8,8,0,0,1,85.66,45.66L51.31,80H168A64.07,64.07,0,0,1,232,144Z"/></svg>';
+const ICON_PLUG = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></svg>';
+const ICON_PHONE = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M11 18.25h2"/></svg>';
 const ICON_EXIT = '<svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M120,216a8,8,0,0,1-8,8H48a8,8,0,0,1-8-8V40a8,8,0,0,1,8-8h64a8,8,0,0,1,0,16H56V208h56A8,8,0,0,1,120,216Zm109.66-93.66-40-40a8,8,0,0,0-11.32,11.32L204.69,120H112a8,8,0,0,0,0,16h92.69l-26.35,26.34a8,8,0,0,0,11.32,11.32l40-40A8,8,0,0,0,229.66,122.34Z"/></svg>';
 const MORE = () => [
   ["/clear", ICON_PLUS, t("New conversation", "Percakapan baru"), t("Old context is dropped (it stays in the history)", "Konteks lama dibuang (tetap ada di riwayat)")],
@@ -14407,8 +14473,8 @@ const MORE = () => [
   [() => openPalette(), icon("magnifying-glass"), t("Command palette", "Palet perintah"), t("Find any action, command, or conversation", "Cari aksi, perintah, atau percakapan apa pun") + " (" + PAL_KEY + ")"],
   [() => openPalette("project"), icon("folder-simple"), t("Switch project", "Ganti proyek"), t("A new conversation in another folder", "Percakapan baru di folder lain")],
   [() => openPalette("file"), icon("file-text"), t("Open a file", "Buka file"), t("View a project file with line numbers", "Lihat file proyek dengan nomor baris")],
-  [openMcp, icon("list-checks"), t("MCP servers", "Server MCP"), t("See, add, switch off, or remove", "Lihat, tambah, matikan, atau hapus")],
-  [openShare, icon("image"), t("Open on your phone", "Buka di ponsel"), t("QR code of this window's address", "Kode QR alamat jendela ini")],
+  [openMcp, ICON_PLUG, t("MCP servers", "Server MCP"), t("See, add, switch off, or remove", "Lihat, tambah, matikan, atau hapus")],
+  [openShare, ICON_PHONE, t("Open on your phone", "Buka di ponsel"), t("QR code of this window's address", "Kode QR alamat jendela ini")],
   ["/help", icon("question"), t("Help", "Bantuan"), t("Commands and shortcuts", "Perintah dan pintasan")],
   null,
   ["/exit", ICON_EXIT, t("Quit", "Keluar"), t("Close claude-code-mini; conversations stay saved", "Tutup claude-code-mini; percakapan tetap tersimpan")],
