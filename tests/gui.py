@@ -245,6 +245,36 @@ def test_flow(g):
           r.status == 200 and font[:4] == b"wOF2" and ctype == "font/woff2" and unknown == 404 and missing == 404
           and "font-src 'self'" in csp and 'url("/font/geist.woff2")' in page_html and "Inter," not in page_html,
           repr((r.status, font[:4], ctype, unknown, missing, csp)))
+    # hasil audit: script hanya jalan dengan nonce milik respons itu, header isolasi, tanpa header Server
+    def page_once():
+        c = http.client.HTTPConnection("127.0.0.1", g.port, timeout=30)
+        c.request("GET", "/?t=" + g.token)
+        resp = c.getresponse(); text = resp.read().decode("utf-8", "replace"); heads = {k.lower(): v for k, v in resp.getheaders()}
+        c.close()
+        return text, heads
+    (html1, h1), (html2, h2) = page_once(), page_once()
+    n1 = re.search(r"script-src 'nonce-([\w-]{16,})'", h1.get("content-security-policy", ""))
+    n2 = re.search(r"script-src 'nonce-([\w-]{16,})'", h2.get("content-security-policy", ""))
+    script_src = re.search(r"script-src[^;]*", h1.get("content-security-policy", ""))
+    conn = http.client.HTTPConnection("127.0.0.1", g.port, timeout=30)
+    conn.request("GET", "/"); locked = conn.getresponse(); locked.read()
+    locked_csp = locked.getheader("Content-Security-Policy") or ""; conn.close()
+    check("G36 CSP: script hanya dengan nonce per respons (bukan 'unsafe-inline'), halaman terkunci tanpa script, header isolasi",
+          n1 and n2 and n1.group(1) != n2.group(1) and html1.count('<script nonce="%s">' % n1.group(1)) == 2
+          and html2.count('<script nonce="%s">' % n2.group(1)) == 2
+          and html1.count("<script") == 2 and "__CCM_NONCE__" not in html1 and "unsafe-inline" not in script_src.group(0)
+          and "script-src" not in locked_csp and "default-src 'none'" in locked_csp
+          and h1.get("cross-origin-opener-policy") == "same-origin" and h1.get("cross-origin-resource-policy") == "same-origin"
+          and h1.get("x-frame-options") == "DENY" and "server" not in h1,
+          repr((h1.get("content-security-policy"), locked_csp, h1.get("server"))))
+    slash = [i.get("label", "") for i in g.api("complete", {"text": "/"}).get("items", [])]
+    check("G37 saran '/': command internal mesin (/__…) tidak ditawarkan, command biasa tetap ada",
+          len(slash) > 5 and not any(x.startswith("/__") for x in slash) and "/help" in slash, repr(slash)[:400])
+    check("G38 tema: menu tema dengan 7 tema + ikuti sistem, tema diterapkan sebelum halaman tampil (tanpa kedip)",
+          all(k in page_html for k in ('id="thememenu" class="menu" role="menu"', "window.CCM_THEMES=", 'midnight:["dark","flat"]',
+                                       'synthwave:["dark","neon"]', 'aurora:["dark","neon"]', 'contrast:["dark","flat"]',
+                                       'paper:["light","flat"]', ':root[data-theme="paper"]', ':root[data-fx="neon"]'))
+          and page_html.index("window.CCM_THEMES=") < page_html.index("<body"), "tema hilang dari halaman")
     icon = re.search(r'<link rel="icon" href="(data:image/svg\+xml,[^"]+)">', page_html)
     check("G30 aksesibilitas (ui-ux-pro-max): h1, log percakapan, wilayah status, combobox saran, error role=alert, Enter aman untuk IME",
           '<h1 class="sr-only"' in page_html and 'id="chat" role="log"' in page_html

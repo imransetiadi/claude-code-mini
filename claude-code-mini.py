@@ -151,6 +151,31 @@ DEPS_CHECK = ("import rich.console, prompt_toolkit; "
               "from claude_agent_sdk import PermissionUpdate, list_sessions, TaskStartedMessage")
 
 
+def private_dir(path: Path) -> Path:
+    """mkdir -p for a folder of ours that holds the user's own content (attachments, pasted screenshots, logs), kept
+    readable by this user only (0700). ~/.local/share is world-readable on many Linux systems, so without this another
+    account on a shared computer could read them. Windows: per-user profile ACLs already do this; nothing to change."""
+    path.mkdir(parents=True, exist_ok=True)
+    if not WINDOWS:
+        with contextlib.suppress(OSError):
+            if path.stat().st_mode & 0o077:
+                path.chmod(0o700)
+    return path
+
+
+def private_file(path: Path) -> None:
+    """Create a file of ours as 0600 if it doesn't exist yet, and tighten it if it does (prompt history: what the user
+    typed can contain secrets, like a shell history, which shells also keep at 0600)."""
+    if WINDOWS:
+        return
+    with contextlib.suppress(OSError):
+        if path.exists():
+            if path.stat().st_mode & 0o077:
+                path.chmod(0o600)
+        else:
+            os.close(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600))
+
+
 def quote_arg(s: str) -> str:
     """Kutip argumen supaya perintah yang dicetak bisa langsung disalin (PowerShell/cmd di Windows, sh selain itu)."""
     if WINDOWS:
@@ -953,7 +978,10 @@ def setup_logging() -> None:
             pass
 
     try:
-        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        if os.environ.get("CCMINI_LOG_DIR"):  # a folder the user chose: created if needed, its permissions left alone
+            LOG_DIR.mkdir(parents=True, exist_ok=True)
+        else:
+            private_dir(LOG_DIR)
         handler = _QuietHandler(LOG_FILE, maxBytes=1_000_000, backupCount=3, encoding="utf-8", delay=True)
     except OSError:
         return
@@ -2895,6 +2923,14 @@ def clip(s: str, width: int = 200) -> str:
     return s if len(s) <= width else s[: width - 1] + "…"
 
 
+def command_name(raw: Any) -> str | None:
+    """"/name" for a slash command reported by the Claude Code engine, or None for one that isn't meant to be typed:
+    its internal plumbing commands start with "__" (e.g. /__remote-workflow) and only clutter Tab, the GUI's "/"
+    menu and /help."""
+    name = str(raw or "").lstrip("/")
+    return None if not name or name.startswith("__") else "/" + name
+
+
 def oneline(s: str) -> str:
     return " ".join(s.split())
 
@@ -4018,6 +4054,7 @@ class PromptInput:
         def _unqueue(event: Any) -> None:  # ↑ di kolom kosong: ambil kembali ketikan terakhir yang masih antre
             event.current_buffer.insert_text(self.queue.pop())
 
+        private_file(HISTORY_FILE)  # like a shell history: only this user can read what was typed
         session = PromptSession(
             history=FileHistory(str(HISTORY_FILE)),
             completer=Completions(self),
@@ -6151,7 +6188,9 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         self.cli_version = data.get("claude_code_version", self.cli_version)
         self.session_id = data.get("session_id") or self.session_id
         for c in data.get("slash_commands", []) or []:
-            self.prompt.commands.setdefault("/" + str(c).lstrip("/"), "")
+            cmd = command_name(c)
+            if cmd:
+                self.prompt.commands.setdefault(cmd, "")
         if self.header_shown:
             return
         self.header_shown = True
@@ -8931,10 +8970,10 @@ async def load_commands(client: ClaudeSDKClient, ui: UI) -> None:
     except Exception:
         return
     for c in info.get("commands", []) or []:
-        name = c.get("name") if isinstance(c, dict) else c
-        if name:
+        cmd = command_name(c.get("name") if isinstance(c, dict) else c)
+        if cmd:
             desc = c.get("description", "") if isinstance(c, dict) else ""
-            ui.prompt.commands.setdefault("/" + str(name).lstrip("/"), desc)
+            ui.prompt.commands.setdefault(cmd, str(desc or ""))
     await load_models(client, ui, info.get("models"))
 
 
@@ -9673,7 +9712,7 @@ GUI_HTML = r'''<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>claude-code-mini</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%20512%20512%22%20role=%22img%22%20aria-label=%22claude-code-mini%22%3E%3Crect%20x=%224%22%20y=%224%22%20width=%22504%22%20height=%22504%22%20rx=%22112%22%20fill=%22%23181818%22%20stroke=%22%23313131%22%20stroke-width=%228%22/%3E%3Cg%20transform=%22translate%2851.2%2051.2%29%20scale%281.6%29%22%3E%3Cmask%20id=%22ca%22%20maskUnits=%22userSpaceOnUse%22%20x=%220%22%20y=%220%22%20width=%22256%22%20height=%22256%22%3E%3Crect%20width=%22256%22%20height=%22256%22%20fill=%22%23fff%22/%3E%3Cg%20fill=%22%23000%22%3E%3Ccircle%20cx=%22128%22%20cy=%2243.2%22%20r=%2217%22/%3E%3Ccircle%20cx=%22201.4%22%20cy=%22170.4%22%20r=%2217%22/%3E%3Ccircle%20cx=%2254.6%22%20cy=%22170.4%22%20r=%2217%22/%3E%3C/g%3E%3Cpath%20d=%22M252%20128A124%2030%200%200%201%204%20128%22%20fill=%22none%22%20stroke=%22%23000%22%20stroke-width=%2223%22/%3E%3C/mask%3E%3Cmask%20id=%22cb%22%20maskUnits=%22userSpaceOnUse%22%20x=%220%22%20y=%220%22%20width=%22256%22%20height=%22256%22%3E%3Crect%20width=%22256%22%20height=%22256%22%20fill=%22%23fff%22/%3E%3Cg%20transform=%22translate%28128%20128%29%20scale%280.8%29%20translate%28-128%20-128%29%22%20fill=%22none%22%20stroke=%22%23000%22%20stroke-width=%2230%22%3E%3Cellipse%20cx=%22128%22%20cy=%22128%22%20rx=%22106%22%20ry=%2240%22%20transform=%22rotate%2890%20128%20128%29%22/%3E%3Cellipse%20cx=%22128%22%20cy=%22128%22%20rx=%22106%22%20ry=%2240%22%20transform=%22rotate%2830%20128%20128%29%22/%3E%3Cellipse%20cx=%22128%22%20cy=%22128%22%20rx=%22106%22%20ry=%2240%22%20transform=%22rotate%28150%20128%20128%29%22/%3E%3C/g%3E%3Cg%20fill=%22%23000%22%3E%3Ccircle%20cx=%22128%22%20cy=%22128%22%20r=%2225%22/%3E%3Ccircle%20cx=%22128%22%20cy=%2243.2%22%20r=%2217%22/%3E%3Ccircle%20cx=%22201.4%22%20cy=%22170.4%22%20r=%2217%22/%3E%3Ccircle%20cx=%2254.6%22%20cy=%22170.4%22%20r=%2217%22/%3E%3C/g%3E%3C/mask%3E%3Cg%20mask=%22url%28%23cb%29%22%3E%3Cpath%20d=%22M252%20128A124%2030%200%200%200%204%20128%22%20fill=%22none%22%20stroke=%22%238AB4FF%22%20stroke-width=%2211%22%20stroke-linecap=%22round%22/%3E%3C/g%3E%3Cg%20mask=%22url%28%23ca%29%22%3E%3Cg%20transform=%22translate%28128%20128%29%20scale%280.8%29%20translate%28-128%20-128%29%22%20fill=%22none%22%20stroke=%22%23EDEDED%22%20stroke-width=%2215%22%3E%3Cellipse%20cx=%22128%22%20cy=%22128%22%20rx=%22106%22%20ry=%2240%22%20transform=%22rotate%2890%20128%20128%29%22/%3E%3Cellipse%20cx=%22128%22%20cy=%22128%22%20rx=%22106%22%20ry=%2240%22%20transform=%22rotate%2830%20128%20128%29%22/%3E%3Cellipse%20cx=%22128%22%20cy=%22128%22%20rx=%22106%22%20ry=%2240%22%20transform=%22rotate%28150%20128%20128%29%22/%3E%3C/g%3E%3C/g%3E%3Cg%20fill=%22%238AB4FF%22%3E%3Ccircle%20cx=%22128%22%20cy=%22128%22%20r=%2219%22/%3E%3Ccircle%20cx=%22128%22%20cy=%2243.2%22%20r=%2211%22/%3E%3Ccircle%20cx=%22201.4%22%20cy=%22170.4%22%20r=%2211%22/%3E%3Ccircle%20cx=%2254.6%22%20cy=%22170.4%22%20r=%2211%22/%3E%3C/g%3E%3Cpath%20d=%22M252%20128A124%2030%200%200%201%204%20128%22%20fill=%22none%22%20stroke=%22%238AB4FF%22%20stroke-width=%2211%22%20stroke-linecap=%22round%22/%3E%3C/g%3E%3C/svg%3E">
-<script>(function(){try{var t=localStorage.getItem("ccmini.theme")||"dark";if(t==="auto")t=matchMedia("(prefers-color-scheme: light)").matches?"light":"dark";document.documentElement.dataset.theme=t==="light"?"light":"dark";}catch(e){document.documentElement.dataset.theme="dark";}})();</script>
+<script nonce="__CCM_NONCE__">(function(){var T=window.CCM_THEMES={dark:["dark","neon"],midnight:["dark","flat"],synthwave:["dark","neon"],aurora:["dark","neon"],contrast:["dark","flat"],light:["light","flat"],paper:["light","flat"]};function g(k){try{return localStorage.getItem(k)}catch(e){return null}}window.ccmTheme=function(m){var t=m;if(t==="auto"){var s=matchMedia("(prefers-color-scheme: light)").matches?"light":"dark";t=g("ccmini.theme."+s);if(!T[t]||T[t][0]!==s)t=s}if(!T[t])t="dark";var d=document.documentElement;d.dataset.theme=t;d.dataset.fx=T[t][1];return t};window.ccmTheme(g("ccmini.theme")||"dark")})();</script>
 <style>
 /* Sistem desain: aturan Part B dari github.com/imransetiadi/ai-design-skills (landing-page-design).
    Huruf Geist (satu keluarga; Geist Mono hanya untuk kode/data), skala teks Tailwind dengan gaya bernama,
@@ -9694,9 +9733,20 @@ GUI_HTML = r'''<!doctype html>
   --primary:#2BA6FF; --primary-fg:#00101F;
   --ok:#34F5C5; --err:#FF5C8A; --warn:#FFC857; --link:#6FD0FF;
   --hero-from:#9AF6FF; --hero-to:#5B7CFF;
-  --shadow:0 16px 48px rgba(0,0,0,.65), 0 0 32px rgba(56,189,255,.08);
-  --glow:0 0 0 1px rgba(56,189,255,.40), 0 0 16px rgba(56,189,255,.40), 0 0 40px rgba(56,189,255,.16);
-  --glow-soft:0 0 0 1px rgba(56,189,255,.22), 0 0 20px rgba(56,189,255,.14);
+  /* neon effects (themes with data-fx="neon"): glow colour as "r,g,b" so each rule picks its own alpha, the glass
+     panels, the primary-button gradient and the sky behind the page. A neon theme only has to redefine these. */
+  --fx:56,189,255; --fx-hi:120,220,255; --fx2:91,124,255; --fx-b:43,166,255; --fx-link:111,208,255;
+  --fx-panel:9,17,39; --fx-raised:14,26,56; --fx-side:6,12,30; --fx-code:#BFE8FF;
+  --fx-grad:linear-gradient(135deg, #22E6FF 0%, #2BA6FF 45%, #5B7CFF 100%);
+  --fx-sky:
+    radial-gradient(1100px 620px at 88% -12%, rgba(56,120,255,.22), transparent 62%),
+    radial-gradient(900px 560px at -8% 108%, rgba(34,230,255,.12), transparent 60%),
+    radial-gradient(700px 420px at 50% 120%, rgba(150,100,255,.10), transparent 65%),
+    radial-gradient(ellipse at 50% 40%, #060D24 0%, #02040C 72%);
+  --dim:.72;  /* opacity of dim text (.d); light themes need more to stay at 4.5:1 */
+  --shadow:0 16px 48px rgba(0,0,0,.65), 0 0 32px rgba(var(--fx),.08);
+  --glow:0 0 0 1px rgba(var(--fx),.40), 0 0 16px rgba(var(--fx),.40), 0 0 40px rgba(var(--fx),.16);
+  --glow-soft:0 0 0 1px rgba(var(--fx),.22), 0 0 20px rgba(var(--fx),.14);
   --c0:#E8F3FF; --c1:#FF5C8A; --c2:#34F5C5; --c3:#FFC857; --c4:#38BDFF; --c5:#B794FF; --c6:#22E6FF; --c7:#9DB4D9; --c8:#6F84AD; --c9:#FF8FB0; --c10:#7DFADB; --c11:#FFE08A; --c12:#8AD8FF; --c13:#D2BDFF; --c14:#8AF3FF; --c15:#FFFFFF;
   --sans: "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "Geist Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, "Cascadia Mono", Consolas, "Liberation Mono", monospace;
@@ -9715,8 +9765,100 @@ GUI_HTML = r'''<!doctype html>
   --ok:#166534; --err:#B91C1C; --warn:#92400E; --link:#1D4ED8;
   --hero-from:#000000; --hero-to:#666666;
   --shadow:0 12px 32px rgba(0,0,0,.12);
-  --glow:none; --glow-soft:none;
+  --glow:none; --glow-soft:none; --dim:.86;
   --c0:#0A0A0A; --c1:#DC2626; --c2:#15803D; --c3:#B45309; --c4:#2563EB; --c5:#7E22CE; --c6:#0E7490; --c7:#52525B; --c8:#8A8A93; --c9:#EF4444; --c10:#16A34A; --c11:#CA8A04; --c12:#3B82F6; --c13:#9333EA; --c14:#0891B2; --c15:#0A0A0A;
+}
+/* ---------------------------------------------------------------- more themes (picked from the theme menu in the top bar)
+   A theme is a set of colour tokens; data-fx on <html> says whether the neon effects (starry sky, glow, glass) apply.
+   Every text colour is checked against --raised and --bg for WCAG AA (4.5:1). */
+/* Midnight: flat neutral dark, no stars and no glow, for long sessions or when the neon is too much */
+:root[data-theme="midnight"] {
+  color-scheme: dark;
+  --bg:#0A0A0B; --panel:#111113; --raised:#18181B; --hover:#222226; --active:#2C2C31; --code:#0F0F11;
+  --glass:rgba(10,10,11,.82);
+  --text:#EDEDEF; --muted:#A1A1AA; --faint:#8E8E98;
+  --border:rgba(255,255,255,.09); --border2:rgba(255,255,255,.17);
+  --accent:#8AB4FF; --accent-soft:rgba(138,180,255,.12); --accent-line:rgba(138,180,255,.5);
+  --primary:#EDEDEF; --primary-fg:#0A0A0B;
+  --ok:#4ADE80; --err:#F87171; --warn:#FBBF24; --link:#8AB4FF;
+  --hero-from:#FFFFFF; --hero-to:#8E8E98;
+  --shadow:0 16px 48px rgba(0,0,0,.6);
+  --glow:none; --glow-soft:none; --dim:.76;
+  --c0:#EDEDEF; --c1:#F87171; --c2:#4ADE80; --c3:#FBBF24; --c4:#8AB4FF; --c5:#C4A7FF; --c6:#67E8F9; --c7:#A1A1AA; --c8:#8E8E98; --c9:#FCA5A5; --c10:#86EFAC; --c11:#FDE68A; --c12:#BFD4FF; --c13:#DDD0FF; --c14:#A5F3FC; --c15:#FFFFFF;
+}
+/* Synthwave: neon again, in sunset pink and violet over a deep purple night */
+:root[data-theme="synthwave"] {
+  color-scheme: dark;
+  --bg:#0B0416; --panel:#160A2A; --raised:#1F0F3A; --hover:#2B1650; --active:#381D66; --code:#0E061C;
+  --glass:rgba(14,6,28,.72);
+  --text:#F7ECFF; --muted:#C7AEE2; --faint:#AC90CC;
+  --border:rgba(255,110,220,.16); --border2:rgba(255,110,220,.30);
+  --accent:#FF6AD5; --accent-soft:rgba(255,106,213,.14); --accent-line:rgba(255,106,213,.62);
+  --primary:#FF6AD5; --primary-fg:#1A0320;
+  --ok:#5CFFC8; --err:#FF6B88; --warn:#FFD166; --link:#FF9CE3;
+  --hero-from:#FFB3EC; --hero-to:#8F7DFF;
+  --fx:255,106,213; --fx-hi:255,170,235; --fx2:124,108,255; --fx-b:255,106,213; --fx-link:255,156,227;
+  --fx-panel:22,10,42; --fx-raised:31,15,58; --fx-side:14,6,28; --fx-code:#FFD0F3;
+  --fx-grad:linear-gradient(135deg, #FFB86B 0%, #FF6AD5 48%, #8F7DFF 100%);
+  --fx-sky:
+    radial-gradient(1100px 620px at 88% -12%, rgba(255,80,200,.22), transparent 62%),
+    radial-gradient(900px 560px at -8% 108%, rgba(124,108,255,.18), transparent 60%),
+    radial-gradient(700px 420px at 50% 120%, rgba(255,150,80,.12), transparent 65%),
+    radial-gradient(ellipse at 50% 40%, #150830 0%, #0B0416 72%);
+  --c0:#F7ECFF; --c1:#FF6B88; --c2:#5CFFC8; --c3:#FFD166; --c4:#8F9BFF; --c5:#FF6AD5; --c6:#6FE8FF; --c7:#C7AEE2; --c8:#9C82BC; --c9:#FF9DB1; --c10:#9DFFE0; --c11:#FFE39A; --c12:#B8C0FF; --c13:#FFA6E8; --c14:#A8F2FF; --c15:#FFFFFF;
+}
+/* Aurora: neon in northern-lights green and teal over a polar night */
+:root[data-theme="aurora"] {
+  color-scheme: dark;
+  --bg:#020A0C; --panel:#071A1C; --raised:#0B2628; --hover:#103436; --active:#154346; --code:#041113;
+  --glass:rgba(3,14,16,.72);
+  --text:#E6FFF8; --muted:#9CCFC4; --faint:#82B6AB;
+  --border:rgba(60,240,190,.16); --border2:rgba(60,240,190,.30);
+  --accent:#3CF0BE; --accent-soft:rgba(60,240,190,.14); --accent-line:rgba(60,240,190,.6);
+  --primary:#2FE0B0; --primary-fg:#00140F;
+  --ok:#7CFF9B; --err:#FF6B8B; --warn:#FFD166; --link:#7AF5D6;
+  --hero-from:#B5FFE9; --hero-to:#4FA8FF;
+  --fx:60,240,190; --fx-hi:150,255,225; --fx2:79,168,255; --fx-b:47,224,176; --fx-link:122,245,214;
+  --fx-panel:7,26,28; --fx-raised:11,38,40; --fx-side:4,17,19; --fx-code:#C6FFEE;
+  --fx-grad:linear-gradient(135deg, #B5FF7A 0%, #3CF0BE 45%, #4FA8FF 100%);
+  --fx-sky:
+    radial-gradient(1200px 520px at 80% -10%, rgba(60,240,190,.20), transparent 62%),
+    radial-gradient(900px 480px at 10% -6%, rgba(120,100,255,.14), transparent 60%),
+    radial-gradient(800px 460px at 40% 115%, rgba(79,168,255,.10), transparent 65%),
+    radial-gradient(ellipse at 50% 40%, #051A1C 0%, #020A0C 72%);
+  --c0:#E6FFF8; --c1:#FF6B8B; --c2:#7CFF9B; --c3:#FFD166; --c4:#6FB6FF; --c5:#C3A6FF; --c6:#3CF0BE; --c7:#9CCFC4; --c8:#74A69B; --c9:#FF9DB1; --c10:#B0FFC2; --c11:#FFE39A; --c12:#A6D2FF; --c13:#DCCBFF; --c14:#9BFAE0; --c15:#FFFFFF;
+}
+/* High contrast: black and white with a yellow accent and solid borders, for low vision or a washed-out screen */
+:root[data-theme="contrast"] {
+  color-scheme: dark;
+  --bg:#000000; --panel:#000000; --raised:#0D0D0D; --hover:#262626; --active:#333333; --code:#000000;
+  --glass:#000000;
+  --text:#FFFFFF; --muted:#E8E8E8; --faint:#D0D0D0;
+  --border:rgba(255,255,255,.55); --border2:rgba(255,255,255,.9);
+  --accent:#FFE600; --accent-soft:rgba(255,230,0,.2); --accent-line:#FFE600;
+  --primary:#FFE600; --primary-fg:#000000;
+  --ok:#5CFF8A; --err:#FF9A9A; --warn:#FFD24A; --link:#9CD3FF;
+  --hero-from:#FFFFFF; --hero-to:#FFE600;
+  --shadow:0 0 0 2px #FFFFFF;
+  --glow:none; --glow-soft:none; --dim:.92;
+  --c0:#FFFFFF; --c1:#FF9A9A; --c2:#5CFF8A; --c3:#FFD24A; --c4:#9CD3FF; --c5:#E3B8FF; --c6:#7DF3FF; --c7:#E8E8E8; --c8:#D0D0D0; --c9:#FFB8B8; --c10:#A6FFC0; --c11:#FFE899; --c12:#C4E4FF; --c13:#EFD6FF; --c14:#B5F8FF; --c15:#FFFFFF;
+}
+:root[data-theme="contrast"] :is(button, select, input, textarea, a, summary):focus-visible { outline-width: 3px; }
+:root[data-theme="contrast"] .md a { text-decoration: underline; }
+/* Paper: warm light, like a printed page, easier on the eyes than pure white in daylight */
+:root[data-theme="paper"] {
+  color-scheme: light;
+  --bg:#FBF7EE; --panel:#F6F0E2; --raised:#EFE7D6; --hover:#E7DDC8; --active:#DDD1B8; --code:#F3ECDC;
+  --glass:rgba(251,247,238,.88);
+  --text:#2B2118; --muted:#5A4C3D; --faint:#685944;
+  --border:rgba(70,50,20,.13); --border2:rgba(70,50,20,.24);
+  --accent:#A84A08; --accent-soft:rgba(168,74,8,.10); --accent-line:rgba(168,74,8,.5);
+  --primary:#2B2118; --primary-fg:#FBF7EE;
+  --ok:#3A6419; --err:#A8231C; --warn:#7F4C00; --link:#94410A;
+  --hero-from:#2B2118; --hero-to:#8A6B45;
+  --shadow:0 12px 32px rgba(60,40,10,.16);
+  --glow:none; --glow-soft:none; --dim:.88;
+  --c0:#2B2118; --c1:#A8231C; --c2:#3A6419; --c3:#7F4C00; --c4:#1F4FA8; --c5:#7A2A9A; --c6:#0B6570; --c7:#5A4C3D; --c8:#685944; --c9:#C0392B; --c10:#4C7A22; --c11:#8F5A00; --c12:#2A5FC0; --c13:#8E3BB0; --c14:#0E7480; --c15:#2B2118;
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
@@ -10236,21 +10378,18 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
   .ask .opts button > small { flex-basis: 100%; padding-left: 28px; }
 }
 /* ================================================================ tema gelap: neon luar angkasa
-   Hanya berlaku di tema gelap. Latar: nebula (gradien radial) + dua lapis bintang yang bergeser sangat pelan dan
+   Berlaku untuk tema dengan data-fx="neon" (Neon space, Synthwave, Aurora); warnanya dari variabel --fx-* tiap tema.
+   Latar: nebula (gradien radial) + dua lapis bintang yang bergeser sangat pelan dan
    berkelip; semuanya di lapisan fixed di belakang isi (z-index -1), tanpa gambar eksternal (CSP 'self'). */
-:root:not([data-theme="light"]) body {
-  background:
-    radial-gradient(1100px 620px at 88% -12%, rgba(56,120,255,.22), transparent 62%),
-    radial-gradient(900px 560px at -8% 108%, rgba(34,230,255,.12), transparent 60%),
-    radial-gradient(700px 420px at 50% 120%, rgba(150,100,255,.10), transparent 65%),
-    radial-gradient(ellipse at 50% 40%, #060D24 0%, #02040C 72%);
+:root[data-fx="neon"] body {
+  background: var(--fx-sky);
   background-attachment: fixed;
 }
-:root:not([data-theme="light"]) body::before,
-:root:not([data-theme="light"]) body::after {
+:root[data-fx="neon"] body::before,
+:root[data-fx="neon"] body::after {
   content: ""; position: fixed; inset: -50% -50% -50% -50%; z-index: -1; pointer-events: none; will-change: transform, opacity;
 }
-:root:not([data-theme="light"]) body::before {  /* bintang kecil, rapat */
+:root[data-fx="neon"] body::before {  /* bintang kecil, rapat */
   background-image:
     radial-gradient(1px 1px at 23px 41px, rgba(255,255,255,.85), transparent 60%),
     radial-gradient(1px 1px at 97px 163px, rgba(180,225,255,.75), transparent 60%),
@@ -10261,7 +10400,7 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
   background-size: 240px 240px;
   animation: stars-drift 220s linear infinite, twinkle 7s ease-in-out infinite;
 }
-:root:not([data-theme="light"]) body::after {  /* bintang besar yang bercahaya, jarang */
+:root[data-fx="neon"] body::after {  /* bintang besar yang bercahaya, jarang */
   background-image:
     radial-gradient(2px 2px at 71px 113px, rgba(120,210,255,.95), transparent 60%),
     radial-gradient(1.5px 1.5px at 333px 287px, rgba(255,255,255,.9), transparent 60%),
@@ -10274,102 +10413,155 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
 @keyframes stars-drift { to { transform: translate3d(240px, 120px, 0); } }
 @keyframes twinkle { 50% { opacity: .55; } }
 
-:root:not([data-theme="light"]) ::selection { background: rgba(56,189,255,.32); color: #FFFFFF; }
-:root:not([data-theme="light"]) * { scrollbar-color: rgba(56,189,255,.35) transparent; }
-:root:not([data-theme="light"]) ::-webkit-scrollbar-thumb { background: rgba(56,189,255,.30); }
-:root:not([data-theme="light"]) ::-webkit-scrollbar-thumb:hover { background: rgba(56,189,255,.55); }
-:root:not([data-theme="light"]) :is(button, select, input, a, summary):focus-visible { box-shadow: var(--glow); }
-:root:not([data-theme="light"]) .composer textarea:focus-visible { box-shadow: none; }  /* composer-nya sendiri yang menyala */
+:root[data-fx="neon"] ::selection { background: rgba(var(--fx),.32); color: #FFFFFF; }
+:root[data-fx="neon"] * { scrollbar-color: rgba(var(--fx),.35) transparent; }
+:root[data-fx="neon"] ::-webkit-scrollbar-thumb { background: rgba(var(--fx),.30); }
+:root[data-fx="neon"] ::-webkit-scrollbar-thumb:hover { background: rgba(var(--fx),.55); }
+:root[data-fx="neon"] :is(button, select, input, a, summary):focus-visible { box-shadow: var(--glow); }
+:root[data-fx="neon"] .composer textarea:focus-visible { box-shadow: none; }  /* composer-nya sendiri yang menyala */
 
 /* bar atas & dock: kaca gelap dengan garis neon tipis */
-:root:not([data-theme="light"]) header { border-bottom-color: rgba(56,189,255,.22); box-shadow: 0 1px 0 rgba(56,189,255,.10), 0 12px 32px rgba(0,8,30,.45); }
-:root:not([data-theme="light"]) #dock { border-top-color: rgba(56,189,255,.22); box-shadow: 0 -1px 0 rgba(56,189,255,.10), 0 -12px 32px rgba(0,8,30,.45); }
-:root:not([data-theme="light"]) .logo { filter: drop-shadow(0 0 6px rgba(56,189,255,.55)); }
-:root:not([data-theme="light"]) .brand .name { background: linear-gradient(90deg, #E8F3FF, #8AD8FF); -webkit-background-clip: text; background-clip: text; color: transparent; }
+:root[data-fx="neon"] header { border-bottom-color: rgba(var(--fx),.22); box-shadow: 0 1px 0 rgba(var(--fx),.10), 0 12px 32px rgba(0,8,30,.45); }
+:root[data-fx="neon"] #dock { border-top-color: rgba(var(--fx),.22); box-shadow: 0 -1px 0 rgba(var(--fx),.10), 0 -12px 32px rgba(0,8,30,.45); }
+:root[data-fx="neon"] .logo { filter: drop-shadow(0 0 6px rgba(var(--fx),.55)); }
+:root[data-fx="neon"] .brand .name { background: linear-gradient(90deg, var(--text), var(--c12)); -webkit-background-clip: text; background-clip: text; color: transparent; }
 
 /* tombol: tombol utama = gradien neon yang berpendar */
-:root:not([data-theme="light"]) button.primary { background: linear-gradient(135deg, #22E6FF 0%, #2BA6FF 45%, #5B7CFF 100%); border-color: rgba(120,220,255,.7);
-  color: #00101F; box-shadow: var(--glow); }
-:root:not([data-theme="light"]) button.primary:hover:not(:disabled) { background: linear-gradient(135deg, #22E6FF 0%, #2BA6FF 45%, #5B7CFF 100%); opacity: 1;
-  box-shadow: 0 0 0 1px rgba(120,220,255,.6), 0 0 24px rgba(56,189,255,.6), 0 0 56px rgba(56,189,255,.25); }
-:root:not([data-theme="light"]) button:hover:not(:disabled):not(.primary) { border-color: var(--accent-line); }
-:root:not([data-theme="light"]) .iconbtn:hover:not(:disabled) { color: var(--accent); }
-:root:not([data-theme="light"]) .chg-tabs button.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-line); box-shadow: var(--glow-soft); }
+:root[data-fx="neon"] button.primary { background: var(--fx-grad); border-color: rgba(var(--fx-hi),.7);
+  color: var(--primary-fg); box-shadow: var(--glow); }
+:root[data-fx="neon"] button.primary:hover:not(:disabled) { background: var(--fx-grad); opacity: 1;
+  box-shadow: 0 0 0 1px rgba(var(--fx-hi),.6), 0 0 24px rgba(var(--fx),.6), 0 0 56px rgba(var(--fx),.25); }
+:root[data-fx="neon"] button:hover:not(:disabled):not(.primary) { border-color: var(--accent-line); }
+:root[data-fx="neon"] .iconbtn:hover:not(:disabled) { color: var(--accent); }
+:root[data-fx="neon"] .chg-tabs button.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-line); box-shadow: var(--glow-soft); }
 
 /* layar kosong: logo melayang dengan halo, judul gradien neon */
-:root:not([data-theme="light"]) .empty .big { position: relative; }
-:root:not([data-theme="light"]) .empty .big::before { content: ""; position: absolute; left: 50%; top: 50%; width: 160px; height: 160px; margin: -80px 0 0 -80px;
-  border-radius: 9999px; background: radial-gradient(circle, rgba(56,189,255,.35), rgba(91,124,255,.12) 45%, transparent 70%); animation: halo 6s var(--ease) infinite; }
-:root:not([data-theme="light"]) .empty .big .logo { position: relative; animation: float 6s var(--ease) infinite; filter: drop-shadow(0 0 14px rgba(56,189,255,.75)); }
+:root[data-fx="neon"] .empty .big { position: relative; }
+:root[data-fx="neon"] .empty .big::before { content: ""; position: absolute; left: 50%; top: 50%; width: 160px; height: 160px; margin: -80px 0 0 -80px;
+  border-radius: 9999px; background: radial-gradient(circle, rgba(var(--fx),.35), rgba(var(--fx2),.12) 45%, transparent 70%); animation: halo 6s var(--ease) infinite; }
+:root[data-fx="neon"] .empty .big .logo { position: relative; animation: float 6s var(--ease) infinite; filter: drop-shadow(0 0 14px rgba(var(--fx),.75)); }
 @keyframes float { 50% { transform: translateY(-6px); } }
 @keyframes halo { 50% { opacity: .55; transform: scale(1.08); } }
-:root:not([data-theme="light"]) .empty h2 { filter: drop-shadow(0 0 18px rgba(56,189,255,.35)); }
-:root:not([data-theme="light"]) .empty .ideas button { background: rgba(9,17,39,.72); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
-:root:not([data-theme="light"]) .empty .ideas button:hover { border-color: var(--accent-line); box-shadow: var(--glow-soft); background: rgba(14,26,56,.85); }
+:root[data-fx="neon"] .empty h2 { filter: drop-shadow(0 0 18px rgba(var(--fx),.35)); }
+:root[data-fx="neon"] .empty .ideas button { background: rgba(var(--fx-panel),.72); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+:root[data-fx="neon"] .empty .ideas button:hover { border-color: var(--accent-line); box-shadow: var(--glow-soft); background: rgba(var(--fx-raised),.85); }
 
 /* gelembung, kartu, dan panel: kaca biru malam di atas langit berbintang */
-:root:not([data-theme="light"]) .user { background: linear-gradient(135deg, rgba(43,166,255,.20), rgba(91,124,255,.16)); border-color: rgba(56,189,255,.42);
-  box-shadow: 0 0 24px rgba(56,189,255,.10); }
-:root:not([data-theme="light"]) .tool, :root:not([data-theme="light"]) details.thinking, :root:not([data-theme="light"]) .changes-card {
-  background: rgba(9,17,39,.78); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
-:root:not([data-theme="light"]) .tool.run { box-shadow: var(--glow-soft); }
-:root:not([data-theme="light"]) .ask { background: rgba(9,17,39,.88); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+:root[data-fx="neon"] .user { background: linear-gradient(135deg, rgba(var(--fx-b),.20), rgba(var(--fx2),.16)); border-color: rgba(var(--fx),.42);
+  box-shadow: 0 0 24px rgba(var(--fx),.10); }
+:root[data-fx="neon"] .tool, :root[data-fx="neon"] details.thinking, :root[data-fx="neon"] .changes-card {
+  background: rgba(var(--fx-panel),.78); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+:root[data-fx="neon"] .tool.run { box-shadow: var(--glow-soft); }
+:root[data-fx="neon"] .ask { background: rgba(var(--fx-panel),.88); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
   box-shadow: 0 0 0 1px rgba(255,200,87,.25), 0 0 28px rgba(255,200,87,.12); }
-:root:not([data-theme="light"]) .ask.questions { box-shadow: var(--glow-soft); }
-:root:not([data-theme="light"]) .ask.done { box-shadow: none; }
-:root:not([data-theme="light"]) .ask .opts button.chosen { box-shadow: var(--glow-soft); }
-:root:not([data-theme="light"]) .md pre, :root:not([data-theme="light"]) .tool details pre { border-color: rgba(56,189,255,.18); box-shadow: inset 0 0 24px rgba(56,189,255,.05); }
-:root:not([data-theme="light"]) .md code { border-color: rgba(56,189,255,.22); color: #BFE8FF; }
-:root:not([data-theme="light"]) .md pre code { color: inherit; }
-:root:not([data-theme="light"]) .md a { text-shadow: 0 0 12px rgba(111,208,255,.45); }
-:root:not([data-theme="light"]) .convtitle::before, :root:not([data-theme="light"]) .convtitle::after {
-  background: linear-gradient(90deg, transparent, rgba(56,189,255,.45), transparent); }
+:root[data-fx="neon"] .ask.questions { box-shadow: var(--glow-soft); }
+:root[data-fx="neon"] .ask.done { box-shadow: none; }
+:root[data-fx="neon"] .ask .opts button.chosen { box-shadow: var(--glow-soft); }
+:root[data-fx="neon"] .md pre, :root[data-fx="neon"] .tool details pre { border-color: rgba(var(--fx),.18); box-shadow: inset 0 0 24px rgba(var(--fx),.05); }
+:root[data-fx="neon"] .md code { border-color: rgba(var(--fx),.22); color: var(--fx-code); }
+:root[data-fx="neon"] .md pre code { color: inherit; }
+:root[data-fx="neon"] .md a { text-shadow: 0 0 12px rgba(var(--fx-link),.45); }
+:root[data-fx="neon"] .convtitle::before, :root[data-fx="neon"] .convtitle::after {
+  background: linear-gradient(90deg, transparent, rgba(var(--fx),.45), transparent); }
 
 /* kolom pesan: menyala saat dipakai */
-:root:not([data-theme="light"]) .composer { background: rgba(9,17,39,.85); border-color: rgba(56,189,255,.30); }
-:root:not([data-theme="light"]) .composer:focus-within { border-color: rgba(120,220,255,.75); box-shadow: var(--glow); }
-:root:not([data-theme="light"]) #send:not(:disabled) { box-shadow: var(--glow); }
-:root:not([data-theme="light"]) #working .beat { filter: drop-shadow(0 0 4px rgba(255,92,138,.8)); }
-:root:not([data-theme="light"]) .rdot.rd-busy { box-shadow: 0 0 8px var(--accent); }
-:root:not([data-theme="light"]) #conn::before { box-shadow: 0 0 8px var(--ok); }
-:root:not([data-theme="light"]) #conn.lost::before { box-shadow: 0 0 8px var(--err); }
-:root:not([data-theme="light"]) #setbtn, :root:not([data-theme="light"]) footer .pill { background: rgba(14,26,56,.8); }
-:root:not([data-theme="light"]) .steps-head { background: rgba(9,17,39,.78); }
-:root:not([data-theme="light"]) .reply.draft .md::after { text-shadow: 0 0 8px var(--accent); }
+:root[data-fx="neon"] .composer { background: rgba(var(--fx-panel),.85); border-color: rgba(var(--fx),.30); }
+:root[data-fx="neon"] .composer:focus-within { border-color: rgba(var(--fx-hi),.75); box-shadow: var(--glow); }
+:root[data-fx="neon"] #send:not(:disabled) { box-shadow: var(--glow); }
+:root[data-fx="neon"] #working .beat { filter: drop-shadow(0 0 4px rgba(255,92,138,.8)); }
+:root[data-fx="neon"] .rdot.rd-busy { box-shadow: 0 0 8px var(--accent); }
+:root[data-fx="neon"] #conn::before { box-shadow: 0 0 8px var(--ok); }
+:root[data-fx="neon"] #conn.lost::before { box-shadow: 0 0 8px var(--err); }
+:root[data-fx="neon"] #setbtn, :root[data-fx="neon"] footer .pill { background: rgba(var(--fx-raised),.8); }
+:root[data-fx="neon"] .steps-head { background: rgba(var(--fx-panel),.78); }
+:root[data-fx="neon"] .reply.draft .md::after { text-shadow: 0 0 8px var(--accent); }
 
 /* sidebar, panel Perubahan, menu, dialog */
-:root:not([data-theme="light"]) #side, :root:not([data-theme="light"]) #changes { background: rgba(6,12,30,.86); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); }
-:root:not([data-theme="light"]) .sess.on { background: var(--accent-soft); border-color: var(--accent-line); box-shadow: var(--glow-soft); }
-:root:not([data-theme="light"]) .menu, :root:not([data-theme="light"]) #sugg { background: rgba(9,17,39,.94); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
-  border-color: rgba(56,189,255,.32); }
-:root:not([data-theme="light"]) #usage, :root:not([data-theme="light"]) #choice { background: rgba(9,17,39,.94); border-color: rgba(56,189,255,.38);
+:root[data-fx="neon"] #side, :root[data-fx="neon"] #changes { background: rgba(var(--fx-side),.86); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); }
+:root[data-fx="neon"] .sess.on { background: var(--accent-soft); border-color: var(--accent-line); box-shadow: var(--glow-soft); }
+:root[data-fx="neon"] .menu, :root[data-fx="neon"] #sugg { background: rgba(var(--fx-panel),.94); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  border-color: rgba(var(--fx),.32); }
+:root[data-fx="neon"] #usage, :root[data-fx="neon"] #choice { background: rgba(var(--fx-panel),.94); border-color: rgba(var(--fx),.38);
   box-shadow: var(--shadow), var(--glow-soft); }
-:root:not([data-theme="light"]) #usage::backdrop, :root:not([data-theme="light"]) #choice::backdrop { background: rgba(1,3,12,.7); backdrop-filter: blur(4px); }
-:root:not([data-theme="light"]) .kpi { background: rgba(14,26,56,.7); }
-:root:not([data-theme="light"]) .kpi .v { color: #FFFFFF; text-shadow: 0 0 16px rgba(56,189,255,.45); }
-:root:not([data-theme="light"]) .ucol .bar { filter: drop-shadow(0 0 4px rgba(56,189,255,.6)); }
-:root:not([data-theme="light"]) .hbar .fill { background: linear-gradient(90deg, #2BA6FF, #22E6FF); box-shadow: 0 0 10px rgba(56,189,255,.5); }
-:root:not([data-theme="light"]) .toast { background: rgba(9,17,39,.94); border-color: rgba(56,189,255,.38); box-shadow: var(--shadow), var(--glow-soft); }
-:root:not([data-theme="light"]) #tobottom { background: rgba(9,17,39,.9); box-shadow: var(--glow-soft); }
+:root[data-fx="neon"] #usage::backdrop, :root[data-fx="neon"] #choice::backdrop { background: rgba(1,3,12,.7); backdrop-filter: blur(4px); }
+:root[data-fx="neon"] .kpi { background: rgba(var(--fx-raised),.7); }
+:root[data-fx="neon"] .kpi .v { color: #FFFFFF; text-shadow: 0 0 16px rgba(var(--fx),.45); }
+:root[data-fx="neon"] .ucol .bar { filter: drop-shadow(0 0 4px rgba(var(--fx),.6)); }
+:root[data-fx="neon"] .hbar .fill { background: linear-gradient(90deg, var(--primary), var(--c6)); box-shadow: 0 0 10px rgba(var(--fx),.5); }
+:root[data-fx="neon"] .toast { background: rgba(var(--fx-panel),.94); border-color: rgba(var(--fx),.38); box-shadow: var(--shadow), var(--glow-soft); }
+:root[data-fx="neon"] #tobottom { background: rgba(var(--fx-panel),.9); box-shadow: var(--glow-soft); }
 @media (prefers-reduced-motion: reduce) {
-  :root:not([data-theme="light"]) body::before, :root:not([data-theme="light"]) body::after { animation: none !important; }
+  :root[data-fx="neon"] body::before, :root[data-fx="neon"] body::after { animation: none !important; }
 }
+/* ================================================================ contrast, touch targets, narrow screens
+   Found by checking the live page with axe-core and at phone widths. Kept in one block so the reasons stay together. */
+/* Small text meets WCAG AA (4.5:1) in both themes. Dimming by opacity stacked on an already muted colour: dim log
+   text was 3.0:1 in the light theme, the Copy/Retry row under an answer 2.1:1. */
+.d { opacity: var(--dim); }
+.reply .acts { opacity: .85; }
+.dl .n { color: var(--muted); }             /* line numbers on the tinted added/removed rows */
+.sess.on .w { color: var(--muted); }        /* "2 min ago · main" on the selected row */
+#stop kbd { opacity: 1; border-color: color-mix(in srgb, currentColor 55%, transparent); }
+/* "/" and "@" suggestions: a name never breaks in the middle ("/add-" + "dir"); the description gives way instead */
+#sugg div { white-space: nowrap; overflow: hidden; }
+#sugg div b { font-weight: 400; flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+#sugg div span { min-width: 0; }
+/* Touch screens: small controls get a comfortable hit area. Icon buttons keep their size and grow an invisible
+   margin (the layout does not move); text buttons get taller. */
+@media (pointer: coarse) {
+  .cpy::before, .chip button::before { content: ""; position: absolute; inset: -8px -2px; }
+  .chip button { position: relative; }
+  .sess .acts .iconbtn { width: 32px; height: 32px; }
+  .side-head button:not(.iconbtn), .chg-tabs button, .changes-card button, #setbtn, .steps-head, #working button,
+  footer button.pill, #actbtn { min-height: 36px; }
+  .side-head .iconbtn, header .actions .iconbtn, #notifybtn { width: 40px; height: 40px; }
+}
+/* Phones: the "N files changed" card stacks into summary, file names, then its two buttons side by side (the names
+   were squeezed to a few letters, with Commit wrapping alone underneath). */
+@media (max-width: 640px) {
+  .changes-card .files { order: 2; flex-basis: 100%; }
+  .changes-card button { order: 3; flex: 1; }
+}
+/* Narrow screens: the history and changes panels slide over the page; a scrim shows what is in front and that a
+   tap outside closes it. */
+#scrim { display: none; }
+@media (max-width: 859px) {
+  #scrim { display: block; position: fixed; inset: 0; z-index: 39; background: rgba(0,0,0,.5); opacity: 0;
+    pointer-events: none; transition: opacity var(--t-ui); }
+  body.side-open #scrim, body.chg-open #scrim { opacity: 1; pointer-events: auto; }
+}
+
+/* theme menu: a swatch of each theme (background, accent, text), its name, and a tick on the one in use */
+:root[data-theme="paper"] .dl .a { background: rgba(92,150,40,.18); }   /* fresher than the olive --ok tint on cream */
+:root[data-theme="paper"] .dl .r { background: rgba(200,60,40,.13); }
+#thememenu { min-width: 232px; max-height: calc(100vh - 72px); max-height: calc(100dvh - 72px); }
+#thememenu button { flex-direction: row; align-items: center; gap: 12px; }
+#thememenu button > span.nm { flex: 1; }
+#thememenu .sw { flex: none; width: 40px; height: 24px; border-radius: 6px; border: 1px solid var(--border2); display: inline-flex;
+  align-items: center; justify-content: center; gap: 4px; }
+#thememenu .sw i { width: 8px; height: 8px; border-radius: 9999px; }
+#thememenu .sw.auto { background: linear-gradient(105deg, #0A0A0B 0 50%, #FFFFFF 50% 100%); }
+#thememenu .tick { flex: none; width: 16px; height: 16px; color: var(--accent); visibility: hidden; }
+#thememenu .tick svg { width: 16px; height: 16px; }
+#thememenu button[aria-checked="true"] .tick { visibility: visible; }
+#thememenu button[aria-checked="true"] { background: var(--accent-soft); }
+.menu .menu-head { color: var(--faint); font: 600 12px/16px var(--sans); padding: 8px 12px 4px; }
 
 </style>
 </head>
 <body>
 <header>
+  <h1 class="sr-only" id="apptitle">claude-code-mini</h1>
   <button id="sidetoggle" class="iconbtn" aria-controls="side" aria-pressed="false"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40ZM40,56H80V200H40ZM216,200H96V56H216V200Z"/></svg><span id="runcount" class="count" hidden title="Open conversations" data-i18n="title"></span></button>
   <div class="brand"><svg class="logo" viewBox="0 0 256 256" aria-hidden="true"><mask id="lgsa" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256"><rect width="256" height="256" fill="#fff"/><g fill="#000"><circle cx="128" cy="43.2" r="22"/><circle cx="201.4" cy="170.4" r="22"/><circle cx="54.6" cy="170.4" r="22"/></g><path d="M252 128A124 30 0 0 1 4 128" fill="none" stroke="#000" stroke-width="29"/></mask><mask id="lgsb" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256"><rect width="256" height="256" fill="#fff"/><g transform="translate(128 128) scale(0.8) translate(-128 -128)" fill="none" stroke="#000" stroke-width="37.5"><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(90 128 128)"/><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(30 128 128)"/><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(150 128 128)"/></g><g fill="#000"><circle cx="128" cy="128" r="30"/><circle cx="128" cy="43.2" r="22"/><circle cx="201.4" cy="170.4" r="22"/><circle cx="54.6" cy="170.4" r="22"/></g></mask><g mask="url(#lgsb)"><path d="M252 128A124 30 0 0 0 4 128" class="lr" stroke-width="15" stroke-linecap="round"/></g><g mask="url(#lgsa)"><g transform="translate(128 128) scale(0.8) translate(-128 -128)" class="lo" stroke-width="20"><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(90 128 128)"/><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(30 128 128)"/><ellipse cx="128" cy="128" rx="106" ry="40" transform="rotate(150 128 128)"/></g></g><g class="la"><circle cx="128" cy="128" r="23"/><circle cx="128" cy="43.2" r="15"/><circle cx="201.4" cy="170.4" r="15"/><circle cx="54.6" cy="170.4" r="15"/></g><path d="M252 128A124 30 0 0 1 4 128" class="lr" stroke-width="15" stroke-linecap="round"/></svg><span class="name">claude-code-mini</span></div>
   <div class="repo" id="repo"></div>
   <div class="actions">
     <button id="gitbtn" hidden title="File changes: per-turn diff, commit, pull request (Ctrl+Shift+G)" aria-controls="changes" aria-pressed="false"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M232,64a32,32,0,1,0-40,31v17a8,8,0,0,1-8,8H96a23.84,23.84,0,0,0-8,1.38V95a32,32,0,1,0-16,0v66a32,32,0,1,0,16,0V144a8,8,0,0,1,8-8h88a24,24,0,0,0,24-24V95A32.06,32.06,0,0,0,232,64ZM64,64A16,16,0,1,1,80,80,16,16,0,0,1,64,64ZM96,192a16,16,0,1,1-16-16A16,16,0,0,1,96,192ZM200,80a16,16,0,1,1,16-16A16,16,0,0,1,200,80Z"/></svg><span id="gittext">Changes</span><span id="gitcount" class="gitcount" hidden></span></button>
-    <button id="themebtn" class="iconbtn" type="button"></button>
+    <button id="themebtn" class="iconbtn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="thememenu"></button>
     <button id="morebtn" class="iconbtn" type="button" title="More" aria-label="More" aria-haspopup="menu" aria-expanded="false" aria-controls="moremenu" data-i18n="title aria-label"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M140,128a12,12,0,1,1-12-12A12,12,0,0,1,140,128Zm56-12a12,12,0,1,0,12,12A12,12,0,0,0,196,116ZM60,116a12,12,0,1,0,12,12A12,12,0,0,0,60,116Z"/></svg></button>
   </div>
 </header>
 <a class="skip" href="#input" id="skip" data-i18n="text">Skip to the message box</a>
-<h1 class="sr-only" id="apptitle">claude-code-mini</h1>
 <div id="sr" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 <div id="banner" class="banner" role="alert" hidden></div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
@@ -10377,6 +10569,7 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
 <div id="notice" class="notice" hidden><span id="noticeText"></span><span id="noticeCopy"></span>
   <button id="noticeClose" class="iconbtn" title="Close" aria-label="Close" data-i18n="title aria-label">×</button></div>
 <div id="moremenu" class="menu" role="menu" aria-label="More" hidden data-i18n="aria-label"></div>
+<div id="thememenu" class="menu" role="menu" aria-label="Theme" hidden data-i18n="aria-label"></div>
 <div id="setpanel" class="menu setpanel" role="dialog" aria-label="Mode, model, and effort" hidden data-i18n="aria-label">
   <label><span>Mode</span><select id="mode" title="Permission mode (Shift+Tab to switch)" aria-label="Permission mode" data-i18n="title aria-label"></select></label>
   <label><span>Model</span><select id="model" title="Claude model" aria-label="Model"></select></label>
@@ -10384,6 +10577,7 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
   <label><span>Language / Bahasa</span><select id="lang" aria-label="Language / Bahasa"></select></label>
   <div class="menu-note" data-i18n="text">Shift+Tab in the message box = switch mode</div>
 </div>
+<div id="scrim" aria-hidden="true"></div>
 <div id="drop"><div data-i18n="text">Drop to attach</div></div>
 <dialog id="usage" aria-labelledby="usagetitle"><div class="uhead"><h2 id="usagetitle" data-i18n="text">Cost, last 30 days</h2>
 <form method="dialog"><button class="iconbtn" value="close" aria-label="Close the cost dashboard" title="Close (Esc)" data-i18n="aria-label title"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg></button></form></div>
@@ -10403,7 +10597,7 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
 </aside>
 <div id="pane">
 <main id="main"><div id="chat" role="log" aria-label="Conversation" aria-live="off" data-i18n="aria-label"></div></main>
-<div id="dockwrap">
+<div id="dockwrap" role="region" aria-label="Message box" data-i18n="aria-label">
 <button id="tobottom" type="button" hidden title="Jump to the latest message" aria-label="Jump to the latest message" data-i18n="title aria-label"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,149.66l-72,72a8,8,0,0,1-11.32,0l-72-72a8,8,0,0,1,11.32-11.32L120,196.69V40a8,8,0,0,1,16,0V196.69l58.34-58.35a8,8,0,0,1,11.32,11.32Z"/></svg></button>
 <div id="dock"><div class="inner">
   <div id="working" hidden aria-live="polite"><svg class="beat" viewBox="0 0 256 128" aria-hidden="true"><polyline class="trace" points="8,64 76,64 96,40 116,64 132,64 152,8 176,120 196,64 248,64"/><polyline class="pulse" pathLength="100" points="8,64 76,64 96,40 116,64 132,64 152,8 176,120 196,64 248,64"/></svg><div class="txt" id="workingText"></div>
@@ -10418,7 +10612,7 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
     <button id="send" class="primary" title="Send (Enter)" aria-label="Send" data-i18n="title aria-label"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,117.66a8,8,0,0,1-11.32,0L136,59.31V216a8,8,0,0,1-16,0V59.31L61.66,117.66a8,8,0,0,1-11.32-11.32l72-72a8,8,0,0,1,11.32,0l72,72A8,8,0,0,1,205.66,117.66Z"/></svg></button>
   </div>
   <div id="keyhint" class="hintkeys" hidden data-i18n="html"><kbd>Enter</kbd> send · <kbd>Shift+Enter</kbd> new line · <kbd>/</kbd> commands · <kbd>@</kbd> files · <kbd>!</kbd> shell</div>
-  <footer>
+  <footer role="group" aria-label="Settings and status" data-i18n="aria-label">
     <button id="setbtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="setpanel"><span id="settext"></span><svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M213.66,101.66l-80,80a8,8,0,0,1-11.32,0l-80-80A8,8,0,0,1,53.66,90.34L128,164.69l74.34-74.35a8,8,0,0,1,11.32,11.32Z"/></svg></button>
     <span class="fstat"><span id="ci" class="pill" title="CI status of the watched pull request (/pr watch)" data-i18n="title"></span><span id="limit" class="pill" role="status" title="Waiting for the API limit to reset · /limit to choose automatic or manual resume" data-i18n="title"></span><span id="goal" class="pill"></span><span id="ctx" class="pill"></span><button id="cost" class="pill" type="button" title="Cost · click for the cost dashboard (/cost)" aria-haspopup="dialog"></button>
       <button id="actbtn" type="button" title="Project actions (.claude-code-mini.json / t3.json): setup, dev, test…" aria-haspopup="menu" aria-expanded="false" aria-controls="actmenu" hidden data-i18n="title"><svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M232.4,114.49,88.32,26.35a16,16,0,0,0-16.2-.3A15.86,15.86,0,0,0,64,39.87V216.13A15.94,15.94,0,0,0,80,232a16.07,16.07,0,0,0,8.36-2.35L232.4,141.51a15.81,15.81,0,0,0,0-27ZM80,215.94V40l143.83,88Z"/></svg><span data-i18n="text">Actions</span></button>
@@ -10450,7 +10644,7 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
   </div>
 </aside>
 </div>
-<script>
+<script nonce="__CCM_NONCE__">
 (() => {
 "use strict";
 const TOKEN = __CCM_TOKEN__;
@@ -10474,6 +10668,7 @@ const I18N_ID = {
   "More": "Menu lainnya",
   "Skip to the message box": "Langsung ke kolom pesan",
   "Close message": "Tutup pesan",
+  "Theme": "Tema",
   "Close": "Tutup",
   "Mode, model, and effort": "Mode, model, dan effort",
   "Permission mode (Shift+Tab to switch)": "Mode izin (Shift+Tab untuk ganti)",
@@ -10500,6 +10695,8 @@ const I18N_ID = {
     "Lampirkan file atau gambar (bisa juga diseret ke jendela atau ditempel)",
   "Attach files": "Lampirkan file",
   "Message to Claude": "Pesan untuk Claude",
+  "Message box": "Kolom pesan",
+  "Settings and status": "Pengaturan dan status",
   "Send (Enter)": "Kirim (Enter)",
   "Send": "Kirim",
   "<kbd>Enter</kbd> send · <kbd>Shift+Enter</kbd> new line · <kbd>/</kbd> commands · <kbd>@</kbd> files · <kbd>!</kbd> shell":
@@ -10558,6 +10755,16 @@ function post(action, body) {
     body: JSON.stringify(Object.assign({ slot: st.slot }, body || {})) })
     .then(r => r.json().catch(() => ({})).then(j => r.ok ? j : Object.assign({ ok: false, failed: true, error: t("rejected (", "ditolak (") + r.status + ")" }, j)))
     .catch(() => ({ ok: false, failed: true, error: t("not connected to claude-code-mini", "tidak tersambung ke claude-code-mini") }));
+}
+function refusal(r) {  // why the server did not take a message ("" = it did): not reachable, or refused (e.g. --budget used up)
+  return r.failed || (r.ok === false && r.error) ? String(r.error || "").replace(/\.$/, "") : "";
+}
+function sendCmd(text) {  // a button that sends a command or message for the user: a refusal is shown, never swallowed
+  return post("send", { text }).then(r => {
+    const why = refusal(r);
+    if (why) toast(t("Not sent: ", "Tidak terkirim: ") + why, "err");
+    return r;
+  });
 }
 function mk(tag, cls, text) {
   const e = document.createElement(tag);
@@ -10620,25 +10827,59 @@ function emptyState() {
   return d;
 }
 
-// ---------- tema: gelap (bawaan), terang, atau ikuti sistem ----------
+// ---------- themes: a menu in the top bar; the choice is remembered in this browser ----------
+// The list of themes (id -> [colour scheme, effects]) is CCM_THEMES from the page's first script, which also applies
+// the saved theme before the first paint (ccmTheme). Here: names, swatches (background, accent, text) and the menu.
 const ICON_MOON = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M233.54,142.23a8,8,0,0,0-8-2,88.08,88.08,0,0,1-109.8-109.8,8,8,0,0,0-10-10,104.84,104.84,0,0,0-52.91,37A104,104,0,0,0,136,224a103.09,103.09,0,0,0,62.52-20.88,104.84,104.84,0,0,0,37-52.91A8,8,0,0,0,233.54,142.23ZM188.9,190.34A88,88,0,0,1,65.66,67.11a89,89,0,0,1,31.4-26A106,106,0,0,0,96,56,104.11,104.11,0,0,0,200,160a106,106,0,0,0,14.92-1.06A89,89,0,0,1,188.9,190.34Z"/></svg>';
 const ICON_SUN = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M120,40V16a8,8,0,0,1,16,0V40a8,8,0,0,1-16,0Zm72,88a64,64,0,1,1-64-64A64.07,64.07,0,0,1,192,128Zm-16,0a48,48,0,1,0-48,48A48.05,48.05,0,0,0,176,128ZM58.34,69.66A8,8,0,0,0,69.66,58.34l-16-16A8,8,0,0,0,42.34,53.66Zm0,116.68-16,16a8,8,0,0,0,11.32,11.32l16-16a8,8,0,0,0-11.32-11.32ZM192,72a8,8,0,0,0,5.66-2.34l16-16a8,8,0,0,0-11.32-11.32l-16,16A8,8,0,0,0,192,72Zm5.66,114.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32-11.32ZM48,128a8,8,0,0,0-8-8H16a8,8,0,0,0,0,16H40A8,8,0,0,0,48,128Zm80,80a8,8,0,0,0-8,8v24a8,8,0,0,0,16,0V216A8,8,0,0,0,128,208Zm112-88H216a8,8,0,0,0,0,16h24a8,8,0,0,0,0-16Z"/></svg>';
 const ICON_AUTO = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M208,40H48A24,24,0,0,0,24,64V176a24,24,0,0,0,24,24H208a24,24,0,0,0,24-24V64A24,24,0,0,0,208,40Zm8,136a8,8,0,0,1-8,8H48a8,8,0,0,1-8-8V64a8,8,0,0,1,8-8H208a8,8,0,0,1,8,8Zm-48,48a8,8,0,0,1-8,8H96a8,8,0,0,1,0-16h64A8,8,0,0,1,168,224Z"/></svg>';
-const THEMES = { dark: [() => t("Theme: dark", "Tema: gelap"), ICON_MOON], light: [() => t("Theme: light", "Tema: terang"), ICON_SUN],
-  auto: [() => t("Theme: follow the system", "Tema: ikuti sistem"), ICON_AUTO] };
+const THEMES = {
+  dark: [() => t("Neon space", "Neon luar angkasa"), ICON_MOON, ["#02040C", "#38BDFF", "#E8F3FF"]],
+  midnight: [() => t("Midnight", "Tengah malam"), ICON_MOON, ["#0A0A0B", "#8AB4FF", "#EDEDEF"]],
+  synthwave: [() => "Synthwave", ICON_MOON, ["#0B0416", "#FF6AD5", "#F7ECFF"]],
+  aurora: [() => "Aurora", ICON_MOON, ["#020A0C", "#3CF0BE", "#E6FFF8"]],
+  contrast: [() => t("High contrast", "Kontras tinggi"), ICON_MOON, ["#000000", "#FFE600", "#FFFFFF"]],
+  light: [() => t("Light", "Terang"), ICON_SUN, ["#FFFFFF", "#1D4ED8", "#0A0A0A"]],
+  paper: [() => t("Paper", "Kertas"), ICON_SUN, ["#FBF7EE", "#A84A08", "#2B2118"]],
+  auto: [() => t("Match the system", "Ikuti sistem"), ICON_AUTO, null],
+};
+const THEME_GROUPS = () => [[t("Dark", "Gelap"), ["dark", "midnight", "synthwave", "aurora", "contrast"]], [t("Light", "Terang"), ["light", "paper"]], ["", ["auto"]]];
 const sysLight = window.matchMedia("(prefers-color-scheme: light)");
 function themeMode() { try { const t = localStorage.getItem("ccmini.theme"); return THEMES[t] ? t : "dark"; } catch (e) { return "dark"; } }
 function applyTheme() {
   const mode = themeMode(), b = $("themebtn");
-  document.documentElement.dataset.theme = mode === "auto" ? (sysLight.matches ? "light" : "dark") : mode;
+  window.ccmTheme(mode);
   b.innerHTML = THEMES[mode][1];
-  b.title = THEMES[mode][0]() + t(" (click to change)", " (klik untuk ganti)"); b.setAttribute("aria-label", b.title);
+  b.title = t("Theme: ", "Tema: ") + THEMES[mode][0]() + t(" (click to change)", " (klik untuk ganti)"); b.setAttribute("aria-label", b.title);
+  document.querySelectorAll("#thememenu [data-theme-id]").forEach(x => x.setAttribute("aria-checked", x.dataset.themeId === mode ? "true" : "false"));
 }
-$("themebtn").onclick = () => {
-  const order = ["dark", "light", "auto"], next = order[(order.indexOf(themeMode()) + 1) % order.length];
-  try { localStorage.setItem("ccmini.theme", next); } catch (e) {}
-  applyTheme(); toast(THEMES[next][0]());
-};
+function setTheme(mode) {
+  try {
+    localStorage.setItem("ccmini.theme", mode);
+    // "Match the system" switches between the dark and the light theme picked last
+    if (mode !== "auto") localStorage.setItem("ccmini.theme." + window.CCM_THEMES[mode][0], mode);
+  } catch (e) { /* tanpa storage: tema berlaku sampai halaman dimuat ulang */ }
+  if (themeMode() !== mode) { window.ccmTheme(mode); return; }  // storage ditolak browser: tetap terapkan untuk sesi ini
+  applyTheme(); announce(t("Theme: ", "Tema: ") + THEMES[mode][0]());
+}
+function buildThemes() {  // isi menu tema (dibangun ulang saat bahasa berganti)
+  const m = $("thememenu"), cur = themeMode();
+  m.textContent = "";
+  THEME_GROUPS().forEach(([head, ids], gi) => {
+    if (gi) m.appendChild(mk("div", "menu-sep"));
+    if (head) m.appendChild(mk("div", "menu-head", head));
+    ids.forEach(id => {
+      const [name, , sw] = THEMES[id], b = mk("button");
+      b.type = "button"; b.setAttribute("role", "menuitemradio"); b.setAttribute("aria-checked", id === cur ? "true" : "false"); b.dataset.themeId = id;
+      const chip = mk("span", "sw" + (sw ? "" : " auto")); chip.setAttribute("aria-hidden", "true");
+      if (sw) { chip.style.background = sw[0]; [sw[1], sw[2]].forEach(c => { const dot = mk("i"); dot.style.background = c; chip.appendChild(dot); }); }
+      const tick = mk("span", "tick"); tick.innerHTML = ICON_OK; tick.setAttribute("aria-hidden", "true");
+      b.append(chip, mk("span", "nm", name()), tick);
+      b.onclick = () => setTheme(id);  // menu tetap terbuka: beberapa tema bisa dicoba berturut-turut (Esc / klik di luar = tutup)
+      m.appendChild(b);
+    });
+  });
+}
 sysLight.addEventListener("change", applyTheme);
 function links(root) { root.querySelectorAll("a[href]").forEach(a => { a.target = "_blank"; a.rel = "noopener noreferrer"; }); }
 
@@ -10813,7 +11054,7 @@ async function deleteSession(it) {
     + t('"?\n\nIt will be deleted permanently and can\'t be restored.', '"?\n\nPercakapan ini dihapus permanen dan tidak bisa dikembalikan.'))) return;
   const r = await post("delete", { id: it.id });
   if (r.ok) { sessItems = sessItems.filter(x => x.id !== it.id); renderSessions(); toast(t("Conversation deleted", "Percakapan dihapus"), "ok"); }
-  else toast(r.error || t("Could not delete", "Gagal menghapus"));
+  else toast(r.error || t("Could not delete", "Gagal menghapus"), "err");
 }
 function refreshSessions() { clearTimeout(sessTimer); sessTimer = setTimeout(loadSessions, 300); }
 let switchTimer = null;
@@ -10871,7 +11112,7 @@ function goConversation(cmd, item) {
   if (!guard(cmd.split(" ")[0])) return;
   if (item) { document.querySelectorAll("#sessions .sess.on").forEach(b => b.classList.remove("on")); item.classList.add("on"); }
   if (!st.busy) switching(true);  // saat Claude bekerja perintahnya antre, jadi layar belum berganti
-  post("send", { text: cmd });
+  sendCmd(cmd).then(r => { if (refusal(r)) { switching(false); loadSessions(); } });  // tidak terkirim: layar tidak dibiarkan meredup
   if (!sideWide()) setSide(false, false);
 }
 function banner(text, kind) {
@@ -10986,7 +11227,7 @@ function attachEdit(bubble, uuid) {  // "Edit dari sini": percakapan (dan file) 
   const b = mk("button", "cpy edit"); b.type = "button"; b.dataset.tip = t("Edit from here", "Edit dari sini");
   b.setAttribute("aria-label", t("Edit from here: rewind the conversation to before this message, then change it",
     "Edit dari sini: kembalikan percakapan ke sebelum pesan ini, lalu ubah pesannya"));
-  b.innerHTML = icon("pencil-simple"); b.onclick = () => post("send", { text: "/edit " + uuid });
+  b.innerHTML = icon("pencil-simple"); b.onclick = () => sendCmd("/edit " + uuid);
   row.appendChild(b); bubble.after(row);
 }
 function speaker() {  // jawaban AI selalu ditandai: label "Claude" di awal tiap giliran Claude
@@ -11003,7 +11244,7 @@ function retryBtn(text) {
   b.dataset.tip = t("Retry", "Ulangi");
   b.setAttribute("aria-label", t("Retry the last request", "Ulangi permintaan terakhir"));
   b.innerHTML = icon("arrow-counter-clockwise"); b.appendChild(document.createTextNode(t("Retry", "Ulangi")));
-  b.onclick = () => { b.remove(); post("send", { text }); };
+  b.onclick = () => { b.remove(); sendCmd(text); };
   return b;
 }
 function dropDraft() { const d = chat.querySelector(".reply.draft"); if (d) d.remove(); }
@@ -11234,7 +11475,7 @@ const H = {
       const row = mk("div", "retryrow"); row.appendChild(mk("span", null, t("This turn stopped because of an error.", "Giliran ini berhenti karena error.")));
       const b = mk("button"); b.type = "button"; b.innerHTML = icon("arrow-counter-clockwise");
       b.appendChild(document.createTextNode(t("Resend the last message", "Kirim ulang pesan terakhir")));
-      const again = lastUserText; b.onclick = () => { row.remove(); post("send", { text: again }); };
+      const again = lastUserText; b.onclick = () => { row.remove(); sendCmd(again); };
       row.appendChild(b); add(row);
     }
   },
@@ -11540,7 +11781,7 @@ function send() {
     }
     text = (text || t("See the attached files.", "Lihat lampiran berikut.")) + "\n\n" + t(ATT_HEADS[0], ATT_HEADS[1]) + "\n"
       + files.map(a => "- " + a.path + (a.image ? t(" (image)", " (gambar)") : "")).join("\n");
-    pending.forEach(a => { if (a.url) URL.revokeObjectURL(a.url); });
+    pending.forEach(a => { if (a.url) URL.revokeObjectURL(a.url); a.url = ""; });
     pending.length = 0; renderChips();
   } else {
     if (!guard(text)) return;
@@ -11548,10 +11789,14 @@ function send() {
   }
   const typed = input.value;
   post("send", { text }).then(r => {
-    if (!r.failed) return;  // tidak sampai ke claude-code-mini: kembalikan ketikannya, jangan hilang diam-diam
+    const why = refusal(r);
+    if (!why) return;
+    // tidak sampai ke claude-code-mini, atau ditolak (mis. --budget habis): kembalikan ketikan dan lampirannya, jangan hilang diam-diam
     if (!input.value) { input.value = typed; autosize(); }
-    toast(t("Message not sent: " + r.error + ". Your text is back in the message box; try sending it again.",
-      "Pesan tidak terkirim: " + r.error + ". Ketikanmu dikembalikan ke kolom pesan; coba kirim lagi."), "err");
+    if (files.length && !pending.length) { files.forEach(a => pending.push(a)); renderChips(); }
+    keyHint();
+    toast(t("Message not sent: " + why + ". Your text is back in the message box.",
+      "Pesan tidak terkirim: " + why + ". Ketikanmu dikembalikan ke kolom pesan."), "err");
   });
   sent.push(text); histIdx = -1;
   input.value = ""; autosize(); hideSugg();
@@ -11565,11 +11810,11 @@ function runCmd(cmd) {
                           "Claude masih bekerja. Tutup claude-code-mini dan hentikan pekerjaannya?\n\nPercakapan tetap tersimpan dan bisa dilanjutkan nanti.")
                       : t("Close claude-code-mini? The conversation stays saved and can be resumed later.",
                           "Tutup claude-code-mini? Percakapan tetap tersimpan dan bisa dilanjutkan nanti."))) return;
-    post("send", { text: cmd }); return;
+    sendCmd(cmd); return;
   }
   if (cmd === "/clear") { goConversation(cmd); return; }
   if (!guard(cmd)) return;
-  post("send", { text: cmd });
+  sendCmd(cmd);
 }
 $("send").onclick = send;
 $("stop").onclick = () => post("stop");
@@ -11616,7 +11861,8 @@ function selects() {
 }
 
 // saran /perintah dan @path
-function hideSugg() { sugg.hidden = true; suggItems = []; input.setAttribute("aria-expanded", "false"); input.removeAttribute("aria-activedescendant"); }
+let suggSaid = false;  // daftar saran diumumkan ke pembaca layar sekali saat muncul, tidak di tiap ketukan
+function hideSugg() { sugg.hidden = true; suggItems = []; suggSaid = false; input.removeAttribute("aria-activedescendant"); }
 function scheduleSugg() { clearTimeout(suggTimer); suggTimer = setTimeout(updateSugg, 90); }
 async function updateSugg() {
   const before = input.value.slice(0, input.selectionStart);
@@ -11630,13 +11876,16 @@ async function updateSugg() {
   suggItems.forEach((it, i) => {
     const d = mk("div", i === 0 ? "on" : null);
     d.id = "sugg-" + i; d.setAttribute("role", "option"); d.setAttribute("aria-selected", i === 0 ? "true" : "false");
-    d.appendChild(document.createTextNode(it.label));
+    d.appendChild(mk("b", null, it.label));
     if (it.meta) d.appendChild(mk("span", null, it.meta));
     d.onmousedown = (e) => { e.preventDefault(); applySugg(it); };
     sugg.appendChild(d);
   });
   sugg.hidden = false;
-  input.setAttribute("aria-expanded", "true"); input.setAttribute("aria-activedescendant", "sugg-0");
+  input.setAttribute("aria-activedescendant", "sugg-0");
+  if (!suggSaid) announce(t("Suggestions available: up and down arrows to move, Tab to accept, Escape to close",
+    "Ada saran: panah atas bawah untuk pindah, Tab untuk memilih, Escape untuk menutup"));
+  suggSaid = true;
 }
 function moveSugg(d) {
   suggIdx = (suggIdx + d + suggItems.length) % suggItems.length;
@@ -11860,16 +12109,17 @@ async function loadChanges() {
 document.querySelectorAll(".chg-tabs button").forEach(b => b.onclick = () => { chg.view = b.dataset.view; loadChanges(); });
 $("gitbtn").onclick = () => setChanges(!chgOpen(), chgOpen() ? null : (chg.hasTurn ? "turn" : "uncommitted"));
 $("chgclose").onclick = () => setChanges(false);
+$("scrim").onclick = () => { if (chgOpen()) setChanges(false); };  // narrow screens: tap outside the panel = close (the history panel closes the same way)
 $("skip").onclick = (e) => { e.preventDefault(); input.focus(); };
 $("chgrefresh").onclick = () => loadChanges();
-$("chgcommit").onclick = () => post("send", { text: "/commit" });
+$("chgcommit").onclick = () => sendCmd("/commit");
 $("chgpr").onclick = () => { if (confirm(t("Push this branch to GitHub and open a pull request? (You'll still be asked to approve the title & description first.)",
-  "Push branch ini ke GitHub dan buat pull request? (Kamu tetap diminta menyetujui judul & deskripsinya dulu.)"))) post("send", { text: "/pr" }); };
+  "Push branch ini ke GitHub dan buat pull request? (Kamu tetap diminta menyetujui judul & deskripsinya dulu.)"))) sendCmd("/pr"); };
 $("chgask").onclick = () => {
   const what = { turn: t("the changes from the last turn", "perubahan dari giliran terakhir"), uncommitted: t("all uncommitted changes", "semua perubahan yang belum masuk commit"),
     branch: t("all changes on this branch compared with main", "seluruh perubahan di branch ini dibanding main") }[chg.view];
-  post("send", { text: "Review " + what + t(" (use git diff). Look for bugs, edge cases, and things to clean up; don't change any files yet, just report what you find.",
-    " (pakai git diff). Cari bug, edge case, dan hal yang perlu dirapikan; jangan ubah file dulu, laporkan temuannya.") });
+  sendCmd("Review " + what + t(" (use git diff). Look for bugs, edge cases, and things to clean up; don't change any files yet, just report what you find.",
+    " (pakai git diff). Cari bug, edge case, dan hal yang perlu dirapikan; jangan ubah file dulu, laporkan temuannya."));
 };
 document.addEventListener("keydown", (e) => {  // Ctrl+Shift+G: panel Perubahan · Esc: tutup panel
   if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "g" && !$("gitbtn").hidden) {
@@ -11887,7 +12137,7 @@ H.changes = (ev) => {  // kartu "N file berubah" di bawah jawaban giliran itu
   const names = mk("span", "files", ev.files.map(f => f.path).join(", ")); names.title = ev.files.map(f => f.status + " " + f.path).join("\n");
   card.appendChild(names);
   const b = mk("button", null, t("View changes", "Lihat perubahan")); b.onclick = () => setChanges(true, "turn"); card.appendChild(b);
-  const c = mk("button", null, "Commit"); c.title = t("Commit all changes (/commit)", "Commit semua perubahan (/commit)"); c.onclick = () => post("send", { text: "/commit" }); card.appendChild(c);
+  const c = mk("button", null, "Commit"); c.title = t("Commit all changes (/commit)", "Commit semua perubahan (/commit)"); c.onclick = () => sendCmd("/commit"); card.appendChild(c);
   add(card);
   if (!replaying && chgOpen()) loadChanges();
 };
@@ -12052,6 +12302,7 @@ function closeSlot(x) {
   });
 }
 async function loadSlots() {
+  if (closed) return;  // claude-code-mini sudah berhenti: tidak ada lagi yang ditanya
   const r = await post("slots", {});
   if (!r || !Array.isArray(r.items)) return;
   r.items.forEach(x => {  // percakapan lain selesai / butuh izin: kabari (yang sedang dilihat ditangani status biasa)
@@ -12108,7 +12359,7 @@ $("actbtn").onclick = (e) => {
     const b = mk("button"); b.setAttribute("role", "menuitem");
     const nm = mk("span"); nm.innerHTML = icon("play"); nm.appendChild(document.createTextNode(" " + a.name));
     b.appendChild(nm); b.appendChild(mk("small", null, a.command));
-    b.onclick = () => { closeActMenu(false); input.focus(); post("send", { text: "/run " + (i + 1) }); };
+    b.onclick = () => { closeActMenu(false); input.focus(); sendCmd("/run " + (i + 1)); };
     m.appendChild(b);
   });
   m.appendChild(mk("div", "menu-note", t("From ", "Dari ") + (actItems[0] && actItems[0].source || t("the actions file", "file aksi"))
@@ -12187,6 +12438,11 @@ function buildMore() {  // isi menu ⋯ (dibangun ulang saat bahasa berganti)
   });
 }
 buildMore();
+popup($("thememenu"), $("themebtn"), true);
+$("themebtn").addEventListener("click", () => {  // dibuka: fokus ke tema yang sedang dipakai
+  const cur = $("thememenu").hidden ? null : $("thememenu").querySelector('[aria-checked="true"]');
+  if (cur) cur.focus();
+});
 popup($("setpanel"), $("setbtn"), false);
 function langSelect() {  // Language / Bahasa: pilihan dari server (hello), bahasa aktif terpilih
   const sel = $("lang"), langs = st.langs || { en: "English", id: "Bahasa Indonesia" };
@@ -12207,7 +12463,7 @@ $("lang").onchange = (e) => {
 };
 function staticLabels() {  // semua teks yang tidak datang dari server, dalam bahasa aktif
   applyLang();
-  applyTheme(); notifyUI(); sideTips(); buildMore(); langSelect(); connLabel();
+  buildThemes(); applyTheme(); notifyUI(); sideTips(); buildMore(); langSelect(); connLabel();
   ["mode", "model", "effort"].forEach(id => { $(id).dataset.sig = ""; });  // label opsi bisa berganti walau isinya sama
   selects();
 }
@@ -12233,6 +12489,7 @@ function settingsChip() {  // ringkasan di footer: "Sonnet 5.5 · auto-terima ed
     "Mode izin, model, dan effort (klik untuk ganti) · Shift+Tab = ganti mode");
 }
 
+buildThemes();
 applyTheme();
 langSelect();
 chat.appendChild(emptyState());
@@ -12368,7 +12625,7 @@ def fmt_size(n: int) -> str:
 
 
 def upload_folder() -> Path:
-    folder = UPLOAD_DIR / f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
+    folder = private_dir(UPLOAD_DIR) / f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
     folder.mkdir(parents=True, exist_ok=True)
     return folder
 
@@ -13032,8 +13289,9 @@ class WebUI(UI):
         """Saran untuk kolom chat: /perintah di awal baris, @path di mana saja."""
         word = re.search(r"(?<!\S)\S*$", text).group(0)  # type: ignore[union-attr]
         if word.startswith("/") and text.lstrip() == word:
+            # every match (the list scrolls): a cut at 60 in alphabetical order hid the commands from /t… on
             return [{"value": c + " ", "label": c, "meta": clip(self.prompt.commands.get(c) or "", 70)}
-                    for c in sorted(self.prompt.commands) if c.startswith(word)][:60]
+                    for c in sorted(self.prompt.commands) if c.startswith(word)][:300]
         if word.startswith("@"):
             with contextlib.suppress(OSError, RuntimeError):
                 return [{"value": m, "label": m.strip(), "meta": ""} for m in self.prompt.path_matches(word)][:60]
@@ -13141,13 +13399,21 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
     from starlette.routing import Route
 
     loopback = {"127.0.0.1", "localhost", "::1"}
-    secure_headers = {
-        "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
-        "X-Content-Type-Options": "nosniff",
-        "Content-Security-Policy": ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-                                    "img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
-                                    "form-action 'none'"),
-    }
+    def page_headers(nonce: str = "") -> dict[str, str]:
+        """Security headers of an HTML page. Scripts run only with this response's nonce (the page's own two inline
+        scripts carry it): markup that reaches the page some other way, e.g. through a bug in how tool output or
+        Markdown is turned into HTML, cannot run a script or an inline event handler. No nonce (the "needs a token"
+        page): no script at all."""
+        scripts = f"script-src 'nonce-{nonce}'; " if nonce else ""
+        return {
+            "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
+            "X-Content-Type-Options": "nosniff", "Cross-Origin-Opener-Policy": "same-origin",
+            "Cross-Origin-Resource-Policy": "same-origin",
+            "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+            "Content-Security-Policy": (f"default-src 'none'; {scripts}style-src 'unsafe-inline'; "
+                                        "img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; "
+                                        "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"),
+        }
 
     allowed = loopback | {h.lower() for h in (extra_hosts or set())}
 
@@ -13185,9 +13451,10 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
             launch.clear()  # kode peluncuran hanya berlaku untuk satu kali buka
             via_url = True
         if not (via_url or token_ok(request.cookies.get(cookie))):
-            return HTMLResponse(GUI_LOCKED_HTML, status_code=403, headers=secure_headers)
-        html = GUI_HTML.replace("__CCM_TOKEN__", json.dumps(token))
-        resp = HTMLResponse(html, headers=secure_headers)
+            return HTMLResponse(GUI_LOCKED_HTML, status_code=403, headers=page_headers())
+        nonce = secrets.token_urlsafe(18)
+        html = GUI_HTML.replace("__CCM_NONCE__", nonce).replace("__CCM_TOKEN__", json.dumps(token))
+        resp = HTMLResponse(html, headers=page_headers(nonce))
         if via_url:  # reload tanpa token di URL tetap bisa (cookie ini tidak dikirim ke situs lain)
             resp.set_cookie(cookie, token, httponly=True, samesite="strict", path="/")
         return resp
@@ -13294,7 +13561,7 @@ async def start_web_server(make_app: Any, port: int, host: str = "127.0.0.1") ->
             yield
 
     sock = None
-    for cand in [port, *range(port + 1, port + 20), 0] if port else [0]:
+    for cand in [port, *range(port + 1, min(port + 20, 65536)), 0] if port else [0]:  # ports stop at 65535
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         if not WINDOWS:  # di Windows SO_REUSEADDR malah membolehkan dua proses memakai port yang sama
             s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -13307,7 +13574,8 @@ async def start_web_server(make_app: Any, port: int, host: str = "127.0.0.1") ->
         break
     if sock is None:
         raise OSError(T("no free port for the GUI", "tidak ada port kosong untuk GUI"))
-    config = uvicorn.Config(make_app(sock.getsockname()[1]), log_level="warning", access_log=False, lifespan="off", timeout_graceful_shutdown=1)
+    config = uvicorn.Config(make_app(sock.getsockname()[1]), log_level="warning", access_log=False, lifespan="off", timeout_graceful_shutdown=1,
+                            server_header=False)
     server = QuietServer(config)
     task = asyncio.ensure_future(server.serve(sockets=[sock]))
     for _ in range(200):
@@ -13871,6 +14139,34 @@ def json_error_reason(ui: Any, code: int) -> str:
     return T("turn failed; see stderr", "giliran gagal; lihat stderr")
 
 
+def arg_budget(value: str) -> float:
+    """--budget: a finite amount above 0. `--budget 0` used to mean "no limit" without saying so, and a negative or
+    non-numeric amount only failed later as a misleading "the Claude Code engine failed to start"."""
+    try:
+        amount = float(value)
+    except ValueError:
+        amount = 0.0
+    if not 0 < amount < float("inf"):  # also rejects nan
+        raise argparse.ArgumentTypeError(T(f"{value!r} isn't an amount above 0 (e.g. --budget 5; leave --budget out for no limit)",
+                                           f"{value!r} bukan angka di atas 0 (mis. --budget 5; tanpa --budget = tanpa batas)"))
+    return amount
+
+
+def arg_whole(low: int, high: int) -> Any:
+    """A whole number from low to high (--port, --buffer-mb): out-of-range values are refused when the command line is
+    read, with the allowed range, instead of surfacing later as a traceback or an engine error."""
+    def parse(value: str) -> int:
+        try:
+            n = int(value)
+        except ValueError:
+            n = low - 1
+        if not low <= n <= high:
+            raise argparse.ArgumentTypeError(T(f"{value!r} isn't a whole number from {low} to {high}",
+                                               f"{value!r} bukan bilangan bulat dari {low} sampai {high}"))
+        return n
+    return parse
+
+
 def main() -> None:
     started = time.monotonic()
     if "--setup" in sys.argv[1:]:  # biasanya sudah ditangani bootstrap(); ini cadangan kalau main() dipanggil langsung
@@ -13889,7 +14185,7 @@ def main() -> None:
                    help=T("initial permission mode (default: acceptEdits)", "mode izin awal (default: acceptEdits)"))
     p.add_argument("--effort", choices=EFFORTS, help=T("how hard Claude thinks (default: model default)",
                                                        "seberapa keras Claude berpikir (default: bawaan model)"))
-    p.add_argument("--budget", type=float, help=T("maximum cost in USD, e.g. 5", "batas biaya maksimal dalam USD, mis. 5"))
+    p.add_argument("--budget", type=arg_budget, help=T("maximum cost in USD, e.g. 5", "batas biaya maksimal dalam USD, mis. 5"))
     p.add_argument("--on-limit", choices=sorted(LIMIT_ALIASES),
                    metavar=T("{auto,manual,ask}", "{otomatis,manual,tanya}"),
                    help=T("on API limit: continue automatically on reset, manual, or ask first (default: your last "
@@ -13914,7 +14210,7 @@ def main() -> None:
                           "code; everything else to stderr)",
                           "mode -p: text (bawaan) atau json (satu objek JSON di stdout: jawaban, biaya, session id, exit "
                           "code; tampilan lain ke stderr)"))
-    p.add_argument("--buffer-mb", type=int, default=DEFAULT_BUFFER_MB,
+    p.add_argument("--buffer-mb", type=arg_whole(1, 4096), default=DEFAULT_BUFFER_MB,
                    help=T(f"max tool output size in MB (default: {DEFAULT_BUFFER_MB})",
                           f"batas ukuran output tool dalam MB (default: {DEFAULT_BUFFER_MB})"))
     p.add_argument("--setup", action="store_true",
@@ -13952,7 +14248,7 @@ def main() -> None:
     p.add_argument("--gui", action="store_true",
                    help=T("open the GUI in the browser (local server on 127.0.0.1, no extra libraries)",
                           "buka tampilan GUI di browser (server lokal di 127.0.0.1, tanpa library tambahan)"))
-    p.add_argument("--port", type=int, default=GUI_PORT,
+    p.add_argument("--port", type=arg_whole(0, 65535), default=GUI_PORT,
                    help=T(f"GUI port (default: {GUI_PORT}; if taken, another port is picked)",
                           f"port GUI (default: {GUI_PORT}; kalau terpakai, dipilih port lain)"))
     p.add_argument("--no-browser", action="store_true",

@@ -453,6 +453,14 @@ def clip(s: str, width: int = 200) -> str:
     return s if len(s) <= width else s[: width - 1] + "…"
 
 
+def command_name(raw: Any) -> str | None:
+    """"/name" for a slash command reported by the Claude Code engine, or None for one that isn't meant to be typed:
+    its internal plumbing commands start with "__" (e.g. /__remote-workflow) and only clutter Tab, the GUI's "/"
+    menu and /help."""
+    name = str(raw or "").lstrip("/")
+    return None if not name or name.startswith("__") else "/" + name
+
+
 def oneline(s: str) -> str:
     return " ".join(s.split())
 
