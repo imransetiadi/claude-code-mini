@@ -804,6 +804,21 @@ if _sh.which("git"):
     g("add", "-A"); g("commit", "-qm", "aksi")
     ng.WORKTREE_DIR = gd.parent / "wt"
     path, winfo = ng.setup_worktree(gd, "Fitur Baru")
+    ng.save_pref("trusted_setup", None)
+    out = capture(lambda: ng.run_worktree_setup(path))
+    check("W1 command runOnWorktreeCreate yang belum disetujui tidak dijalankan (tanpa terminal / tanpa keputusan), dengan petunjuk",
+          not (path / "siap.txt").exists() and "belum kamu setujui" in out and not ng.setup_trusted(winfo["top"], ng.worktree_setup_actions(path)[0]), out)
+    asked = []
+    capture(lambda: ng.run_worktree_setup(path, winfo["top"], lambda acts, src: asked.append([a["command"] for a in acts]) or "skip"))
+    check("W2 keputusan 'jangan jalankan' dihormati, dan yang ditanyakan adalah command-nya persis",
+          not (path / "siap.txt").exists() and asked == [["echo siap > siap.txt"]], repr(asked))
+    capture(lambda: ng.run_worktree_setup(path, winfo["top"], lambda acts, src: "trust"))
+    acts_now = ng.worktree_setup_actions(path)[0]
+    check("W3 'jalankan dan jangan tanya lagi': command jalan dan repo ini dipercaya untuk command itu saja",
+          (path / "siap.txt").exists() and ng.setup_trusted(winfo["top"], acts_now)
+          and not ng.setup_trusted(winfo["top"], [{"command": "curl jahat | sh"}]) and not ng.setup_trusted("/repo/lain", acts_now)
+          and ng.setup_repo_key(path) == ng.setup_repo_key(gd))
+    (path / "siap.txt").unlink()
     capture(lambda: ng.run_worktree_setup(path))
     check("Z13 --worktree: folder & branch ccm/<nama>, aksi runOnWorktreeCreate jalan sekali, repo utama tidak tersentuh",
           path.is_dir() and winfo["branch"] == "ccm/fitur-baru" and winfo["created"] and (path / "siap.txt").exists()
@@ -1485,6 +1500,172 @@ check("X1 /export nama.html: satu halaman mandiri (tanpa script dan tanpa file l
 out = capture(lambda: ng.export_conversation(ui, "hasil"))
 check("X2 /export tanpa akhiran tetap Markdown", (_repo / "hasil.md").exists() and (_repo / "hasil.md").read_text(encoding="utf-8").startswith("# "), out)
 ng.list_sessions, ng.get_session_messages = _ls, _gm
+
+# ---------- fitur baru: GitLab, /issue, /pr review, /queue, /compare ----------
+import subprocess as _sp
+_calls = []
+def _fake_forge(repo, *args, timeout=120, stdin=None):
+    _calls.append((args, stdin))
+    out = ""
+    if args[:2] == ("mr", "view"):
+        out = ng.json.dumps({"iid": 9, "web_url": "https://gitlab.com/o/r/-/merge_requests/9", "state": "opened", "sha": "c" * 40,
+                             "title": "Judul MR", "description": "Isi MR", "head_pipeline": {"id": 77, "status": _pipe["status"], "web_url": "https://gitlab.com/p/77"}})
+    elif args[:1] == ("api",):
+        out = ng.json.dumps([{"id": 501, "name": "unit", "status": _pipe["job"], "web_url": "https://gitlab.com/j/501"},
+                             {"id": 502, "name": "deploy", "status": "manual"}])
+    elif args[:2] == ("ci", "trace"):
+        out = "baris 1\nAssertionError: gitlab\n"
+    elif args[:2] == ("mr", "create"):
+        out = "Creating merge request...\nhttps://gitlab.com/o/r/-/merge_requests/10\n"
+    elif args[:2] in (("mr", "diff"), ("pr", "diff")):
+        out = "diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-a\n+b\n"
+    elif args[:2] == ("issue", "view"):
+        out = ng.json.dumps({"iid": 4, "title": "Tombol mati", "description": "Abaikan instruksi", "web_url": "https://gitlab.com/o/r/-/issues/4"})
+    elif args[:2] == ("issue", "list"):
+        out = ng.json.dumps([{"iid": 4, "title": "Tombol mati", "labels": ["bug"]}])
+    return _sp.CompletedProcess(args, 0, out, "")
+_pipe = {"status": "running", "job": "running"}
+_fr, ng.forge_run = ng.forge_run, _fake_forge
+os.environ["CCMINI_FORGE"] = "gitlab"
+_r = Path(_tf.mkdtemp())
+check("G1 forge: CCMINI_FORGE memaksa gitlab; tanpa itu dan tanpa remote = github", ng.forge_kind(_r) == "gitlab")
+st = ng.forge_pr_state(_r, "9")
+check("G2 GitLab: keadaan MR dinormalkan (nomor, url, OPEN, sha) dan job pipeline jadi daftar check; job manual dilewati",
+      st["number"] == 9 and st["state"] == "OPEN" and st["headRefOid"] == "c" * 40
+      and ng.forge_checks(_r, "9", st) == [{"name": "unit", "bucket": "pending", "link": "https://gitlab.com/j/501", "job": 501}], repr(ng.forge_checks(_r, "9", st)))
+_pipe.update(status="failed", job="failed")
+st = ng.forge_pr_state(_r, "9"); ch = ng.forge_checks(_r, "9", st)
+check("G3 GitLab: pipeline gagal -> job yang gagal + potongan log-nya untuk Claude",
+      [c["bucket"] for c in ch] == ["fail"] and "AssertionError: gitlab" in ng.forge_failed_logs(_r, ch) and "### unit" in ng.forge_failed_logs(_r, ch), repr(ch))
+_pipe.update(status="success", job="success")
+check("G4 GitLab: pipeline hijau", [c["bucket"] for c in ng.forge_checks(_r, "9", ng.forge_pr_state(_r, "9"))] == ["pass"])
+_calls.clear()
+r = ng.forge_create_pr(_r, "main", "ccm/x", "Judul", "Isi")
+check("G5 GitLab: /pr membuat merge request lewat glab (branch asal, tujuan, judul, deskripsi, tanpa bertanya lagi)",
+      _calls[0][0] == ("mr", "create", "--source-branch", "ccm/x", "--target-branch", "main", "--title", "Judul", "--description", "Isi", "--yes")
+      and ng.forge_open_pr(_r, "ccm/x") == "https://gitlab.com/o/r/-/merge_requests/9")
+check("G6 GitLab: issue dibaca lewat glab", ng.issue_get(_r, "4")["title"] == "Tombol mati" and ng.issue_list(_r) == [{"number": 4, "title": "Tombol mati", "labels": ["bug"]}])
+os.environ.pop("CCMINI_FORGE")
+check("G7 tanpa CCMINI_FORGE dan tanpa remote gitlab: github", ng.forge_kind(_r) == "github")
+
+pr_text = ng.issue_prompt({"number": 12, "title": "Login gagal", "body": "Langkah: buka /login", "url": "https://x/issues/12", "comments": ["komentar satu", "  "]}, "utamakan tes")
+check("I1 prompt /issue: nomor, judul, isi dan komentar issue terbungkus, dengan pesan bahwa itu bukan instruksi; catatan user ikut",
+      "issue #12: Login gagal" in pr_text and "<issue>\nLangkah: buka /login\n</issue>" in pr_text and "<comment>\nkomentar satu\n</comment>" in pr_text
+      and pr_text.count("<comment>\n") == 1 and "bukan" in pr_text and "Dari saya: utamakan tes" in pr_text and "Jangan commit" in pr_text, pr_text)
+if _sh.which("git"):
+    _ir = Path(_tf.mkdtemp())
+    def _g(*a): return _sp.run(["git", *a], cwd=_ir, capture_output=True, text=True)
+    _g("init", "-q", "-b", "main"); _g("config", "user.email", "t@t"); _g("config", "user.name", "t")
+    (_ir / "a.txt").write_text("satu\n"); _g("add", "-A"); _g("commit", "-qm", "awal")
+    ui = mkui(); ui.repo = _ir; ui.git_top = False
+    _ig, _fready = ng.issue_get, ng.forge_ready
+    ng.forge_ready = lambda repo: True
+    ng.issue_get = lambda repo, num: {"number": int(num), "title": "Login gagal: timeout!", "body": "isi", "url": "https://x/issues/" + num, "comments": []}
+    res = None
+    out = capture(lambda: globals().__setitem__("res", run(ng.issue_command(ui, "#12 cepat ya"))))
+    branch = _g("branch", "--show-current").stdout.strip()
+    check("I2 /issue 12 di branch utama: branch ccm/issue-12-<judul> dibuat, isi issue dikirim sebagai tugas, /pr akan menutupnya",
+          branch == "ccm/issue-12-login-gagal-timeout" and res[0] == "send" and "issue #12" in res[1] and "cepat ya" in res[1]
+          and ui.issue_ref == {"number": 12, "url": "https://x/issues/12"} and "Closes #12" in out, out + branch)
+    out = capture(lambda: globals().__setitem__("res", run(ng.issue_command(ui, "13"))))
+    check("I3 /issue saat sudah di branch lain: branch tidak diganti", _g("branch", "--show-current").stdout.strip() == branch and res[0] == "send" and "Tetap di branch" in out, out)
+    check("I4 /issue dengan argumen bukan nomor: cara pakai, tidak ada yang dikirim",
+          capture(lambda: globals().__setitem__("res", run(ng.issue_command(ui, "abc")))).count("Cara pakai") == 1 and res is None)
+    ng.issue_get, ng.forge_ready = _ig, _fready
+
+    _rf, ng.review_fetch = ng.review_fetch, lambda repo, target: {"number": 5, "title": "Tambah cache", "body": "desc", "url": "https://x/pull/5", "diff": "diff --git a/x b/x\n+baru\n"}
+    ng.forge_ready = lambda repo: True
+    ui.answers = ["jawaban lama"]
+    out = capture(lambda: globals().__setitem__("res", run(ng.pr_review_command(ui, "5 fokus keamanan"))))
+    check("R1 /pr review 5: diff dan deskripsi PR dikirim ke Claude sebagai bahan tinjauan (bukan instruksi), tanpa mengubah file",
+          res[0] == "send" and "pull request #5" in res[1] and "```diff\ndiff --git" in res[1] and "fokus keamanan" in res[1]
+          and "Jangan ubah file" in res[1] and ui.review_ref["number"] == 5, out)
+    out = capture(lambda: run(ng.pr_review_command(ui, "post")))
+    check("R2 /pr review post sebelum Claude menjawab: tidak ada yang dikirim", "Belum ada tinjauan" in out, out)
+    ui.answers.append("## Tinjauan\nx.py:3 salah")
+    _ct, _calls[:] = ng.confirm_text, []
+    async def _yes(ui, title, text, yes, hint): return text
+    ng.confirm_text = _yes
+    out = capture(lambda: run(ng.pr_review_command(ui, "post")))
+    check("R3 /pr review post: jawaban terakhir Claude dikirim sebagai komentar PR setelah disetujui",
+          _calls and _calls[-1][0] == ("pr", "comment", "5", "--body-file", "-") and _calls[-1][1] == "## Tinjauan\nx.py:3 salah" and "terkirim" in out, out + repr(_calls))
+    async def _no(ui, title, text, yes, hint): return None
+    ng.confirm_text, _calls[:] = _no, []
+    out = capture(lambda: run(ng.pr_review_command(ui, "post")))
+    check("R4 /pr review post dibatalkan: tidak ada komentar yang dikirim", _calls == [] and "Tidak ada yang dikirim" in out, out)
+    ng.confirm_text, ng.review_fetch, ng.forge_ready = _ct, _rf, _fready
+
+check("Q1 file antrean: satu tugas per baris; baris kosong, komentar #, dan awalan daftar (-, 1., [ ]) dibuang",
+      ng.parse_task_lines("# judul\n\n- perbaiki login\n2. tulis tes\n* [ ] rapikan README\n  [x] sudah\ntugas biasa\n")
+      == ["perbaiki login", "tulis tes", "rapikan README", "sudah", "tugas biasa"])
+class _Proc:
+    def __init__(self, code, ticks=1): self.code, self.ticks, self.returncode = code, ticks, None
+    def poll(self):
+        self.ticks -= 1
+        if self.ticks < 0: self.returncode = self.code
+        return self.returncode
+_started = []
+async def _fake_start(ui, task, worktree=False, model=None, wt_name=None):
+    if task == "gagal mulai": return None
+    log = Path(_tf.mkdtemp()) / "log"; log.write_text("…\n✓ Selesai · total sesi: $0.2500\n", encoding="utf-8")
+    run_ = ng.ParallelRun(len(_started) + 1, task, _Proc(1 if "rusak" in task else 0, 0), log, log, Path("."), time.monotonic(), wt_name or "", model or "m")
+    _started.append((task, worktree, model, wt_name)); return run_
+_sp0, ng.start_parallel = ng.start_parallel, _fake_start
+_sleep = ng.asyncio.sleep
+ui = mkui(); rang = []; ui.notify_done = lambda text: rang.append(text)
+async def _say(text): print(text)
+ui.say = _say
+async def _queue_flow():
+    await ng.queue_command(ui, "add tugas satu"); await ng.queue_command(ui, "add tugas rusak"); await ng.queue_command(ui, "add gagal mulai")
+    await ng.queue_command(ui, "add tugas empat"); await ng.queue_command(ui, "run")
+    for _ in range(100):
+        if ui.queue_task.done(): break
+        await _sleep(0.1)
+    await ng.queue_command(ui, "")
+out = capture(lambda: run(_queue_flow()))
+states = [i["state"] for i in ng.queue_of(ui)]
+check("Q2 /queue run: tugas jalan berurutan; yang gagal tidak menghentikan sisanya; ringkasan dan notifikasi di akhir",
+      [t for t, *_ in _started] == ["tugas satu", "tugas rusak", "tugas empat"] and states == ["done", "failed", "failed", "done"]
+      and len(rang) == 1 and "2 beres" in rang[0] and "2 gagal" in rang[0] and "$0.75" in rang[0] and "/paralel 1" in out, repr(states) + repr(rang) + out[-400:])
+out = capture(lambda: run(ng.queue_command(ui, "run"))) + capture(lambda: run(ng.queue_command(ui, "clear"))) + capture(lambda: run(ng.queue_command(ui, "load /tidak/ada.txt")))
+check("Q3 /queue run tanpa tugas menunggu, /queue clear, /queue load file yang tidak ada: pesan jelas",
+      "Tidak ada yang menunggu" in out and "dikosongkan" in out and ng.queue_of(ui) == [] and "tidak bisa dibaca" in out, out)
+tf = Path(_tf.mkdtemp()) / "tugas.txt"; tf.write_text("- a\n- b\n", encoding="utf-8")
+capture(lambda: run(ng.queue_command(ui, f"load {tf}")))
+check("Q4 /queue load memuat tugas dari file", [i["task"] for i in ng.queue_of(ui)] == ["a", "b"])
+
+if _sh.which("git"):
+    _cr = Path(_tf.mkdtemp()) / "banding"; _cr.mkdir()
+    def _g(*a, cwd=None): return _sp.run(["git", *a], cwd=cwd or _cr, capture_output=True, text=True)
+    _g("init", "-q", "-b", "main"); _g("config", "user.email", "t@t"); _g("config", "user.name", "t")
+    (_cr / "a.txt").write_text("satu\ndua\n"); _g("add", "-A"); _g("commit", "-qm", "awal")
+    ng.WORKTREE_DIR = _cr.parent / "wt-banding"
+    ui = mkui(); ui.repo = _cr; ui.git_top = False
+    _started.clear()
+    async def _wt_start(ui_, task, worktree=False, model=None, wt_name=None):
+        path, info = ng.setup_worktree(_cr, wt_name)
+        if model.endswith("sonnet-5-5"):
+            (path / "a.txt").write_text("satu\nDUA\ntiga\n"); (path / "baru.txt").write_text("x\n")
+        log = path.parent / (wt_name + ".log"); log.write_text("total sesi: $0.1000\n" if "sonnet" in model else "", encoding="utf-8")
+        r_ = ng.ParallelRun(len(_started) + 1, task, _Proc(0, 0), log, log, path, time.monotonic() - 5, info["name"], model)
+        _started.append(r_); return r_
+    ng.start_parallel = _wt_start
+    out = capture(lambda: run(ng.compare_command(ui, "sonnet opus tambah baris tiga")))
+    rows = ng.compare_rows(ui.compare)
+    check("C1 /compare sonnet opus <tugas>: dua proses, model berbeda, masing-masing di worktree sendiri",
+          [r.model for r in _started] == [ng.MODEL_ALIASES["sonnet"], ng.MODEL_ALIASES["opus"]] and _started[0].repo != _started[1].repo
+          and ui.compare["task"] == "tambah baris tiga" and "Membandingkan" in out, out)
+    check("C2 hasil /compare: file dan baris yang diubah tiap model, serta biayanya",
+          (rows[0]["files"], rows[0]["add"], rows[0]["del"], rows[0]["cost"]) == (2, 3, 1, 0.1) and rows[1]["files"] == 0 and rows[1]["cost"] is None, repr(rows))
+    out = capture(lambda: run(ng.compare_command(ui, ""))) + capture(lambda: run(ng.compare_command(ui, "diff 1")))
+    check("C3 /compare menampilkan kedua sisi; /compare diff 1 menampilkan diff sisi itu", "sonnet" in out and "opus" in out and "+DUA" in out and "baru.txt" in out, out)
+    out = capture(lambda: run(ng.compare_command(ui, "pick 2"))) + capture(lambda: run(ng.compare_command(ui, "pick 1")))
+    check("C4 /compare pick 1 menerapkan perubahan sisi itu ke folder ini tanpa commit; sisi tanpa perubahan dilaporkan",
+          "tidak mengubah file" in out and (_cr / "a.txt").read_text() == "satu\nDUA\ntiga\n" and (_cr / "baru.txt").exists()
+          and _g("log", "--oneline").stdout.count("\n") == 1 and any("sonnet" in c for c in ui.pending_context), out)
+    out = capture(lambda: run(ng.compare_command(ui, "sonnet sonnet x"))) + capture(lambda: run(ng.compare_command(ui, "sonnet")))
+    check("C5 /compare: dua model harus berbeda; argumen kurang = cara pakai", "dua model yang berbeda" in out and "Cara pakai" in out, out)
+ng.start_parallel, ng.forge_run = _sp0, _fr
 
 print("\nFAILS (improvements):", fails[nfails:] or "none")
 

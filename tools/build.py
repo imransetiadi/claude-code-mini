@@ -36,7 +36,8 @@ PARTS = [
     "50_git.py",
     "55_commands.py",
     "56_commands_more.py",  # /memory, /statusline, /vim
-    "57_commands_extra.py",  # /budget, /notify, /search, /prompts, /issue, /queue, /compare
+    "57_commands_extra.py",  # /budget, /notify, /search, /prompts, /mcp add, /export .html
+    "58_workflows.py",  # GitHub or GitLab, /issue, /pr review, /queue, /compare
     "60_session.py",
     "70_gui_head.py",
     "71_gui_fonts.py",

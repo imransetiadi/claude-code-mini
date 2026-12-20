@@ -484,6 +484,8 @@ async def cmd_commit(client: Any, ui: UI, arg: str) -> Any:
 async def cmd_pr(client: Any, ui: UI, arg: str) -> Any:
     if arg.split()[:1] in (["watch"], ["pantau"]):
         await pr_watch_command(ui, arg.partition(" ")[2].strip())
+    elif arg.split()[:1] in (["review"], ["tinjau"]):
+        return await pr_review_command(ui, arg.partition(" ")[2].strip())
     else:
         await pr_command(ui, arg)
 
