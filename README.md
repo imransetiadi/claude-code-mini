@@ -105,7 +105,7 @@ turn changed. Every part of the screen is explained in [Your first session](#you
   reconnect after a crash.
 - **Copy answers and commands**: every code block in Claude's answers gets a number (`📋 /copy 2` in the terminal,
   a copy button in the GUI). `/copy` copies the last answer and `/copy 2` that code block, also over SSH.
-- **A GUI that feels like a chat app**: a "neon space" dark theme (a starry deep-navy background with glowing neon-blue accents), plus a flat light theme or following your system, built on the visual rules of [ai-design-skills](https://github.com/imransetiadi/ai-design-skills): the Geist typeface, Phosphor icons, one spacing and type scale; answers
+- **A GUI that feels like a chat app**: seven themes to pick from (the default "neon space" with a starry deep-navy background and glowing neon-blue accents, Midnight, Synthwave, Aurora, High contrast, Light and Paper), or following your system, built on the visual rules of [ai-design-skills](https://github.com/imransetiadi/ai-design-skills): the Geist typeface, Phosphor icons, one spacing and type scale; answers
   stream in as Claude writes them; a history sidebar lists the conversations in the project folder, grouped by day,
   with search, rename and delete; attach files and images with 📎, drag and drop, or paste, with previews in the
   chat; a soft chime and a browser notification when Claude finishes or needs your permission while you are in
@@ -537,8 +537,25 @@ as an app window when Edge or Chrome is installed. The terminal stays open and s
 
 Everything works as in the terminal; only the presentation differs. The GUI has a "neon space" dark theme by default
 (a starry deep-navy background with glowing blue accents) and a flat light theme, both with the Geist typeface and
-Phosphor icons. The sun/moon button in the top bar switches between dark, light and "follow my system", and your
-choice is remembered. The screenshots below show the dark theme, or the light one when GitHub is in light mode.
+Phosphor icons. The screenshots below show the dark theme, or the light one when GitHub is in light mode.
+
+The sun/moon button in the top bar opens the **theme menu**, and your choice is remembered:
+
+| Theme | What it looks like |
+| --- | --- |
+| **Neon space** (default) | Starry deep navy with glowing neon-blue accents |
+| **Midnight** | Flat near-black with soft blue accents: no stars, no glow, nothing moving |
+| **Synthwave** | Deep purple night with pink-to-violet neon |
+| **Aurora** | Dark teal night with green-to-cyan neon |
+| **High contrast** | Pure black, white text and borders, yellow accents and a thicker focus ring |
+| **Light** | Flat white with blue links |
+| **Paper** | Warm cream with brown ink and a terracotta accent, easy on the eyes in daylight |
+| **Match the system** | Follows your computer's light or dark setting, using the light theme and the dark theme you picked last |
+
+Text keeps a contrast of at least 4.5:1 in every theme. In the menu, ↑ and ↓ move, Enter previews a theme while the
+menu stays open, and Esc closes it.
+
+<img src="docs/images/gui-themes.png" width="100%" alt="Six small screenshots of the same GUI moment, the permission card 'Claude needs your permission' for python3 -m unittest -v, each in another theme: Neon space (deep navy with blue glow), Midnight (flat near-black), Synthwave (purple with pink neon), Aurora (dark teal with green neon), High contrast (black with white borders and yellow accents) and Paper (cream with brown text).">
 
 They come from a scripted demo in a small project, `/home/dev/projects/calculator`: `calculator.py` has `add`,
 `subtract` and `divide`, and `test_calculator.py` tests the first two. The first request is "Add a test for divide()
@@ -865,6 +882,11 @@ when it has uncommitted changes; the branch is kept), and `/worktree prune` clea
 message. In the GUI they are in the ▶ **Actions** menu. Actions with `"runOnWorktreeCreate": true` run once when
 `--worktree` creates a new worktree. A `t3.json` from T3 Code uses the same format and is read when there is no
 `.claude-code-mini.json`.
+
+> [!NOTE]
+> These files belong to the project, so their commands are whatever the project's authors wrote, like a `Makefile` or
+> `package.json` scripts. In a repository you don't know yet, read `.claude-code-mini.json` (or `t3.json`) before you
+> use `/run` or `--worktree` there.
 
 ### Copying answers and commands
 
@@ -1203,7 +1225,7 @@ default and its language selector (gui GE1–GE4).
 
 The GUI screenshots in this README are generated, not taken by hand: `.venv/bin/python tests/screenshots.py` runs a
 scripted demo session in English against the fake API (no API key) and photographs it with headless Chrome in both
-themes.
+themes, plus one picture of the other themes side by side (`gui-themes.png`).
 
 ## Notes
 
@@ -1218,7 +1240,7 @@ themes.
   the mark in the GUI's top bar and start page, and `⚛` in the terminal banner (`✻` still marks what Claude itself
   is doing, such as `✻ Thinking…`).
 - The GUI was audited against [UI/UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill)'s
-  priority rules: text contrast of at least 4.5:1 in both themes, a screen-reader status region that announces when
+  priority rules: text contrast of at least 4.5:1 in every theme, a screen-reader status region that announces when
   Claude finishes or asks for permission, the conversation as a `log`, `/command` and `@file` suggestions as a
   listbox, focus that moves into and back out of menus and the image preview, IME-safe Enter (Japanese, Korean and
   Chinese input), errors that stay until you close them, SVG icons instead of emoji, readable line length, tabular

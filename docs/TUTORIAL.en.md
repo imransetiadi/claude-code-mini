@@ -492,7 +492,11 @@ Everything works as in the terminal; only the presentation differs:
   accents that glow on the main buttons, the message field in use and active choices (Geist type, Phosphor icons); a
   flat light variant is there too. The stars drift very slowly and stay still when your system asks for reduced
   motion. The
-  moon/sun button in the top bar switches between dark, light and "follow my system"; the choice is remembered.
+  moon/sun button in the top bar opens the theme menu: **Neon space** (the default), **Midnight** (flat near-black,
+  nothing glowing or moving), **Synthwave** (purple with pink neon), **Aurora** (dark teal with green neon),
+  **High contrast** (black, white and yellow, with a thicker focus ring), **Light**, **Paper** (warm cream), and
+  **Match the system**, which follows your computer's light or dark setting with the light and dark theme you picked
+  last. ↑ and ↓ move through the menu, Enter previews a theme, Esc closes it; the choice is remembered.
 - **Start page.** A new conversation opens with four starter prompts you can click (explain the project, find
   bugs, write tests, summarize changes); the text lands in the message box, where you can edit it first.
 - **Conversation.** Your messages appear as bubbles, and Claude's answers are rendered as Markdown (headings, lists,
