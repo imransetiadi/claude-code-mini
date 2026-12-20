@@ -215,6 +215,9 @@ def chrome():
 def shoot(html_file, png, height):
     subprocess.run([chrome(), "--headless=new", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=2",
                     f"--window-size=1180,{height}", "--virtual-time-budget=4000", f"--screenshot={png}",
+                    # desktop with a mouse: headless Chrome on Linux otherwise reports a touch screen (hover: none),
+                    # and the page then shows its touch layout (edit and delete buttons always visible)
+                    "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
                     html_file.as_uri()], check=True, capture_output=True, timeout=120)
 
 

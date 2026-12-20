@@ -9,6 +9,31 @@ To release: bump `VERSION` in `src/00_bootstrap.py`, add a section here, run `py
 tag `vX.Y.Z` on `main`. The release workflow checks that the tag matches `VERSION` and publishes the release with this
 section as its notes.
 
+## [1.1.1] - 2026-12-20
+
+A design pass over the browser GUI. Every screen was rendered in all seven themes at phone, tablet and desktop
+widths, and what looked off was fixed.
+
+### Improved
+
+- **Tables in Claude's answers** have one rounded frame with thin lines inside, a left-aligned header, and roomier
+  cells. On a phone a wide table now scrolls sideways; words used to break in the middle ("Func" + "tion").
+- **Start page**: centred in the window, each idea has an icon, and the hint line no longer repeats the keys already
+  shown under the message box.
+- **Changes panel**: title, tabs, summary, file list and buttons share one left edge; "1 file +3 −0" stays on one
+  line; on a phone the Commit and Create PR buttons fill the row.
+- **More menu**: all items fit on a laptop screen (Quit was cut in half); MCP servers and Open on your phone have
+  icons that match what they do.
+- **Permission and question cards**: the answered card shows the chosen option once (the "→ Yes" line under it only
+  appears when it adds something, such as a typed reason); the buttons of a question card have space above them;
+  keyboard hints are hidden on touch screens.
+- **Cost dashboard**: the chart is drawn at the width of the dialog, so its labels are readable on a phone (they
+  were scaled down to about 5px), and the first and last dates stay inside the chart. The table has a quieter header.
+- **Command palette**: the key hint is a small footer line. **Settings panel**: "Language / Bahasa" fits on one line.
+- Quotes in answers hug their text, the Copy and Retry row lines up with the answer, the pills in the footer are as
+  tall as the model button, the search box lines up with the conversation rows, the edit button of a message no
+  longer overlaps the next line on a phone, and a long placeholder in the message box stays on one line.
+
 ## [1.1.0] - 2026-12-20
 
 Eighteen new features, the result of a full audit of the app (features, design, UI/UX, behaviour, security,
