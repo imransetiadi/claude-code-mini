@@ -568,10 +568,10 @@ async def load_commands(client: ClaudeSDKClient, ui: UI) -> None:
     except Exception:
         return
     for c in info.get("commands", []) or []:
-        name = c.get("name") if isinstance(c, dict) else c
-        if name:
+        cmd = command_name(c.get("name") if isinstance(c, dict) else c)
+        if cmd:
             desc = c.get("description", "") if isinstance(c, dict) else ""
-            ui.prompt.commands.setdefault("/" + str(name).lstrip("/"), desc)
+            ui.prompt.commands.setdefault(cmd, str(desc or ""))
     await load_models(client, ui, info.get("models"))
 
 

@@ -5,13 +5,21 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
     from starlette.routing import Route
 
     loopback = {"127.0.0.1", "localhost", "::1"}
-    secure_headers = {
-        "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
-        "X-Content-Type-Options": "nosniff",
-        "Content-Security-Policy": ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-                                    "img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
-                                    "form-action 'none'"),
-    }
+    def page_headers(nonce: str = "") -> dict[str, str]:
+        """Security headers of an HTML page. Scripts run only with this response's nonce (the page's own two inline
+        scripts carry it): markup that reaches the page some other way, e.g. through a bug in how tool output or
+        Markdown is turned into HTML, cannot run a script or an inline event handler. No nonce (the "needs a token"
+        page): no script at all."""
+        scripts = f"script-src 'nonce-{nonce}'; " if nonce else ""
+        return {
+            "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
+            "X-Content-Type-Options": "nosniff", "Cross-Origin-Opener-Policy": "same-origin",
+            "Cross-Origin-Resource-Policy": "same-origin",
+            "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+            "Content-Security-Policy": (f"default-src 'none'; {scripts}style-src 'unsafe-inline'; "
+                                        "img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; "
+                                        "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"),
+        }
 
     allowed = loopback | {h.lower() for h in (extra_hosts or set())}
 
@@ -49,9 +57,10 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
             launch.clear()  # kode peluncuran hanya berlaku untuk satu kali buka
             via_url = True
         if not (via_url or token_ok(request.cookies.get(cookie))):
-            return HTMLResponse(GUI_LOCKED_HTML, status_code=403, headers=secure_headers)
-        html = GUI_HTML.replace("__CCM_TOKEN__", json.dumps(token))
-        resp = HTMLResponse(html, headers=secure_headers)
+            return HTMLResponse(GUI_LOCKED_HTML, status_code=403, headers=page_headers())
+        nonce = secrets.token_urlsafe(18)
+        html = GUI_HTML.replace("__CCM_NONCE__", nonce).replace("__CCM_TOKEN__", json.dumps(token))
+        resp = HTMLResponse(html, headers=page_headers(nonce))
         if via_url:  # reload tanpa token di URL tetap bisa (cookie ini tidak dikirim ke situs lain)
             resp.set_cookie(cookie, token, httponly=True, samesite="strict", path="/")
         return resp
@@ -158,7 +167,7 @@ async def start_web_server(make_app: Any, port: int, host: str = "127.0.0.1") ->
             yield
 
     sock = None
-    for cand in [port, *range(port + 1, port + 20), 0] if port else [0]:
+    for cand in [port, *range(port + 1, min(port + 20, 65536)), 0] if port else [0]:  # ports stop at 65535
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         if not WINDOWS:  # di Windows SO_REUSEADDR malah membolehkan dua proses memakai port yang sama
             s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -171,7 +180,8 @@ async def start_web_server(make_app: Any, port: int, host: str = "127.0.0.1") ->
         break
     if sock is None:
         raise OSError(T("no free port for the GUI", "tidak ada port kosong untuk GUI"))
-    config = uvicorn.Config(make_app(sock.getsockname()[1]), log_level="warning", access_log=False, lifespan="off", timeout_graceful_shutdown=1)
+    config = uvicorn.Config(make_app(sock.getsockname()[1]), log_level="warning", access_log=False, lifespan="off", timeout_graceful_shutdown=1,
+                            server_header=False)
     server = QuietServer(config)
     task = asyncio.ensure_future(server.serve(sockets=[sock]))
     for _ in range(200):

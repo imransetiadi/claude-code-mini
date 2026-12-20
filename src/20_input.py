@@ -461,6 +461,7 @@ class PromptInput:
         def _unqueue(event: Any) -> None:  # ↑ di kolom kosong: ambil kembali ketikan terakhir yang masih antre
             event.current_buffer.insert_text(self.queue.pop())
 
+        private_file(HISTORY_FILE)  # like a shell history: only this user can read what was typed
         session = PromptSession(
             history=FileHistory(str(HISTORY_FILE)),
             completer=Completions(self),

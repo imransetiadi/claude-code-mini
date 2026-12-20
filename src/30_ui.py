@@ -805,7 +805,9 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         self.cli_version = data.get("claude_code_version", self.cli_version)
         self.session_id = data.get("session_id") or self.session_id
         for c in data.get("slash_commands", []) or []:
-            self.prompt.commands.setdefault("/" + str(c).lstrip("/"), "")
+            cmd = command_name(c)
+            if cmd:
+                self.prompt.commands.setdefault(cmd, "")
         if self.header_shown:
             return
         self.header_shown = True

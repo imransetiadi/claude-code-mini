@@ -65,6 +65,34 @@ def json_error_reason(ui: Any, code: int) -> str:
     return T("turn failed; see stderr", "giliran gagal; lihat stderr")
 
 
+def arg_budget(value: str) -> float:
+    """--budget: a finite amount above 0. `--budget 0` used to mean "no limit" without saying so, and a negative or
+    non-numeric amount only failed later as a misleading "the Claude Code engine failed to start"."""
+    try:
+        amount = float(value)
+    except ValueError:
+        amount = 0.0
+    if not 0 < amount < float("inf"):  # also rejects nan
+        raise argparse.ArgumentTypeError(T(f"{value!r} isn't an amount above 0 (e.g. --budget 5; leave --budget out for no limit)",
+                                           f"{value!r} bukan angka di atas 0 (mis. --budget 5; tanpa --budget = tanpa batas)"))
+    return amount
+
+
+def arg_whole(low: int, high: int) -> Any:
+    """A whole number from low to high (--port, --buffer-mb): out-of-range values are refused when the command line is
+    read, with the allowed range, instead of surfacing later as a traceback or an engine error."""
+    def parse(value: str) -> int:
+        try:
+            n = int(value)
+        except ValueError:
+            n = low - 1
+        if not low <= n <= high:
+            raise argparse.ArgumentTypeError(T(f"{value!r} isn't a whole number from {low} to {high}",
+                                               f"{value!r} bukan bilangan bulat dari {low} sampai {high}"))
+        return n
+    return parse
+
+
 def main() -> None:
     started = time.monotonic()
     if "--setup" in sys.argv[1:]:  # biasanya sudah ditangani bootstrap(); ini cadangan kalau main() dipanggil langsung
@@ -83,7 +111,7 @@ def main() -> None:
                    help=T("initial permission mode (default: acceptEdits)", "mode izin awal (default: acceptEdits)"))
     p.add_argument("--effort", choices=EFFORTS, help=T("how hard Claude thinks (default: model default)",
                                                        "seberapa keras Claude berpikir (default: bawaan model)"))
-    p.add_argument("--budget", type=float, help=T("maximum cost in USD, e.g. 5", "batas biaya maksimal dalam USD, mis. 5"))
+    p.add_argument("--budget", type=arg_budget, help=T("maximum cost in USD, e.g. 5", "batas biaya maksimal dalam USD, mis. 5"))
     p.add_argument("--on-limit", choices=sorted(LIMIT_ALIASES),
                    metavar=T("{auto,manual,ask}", "{otomatis,manual,tanya}"),
                    help=T("on API limit: continue automatically on reset, manual, or ask first (default: your last "
@@ -108,7 +136,7 @@ def main() -> None:
                           "code; everything else to stderr)",
                           "mode -p: text (bawaan) atau json (satu objek JSON di stdout: jawaban, biaya, session id, exit "
                           "code; tampilan lain ke stderr)"))
-    p.add_argument("--buffer-mb", type=int, default=DEFAULT_BUFFER_MB,
+    p.add_argument("--buffer-mb", type=arg_whole(1, 4096), default=DEFAULT_BUFFER_MB,
                    help=T(f"max tool output size in MB (default: {DEFAULT_BUFFER_MB})",
                           f"batas ukuran output tool dalam MB (default: {DEFAULT_BUFFER_MB})"))
     p.add_argument("--setup", action="store_true",
@@ -146,7 +174,7 @@ def main() -> None:
     p.add_argument("--gui", action="store_true",
                    help=T("open the GUI in the browser (local server on 127.0.0.1, no extra libraries)",
                           "buka tampilan GUI di browser (server lokal di 127.0.0.1, tanpa library tambahan)"))
-    p.add_argument("--port", type=int, default=GUI_PORT,
+    p.add_argument("--port", type=arg_whole(0, 65535), default=GUI_PORT,
                    help=T(f"GUI port (default: {GUI_PORT}; if taken, another port is picked)",
                           f"port GUI (default: {GUI_PORT}; kalau terpakai, dipilih port lain)"))
     p.add_argument("--no-browser", action="store_true",

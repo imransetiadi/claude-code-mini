@@ -151,6 +151,31 @@ DEPS_CHECK = ("import rich.console, prompt_toolkit; "
               "from claude_agent_sdk import PermissionUpdate, list_sessions, TaskStartedMessage")
 
 
+def private_dir(path: Path) -> Path:
+    """mkdir -p for a folder of ours that holds the user's own content (attachments, pasted screenshots, logs), kept
+    readable by this user only (0700). ~/.local/share is world-readable on many Linux systems, so without this another
+    account on a shared computer could read them. Windows: per-user profile ACLs already do this; nothing to change."""
+    path.mkdir(parents=True, exist_ok=True)
+    if not WINDOWS:
+        with contextlib.suppress(OSError):
+            if path.stat().st_mode & 0o077:
+                path.chmod(0o700)
+    return path
+
+
+def private_file(path: Path) -> None:
+    """Create a file of ours as 0600 if it doesn't exist yet, and tighten it if it does (prompt history: what the user
+    typed can contain secrets, like a shell history, which shells also keep at 0600)."""
+    if WINDOWS:
+        return
+    with contextlib.suppress(OSError):
+        if path.exists():
+            if path.stat().st_mode & 0o077:
+                path.chmod(0o600)
+        else:
+            os.close(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600))
+
+
 def quote_arg(s: str) -> str:
     """Kutip argumen supaya perintah yang dicetak bisa langsung disalin (PowerShell/cmd di Windows, sh selain itu)."""
     if WINDOWS:
@@ -953,7 +978,10 @@ def setup_logging() -> None:
             pass
 
     try:
-        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        if os.environ.get("CCMINI_LOG_DIR"):  # a folder the user chose: created if needed, its permissions left alone
+            LOG_DIR.mkdir(parents=True, exist_ok=True)
+        else:
+            private_dir(LOG_DIR)
         handler = _QuietHandler(LOG_FILE, maxBytes=1_000_000, backupCount=3, encoding="utf-8", delay=True)
     except OSError:
         return

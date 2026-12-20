@@ -474,7 +474,11 @@ Isinya sama dengan versi terminal, hanya tampilannya berbeda:
 - **Tema.** Tema bawaan "neon luar angkasa": latar biru-hitam berbintang dengan nebula samar, aksen biru neon yang
   berpendar di tombol utama, kolom ketik yang sedang dipakai, dan pilihan aktif (huruf Geist, ikon Phosphor); ada juga
   varian terang yang datar. Bintangnya bergerak sangat pelan dan diam kalau sistem diatur "kurangi gerakan".
-  Tombol bulan/matahari di bar atas berganti antara gelap, terang, dan "ikuti sistem"; pilihannya diingat.
+  Tombol bulan/matahari di bar atas membuka menu tema: **Neon luar angkasa** (bawaan), **Tengah malam** (hitam datar,
+  tanpa pendar dan tanpa gerakan), **Synthwave** (ungu dengan neon merah muda), **Aurora** (hijau toska gelap dengan
+  neon hijau), **Kontras tinggi** (hitam, putih, dan kuning, dengan garis fokus lebih tebal), **Terang**, **Kertas**
+  (krem hangat), dan **Ikuti sistem**, yang mengikuti setelan terang/gelap komputermu dengan tema terang dan tema
+  gelap yang terakhir kamu pilih. ↑ dan ↓ berpindah di menu, Enter mencoba tema, Esc menutup; pilihannya diingat.
 - **Halaman awal.** Percakapan baru dibuka dengan empat saran pembuka yang bisa diklik (jelaskan proyek, cari bug,
   tulis test, ringkas perubahan); teksnya masuk ke kolom pesan dan bisa kamu ubah dulu.
 - **Percakapan.** Pesanmu tampil sebagai gelembung, jawaban Claude dirender sebagai markdown (judul, daftar, tabel,

@@ -21,6 +21,7 @@ const I18N_ID = {
   "More": "Menu lainnya",
   "Skip to the message box": "Langsung ke kolom pesan",
   "Close message": "Tutup pesan",
+  "Theme": "Tema",
   "Close": "Tutup",
   "Mode, model, and effort": "Mode, model, dan effort",
   "Permission mode (Shift+Tab to switch)": "Mode izin (Shift+Tab untuk ganti)",
@@ -47,6 +48,8 @@ const I18N_ID = {
     "Lampirkan file atau gambar (bisa juga diseret ke jendela atau ditempel)",
   "Attach files": "Lampirkan file",
   "Message to Claude": "Pesan untuk Claude",
+  "Message box": "Kolom pesan",
+  "Settings and status": "Pengaturan dan status",
   "Send (Enter)": "Kirim (Enter)",
   "Send": "Kirim",
   "<kbd>Enter</kbd> send · <kbd>Shift+Enter</kbd> new line · <kbd>/</kbd> commands · <kbd>@</kbd> files · <kbd>!</kbd> shell":
@@ -105,6 +108,16 @@ function post(action, body) {
     body: JSON.stringify(Object.assign({ slot: st.slot }, body || {})) })
     .then(r => r.json().catch(() => ({})).then(j => r.ok ? j : Object.assign({ ok: false, failed: true, error: t("rejected (", "ditolak (") + r.status + ")" }, j)))
     .catch(() => ({ ok: false, failed: true, error: t("not connected to claude-code-mini", "tidak tersambung ke claude-code-mini") }));
+}
+function refusal(r) {  // why the server did not take a message ("" = it did): not reachable, or refused (e.g. --budget used up)
+  return r.failed || (r.ok === false && r.error) ? String(r.error || "").replace(/\.$/, "") : "";
+}
+function sendCmd(text) {  // a button that sends a command or message for the user: a refusal is shown, never swallowed
+  return post("send", { text }).then(r => {
+    const why = refusal(r);
+    if (why) toast(t("Not sent: ", "Tidak terkirim: ") + why, "err");
+    return r;
+  });
 }
 function mk(tag, cls, text) {
   const e = document.createElement(tag);
@@ -167,25 +180,59 @@ function emptyState() {
   return d;
 }
 
-// ---------- tema: gelap (bawaan), terang, atau ikuti sistem ----------
+// ---------- themes: a menu in the top bar; the choice is remembered in this browser ----------
+// The list of themes (id -> [colour scheme, effects]) is CCM_THEMES from the page's first script, which also applies
+// the saved theme before the first paint (ccmTheme). Here: names, swatches (background, accent, text) and the menu.
 const ICON_MOON = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M233.54,142.23a8,8,0,0,0-8-2,88.08,88.08,0,0,1-109.8-109.8,8,8,0,0,0-10-10,104.84,104.84,0,0,0-52.91,37A104,104,0,0,0,136,224a103.09,103.09,0,0,0,62.52-20.88,104.84,104.84,0,0,0,37-52.91A8,8,0,0,0,233.54,142.23ZM188.9,190.34A88,88,0,0,1,65.66,67.11a89,89,0,0,1,31.4-26A106,106,0,0,0,96,56,104.11,104.11,0,0,0,200,160a106,106,0,0,0,14.92-1.06A89,89,0,0,1,188.9,190.34Z"/></svg>';
 const ICON_SUN = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M120,40V16a8,8,0,0,1,16,0V40a8,8,0,0,1-16,0Zm72,88a64,64,0,1,1-64-64A64.07,64.07,0,0,1,192,128Zm-16,0a48,48,0,1,0-48,48A48.05,48.05,0,0,0,176,128ZM58.34,69.66A8,8,0,0,0,69.66,58.34l-16-16A8,8,0,0,0,42.34,53.66Zm0,116.68-16,16a8,8,0,0,0,11.32,11.32l16-16a8,8,0,0,0-11.32-11.32ZM192,72a8,8,0,0,0,5.66-2.34l16-16a8,8,0,0,0-11.32-11.32l-16,16A8,8,0,0,0,192,72Zm5.66,114.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32-11.32ZM48,128a8,8,0,0,0-8-8H16a8,8,0,0,0,0,16H40A8,8,0,0,0,48,128Zm80,80a8,8,0,0,0-8,8v24a8,8,0,0,0,16,0V216A8,8,0,0,0,128,208Zm112-88H216a8,8,0,0,0,0,16h24a8,8,0,0,0,0-16Z"/></svg>';
 const ICON_AUTO = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M208,40H48A24,24,0,0,0,24,64V176a24,24,0,0,0,24,24H208a24,24,0,0,0,24-24V64A24,24,0,0,0,208,40Zm8,136a8,8,0,0,1-8,8H48a8,8,0,0,1-8-8V64a8,8,0,0,1,8-8H208a8,8,0,0,1,8,8Zm-48,48a8,8,0,0,1-8,8H96a8,8,0,0,1,0-16h64A8,8,0,0,1,168,224Z"/></svg>';
-const THEMES = { dark: [() => t("Theme: dark", "Tema: gelap"), ICON_MOON], light: [() => t("Theme: light", "Tema: terang"), ICON_SUN],
-  auto: [() => t("Theme: follow the system", "Tema: ikuti sistem"), ICON_AUTO] };
+const THEMES = {
+  dark: [() => t("Neon space", "Neon luar angkasa"), ICON_MOON, ["#02040C", "#38BDFF", "#E8F3FF"]],
+  midnight: [() => t("Midnight", "Tengah malam"), ICON_MOON, ["#0A0A0B", "#8AB4FF", "#EDEDEF"]],
+  synthwave: [() => "Synthwave", ICON_MOON, ["#0B0416", "#FF6AD5", "#F7ECFF"]],
+  aurora: [() => "Aurora", ICON_MOON, ["#020A0C", "#3CF0BE", "#E6FFF8"]],
+  contrast: [() => t("High contrast", "Kontras tinggi"), ICON_MOON, ["#000000", "#FFE600", "#FFFFFF"]],
+  light: [() => t("Light", "Terang"), ICON_SUN, ["#FFFFFF", "#1D4ED8", "#0A0A0A"]],
+  paper: [() => t("Paper", "Kertas"), ICON_SUN, ["#FBF7EE", "#A84A08", "#2B2118"]],
+  auto: [() => t("Match the system", "Ikuti sistem"), ICON_AUTO, null],
+};
+const THEME_GROUPS = () => [[t("Dark", "Gelap"), ["dark", "midnight", "synthwave", "aurora", "contrast"]], [t("Light", "Terang"), ["light", "paper"]], ["", ["auto"]]];
 const sysLight = window.matchMedia("(prefers-color-scheme: light)");
 function themeMode() { try { const t = localStorage.getItem("ccmini.theme"); return THEMES[t] ? t : "dark"; } catch (e) { return "dark"; } }
 function applyTheme() {
   const mode = themeMode(), b = $("themebtn");
-  document.documentElement.dataset.theme = mode === "auto" ? (sysLight.matches ? "light" : "dark") : mode;
+  window.ccmTheme(mode);
   b.innerHTML = THEMES[mode][1];
-  b.title = THEMES[mode][0]() + t(" (click to change)", " (klik untuk ganti)"); b.setAttribute("aria-label", b.title);
+  b.title = t("Theme: ", "Tema: ") + THEMES[mode][0]() + t(" (click to change)", " (klik untuk ganti)"); b.setAttribute("aria-label", b.title);
+  document.querySelectorAll("#thememenu [data-theme-id]").forEach(x => x.setAttribute("aria-checked", x.dataset.themeId === mode ? "true" : "false"));
 }
-$("themebtn").onclick = () => {
-  const order = ["dark", "light", "auto"], next = order[(order.indexOf(themeMode()) + 1) % order.length];
-  try { localStorage.setItem("ccmini.theme", next); } catch (e) {}
-  applyTheme(); toast(THEMES[next][0]());
-};
+function setTheme(mode) {
+  try {
+    localStorage.setItem("ccmini.theme", mode);
+    // "Match the system" switches between the dark and the light theme picked last
+    if (mode !== "auto") localStorage.setItem("ccmini.theme." + window.CCM_THEMES[mode][0], mode);
+  } catch (e) { /* tanpa storage: tema berlaku sampai halaman dimuat ulang */ }
+  if (themeMode() !== mode) { window.ccmTheme(mode); return; }  // storage ditolak browser: tetap terapkan untuk sesi ini
+  applyTheme(); announce(t("Theme: ", "Tema: ") + THEMES[mode][0]());
+}
+function buildThemes() {  // isi menu tema (dibangun ulang saat bahasa berganti)
+  const m = $("thememenu"), cur = themeMode();
+  m.textContent = "";
+  THEME_GROUPS().forEach(([head, ids], gi) => {
+    if (gi) m.appendChild(mk("div", "menu-sep"));
+    if (head) m.appendChild(mk("div", "menu-head", head));
+    ids.forEach(id => {
+      const [name, , sw] = THEMES[id], b = mk("button");
+      b.type = "button"; b.setAttribute("role", "menuitemradio"); b.setAttribute("aria-checked", id === cur ? "true" : "false"); b.dataset.themeId = id;
+      const chip = mk("span", "sw" + (sw ? "" : " auto")); chip.setAttribute("aria-hidden", "true");
+      if (sw) { chip.style.background = sw[0]; [sw[1], sw[2]].forEach(c => { const dot = mk("i"); dot.style.background = c; chip.appendChild(dot); }); }
+      const tick = mk("span", "tick"); tick.innerHTML = ICON_OK; tick.setAttribute("aria-hidden", "true");
+      b.append(chip, mk("span", "nm", name()), tick);
+      b.onclick = () => setTheme(id);  // menu tetap terbuka: beberapa tema bisa dicoba berturut-turut (Esc / klik di luar = tutup)
+      m.appendChild(b);
+    });
+  });
+}
 sysLight.addEventListener("change", applyTheme);
 function links(root) { root.querySelectorAll("a[href]").forEach(a => { a.target = "_blank"; a.rel = "noopener noreferrer"; }); }
 
@@ -360,7 +407,7 @@ async function deleteSession(it) {
     + t('"?\n\nIt will be deleted permanently and can\'t be restored.', '"?\n\nPercakapan ini dihapus permanen dan tidak bisa dikembalikan.'))) return;
   const r = await post("delete", { id: it.id });
   if (r.ok) { sessItems = sessItems.filter(x => x.id !== it.id); renderSessions(); toast(t("Conversation deleted", "Percakapan dihapus"), "ok"); }
-  else toast(r.error || t("Could not delete", "Gagal menghapus"));
+  else toast(r.error || t("Could not delete", "Gagal menghapus"), "err");
 }
 function refreshSessions() { clearTimeout(sessTimer); sessTimer = setTimeout(loadSessions, 300); }
 let switchTimer = null;
@@ -418,7 +465,7 @@ function goConversation(cmd, item) {
   if (!guard(cmd.split(" ")[0])) return;
   if (item) { document.querySelectorAll("#sessions .sess.on").forEach(b => b.classList.remove("on")); item.classList.add("on"); }
   if (!st.busy) switching(true);  // saat Claude bekerja perintahnya antre, jadi layar belum berganti
-  post("send", { text: cmd });
+  sendCmd(cmd).then(r => { if (refusal(r)) { switching(false); loadSessions(); } });  // tidak terkirim: layar tidak dibiarkan meredup
   if (!sideWide()) setSide(false, false);
 }
 function banner(text, kind) {
@@ -533,7 +580,7 @@ function attachEdit(bubble, uuid) {  // "Edit dari sini": percakapan (dan file) 
   const b = mk("button", "cpy edit"); b.type = "button"; b.dataset.tip = t("Edit from here", "Edit dari sini");
   b.setAttribute("aria-label", t("Edit from here: rewind the conversation to before this message, then change it",
     "Edit dari sini: kembalikan percakapan ke sebelum pesan ini, lalu ubah pesannya"));
-  b.innerHTML = icon("pencil-simple"); b.onclick = () => post("send", { text: "/edit " + uuid });
+  b.innerHTML = icon("pencil-simple"); b.onclick = () => sendCmd("/edit " + uuid);
   row.appendChild(b); bubble.after(row);
 }
 function speaker() {  // jawaban AI selalu ditandai: label "Claude" di awal tiap giliran Claude
@@ -550,7 +597,7 @@ function retryBtn(text) {
   b.dataset.tip = t("Retry", "Ulangi");
   b.setAttribute("aria-label", t("Retry the last request", "Ulangi permintaan terakhir"));
   b.innerHTML = icon("arrow-counter-clockwise"); b.appendChild(document.createTextNode(t("Retry", "Ulangi")));
-  b.onclick = () => { b.remove(); post("send", { text }); };
+  b.onclick = () => { b.remove(); sendCmd(text); };
   return b;
 }
 function dropDraft() { const d = chat.querySelector(".reply.draft"); if (d) d.remove(); }
@@ -781,7 +828,7 @@ const H = {
       const row = mk("div", "retryrow"); row.appendChild(mk("span", null, t("This turn stopped because of an error.", "Giliran ini berhenti karena error.")));
       const b = mk("button"); b.type = "button"; b.innerHTML = icon("arrow-counter-clockwise");
       b.appendChild(document.createTextNode(t("Resend the last message", "Kirim ulang pesan terakhir")));
-      const again = lastUserText; b.onclick = () => { row.remove(); post("send", { text: again }); };
+      const again = lastUserText; b.onclick = () => { row.remove(); sendCmd(again); };
       row.appendChild(b); add(row);
     }
   },
@@ -1087,7 +1134,7 @@ function send() {
     }
     text = (text || t("See the attached files.", "Lihat lampiran berikut.")) + "\n\n" + t(ATT_HEADS[0], ATT_HEADS[1]) + "\n"
       + files.map(a => "- " + a.path + (a.image ? t(" (image)", " (gambar)") : "")).join("\n");
-    pending.forEach(a => { if (a.url) URL.revokeObjectURL(a.url); });
+    pending.forEach(a => { if (a.url) URL.revokeObjectURL(a.url); a.url = ""; });
     pending.length = 0; renderChips();
   } else {
     if (!guard(text)) return;
@@ -1095,10 +1142,14 @@ function send() {
   }
   const typed = input.value;
   post("send", { text }).then(r => {
-    if (!r.failed) return;  // tidak sampai ke claude-code-mini: kembalikan ketikannya, jangan hilang diam-diam
+    const why = refusal(r);
+    if (!why) return;
+    // tidak sampai ke claude-code-mini, atau ditolak (mis. --budget habis): kembalikan ketikan dan lampirannya, jangan hilang diam-diam
     if (!input.value) { input.value = typed; autosize(); }
-    toast(t("Message not sent: " + r.error + ". Your text is back in the message box; try sending it again.",
-      "Pesan tidak terkirim: " + r.error + ". Ketikanmu dikembalikan ke kolom pesan; coba kirim lagi."), "err");
+    if (files.length && !pending.length) { files.forEach(a => pending.push(a)); renderChips(); }
+    keyHint();
+    toast(t("Message not sent: " + why + ". Your text is back in the message box.",
+      "Pesan tidak terkirim: " + why + ". Ketikanmu dikembalikan ke kolom pesan."), "err");
   });
   sent.push(text); histIdx = -1;
   input.value = ""; autosize(); hideSugg();
@@ -1112,11 +1163,11 @@ function runCmd(cmd) {
                           "Claude masih bekerja. Tutup claude-code-mini dan hentikan pekerjaannya?\n\nPercakapan tetap tersimpan dan bisa dilanjutkan nanti.")
                       : t("Close claude-code-mini? The conversation stays saved and can be resumed later.",
                           "Tutup claude-code-mini? Percakapan tetap tersimpan dan bisa dilanjutkan nanti."))) return;
-    post("send", { text: cmd }); return;
+    sendCmd(cmd); return;
   }
   if (cmd === "/clear") { goConversation(cmd); return; }
   if (!guard(cmd)) return;
-  post("send", { text: cmd });
+  sendCmd(cmd);
 }
 $("send").onclick = send;
 $("stop").onclick = () => post("stop");
@@ -1163,7 +1214,8 @@ function selects() {
 }
 
 // saran /perintah dan @path
-function hideSugg() { sugg.hidden = true; suggItems = []; input.setAttribute("aria-expanded", "false"); input.removeAttribute("aria-activedescendant"); }
+let suggSaid = false;  // daftar saran diumumkan ke pembaca layar sekali saat muncul, tidak di tiap ketukan
+function hideSugg() { sugg.hidden = true; suggItems = []; suggSaid = false; input.removeAttribute("aria-activedescendant"); }
 function scheduleSugg() { clearTimeout(suggTimer); suggTimer = setTimeout(updateSugg, 90); }
 async function updateSugg() {
   const before = input.value.slice(0, input.selectionStart);
@@ -1177,13 +1229,16 @@ async function updateSugg() {
   suggItems.forEach((it, i) => {
     const d = mk("div", i === 0 ? "on" : null);
     d.id = "sugg-" + i; d.setAttribute("role", "option"); d.setAttribute("aria-selected", i === 0 ? "true" : "false");
-    d.appendChild(document.createTextNode(it.label));
+    d.appendChild(mk("b", null, it.label));
     if (it.meta) d.appendChild(mk("span", null, it.meta));
     d.onmousedown = (e) => { e.preventDefault(); applySugg(it); };
     sugg.appendChild(d);
   });
   sugg.hidden = false;
-  input.setAttribute("aria-expanded", "true"); input.setAttribute("aria-activedescendant", "sugg-0");
+  input.setAttribute("aria-activedescendant", "sugg-0");
+  if (!suggSaid) announce(t("Suggestions available: up and down arrows to move, Tab to accept, Escape to close",
+    "Ada saran: panah atas bawah untuk pindah, Tab untuk memilih, Escape untuk menutup"));
+  suggSaid = true;
 }
 function moveSugg(d) {
   suggIdx = (suggIdx + d + suggItems.length) % suggItems.length;
@@ -1407,16 +1462,17 @@ async function loadChanges() {
 document.querySelectorAll(".chg-tabs button").forEach(b => b.onclick = () => { chg.view = b.dataset.view; loadChanges(); });
 $("gitbtn").onclick = () => setChanges(!chgOpen(), chgOpen() ? null : (chg.hasTurn ? "turn" : "uncommitted"));
 $("chgclose").onclick = () => setChanges(false);
+$("scrim").onclick = () => { if (chgOpen()) setChanges(false); };  // narrow screens: tap outside the panel = close (the history panel closes the same way)
 $("skip").onclick = (e) => { e.preventDefault(); input.focus(); };
 $("chgrefresh").onclick = () => loadChanges();
-$("chgcommit").onclick = () => post("send", { text: "/commit" });
+$("chgcommit").onclick = () => sendCmd("/commit");
 $("chgpr").onclick = () => { if (confirm(t("Push this branch to GitHub and open a pull request? (You'll still be asked to approve the title & description first.)",
-  "Push branch ini ke GitHub dan buat pull request? (Kamu tetap diminta menyetujui judul & deskripsinya dulu.)"))) post("send", { text: "/pr" }); };
+  "Push branch ini ke GitHub dan buat pull request? (Kamu tetap diminta menyetujui judul & deskripsinya dulu.)"))) sendCmd("/pr"); };
 $("chgask").onclick = () => {
   const what = { turn: t("the changes from the last turn", "perubahan dari giliran terakhir"), uncommitted: t("all uncommitted changes", "semua perubahan yang belum masuk commit"),
     branch: t("all changes on this branch compared with main", "seluruh perubahan di branch ini dibanding main") }[chg.view];
-  post("send", { text: "Review " + what + t(" (use git diff). Look for bugs, edge cases, and things to clean up; don't change any files yet, just report what you find.",
-    " (pakai git diff). Cari bug, edge case, dan hal yang perlu dirapikan; jangan ubah file dulu, laporkan temuannya.") });
+  sendCmd("Review " + what + t(" (use git diff). Look for bugs, edge cases, and things to clean up; don't change any files yet, just report what you find.",
+    " (pakai git diff). Cari bug, edge case, dan hal yang perlu dirapikan; jangan ubah file dulu, laporkan temuannya."));
 };
 document.addEventListener("keydown", (e) => {  // Ctrl+Shift+G: panel Perubahan · Esc: tutup panel
   if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "g" && !$("gitbtn").hidden) {
@@ -1434,7 +1490,7 @@ H.changes = (ev) => {  // kartu "N file berubah" di bawah jawaban giliran itu
   const names = mk("span", "files", ev.files.map(f => f.path).join(", ")); names.title = ev.files.map(f => f.status + " " + f.path).join("\n");
   card.appendChild(names);
   const b = mk("button", null, t("View changes", "Lihat perubahan")); b.onclick = () => setChanges(true, "turn"); card.appendChild(b);
-  const c = mk("button", null, "Commit"); c.title = t("Commit all changes (/commit)", "Commit semua perubahan (/commit)"); c.onclick = () => post("send", { text: "/commit" }); card.appendChild(c);
+  const c = mk("button", null, "Commit"); c.title = t("Commit all changes (/commit)", "Commit semua perubahan (/commit)"); c.onclick = () => sendCmd("/commit"); card.appendChild(c);
   add(card);
   if (!replaying && chgOpen()) loadChanges();
 };
@@ -1599,6 +1655,7 @@ function closeSlot(x) {
   });
 }
 async function loadSlots() {
+  if (closed) return;  // claude-code-mini sudah berhenti: tidak ada lagi yang ditanya
   const r = await post("slots", {});
   if (!r || !Array.isArray(r.items)) return;
   r.items.forEach(x => {  // percakapan lain selesai / butuh izin: kabari (yang sedang dilihat ditangani status biasa)
@@ -1655,7 +1712,7 @@ $("actbtn").onclick = (e) => {
     const b = mk("button"); b.setAttribute("role", "menuitem");
     const nm = mk("span"); nm.innerHTML = icon("play"); nm.appendChild(document.createTextNode(" " + a.name));
     b.appendChild(nm); b.appendChild(mk("small", null, a.command));
-    b.onclick = () => { closeActMenu(false); input.focus(); post("send", { text: "/run " + (i + 1) }); };
+    b.onclick = () => { closeActMenu(false); input.focus(); sendCmd("/run " + (i + 1)); };
     m.appendChild(b);
   });
   m.appendChild(mk("div", "menu-note", t("From ", "Dari ") + (actItems[0] && actItems[0].source || t("the actions file", "file aksi"))
@@ -1734,6 +1791,11 @@ function buildMore() {  // isi menu ⋯ (dibangun ulang saat bahasa berganti)
   });
 }
 buildMore();
+popup($("thememenu"), $("themebtn"), true);
+$("themebtn").addEventListener("click", () => {  // dibuka: fokus ke tema yang sedang dipakai
+  const cur = $("thememenu").hidden ? null : $("thememenu").querySelector('[aria-checked="true"]');
+  if (cur) cur.focus();
+});
 popup($("setpanel"), $("setbtn"), false);
 function langSelect() {  // Language / Bahasa: pilihan dari server (hello), bahasa aktif terpilih
   const sel = $("lang"), langs = st.langs || { en: "English", id: "Bahasa Indonesia" };
@@ -1754,7 +1816,7 @@ $("lang").onchange = (e) => {
 };
 function staticLabels() {  // semua teks yang tidak datang dari server, dalam bahasa aktif
   applyLang();
-  applyTheme(); notifyUI(); sideTips(); buildMore(); langSelect(); connLabel();
+  buildThemes(); applyTheme(); notifyUI(); sideTips(); buildMore(); langSelect(); connLabel();
   ["mode", "model", "effort"].forEach(id => { $(id).dataset.sig = ""; });  // label opsi bisa berganti walau isinya sama
   selects();
 }
@@ -1780,6 +1842,7 @@ function settingsChip() {  // ringkasan di footer: "Sonnet 5.5 · auto-terima ed
     "Mode izin, model, dan effort (klik untuk ganti) · Shift+Tab = ganti mode");
 }
 
+buildThemes();
 applyTheme();
 langSelect();
 chat.appendChild(emptyState());

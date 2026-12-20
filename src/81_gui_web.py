@@ -472,8 +472,9 @@ class WebUI(UI):
         """Saran untuk kolom chat: /perintah di awal baris, @path di mana saja."""
         word = re.search(r"(?<!\S)\S*$", text).group(0)  # type: ignore[union-attr]
         if word.startswith("/") and text.lstrip() == word:
+            # every match (the list scrolls): a cut at 60 in alphabetical order hid the commands from /t… on
             return [{"value": c + " ", "label": c, "meta": clip(self.prompt.commands.get(c) or "", 70)}
-                    for c in sorted(self.prompt.commands) if c.startswith(word)][:60]
+                    for c in sorted(self.prompt.commands) if c.startswith(word)][:300]
         if word.startswith("@"):
             with contextlib.suppress(OSError, RuntimeError):
                 return [{"value": m, "label": m.strip(), "meta": ""} for m in self.prompt.path_matches(word)][:60]

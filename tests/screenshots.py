@@ -4,6 +4,7 @@ Tidak butuh API key: mesin Claude Code yang asli dijalankan terhadap tests/fakea
 (FAKEAPI_SCRIPT), di proyek contoh "calculator", dengan tampilan berbahasa Inggris (bawaan). Event yang dikirim GUI direkam di tiga momen (izin ditanya,
 Claude sedang bekerja dengan pesan susulan menunggu, akhir sesi), lalu diputar ulang di salinan halaman GUI
 (EventSource dan fetch diganti rekaman) dan difoto Chrome headless, masing-masing untuk tema gelap dan terang.
+Momen pertama juga difoto dalam enam tema sekaligus (gui-themes.png), sebagai galeri tema di README.
 
 Jalankan (macOS/Linux, butuh Google Chrome atau Chromium):
     python tests/screenshots.py [folder-keluaran]        # bawaan: docs/images
@@ -157,11 +158,50 @@ def page(html, events, sessions, theme):
         out = out.replace(f'url("/font/{name}.woff2")', f'url("data:font/woff2;base64,{data}")')
     # tanpa animasi: foto diambil pada keadaan akhir, bukan di tengah animasi masuk
     out = out.replace("</style>", "*, *::before, *::after { animation: none !important; transition: none !important; }\n</style>", 1)
-    out = out.replace("<script>\n(() => {", (SHIM % (shown, sess)) + "<script>\n(() => {", 1)
-    if theme == "light":  # tema dipaksa lewat sumbernya: localStorage tidak dipakai untuk halaman file://
-        out = out.replace('localStorage.getItem("ccmini.theme")||"dark"', '"light"', 1)
-        out = out.replace('return THEMES[t] ? t : "dark";', 'return "light";', 1)
+    main_script = '<script nonce="__CCM_NONCE__">\n(() => {'  # halaman file://: tanpa CSP, nonce tidak dipakai
+    if main_script not in out:
+        sys.exit("tests/screenshots.py: tag <script> utama GUI tidak ditemukan (src/gui/page.html berubah?)")
+    out = out.replace(main_script, (SHIM % (shown, sess)) + main_script, 1)
+    if theme != "dark":  # tema dipaksa lewat sumbernya: localStorage tidak dipakai untuk halaman file://
+        for old, new in (('window.ccmTheme(g("ccmini.theme")||"dark")', f'window.ccmTheme("{theme}")'),
+                         ('return THEMES[t] ? t : "dark";', f'return "{theme}";')):
+            if old not in out:
+                sys.exit(f"tests/screenshots.py: kode tema tidak ditemukan di halaman GUI: {old}")
+            out = out.replace(old, new, 1)
     return out
+
+
+# galeri tema: "Light" sudah tampil di screenshot utama, jadi enam petak ini sisanya
+TILES = (("dark", "Neon space"), ("midnight", "Midnight"), ("synthwave", "Synthwave"),
+         ("aurora", "Aurora"), ("contrast", "High contrast"), ("paper", "Paper"))
+TILE_W, TILE_H, SCALE = 566, 336, 566 / 1180  # dua kolom dalam lebar 1180: tiap petak halaman 1180x700 yang diperkecil
+GALLERY = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>claude-code-mini themes</title>
+<style>
+@font-face { font-family: "Geist"; src: url("data:font/woff2;base64,%s") format("woff2"); font-weight: 100 900; }
+body { margin: 0; background: #0B0F1A; color: #E8ECF4; font: 600 14px/20px "Geist", system-ui, sans-serif; }
+main { display: grid; grid-template-columns: %dpx %dpx; gap: 16px; padding: 16px; }
+figure { margin: 0; border-radius: 12px; overflow: hidden; border: 1px solid rgba(255,255,255,.16); background: #05070D; }
+.shot { width: %dpx; height: %dpx; overflow: hidden; }
+iframe { width: 1180px; height: 700px; border: 0; transform: scale(%.5f); transform-origin: 0 0; }
+figcaption { padding: 8px 12px; border-top: 1px solid rgba(255,255,255,.12); }
+</style></head><body><main>
+%s
+</main></body></html>
+"""
+
+
+def gallery(work, gui_html, events, sessions):
+    """Satu halaman berisi enam petak: momen izin yang sama, tiap petak dengan tema lain."""
+    tiles = []
+    for theme, label in TILES:
+        frame = work / f"theme-{theme}.html"
+        frame.write_text(page(gui_html, events, sessions, theme), encoding="utf-8")
+        tiles.append(f'<figure><div class="shot"><iframe src="{frame.as_uri()}" title="{label}"></iframe></div>'
+                     f"<figcaption>{label}</figcaption></figure>")
+    out = work / "gui-themes.html"
+    out.write_text(GALLERY % (FONTS["geist"], TILE_W, TILE_W, TILE_W, TILE_H, SCALE, "\n".join(tiles)), encoding="utf-8")
+    return out, 16 + ((len(TILES) + 1) // 2) * (TILE_H + 37 + 2 + 16)  # petak + keterangan (20 + 2x8 + garis) + bingkai + jarak
 
 
 def chrome():
@@ -240,6 +280,10 @@ def main():
             png = dest / f"gui-{name}{suffix}.png"
             shoot(html_file, png, height)
             print(f"✓ {png.relative_to(ROOT) if png.is_relative_to(ROOT) else png}")
+    html_file, height = gallery(work, gui_html, *scenes["permission"])
+    png = dest / "gui-themes.png"
+    shoot(html_file, png, height)
+    print(f"✓ {png.relative_to(ROOT) if png.is_relative_to(ROOT) else png}")
 
 
 if __name__ == "__main__":

@@ -121,7 +121,7 @@ def fmt_size(n: int) -> str:
 
 
 def upload_folder() -> Path:
-    folder = UPLOAD_DIR / f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
+    folder = private_dir(UPLOAD_DIR) / f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
     folder.mkdir(parents=True, exist_ok=True)
     return folder
 

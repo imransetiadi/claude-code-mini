@@ -1214,6 +1214,51 @@ finally:
     ng.CONFIG_FILE, sys.argv = saved_cfg, saved_argv
     if saved_env is None: os.environ.pop("CCMINI_LANG", None)
     else: os.environ["CCMINI_LANG"] = saved_env
+
+# --- hasil audit: argumen baris perintah, command internal mesin, file pribadi, tema GUI ---
+def refused(parse, *values):
+    """True kalau parser argumen menolak semua nilai ini dengan pesan (bukan traceback atau lolos diam-diam)."""
+    for v in values:
+        try:
+            parse(v)
+            return False
+        except argparse.ArgumentTypeError as e:
+            if repr(v) not in str(e):
+                return False
+    return True
+
+check("AU1 --budget: angka di atas 0 diterima; 0, negatif, nan, inf, dan bukan angka ditolak dengan pesan",
+      ng.arg_budget("0.5") == 0.5 and ng.arg_budget("5") == 5.0 and refused(ng.arg_budget, "0", "-1", "nan", "inf", "lima"))
+port, buf = ng.arg_whole(0, 65535), ng.arg_whole(1, 4096)
+check("AU2 --port dan --buffer-mb: bilangan bulat dalam rentang diterima, sisanya ditolak dengan rentangnya",
+      port("0") == 0 and port("8765") == 8765 and port("65535") == 65535 and refused(port, "99999", "-5", "80.5", "x")
+      and buf("1") == 1 and buf("4096") == 4096 and refused(buf, "0", "-3", "4097", "banyak"))
+check("AU3 command internal mesin (/__…) tidak ikut didaftarkan; yang lain dinormalkan jadi /nama",
+      ng.command_name("commit") == "/commit" and ng.command_name("/review") == "/review"
+      and ng.command_name("__remote-workflow") is None and ng.command_name("/__x") is None
+      and ng.command_name("") is None and ng.command_name(None) is None)
+if not ng.WINDOWS:
+    box = Path(_tf.mkdtemp())
+    loose = box / "uploads"; loose.mkdir(); loose.chmod(0o755)
+    ng.private_dir(loose); made = ng.private_dir(box / "a" / "b")
+    hist = box / "history"; hist.write_text("rahasia", encoding="utf-8"); hist.chmod(0o644)
+    ng.private_file(hist); ng.private_file(box / "baru")
+    modes = [x.stat().st_mode & 0o777 for x in (loose, made, hist, box / "baru")]
+    check("AU4 folder lampiran/log dan riwayat ketikan hanya terbaca pemiliknya (0700/0600), isi lama tetap utuh",
+          modes == [0o700, 0o700, 0o600, 0o600] and hist.read_text(encoding="utf-8") == "rahasia", repr([oct(m) for m in modes]))
+import re as _re
+html = ng.GUI_HTML
+table = _re.search(r"window\.CCM_THEMES=(\{.*?\});", html)
+ids = _re.findall(r'(\w+):\["(dark|light)","(neon|flat)"\]', table.group(1)) if table else []
+names = [i for i, _, _ in ids]
+check("AU5 tema GUI: 7 tema (5 gelap, 2 terang), masing-masing punya warna di CSS dan nama di menu, plus 'ikuti sistem'",
+      len(ids) == 7 and [k for _, k, _ in ids].count("dark") == 5 and names[0] == "dark"
+      and all(f':root[data-theme="{i}"]' in html for i in names[1:])
+      and all(_re.search(r"\n  %s: \[\(\) => " % i, html) for i in names + ["auto"])
+      and 'id="thememenu" class="menu" role="menu"' in html and 'aria-controls="thememenu"' in html, repr(ids))
+check("AU6 halaman GUI: semua <script> memakai nonce (CSP tanpa 'unsafe-inline' untuk script), tanpa handler inline",
+      html.count("<script") == html.count('<script nonce="__CCM_NONCE__">') == 2
+      and not _re.search(r"<[a-z][^>]*\son(click|load|error|input|change)=", html), str(html.count("<script")))
 print("\nFAILS (improvements):", fails[nfails:] or "none")
 
 sys.exit(1 if fails else 0)
