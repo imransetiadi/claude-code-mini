@@ -1005,7 +1005,10 @@ def write_doctor_bundle(report: str) -> Path | None:
             prefs = CONFIG_DIR / "prefs.json"
             if prefs.is_file():
                 with contextlib.suppress(OSError):
-                    z.writestr("prefs.json", redact(prefs.read_text(encoding="utf-8", errors="replace")))
+                    text = redact(prefs.read_text(encoding="utf-8", errors="replace"))
+                    # the notification address holds an ntfy topic or a bot token: never in a bug report
+                    text = re.sub(r'("notify_url"\s*:\s*)"[^"]*"', r'\1"(redacted)"', text)
+                    z.writestr("prefs.json", text)
     except OSError:
         return None
     return out

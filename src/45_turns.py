@@ -490,14 +490,23 @@ def settings_rules(repo: Path) -> list[str]:
 COST_LOG = DATA_DIR / "usage.jsonl"  # satu baris per giliran yang berbiaya: {"t", "cost", "model", "repo"}
 
 
-def log_cost(cost: float, model: str, repo: Path) -> None:
-    """Catat biaya satu giliran supaya /cost bisa merangkum pemakaian lintas sesi (hanya di komputer ini)."""
+def log_cost(cost: float, model: str, repo: Path, usage: Any = None) -> None:
+    """Catat biaya satu giliran supaya /cost bisa merangkum pemakaian lintas sesi (hanya di komputer ini). usage:
+    token giliran itu dari mesin (input baru, output, ditulis ke cache, dibaca dari cache) untuk statistik cache."""
     if cost <= 0:
         return
+    row: dict[str, Any] = {"t": int(time.time()), "cost": round(cost, 6), "model": model, "repo": repo.name}
+    if isinstance(usage, dict):
+        for key, src in (("in", "input_tokens"), ("out", "output_tokens"), ("cw", "cache_creation_input_tokens"),
+                         ("cr", "cache_read_input_tokens")):
+            with contextlib.suppress(TypeError, ValueError):
+                if int(usage.get(src) or 0) > 0:
+                    row[key] = int(usage[src])
     with contextlib.suppress(OSError):
         DATA_DIR.mkdir(parents=True, exist_ok=True)
         with open(COST_LOG, "a", encoding="utf-8") as f:
-            f.write(json.dumps({"t": int(time.time()), "cost": round(cost, 6), "model": model, "repo": repo.name}) + "\n")
+            f.write(json.dumps(row) + "\n")
+        trim_cost_log()  # the log never grows without bound: old rows go once it passes COST_LOG_MAX
 
 
 def cost_history(now: float | None = None) -> dict[str, Any]:
@@ -560,7 +569,9 @@ def usage_stats(days: int = 30, now: float | None = None) -> dict[str, Any]:
     top = lambda d: [{"name": k, "cost": round(v, 4)} for k, v in sorted(d.items(), key=lambda kv: -kv[1])[:8]]
     return {"days": [{"date": d, "cost": round(v[0], 4), "turns": v[1]} for d, v in per_day.items()],
             "models": top(models), "repos": top(repos), "today": round(h["today"], 4), "week": round(h["week"], 4),
-            "month": round(h["month"], 4), "turns": h["turns"]}
+            "month": round(h["month"], 4), "turns": h["turns"], "cache": cache_stats(days, now),
+            "limits": [{"period": s["period"], "cap": s["cap"], "spent": round(s["spent"], 4), "pct": round(s["pct"], 1)}
+                       for s in budget_status(now)]}
 
 
 def show_cost_history() -> None:
@@ -575,5 +586,8 @@ def show_cost_history() -> None:
     if top:
         console.print(T("[dim]By model (30 days): ", "[dim]Per model (30 hari): ")
                       + " · ".join(f"{m.replace('claude-', '')} ${c:.2f}" for m, c in top) + "[/]")
+    line = cache_line()
+    if line:
+        console.print(line)
 
 

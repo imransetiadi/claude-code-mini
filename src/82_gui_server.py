@@ -270,6 +270,7 @@ class GuiApp:
         self.done = asyncio.Event()
         self.error: BaseException | None = None
         self.closed_cost = 0.0  # biaya percakapan yang sudah ditutup (tetap dihitung untuk --budget)
+        self.share_urls: list[str] = []  # token URLs for other devices (--host); the GUI shows the first as a QR code
         self.budget_hit = False
 
     def total_cost(self) -> float:
@@ -535,6 +536,15 @@ def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continu
                 term.print(T("[bold]  From a phone / another computer:[/]", "[bold]  Dari HP / komputer lain:[/]"))
                 for ip in lan_ips:
                     term.print(f"    http://{ip}:{port}/?t={token}", soft_wrap=True, highlight=False)
+                app.share_urls = [f"http://{ip}:{port}/?t={token}" for ip in lan_ips]
+                qr = "" if os.environ.get("CCMINI_NO_QR") else qr_text(app.share_urls[0])
+                if qr:  # scan instead of typing the token URL
+                    term.print(T("[dim]  Scan with the phone's camera"
+                                 + (f" (the first address, {lan_ips[0]})" if len(lan_ips) > 1 else "") + ":[/]",
+                                 "[dim]  Pindai dengan kamera ponsel"
+                                 + (f" (alamat pertama, {lan_ips[0]})" if len(lan_ips) > 1 else "") + ":[/]"))
+                    for line in qr.splitlines():  # dark on light whatever the terminal's colours: scanners expect that
+                        term.print(Text("    ") + Text(line, style="black on white"), highlight=False)
                 tailnet = any(ip.startswith("100.") for ip in lan_ips)
                 term.print(T("[yellow]  ⚠ Anyone with this token URL can control Claude on this computer "
                              "(including running commands). Don't share it." + ("" if tailnet else

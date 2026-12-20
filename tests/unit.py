@@ -1259,6 +1259,139 @@ check("AU5 tema GUI: 7 tema (5 gelap, 2 terang), masing-masing punya warna di CS
 check("AU6 halaman GUI: semua <script> memakai nonce (CSP tanpa 'unsafe-inline' untuk script), tanpa handler inline",
       html.count("<script") == html.count('<script nonce="__CCM_NONCE__">') == 2
       and not _re.search(r"<[a-z][^>]*\son(click|load|error|input|change)=", html), str(html.count("<script")))
+# ---------- fitur baru: batas biaya, notifikasi ponsel, token cache, kode QR, rotasi catatan biaya ----------
+_now = time.time()
+ng.COST_LOG.parent.mkdir(parents=True, exist_ok=True)
+ng.COST_LOG.write_text("".join(ng.json.dumps(r) + "\n" for r in [
+    {"t": _now - 40 * 86400, "cost": 9.0, "model": "claude-opus-5-5", "repo": "a"},
+    {"t": ng.period_start("month", _now) + 1, "cost": 3.0, "model": "claude-opus-5-5", "repo": "a", "in": 1000, "cr": 9000},
+    {"t": ng.period_start("day", _now) + 1, "cost": 1.5, "model": "claude-sonnet-5-5", "repo": "b", "in": 500, "cw": 500, "cr": 3000},
+]) + "baris rusak\n", encoding="utf-8")
+_same_day = ng.period_start("month", _now) == ng.period_start("day", _now)  # tanggal 1: dua baris terakhir sama-sama "hari ini"
+for k in ("budget_day", "budget_month", "notify_url"):
+    ng.save_pref(k, None)
+check("F1 tanpa batas: tidak ada status dan pesan tidak ditolak", ng.budget_status() == [] and ng.budget_over() == "")
+ng.save_pref("budget_month", 10)
+st = {x["period"]: x for x in ng.budget_status(_now)}
+check("F2 batas bulanan menghitung bulan kalender ini saja (baris 40 hari lalu tidak ikut)",
+      list(st) == ["month"] and abs(st["month"]["spent"] - 4.5) < 1e-9 and round(st["month"]["pct"]) == 45
+      and ng.budget_over(_now) == "", repr(st))
+ng.save_pref("budget_day", 1)
+check("F3 batas harian terlampaui: pesan baru ditolak dengan alasan dan cara mengubahnya",
+      "/budget day" in ng.budget_over(_now) and ("$1 " in ng.budget_over(_now)), ng.budget_over(_now))
+ui = mkui()
+out = capture(lambda: ng.budget_command(ui, ""))
+check("F4 /budget menampilkan kedua batas dengan jumlah terpakai", "$10" in out and "$1" in out and "%" in out, out)
+out = capture(lambda: ng.budget_command(ui, "day off")) + capture(lambda: ng.budget_command(ui, "bulan 2.5"))
+check("F5 /budget day off menghapus, /budget bulan 2.5 mengganti (kata Indonesia diterima); angka salah ditolak",
+      ng.budget_caps() == {"month": 2.5} and "bukan angka" in capture(lambda: ng.budget_command(ui, "day nol"))
+      and "bukan angka" in capture(lambda: ng.budget_command(ui, "day -3")) and ng.budget_caps() == {"month": 2.5},
+      repr(ng.budget_caps()) + out)
+ng._BUDGET_SAID.clear()
+sent = []
+_pn, ng.phone_notify = ng.phone_notify, lambda ui, event, text: sent.append((event, text))
+out = capture(lambda: ng.budget_after_turn(ui)) + capture(lambda: ng.budget_after_turn(ui))
+check("F6 batas habis diumumkan sekali (bukan di tiap giliran) dan dikirim ke ponsel",
+      out.count("sudah habis") == 1 and [e for e, _ in sent] == ["budget"], out + repr(sent))
+ng.save_pref("budget_month", 5)
+ng._BUDGET_SAID.clear(); sent.clear()
+out = capture(lambda: ng.budget_after_turn(ui))
+check("F7 peringatan di 80% ke atas (4.5 dari 5 = 90%)", "90%" in out and "sudah terpakai" in out and len(sent) == 1, out)
+ng.phone_notify = _pn
+os.environ["CCMINI_BUDGET_DAY"] = "7"
+check("F8 CCMINI_BUDGET_DAY menimpa batas tersimpan", ng.budget_caps().get("day") == 7.0, repr(ng.budget_caps()))
+os.environ.pop("CCMINI_BUDGET_DAY")
+ng.save_pref("budget_month", None)
+
+c = ng.cache_stats(30, _now)
+check("F9 statistik cache 30 hari: porsi token input yang dibaca dari cache dan perkiraan hemat (90% harga input)",
+      c["read"] == 12000 and c["total"] == 14000 and round(c["share"]) == 86
+      and abs(c["saved"] - round(9000 / 1e6 * 4 * 0.9 + 3000 / 1e6 * 2 * 0.9, 4)) < 1e-6, repr(c))
+check("F10 harga input dibaca dari keterangan model; model tak dikenal = 0",
+      ng.price_in("claude-opus-5-5") == 4.0 and ng.price_in("claude-haiku-5-5") == 0.1 and ng.price_in("entah") == 0.0)
+ng.log_cost(0.5, "claude-opus-5-5", Path("/x/proyek"), {"input_tokens": 10, "output_tokens": 5, "cache_read_input_tokens": 90,
+                                                         "cache_creation_input_tokens": 0, "server_tool_use": {"x": 1}})
+last = ng.json.loads(ng.COST_LOG.read_text(encoding="utf-8").splitlines()[-1])
+check("F11 log_cost mencatat token giliran (in/out/cr; nol tidak ditulis) di samping biaya",
+      last.get("in") == 10 and last.get("out") == 5 and last.get("cr") == 90 and "cw" not in last and last["repo"] == "proyek", repr(last))
+stats = ng.usage_stats(30, time.time())
+check("F12 data dasbor biaya membawa statistik cache dan batas biaya", stats["cache"]["read"] == 12090 and stats["limits"] == [], repr(stats.get("cache")))
+
+big = ng.COST_LOG.with_name("besar.jsonl")
+_cl, ng.COST_LOG = ng.COST_LOG, big
+rows = [{"t": _now - 500 * 86400, "cost": 1, "model": "m", "repo": "lama"}] * 50 + [{"t": _now - i, "cost": 0.01, "model": "m", "repo": "baru"} for i in range(300)]
+big.write_text("".join(ng.json.dumps(r) + "\n" for r in rows) + "rusak\n", encoding="utf-8")
+before = big.stat().st_size
+untouched = not ng.trim_cost_log(_now)
+trimmed = ng.trim_cost_log(_now, max_bytes=8000)
+kept = [ng.json.loads(x) for x in big.read_text(encoding="utf-8").splitlines()]
+check("F13 catatan biaya di atas batas ukuran dipangkas: baris > 400 hari dan baris rusak dibuang, yang terbaru bertahan",
+      untouched and trimmed and big.stat().st_size <= 8000 < before and kept and all(r["repo"] == "baru" for r in kept)
+      and kept[-1]["t"] == rows[-1]["t"] and not big.with_name(big.name + ".new").exists(), f"{before} -> {big.stat().st_size}, {len(kept)} baris")
+ng.COST_LOG = _cl
+
+P = ng.notify_parse
+check("F14 alamat notifikasi: ntfy (singkat, ntfy.sh, server sendiri), Telegram, Slack, Discord, webhook biasa",
+      P("ntfy:topik-ku") == {"kind": "ntfy", "url": "https://ntfy.sh/", "topic": "topik-ku"}
+      and P("https://ntfy.sh/abc_1")["topic"] == "abc_1" and P("https://ntfy.contoh.id/t1") == {"kind": "ntfy", "url": "https://ntfy.contoh.id/", "topic": "t1"}
+      and P("telegram:123456:" + "A" * 30 + "/-100987") == {"kind": "telegram", "url": "https://api.telegram.org/bot123456:" + "A" * 30 + "/sendMessage", "chat": "-100987"}
+      and P("https://hooks.slack.com/services/T/B/x")["kind"] == "slack"
+      and P("https://discord.com/api/webhooks/1/abc")["kind"] == "discord" and P("https://contoh.id/hook?k=1")["kind"] == "webhook")
+check("F15 alamat yang tidak sah ditolak (skema lain, topik berspasi, token Telegram salah, kosong)",
+      all(P(x) is None for x in ("", "ftp://x/y", "ntfy:ada spasi", "telegram:abc/1", "file:///etc/passwd", "ntfy:", "https://ntfy.sh/a/b")))
+secret = "telegram:123456:" + "B" * 30 + "/42"
+check("F16 label alamat tidak pernah memuat topik atau token",
+      ng.notify_label(secret) == "Telegram" and "topik" not in ng.notify_label("ntfy:topik-ku") and "k=1" not in ng.notify_label("https://contoh.id/hook?k=1"))
+import http.server as _hs, threading as _th
+got = []
+class _Hook(_hs.BaseHTTPRequestHandler):
+    def do_POST(self):
+        got.append((self.path, ng.json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+        self.send_response(500 if self.path == "/gagal" else 200); self.end_headers()
+    def log_message(self, *a): pass
+_srv = _hs.ThreadingHTTPServer(("127.0.0.1", 0), _Hook)
+_th.Thread(target=_srv.serve_forever, daemon=True).start()
+_base = f"http://127.0.0.1:{_srv.server_address[1]}"
+err = ng.notify_send(_base + "/hook", "claude-code-mini · proyek", "Claude selesai ✓", "done")
+check("F17 webhook biasa menerima JSON berisi judul, teks, dan jenis kejadian (teks non-ASCII utuh)",
+      err == "" and got and got[0][0] == "/hook" and got[0][1]["title"] == "claude-code-mini · proyek"
+      and got[0][1]["text"] == "Claude selesai ✓" and got[0][1]["event"] == "done", err + repr(got))
+check("F18 kegagalan kirim dilaporkan singkat tanpa alamat lengkap",
+      ng.notify_send(_base + "/gagal", "t", "x") == "HTTP 500" and ng.notify_send("http://127.0.0.1:9/x", "t", "x") != ""
+      and "127.0.0.1:9/x" not in ng.notify_send("http://127.0.0.1:9/x", "t", "x"))
+out = capture(lambda: ng.notify_command(ui, _base + "/hook")) + capture(lambda: ng.notify_command(ui, "test"))
+check("F19 /notify <alamat> menyimpan (prefs hanya terbaca pemilik), /notify test mengirim, /notify off mematikan",
+      ng.notify_target() == _base + "/hook" and len(got) == 3 and "Terkirim" in out
+      and (ng.WINDOWS or ng.PREFS_FILE.stat().st_mode & 0o077 == 0)
+      and "dimatikan" in capture(lambda: ng.notify_command(ui, "off")) and ng.notify_target() == "", out)
+out = capture(lambda: ng.notify_command(ui, "bukan-alamat"))
+check("F20 /notify dengan alamat tak dikenal tidak menyimpan apa pun", "tidak bisa dipakai" in out and ng.notify_target() == "", out)
+got.clear(); ng.save_pref("notify_url", _base + "/hook")
+ui.turn_start = time.monotonic() - 100
+ui.bell(); ui.bell("ask"); ui.notify_done("CI hijau")
+ui.turn_start = time.monotonic()
+ui.bell()  # giliran singkat: tidak ada notifikasi "selesai"
+for _ in range(50):
+    if len(got) >= 3: break
+    time.sleep(0.1)
+time.sleep(0.2)
+check("F21 ponsel dikabari saat giliran panjang selesai, saat Claude bertanya, dan saat kejadian latar; giliran singkat tidak",
+      sorted(e[1]["event"] for e in got) == ["ask", "done", "event"] and all("proyek" not in e[1]["text"] for e in got), repr(got))
+ng.save_pref("notify_url", None); _srv.shutdown()
+
+m = ng.qr_matrix("http://100.101.102.103:8765/?t=" + "a" * 32)
+def _finder(m, x0, y0):
+    return all(m[y0 + dy][x0 + dx] == (max(abs(dx - 3), abs(dy - 3)) != 2) for dy in range(7) for dx in range(7))
+n = len(m)
+check("F22 kode QR untuk URL ber-token: versi 4 (33x33), tiga pola pencari, garis timing, modul gelap tetap",
+      n == 33 and all(len(r) == n for r in m) and _finder(m, 0, 0) and _finder(m, n - 7, 0) and _finder(m, 0, n - 7)
+      and all(m[6][i] == (i % 2 == 0) for i in range(8, n - 8)) and m[n - 8][8], str(n))
+import hashlib as _hl
+digest = _hl.sha256("".join("1" if v else "0" for r in ng.qr_matrix("https://example.com/") for v in r).encode()).hexdigest()[:16]
+check("F23 kode QR stabil untuk teks yang sama (modulnya sudah dicek bisa dipindai), terlalu panjang = None",
+      digest == "4b78dc1d9274daf4" and ng.qr_matrix("x" * 231) is None and ng.qr_text("x" * 231) == ""
+      and len(ng.qr_text("https://example.com/").splitlines()) == (len(ng.qr_matrix("https://example.com/")) + 4 + 1) // 2, digest)
+
 print("\nFAILS (improvements):", fails[nfails:] or "none")
 
 sys.exit(1 if fails else 0)

@@ -32,9 +32,11 @@ PARTS = [
     "32_settings.py",  # --user-settings, /memory, /statusline, /vim
     "40_sessions.py",
     "45_turns.py",
+    "46_extras.py",  # batas biaya harian/bulanan, notifikasi ponsel, token cache, kode QR
     "50_git.py",
     "55_commands.py",
     "56_commands_more.py",  # /memory, /statusline, /vim
+    "57_commands_extra.py",  # /budget, /notify, /search, /prompts, /issue, /queue, /compare
     "60_session.py",
     "70_gui_head.py",
     "71_gui_fonts.py",

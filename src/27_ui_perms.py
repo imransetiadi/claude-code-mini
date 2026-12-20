@@ -58,7 +58,7 @@ class UIPermissionMixin:
                                   else T(f"{tool} permission", f"Izin {tool}"))
 
         def question() -> Any:
-            self.bell()
+            self.bell("ask")
             if tool == "ExitPlanMode":
                 return self.ask_plan(inp)
             if tool == "AskUserQuestion":
