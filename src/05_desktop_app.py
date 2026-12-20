@@ -238,9 +238,25 @@ def win_shortcuts() -> list[tuple[Path, str]]:
     return out
 
 
+def win_icon_file(icon_dir: Path = APP_ICON_DIR) -> Path:
+    """Tulis file .ico dan kembalikan path-nya. Namanya ikut isi ikon: Windows menyimpan gambar ikon per path, jadi
+    logo baru di path lama tetap tampil dengan gambar lama. File .ico lama ikut ditimpa (tidak dihapus), supaya
+    shortcut yang disalin user sendiri (misalnya yang disematkan di taskbar) tetap punya ikon."""
+    import hashlib
+
+    data = ico_bytes()
+    icon = icon_dir / f"claude-code-mini-{hashlib.sha1(data).hexdigest()[:8]}.ico"
+    for path in {icon, icon_dir / "claude-code-mini.ico", *icon_dir.glob("claude-code-mini-*.ico")}:
+        try:
+            _write_atomic(path, data)
+        except OSError:
+            if path == icon:
+                raise
+    return icon
+
+
 def install_windows_app(launcher: Path = LAUNCHER) -> list[Path]:
-    icon = APP_ICON_DIR / "claude-code-mini.ico"
-    _write_atomic(icon, ico_bytes())
+    icon = win_icon_file()
     made = []
     for lnk, args in win_shortcuts():
         lnk.parent.mkdir(parents=True, exist_ok=True)

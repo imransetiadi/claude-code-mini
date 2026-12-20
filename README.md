@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/logo.svg" width="120" height="120" alt="claude-code-mini logo: an atom with three orbits, a nucleus and three electrons, on a dark rounded tile">
+  <img src="docs/images/logo.svg" width="120" height="120" alt="claude-code-mini logo: a solid dot between two bold angle brackets, white on a blue rounded tile">
 </p>
 
 # claude-code-mini
@@ -1392,10 +1392,11 @@ themes, plus one picture of the other themes side by side (`gui-themes.png`).
   path was replaced with a generic one. The GUI screenshots show a scripted demo session in English
   (`tests/screenshots.py`, no API key).
 - Use of Claude is subject to [Anthropic's terms](https://www.anthropic.com/legal/commercial-terms).
-- The logo is an atom drawn for this project: three orbits, one nucleus and three electrons in a 120° rotational
-  symmetry, flat and two-tone like the rest of the GUI. It is the app icon ([`docs/images/logo.svg`](docs/images/logo.svg)),
-  the mark in the GUI's top bar and start page, and `⚛` in the terminal banner (`✻` still marks what Claude itself
-  is doing, such as `✻ Thinking…`).
+- The logo was drawn for this project: the atom reduced to its core, one solid nucleus held between two bold angle
+  brackets that stand in for the orbits. Two shapes, flat and two-tone like the rest of the GUI, so it stays crisp at
+  16px. It is the app icon ([`docs/images/logo.svg`](docs/images/logo.svg), white on a blue tile) and the mark in the
+  GUI's top bar and start page; the terminal banner keeps `⚛` (`✻` still marks what Claude itself is doing, such as
+  `✻ Thinking…`). [`tools/logo.py`](tools/logo.py) is the single source for every copy.
 - The GUI was audited against [UI/UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill)'s
   priority rules: text contrast of at least 4.5:1 in every theme, a screen-reader status region that announces when
   Claude finishes or asks for permission, the conversation as a `log`, `/command` and `@file` suggestions as a

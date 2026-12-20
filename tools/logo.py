@@ -1,92 +1,45 @@
-"""Logo claude-code-mini: atom tegak dan simetris dengan cincin datar seperti Saturnus.
+"""Logo claude-code-mini: satu inti bulat penuh di antara dua kurung sudut kode (< ● >).
+
+Atomnya disederhanakan sampai ke intinya: orbit menjadi dua kurung sudut tebal berujung bulat, inti tetap bulat
+penuh berwarna aksen. Hanya dua bentuk, tanpa mask dan tanpa garis tipis, jadi tetap tegas di 16px.
 
 Satu sumber untuk semua versi logo. Skrip ini menulis docs/images/logo.svg dan mengganti logo yang tertanam di
 src/gui/page.html (favicon + tanda di bar atas), src/gui/app.js (layar kosong), dan src/80_gui_render.py (halaman login).
 
-    python tools/logo.py            # tulis ulang semua logo, lalu jalankan python tools/build.py
+    python tools/logo.py            # tulis ulang semua logo, lalu python tools/app_icon.py dan python tools/build.py
     python tools/logo.py --preview  # tulis /tmp/ccm-logo-preview.html (semua ukuran, terang & gelap)
 
-Susunan (viewBox 256): cincin belakang -> atom (3 orbit + inti + elektron) -> cincin depan. Orbit diberi celah di
-sekitar elektron dan di bawah cincin depan; cincin belakang diberi celah di bawah orbit, supaya terlihat berlapis
-tanpa bergantung pada warna latar (semua celah memakai mask).
+Ikon aplikasi (ubin): ubin biru penuh dengan tanda putih, supaya tetap terlihat di taskbar gelap maupun terang.
 """
-import math
 import re
 import sys
 import urllib.parse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-FG, ACCENT, TILE, TILE_EDGE = "#EDEDED", "#8AB4FF", "#181818", "#313131"
+TILE, TILE_FG = "#2563EB", "#FFFFFF"        # ubin ikon aplikasi + favicon
+LOGIN_FG, LOGIN_ACCENT = "#E8F3FF", "#38BDFF"  # halaman login (palet Neon space)
 
-C = 128.0
-ATOM = 0.80  # skala atom di dalam cincin
-ORBIT_RX, ORBIT_RY = 106.0, 40.0
-ORBIT_ANGLES = (90, 30, 150)  # satu orbit tegak + dua orbit yang saling bercermin terhadap sumbu tegak
-# elektron di ujung orbit: atas (orbit tegak), kiri-bawah & kanan-bawah -> segitiga sama sisi, simetris kiri-kanan
-ELECTRON_TIPS = ((90, -1), (30, 1), (150, 1))  # (sudut orbit, ujung: +1/-1)
-RING_RX, RING_RY = 124.0, 30.0
+# besar: layar kosong & ubin · kecil (tanda 20-24px di bar atas): garis dan inti sedikit lebih tebal
+#   stroke = tebal kurung, nuc = jari-jari inti, tip = x ujung runcing, arm = x ujung lengan, half = setengah tinggi
+BIG = dict(stroke=32, nuc=34, tip=30, arm=96, half=76)
+SMALL = dict(stroke=36, nuc=32, tip=30, arm=98, half=76)
 
 
-def f(x: float) -> str:
-    return f"{x:.1f}".rstrip("0").rstrip(".")
+def mark(stroke: int, nuc: int, tip: int, arm: int, half: int, fg: str = "", accent: str = "") -> str:
+    """Isi <svg viewBox="0 0 256 256"> (tanpa tag svg). Tanpa fg/accent: warna dari CSS (.lo/.la) untuk GUI."""
+    lo = f' fill="none" stroke="{fg}"' if fg else ' class="lo"'
+    la = f' fill="{accent}"' if accent else ' class="la"'
+    top, bot = 128 - half, 128 + half
+    d = f"M{arm} {top}L{tip} 128L{arm} {bot}M{256 - arm} {top}L{256 - tip} 128L{256 - arm} {bot}"
+    return (f'<path{lo} d="{d}" stroke-width="{stroke}" stroke-linecap="round" stroke-linejoin="round"/>'
+            f'<circle{la} cx="128" cy="128" r="{nuc}"/>')
 
 
-def electrons() -> list[tuple[float, float]]:
-    r = ORBIT_RX * ATOM
-    return [(C + side * r * math.cos(math.radians(a)), C + side * r * math.sin(math.radians(a))) for a, side in ELECTRON_TIPS]
-
-
-def orbits(attrs: str) -> str:
-    """3 orbit atom (sudah diskala)."""
-    tr = f"translate(128 128) scale({ATOM}) translate(-128 -128)"
-    return (f'<g transform="{tr}"{attrs}>'
-            + "".join(f'<ellipse cx="128" cy="128" rx="{f(ORBIT_RX)}" ry="{f(ORBIT_RY)}"'
-                      + (f' transform="rotate({a} 128 128)"' if a else "") + "/>" for a in ORBIT_ANGLES)
-            + "</g>")
-
-
-def ring_half(front: bool, attrs: str) -> str:
-    """Setengah cincin: depan = bagian bawah (lebih dekat ke kita), belakang = bagian atas."""
-    sweep = 1 if front else 0
-    d = f"M{f(C + RING_RX)} 128A{f(RING_RX)} {f(RING_RY)} 0 0 {sweep} {f(C - RING_RX)} 128"
-    return f'<path d="{d}"{attrs}/>'
-
-
-def mark(uid: str, stroke: float, ring: float, e_r: float, nuc: float, gap: float, classes: bool) -> str:
-    """Isi <svg viewBox="0 0 256 256"> (tanpa tag svg). classes=True: warna dari CSS (.lo/.la/.lr) untuk GUI."""
-    lo = ' class="lo"' if classes else f' fill="none" stroke="{FG}"'
-    la = ' class="la"' if classes else f' fill="{ACCENT}"'
-    lr = ' class="lr"' if classes else f' fill="none" stroke="{ACCENT}"'
-    es = electrons()
-    box = 'maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256"'
-    white = '<rect width="256" height="256" fill="#fff"/>'
-    # mask atom: celah di sekitar elektron + di bawah cincin depan
-    m_atom = (f'<mask id="{uid}a" {box}>{white}<g fill="#000">'
-              + "".join(f'<circle cx="{f(x)}" cy="{f(y)}" r="{f(e_r + gap)}"/>' for x, y in es) + "</g>"
-              + ring_half(True, f' fill="none" stroke="#000" stroke-width="{f(ring + 2 * gap)}"') + "</mask>")
-    # mask cincin belakang: celah di bawah orbit, inti, dan elektron
-    m_back = (f'<mask id="{uid}b" {box}>{white}'
-              + orbits(f' fill="none" stroke="#000" stroke-width="{f((stroke + 2 * gap) / ATOM)}"')
-              + f'<g fill="#000"><circle cx="128" cy="128" r="{f(nuc + gap)}"/>'
-              + "".join(f'<circle cx="{f(x)}" cy="{f(y)}" r="{f(e_r + gap)}"/>' for x, y in es) + "</g></mask>")
-    return (m_atom + m_back
-            + f'<g mask="url(#{uid}b)">' + ring_half(False, f'{lr} stroke-width="{f(ring)}" stroke-linecap="round"') + "</g>"
-            + f'<g mask="url(#{uid}a)">' + orbits(f'{lo} stroke-width="{f(stroke / ATOM)}"') + "</g>"
-            + f'<g{la}><circle cx="128" cy="128" r="{f(nuc)}"/>'
-            + "".join(f'<circle cx="{f(x)}" cy="{f(y)}" r="{f(e_r)}"/>' for x, y in es) + "</g>"
-            + ring_half(True, f'{lr} stroke-width="{f(ring)}" stroke-linecap="round"'))
-
-
-# besar: logo.svg / favicon / layar kosong · kecil (ikon 20-24px): garis & titik lebih tebal
-BIG = dict(stroke=12, ring=11, e_r=11, nuc=19, gap=6)
-SMALL = dict(stroke=16, ring=15, e_r=15, nuc=23, gap=7)
-
-
-def tile(uid: str = "c") -> str:
+def tile() -> str:
     return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="claude-code-mini">'
-            f'<rect x="4" y="4" width="504" height="504" rx="112" fill="{TILE}" stroke="{TILE_EDGE}" stroke-width="8"/>'
-            '<g transform="translate(51.2 51.2) scale(1.6)">' + mark(uid, classes=False, **BIG) + "</g></svg>")
+            f'<rect width="512" height="512" rx="116" fill="{TILE}"/>'
+            '<g transform="translate(64 64) scale(1.5)">' + mark(fg=TILE_FG, accent=TILE_FG, **BIG) + "</g></svg>")
 
 
 def favicon() -> str:
@@ -106,26 +59,27 @@ def main() -> None:
         rows = []
         for bg, cls in (("#0f0f0f", "dark"), ("#ffffff", "light")):
             fg = "#EDEDED" if cls == "dark" else "#171717"
-            acc = "#8AB4FF" if cls == "dark" else "#2563EB"
-            style = f".{cls} .lo{{fill:none;stroke:{fg}}}.{cls} .la{{fill:{acc}}}.{cls} .lr{{fill:none;stroke:{acc}}}"
-            cells = "".join(f'<svg viewBox="0 0 256 256" width="{s}" height="{s}">{mark(f"p{cls}{s}", classes=True, **(SMALL if s < 40 else BIG))}</svg>'
+            acc = "#8AB4FF" if cls == "dark" else "#1D4ED8"
+            style = f".{cls} .lo{{fill:none;stroke:{fg}}}.{cls} .la{{fill:{acc}}}"
+            cells = "".join(f'<svg viewBox="0 0 256 256" width="{s}" height="{s}">{mark(**(SMALL if s < 40 else BIG))}</svg>'
                             for s in (16, 20, 24, 32, 64, 128))
-            rows.append(f'<div class="{cls}" style="background:{bg};padding:24px;display:flex;gap:24px;align-items:center"><style>{style}</style>{cells}</div>')
+            icons = "".join(f'<img src="{favicon()}" width="{s}" height="{s}">' for s in (16, 24, 32, 48, 128))
+            rows.append(f'<div class="{cls}" style="background:{bg};padding:24px;display:flex;gap:24px;align-items:center">'
+                        f'<style>{style}</style>{cells}{icons}</div>')
         Path("/tmp/ccm-logo-preview.html").write_text(
-            f'<html><body style="margin:0">{"".join(rows)}<div style="padding:24px;background:#333">'
-            f'<img src="{favicon()}" width="256"><img src="{favicon()}" width="32"></div></body></html>', encoding="utf-8")
+            f'<html><body style="margin:0">{"".join(rows)}</body></html>', encoding="utf-8")
         print("/tmp/ccm-logo-preview.html")
         return
     (ROOT / "docs/images/logo.svg").write_text(tile() + "\n", encoding="utf-8", newline="\n")
     page = ROOT / "src/gui/page.html"
     sub(page, r'<link rel="icon" href="data:image/svg\+xml,[^"]*">', f'<link rel="icon" href="{favicon()}">')
     sub(page, r'(<div class="brand">)<svg class="logo" viewBox="0 0 256 256" aria-hidden="true">.*?</svg>',
-        '<div class="brand"><svg class="logo" viewBox="0 0 256 256" aria-hidden="true">' + mark("lgs", classes=True, **SMALL) + "</svg>")
+        '<div class="brand"><svg class="logo" viewBox="0 0 256 256" aria-hidden="true">' + mark(**SMALL) + "</svg>")
     sub(ROOT / "src/gui/app.js", r"const LOGO = '<svg class=\"logo\" viewBox=\"0 0 256 256\" aria-hidden=\"true\">.*?</svg>';",
-        "const LOGO = '<svg class=\"logo\" viewBox=\"0 0 256 256\" aria-hidden=\"true\">" + mark("lgm", classes=True, **BIG) + "</svg>';")
+        "const LOGO = '<svg class=\"logo\" viewBox=\"0 0 256 256\" aria-hidden=\"true\">" + mark(**BIG) + "</svg>';")
     sub(ROOT / "src/80_gui_render.py", r'(<svg viewBox="0 0 256 256" width="24" height="24" aria-hidden="true" style="vertical-align:-5px;margin-right:8px">).*?</svg>',
         '<svg viewBox="0 0 256 256" width="24" height="24" aria-hidden="true" style="vertical-align:-5px;margin-right:8px">'
-        + mark("lk", classes=False, **SMALL) + "</svg>")
+        + mark(fg=LOGIN_FG, accent=LOGIN_ACCENT, **SMALL) + "</svg>")
     print("✓ logo diperbarui: docs/images/logo.svg, src/gui/page.html, src/gui/app.js, src/80_gui_render.py")
 
 

@@ -163,8 +163,8 @@ header { position: relative; display: flex; align-items: center; gap: 12px; padd
   backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-bottom: 1px solid var(--border); flex-wrap: wrap; z-index: 6; }
 /* Title 4: 14/20 medium */
 .brand { font: 600 14px/20px var(--sans); display: flex; align-items: center; gap: 8px; white-space: nowrap; }
-/* logo atom: orbit mengikuti warna teks, inti & elektron warna aksen */
-.logo { display: block; flex: none; color: var(--text); } .logo .lo { fill: none; stroke: currentColor; } .logo .la { fill: var(--accent); } .logo .lr { fill: none; stroke: var(--accent); }
+/* logo: dua kurung sudut mengikuti warna teks, inti bulat warna aksen */
+.logo { display: block; flex: none; color: var(--text); } .logo .lo { fill: none; stroke: currentColor; } .logo .la { fill: var(--accent); }
 .brand .logo { width: 20px; height: 20px; }
 .repo { color: var(--muted); font: 400 12px/16px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
 .actions { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
@@ -942,3 +942,33 @@ textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: el
 /* cost table: quiet header, no rule under the last row */
 #usage th { color: var(--muted); font-weight: 500; border-bottom-color: var(--border2); }
 #usage tbody tr:last-child td { border-bottom: 0; }
+
+/* ================================================================ alignment pass: neighbours share one size and one centre line
+   Found by measuring every button row on the rendered page (height, centre line, icon size), not by eye. */
+/* message box: the microphone is the same 40px tile as the paperclip next to it and the Send button (it was a 32px
+   button in a row aligned to the bottom, so it sat 4px lower), and its lines are as thin as the other icons */
+#attach, #mic { width: 40px; height: 40px; border-radius: 12px; }
+#attach svg, #mic svg { width: 20px; height: 20px; }
+/* panel headers: the text button is as tall as the icon buttons beside it */
+.side-head button:not(.iconbtn) { min-height: 32px; padding: 4px 12px; }
+/* start page: every idea card starts its icon, title and description at the same height, so they line up across a
+   row whatever the length of the neighbour's text (a short card used to stretch the gap under its title); the icon
+   tile is centred on the title plus one line of description */
+.empty .ideas button { align-content: start; }
+.empty .ideas .ico { margin-top: 3px; }
+/* the branch mark in "just now · main" and in the Changes summary is the same branch icon as in the top bar */
+.ic.br { width: 12px; height: 12px; vertical-align: -1px; margin-right: 3px; }
+/* under the message box: the hint line, the model button and the status pills start and end exactly where the box
+   does (they were inset by 2px and 4px, which read as a near miss) */
+footer { padding: 8px 0 0; } .hintkeys { padding: 8px 0 0; } .rows { padding: 0 0 8px; } #chips { padding: 0 0 8px; }
+/* sidebar: conversation titles start on the same line as "Chat history" and the date headings (they were 2px in) */
+.sess .open { padding-left: 6px; }
+/* dialogs: the close icon ends near the right edge of the content below it (its 32px hit area hangs into the margin) */
+.uhead .iconbtn { margin-right: -8px; }
+/* touch screens: neighbours grow together (the theme button stayed 32px beside a 40px More button, the context pill
+   26px beside a 36px cost pill, "+ New" 32px beside a 40px icon button) */
+@media (pointer: coarse) {
+  header .actions #themebtn { width: 40px; height: 40px; }
+  footer .pill { min-height: 36px; }
+  .side-head button:not(.iconbtn) { min-height: 40px; }
+}

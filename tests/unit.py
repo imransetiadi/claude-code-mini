@@ -1128,6 +1128,13 @@ try:
           and _struct.unpack(">II", png512[16:24]) == (512, 512))
     check("A2 .ico: header benar, satu gambar PNG di offset 22",
           ico[:6] == b"\0\0\1\0\1\0" and _struct.unpack("<II", ico[14:22]) == (len(png256), 22) and ico[22:] == png256)
+    wdir = appdir / "winicons"; wdir.mkdir()
+    (wdir / "claude-code-mini.ico").write_bytes(b"old"); (wdir / "claude-code-mini-deadbeef.ico").write_bytes(b"old")
+    wico = ng.win_icon_file(wdir)
+    check("A2b Windows: nama .ico ikut isi ikon (cache ikon Windows per path), file .ico lama ikut ditimpa",
+          wico.name.startswith("claude-code-mini-") and len(wico.stem) == len("claude-code-mini-") + 8 and wico.read_bytes() == ico
+          and (wdir / "claude-code-mini.ico").read_bytes() == ico and (wdir / "claude-code-mini-deadbeef.ico").read_bytes() == ico
+          and ng.win_icon_file(wdir) == wico, wico.name)
     icns = ng.icns_bytes()
     check("A3 .icns: magic + panjang total + ic08/ic09", icns[:4] == b"icns"
           and _struct.unpack(">I", icns[4:8])[0] == len(icns) and icns[8:12] == b"ic08" and b"ic09" in icns)

@@ -282,9 +282,10 @@ def test_flow(g):
           and 'aria-autocomplete="list" aria-controls="sugg"' in page_html and 'id="sugg" role="listbox"' in page_html
           and 'id="errtoast" class="toast on" role="alert"' in page_html and "e.isComposing || e.keyCode === 229" in page_html
           and "--faint:#8399C2" in page_html and "--faint:#6B6B73" in page_html, "atribut aksesibilitas hilang")
-    check("G29 logo atom bercincin: favicon SVG (3 orbit + inti + elektron + cincin), tanda di bar atas dan layar kosong",
-          icon and icon.group(1).count("%3Cellipse") >= 3 and icon.group(1).count("%3Ccircle") >= 4
-          and icon.group(1).count("%3Cpath") >= 2 and 'class="lr"' in page_html
+    check("G29 logo kurung sudut + inti: favicon SVG (ubin, 1 path kurung, 1 inti), tanda di bar atas dan layar kosong",
+          icon and icon.group(1).count("%3Cpath") == 1 and icon.group(1).count("%3Ccircle") == 1
+          and "%3Cellipse" not in icon.group(1) and "%3Cmask" not in icon.group(1)
+          and page_html.count('<path class="lo" d="M') >= 2 and page_html.count('<circle class="la" cx="128" cy="128"') >= 2
           and '<div class="brand"><svg class="logo"' in page_html and "const LOGO = '<svg class=\"logo\"" in page_html
           and 'class="star"' not in page_html, (icon.group(1)[:200] if icon else "tanpa favicon"))
 
