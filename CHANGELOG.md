@@ -9,6 +9,37 @@ To release: bump `VERSION` in `src/00_bootstrap.py`, add a section here, run `py
 tag `vX.Y.Z` on `main`. The release workflow checks that the tag matches `VERSION` and publishes the release with this
 section as its notes.
 
+## [1.1.2] - 2026-12-20
+
+A new logo, and an alignment pass over every icon in the browser GUI: each one was measured on the rendered page (the
+painted pixels, not just the box around them) at phone, tablet and desktop widths.
+
+### New
+
+- **A new logo**: one solid dot between two bold angle brackets. It is the atom reduced to its core, with the orbits
+  drawn as code brackets: two shapes instead of a dozen thin lines, so it stays crisp at 16px. It replaces the old
+  mark in the top bar, on the start page, next to "Claude" in the conversation, on the sign-in page, in the browser
+  tab, and as the app icon (white on a solid blue tile, visible on dark and light taskbars alike).
+
+### Fixed
+
+- **Message box**: the microphone sat 4px lower than the paperclip next to it, in a smaller button and in a different
+  drawing style. Attach, dictate and send are now the same size on one line, and the box keeps the same gap above
+  and below them (it was 7px above, 5px below).
+- **Windows**: the Start menu and desktop shortcuts pick up a changed icon on `--update` (Windows remembers an icon
+  by its file path, so the icon file is now named after its content).
+
+### Improved
+
+- Every icon comes from one family again: MCP servers, Open on your phone, the pin star, Find bugs and the git
+  branch mark (it was the text character `⎇`, which looked different in every font) are drawn like the rest.
+- The lines under the message box start and end exactly at its edges, "+ New" is as tall as the button beside it,
+  conversation titles line up with "Chat history", and the close button of the cost dashboard lines up with its
+  content.
+- Start page: the icons of two ideas in one row sit on the same line, also when one description wraps.
+- Touch screens: the theme button is as large as its neighbours, and the pills under the message box are easier to
+  hit.
+
 ## [1.1.1] - 2026-12-20
 
 A design pass over the browser GUI. Every screen was rendered in all seven themes at phone, tablet and desktop
