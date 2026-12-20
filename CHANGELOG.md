@@ -9,9 +9,58 @@ To release: bump `VERSION` in `src/00_bootstrap.py`, add a section here, run `py
 tag `vX.Y.Z` on `main`. The release workflow checks that the tag matches `VERSION` and publishes the release with this
 section as its notes.
 
-## [Unreleased]
+## [1.1.0] - 2026-12-20
 
-The result of a full audit of the app (features, design, UI/UX, behaviour, security, accessibility), plus new themes.
+Eighteen new features, the result of a full audit of the app (features, design, UI/UX, behaviour, security,
+accessibility), and new themes.
+
+### New
+
+- **Spending limits per day and month**: `/budget day 5`, `/budget month 50` (or `CCMINI_BUDGET_DAY` /
+  `CCMINI_BUDGET_MONTH`). A warning at 80%; at 100% new messages are refused until the period ends or you raise the
+  limit. The GUI's cost dashboard shows the limits.
+- **Notifications on your phone**: `/notify` with an ntfy topic, a Telegram bot, Slack, Discord or any webhook, when
+  Claude finishes a long turn, needs your answer, or a limit is reached. Only the folder name, duration and cost are
+  sent.
+- **Search inside conversations**: `/search <words>` (`--all` for every folder), and the GUI sidebar's search box now
+  also finds matches inside messages.
+- **Command palette in the GUI** (Ctrl+K / ⌘K): actions, commands, conversations, prompts, project actions, themes,
+  files, issues and projects in one search box.
+- **`/issue`**: list open issues, or `/issue 12` to create a branch and hand the issue to Claude; `/pr` then adds
+  `Closes #12`.
+- **Accept or discard changes per file and per hunk** in the GUI's Changes panel; **Commit** commits only the ticked
+  files.
+- **Switch project and pin conversations** in the GUI: a new conversation in another folder without restarting, and
+  a star to keep a conversation at the top of the sidebar.
+- **Saved prompts**: `/prompts`, `/prompts save <name>: <text>`, and `"prompts"` in `.claude-code-mini.json`; shown
+  on the GUI's start page and in the palette.
+- **QR code for the phone**: with `--gui --host`, the address is printed as a QR code in the terminal and shown under
+  **⋯ → Open on your phone**.
+- **Prompt-cache numbers**: `/cost` and the dashboard show how much input was read from the cache and roughly what
+  that saved.
+- **`/export name.html`**: the conversation as one self-contained web page.
+- **Task queue**: `/queue add`, `/queue load <file>`, `/queue run` (optionally one worktree per task), and
+  `claude-code-mini --queue tasks.txt` without a session.
+- **Pull request review**: `/pr review [number]`, and `/pr review post` to post it as a comment after you approve
+  the text.
+- **MCP servers from the app**: `/mcp add`, `remove`, `on`, `off`, `reconnect`, and an MCP panel in the GUI.
+- **File viewer in the GUI**: click a file name in an answer (or the eye in the Changes panel) to read the file with
+  line numbers; click a line number to reference it.
+- **Voice input in the GUI**: a microphone button that dictates into the message box, using the browser's speech
+  recognition.
+- **`/compare <model> <model> <task>`**: the same task with two models, each in its own worktree; `/compare diff`
+  and `/compare pick` to look at and keep a result.
+- **GitLab**: `/pr`, `/pr watch`, `/pr review` and `/issue` work with `glab` and merge requests when the remote is a
+  GitLab one (`CCMINI_FORGE` to force it). Tested against a stand-in for `glab`, not a real GitLab server.
+
+### Changed
+
+- `runOnWorktreeCreate` commands are shown and confirmed before they run in a new worktree (run and remember for
+  this repository, run once, or don't run); without anyone to ask they are not run. `CCMINI_TRUST_SETUP=1` restores
+  the old behaviour.
+- `usage.jsonl` is trimmed automatically when it passes 2 MB.
+- Diff line numbers in the GUI can be reached and used from the keyboard (Tab, ↑/↓, Enter).
+- The GUI allows the microphone for its own page only (`Permissions-Policy: microphone=(self)`), for voice input.
 
 ### Themes
 
@@ -24,6 +73,8 @@ The result of a full audit of the app (features, design, UI/UX, behaviour, secur
 
 ### Fixed
 
+- A file edited right after a commit, to the same size and within the same second, was missing from the change
+  summary and `/diff`.
 - `--budget`, `--port` and `--buffer-mb` refuse values that make no sense (`--budget 0`, `-1` or `nan`,
   `--port 99999`, `--buffer-mb 0`) with a clear message. Before, they ended in a Python traceback, a misleading
   "the Claude Code engine failed to start", or (`--budget 0`) silently meant "no budget".
@@ -96,4 +147,5 @@ The first numbered release. Everything below is in it.
 - Tested on every change on macOS, Ubuntu (Python 3.10 and 3.13) and Windows Server 2025, with a local fake API: no key
   and no cost.
 
+[1.1.0]: https://github.com/imransetiadi/claude-code-mini/releases/tag/v1.1.0
 [1.0.0]: https://github.com/imransetiadi/claude-code-mini/releases/tag/v1.0.0

@@ -36,7 +36,8 @@ and CI. The examples come from real sessions on macOS and Ubuntu 26.04. Windows 
 19. [FAQ](#19-faq)
 20. [Git: changes, commits, pull requests, worktrees](#20-git-changes-commits-pull-requests-worktrees)
 21. [Parallel conversations (GUI and terminal)](#21-parallel-conversations-gui-and-terminal)
-22. [Appendix](#22-appendix)
+22. [More tools: budgets, notifications, search, issues, queue](#22-more-tools-budgets-notifications-search-issues-queue)
+23. [Appendix](#23-appendix)
 
 ---
 
@@ -1623,7 +1624,135 @@ shows in the cost dashboard and `/cost`, not in the session total in the toolbar
 ones. The bottom bar shows `this conversation's cost · all $…`. Once the total is used up, running turns are
 stopped and new messages are refused.
 
-## 22. Appendix
+## 22. More tools: budgets, notifications, search, issues, queue
+
+**Spending limits per day and month.** `--budget` caps one session; `/budget` caps the days and months across every
+session on this computer:
+
+```text
+/budget day 5        at most $5 per day
+/budget month 50     at most $50 per calendar month
+/budget              show what is set and how much is used
+/budget day off      remove a limit
+```
+
+You get a warning at 80%. At 100% the turn that is running finishes, and new messages are refused until the next day
+or month (or until you raise the limit); what you typed is put back in the message box. Amounts come from the local
+cost record, so they are an estimate, and your official bill is in the Anthropic Console. `CCMINI_BUDGET_DAY` and
+`CCMINI_BUDGET_MONTH` set the same limits from the environment, handy for scripts and CI.
+
+**Notifications on your phone.** `/notify` sends a short message when Claude finishes a long turn, needs your answer,
+or a spending limit is reached:
+
+```text
+/notify ntfy:my-secret-topic                    the free ntfy app (subscribe to the same topic on your phone)
+/notify telegram:<bot token>/<chat id>          a Telegram bot
+/notify https://hooks.slack.com/services/...    Slack, Discord, or any webhook URL (it gets JSON)
+/notify test                                    send one now
+/notify off
+```
+
+The message holds only the project folder's name, how long the turn took and what it cost: never your prompts or
+Claude's answers. The address is a secret (anyone who knows an ntfy topic can read it), so it is stored in a file
+only you can read and is masked in `--doctor --bundle`. `CCMINI_NOTIFY_URL` sets it from the environment and
+`CCMINI_NO_NOTIFY=1` turns it off.
+
+**Find an old conversation by what was said.** `/search login bug` lists the conversations in this folder that
+contain all those words, with the matching line; `/search --all login bug` looks in every project folder. Pick one
+with `/resume`. In the GUI, type three or more letters in the sidebar's search box: matches inside messages appear
+under **In messages**.
+
+**Saved prompts.** `/prompts` lists ready-made prompts, `/prompts 2` (or its name) sends one, and
+`/prompts save review: Review the last change for bugs and edge cases` keeps your own (`/prompts remove review`
+deletes it). A project can ship its own in `.claude-code-mini.json`:
+
+```json
+{ "prompts": [ { "name": "Release notes", "prompt": "Write release notes from the commits since the last tag.",
+                 "description": "from git log" } ] }
+```
+
+In the GUI the first four appear on the start page next to the built-in ideas, and all of them in the command
+palette.
+
+**Work on an issue, review a pull request.** With the GitHub CLI (`gh`) signed in:
+
+| Command | What it does |
+|---|---|
+| `/issue` | List the open issues |
+| `/issue 12` | Create the branch `ccm/issue-12-<title>` (when you are on the main branch) and hand the issue, with its comments, to Claude as the task. A later `/pr` adds `Closes #12` |
+| `/pr review 34` | Claude reviews pull request 34 (description, diff, comments) and reports what it finds. Without a number: this branch's pull request |
+| `/pr review post` | Post that review as a comment on the pull request, after you approve the text |
+
+**GitLab.** When the `origin` remote points at GitLab, `/pr`, `/pr watch`, `/pr review` and `/issue` use the GitLab
+CLI (`glab`) and merge requests instead. `CCMINI_FORGE=gitlab` (or `github`) forces the choice, for a self-hosted
+server whose address doesn't contain "gitlab". GitLab support is tested against a stand-in for `glab`, not against a
+real GitLab server, so please report anything that behaves differently.
+
+**A queue of tasks that runs unattended.** Tasks run one after another in the background, each as its own Claude
+process, while you keep working:
+
+```text
+/queue add update the dependencies and run the tests
+/queue add write tests for the parser
+/queue load tasks.txt        one task per line; blank lines and # comments are skipped
+/queue run                   start (add --worktree to give every task its own worktree)
+/queue                       what is waiting, running, and done, with the cost of each
+/queue stop · /queue clear
+```
+
+Without a session at all: `claude-code-mini --queue tasks.txt` runs every line as a `-p` run and exits with code 0
+when all of them succeeded. Queued tasks can't ask you anything, so they run in `acceptEdits` mode unless you pass
+another `--mode`; daily and monthly limits still apply.
+
+**Compare two models on one task.** `/compare sonnet opus fix the flaky login test` runs the task twice, each model
+in its own worktree. `/compare` shows both results side by side (time, cost, files changed), `/compare diff 2` shows
+what the second one changed, and `/compare pick 2` brings that version into your folder. You pay for both runs.
+
+**MCP servers.** `/mcp` shows the project's servers and their status.
+`/mcp add docs https://example.com/mcp` or `/mcp add files npx -y @modelcontextprotocol/server-filesystem .` writes
+one to `.mcp.json` (it is loaded from the next conversation on), `/mcp remove docs` deletes it, and `/mcp off docs`,
+`/mcp on docs` and `/mcp reconnect docs` act on a running server right away.
+
+**Export as a web page.** `/export notes.html` saves the conversation as one self-contained HTML file that opens in
+any browser and prints well; `/export notes.md` stays Markdown.
+
+**Setup commands are confirmed first.** Actions with `"runOnWorktreeCreate": true` come from a file in the
+repository, so before they run in a new worktree you are shown the commands and asked: run and don't ask again for
+this repository, run this time only, or don't run. You are asked again when the commands change. Without anyone to
+ask (`-p`, `--queue`) they are not run. `CCMINI_TRUST_SETUP=1` skips the question, for automation in repositories you
+trust.
+
+**The cost record stays small.** `usage.jsonl` is trimmed automatically once it passes 2 MB: entries older than 400
+days go first. It now also records token counts, so `/cost` and the GUI dashboard show how much of your input was
+read from the prompt cache and roughly what that saved.
+
+**More in the GUI.**
+
+- **Command palette**: Ctrl+K (⌘K on a Mac) opens a search box over everything: actions, slash commands,
+  conversations, saved prompts, project actions, themes. **Open a file…**, **Switch project…** and **Work on an
+  issue…** continue in the same box. It is also under **⋯**.
+- **Accept or discard changes**: in the **Changes** panel every file has a tick box, an eye (open the file) and a
+  discard button, and every part of a diff (hunk) has its own **Discard**. **Commit** commits only the ticked files.
+  Discarding puts the file back as it was and can't be undone; it works in **Last turn** and **Uncommitted**.
+- **File viewer**: click a file name in Claude's answer (such as `src/app.py:42`) to read the file with line
+  numbers, scrolled to that line. Click a line number to reference it in your message. Only files inside the project
+  folder open.
+- **Line numbers from the keyboard**: in a diff or the file viewer, Tab to a line number, move with ↑/↓ (Page
+  Up/Down, Home, End), and press Enter to reference that line.
+- **Voice input**: the microphone button dictates into the message box, in the interface language. It uses the
+  browser's own speech recognition (Chrome, Edge, Safari), which may send the audio to the browser maker's servers
+  (Chrome sends it to Google), and it needs `localhost` or https. The button is hidden where the browser has none.
+- **Switch project, pin conversations**: **⋯ → Switch project** opens a new conversation in another folder you used
+  before (or a path you type) without stopping the others. The star on a conversation in the sidebar pins it to the
+  top.
+- **MCP servers** and **Open on your phone** under **⋯**: add, switch off or remove MCP servers; and with `--host`,
+  a QR code of the address to scan with your phone. The same QR code is printed in the terminal at start
+  (`CCMINI_NO_QR=1` turns that off).
+- **Cost dashboard**: also shows your daily and monthly limits and the prompt-cache savings.
+
+---
+
+## 23. Appendix
 
 ### A. Command-line options
 
@@ -1638,6 +1767,7 @@ usage: claude-code-mini [-h] [--model MODEL]
                         [--set-key] [--doctor] [--bundle] [--user-settings]
                         [--version] [--gui] [--port PORT] [--no-browser]
                         [--host ADDRESS] [--allow-host NAME] [-w [NAME]]
+                        [--queue FILE]
                         [repo]
 ```
 
@@ -1671,6 +1801,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `--host ADDRESS` | GUI: reachable from a phone/other computer: `tailscale`, an IP, or `0.0.0.0` (section 16.2) |
 | `--allow-host NAME` | GUI with `--host`: an extra accepted host name |
 | `-w`, `--worktree [NAME]` | work in a separate git worktree on branch `ccm/NAME` (section 20) |
+| `--queue FILE` | run every line of FILE as its own one-shot task, one after another (section 22) |
 
 ### B. In-session commands
 
@@ -1708,6 +1839,15 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `/worktree [remove <name>\|prune]` | list / remove / clean up worktrees |
 | `/limit [auto\|manual\|ask\|cancel\|now]` | what happens on an API limit (section 8.5) |
 | `/paralel <task>` / `/paralel` / `/paralel 2` | another task in the background / list / result (alias `/parallel`; section 21) |
+| `/budget [day\|month <amount\|off>]` | daily and monthly spending limits (section 22) |
+| `/notify [<address>\|test\|off]` | notifications on your phone (section 22) |
+| `/search [--all] <words>` | find earlier conversations by what was said (section 22) |
+| `/prompts [name\|number]` / `/prompts save <name>: <text>` | ready-made prompts (section 22) |
+| `/issue [number]` | open issues / work on one in its own branch (section 22) |
+| `/pr review [number]` / `/pr review post` | Claude reviews a pull request / post the review (section 22) |
+| `/queue [add <task>\|load <file>\|run\|stop\|clear]` | tasks run one after another in the background (section 22) |
+| `/compare <model> <model> <task>` / `/compare diff <n>` / `/compare pick <n>` | one task, two models (section 22) |
+| `/mcp [add\|remove\|on\|off\|reconnect] …` | MCP servers and their status (section 22) |
 | `/clear` | start a new conversation |
 | `/exit` (or `/quit`) | quit |
 
@@ -1771,6 +1911,11 @@ If `XDG_DATA_HOME` is set, the data folder moves to `$XDG_DATA_HOME/claude-code-
 | `XDG_DATA_HOME` | where the data folder lives (default: `~/.local/share`) |
 | `CCMINI_NO_ARROWS=1` | use the plain typed prompt instead of arrow-key menus |
 | `CCMINI_NO_TURN_DIFF=1` | turn off the per-turn change summary (section 20) |
+| `CCMINI_BUDGET_DAY`, `CCMINI_BUDGET_MONTH` | daily and monthly spending limits in dollars (section 22) |
+| `CCMINI_NOTIFY_URL` | where phone notifications go; `CCMINI_NO_NOTIFY=1` turns them off (section 22) |
+| `CCMINI_FORGE=gitlab` | use GitLab (`glab`) or `github` (`gh`) for `/pr` and `/issue`, whatever the remote looks like |
+| `CCMINI_TRUST_SETUP=1` | run `runOnWorktreeCreate` commands without asking (section 22) |
+| `CCMINI_NO_QR=1` | don't print the QR code in the terminal with `--gui --host` |
 
 ## License
 
