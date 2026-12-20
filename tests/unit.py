@@ -1392,6 +1392,100 @@ check("F23 kode QR stabil untuk teks yang sama (modulnya sudah dicek bisa dipind
       digest == "4b78dc1d9274daf4" and ng.qr_matrix("x" * 231) is None and ng.qr_text("x" * 231) == ""
       and len(ng.qr_text("https://example.com/").splitlines()) == (len(ng.qr_matrix("https://example.com/")) + 4 + 1) // 2, digest)
 
+# ---------- fitur baru: /search, /prompts, /mcp add/remove, /export .html ----------
+from types import SimpleNamespace as _NS
+_repo = Path(_tf.mkdtemp())
+def _sm(kind, text, **kw):
+    return _NS(type=kind, uuid="u", session_id="s", message={"content": text}, parent_tool_use_id=kw.get("parent"))
+_convs = {
+    "aaaaaaaa-1": ("Perbaikan login", str(_repo), [_sm("user", "tolong perbaiki Timeout di halaman login"),
+                                                    _sm("assistant", "Penyebabnya batas waktu sesi 30 detik di auth.py."),
+                                                    _sm("user", "<system-reminder>login timeout rahasia</system-reminder>")]),
+    "bbbbbbbb-2": ("Tambah tes", str(_repo), [_sm("user", "tulis tes untuk kalkulator"), _sm("assistant", "Sudah, 4 tes lulus.")]),
+    "cccccccc-3": ("Proyek lain", "/tmp/proyek-lain", [_sm("user", "kenapa login gagal di staging?")]),
+}
+_ls, _gm = ng.list_sessions, ng.get_session_messages
+ng.list_sessions = lambda directory=None, limit=None: [
+    _NS(session_id=k, summary=v[0], custom_title=None, first_prompt="", last_modified=int(time.time() * 1000), git_branch="", cwd=v[1])
+    for k, v in _convs.items() if directory is None or v[1] == directory]
+ng.get_session_messages = lambda sid, directory=None: _convs[sid][2]
+hits = ng.search_sessions(_repo, "LOGIN timeout")
+check("S1 /search menemukan percakapan dari isinya (semua kata, huruf besar/kecil diabaikan), hanya di folder ini",
+      [h["id"] for h in hits] == ["aaaaaaaa-1"] and hits[0]["role"] == "user" and "Timeout" in hits[0]["snippet"]
+      and hits[0]["count"] == 1, repr(hits))
+check("S2 obrolan internal mesin tidak ikut dicari; kata yang hanya ada di jawaban Claude tetap ketemu",
+      ng.search_sessions(_repo, "rahasia") == [] and ng.search_sessions(_repo, "auth.py")[0]["role"] == "assistant")
+hits = ng.search_sessions(_repo, "login", everywhere=True)
+check("S3 /search --all mencakup folder proyek lain dan menandai mana yang bukan folder ini",
+      [h["id"] for h in hits] == ["aaaaaaaa-1", "cccccccc-3"] and [h["here"] for h in hits] == [True, False]
+      and hits[1]["cwd"] == "/tmp/proyek-lain", repr(hits))
+check("S4 judul percakapan ikut dicari; query kosong = tidak ada hasil",
+      [h["id"] for h in ng.search_sessions(_repo, "tambah tes")] == ["bbbbbbbb-2"] and ng.search_sessions(_repo, "  ") == [])
+ui = mkui(); ui.repo = _repo
+out = capture(lambda: ng.asyncio.run(ng.search_command(ui, "--all login")))
+check("S5 hasil /search: cuplikan, /resume untuk folder ini, perintah --resume lengkap untuk folder lain",
+      "/resume aaaaaaaa-1" in out and "--resume cccccccc-3" in out and "proyek-lain" in out, out)
+check("S6 potongan teks berpusat di kata yang cocok dan diberi elipsis", ng.snippet("a " * 200 + "JARUM " + "b " * 200, ["jarum"]).startswith("…")
+      and "JARUM" in ng.snippet("a " * 200 + "JARUM " + "b " * 200, ["jarum"]))
+
+(_repo / ".claude-code-mini.json").write_text(ng.json.dumps({"scripts": [{"name": "Test", "command": "true"}], "prompts": [
+    {"name": "Checklist rilis", "prompt": "Jalankan checklist rilis.", "description": "sebelum tag"}, {"name": "", "prompt": "x"}, "rusak"]}), encoding="utf-8")
+ng.save_pref("prompts", None)
+items = ng.load_prompts(_repo)
+check("P1 prompt proyek dibaca dari .claude-code-mini.json (entri rusak dilewati), aksi proyek tetap terbaca",
+      [(p["name"], p["source"]) for p in items] == [("Checklist rilis", ".claude-code-mini.json")] and ng.load_actions(_repo)[0][0]["name"] == "Test", repr(items))
+out = capture(lambda: ng.prompts_command(ui, "save Tinjau: tinjau perubahan terakhir: fokus ke keamanan"))
+items = ng.load_prompts(_repo)
+check("P2 /prompts save <nama>: <teks> menyimpan prompt sendiri (titik dua di dalam teks tetap utuh)",
+      items[-1] == {"name": "Tinjau", "prompt": "tinjau perubahan terakhir: fokus ke keamanan", "description": "", "source": "saved"}, repr(items))
+check("P3 /prompts <nomor|nama> mengembalikan teksnya untuk dikirim; nama yang tidak ada tidak mengirim apa pun",
+      ng.prompts_command(ui, "1") == ("send", "Jalankan checklist rilis.") and ng.prompts_command(ui, "tinjau") == ("send", "tinjau perubahan terakhir: fokus ke keamanan")
+      and ng.prompts_command(ui, "checklist-rilis")[0] == "send" and ng.prompts_command(ui, "entah") is None)
+out = capture(lambda: ng.prompts_command(ui, "")) + capture(lambda: ng.prompts_command(ui, "remove tinjau"))
+check("P4 /prompts menampilkan daftar; /prompts remove menghapus simpanan", "Checklist rilis" in out and "Tinjau" in out
+      and len(ng.load_prompts(_repo)) == 1 and "Cara pakai" in capture(lambda: ng.prompts_command(ui, "save tanpa titik dua")), out)
+
+E = ng.mcp_entry
+check("M10 entri MCP: URL -> http (…/sse -> sse), perintah -> stdio dengan argumen dan env di depan",
+      E("https://contoh.id/mcp") == {"type": "http", "url": "https://contoh.id/mcp"} and E("https://x.id/sse")["type"] == "sse"
+      and E("npx -y @scope/server .") == {"command": "npx", "args": ["-y", "@scope/server", "."]}
+      and E("API_KEY=abc npx srv") == {"command": "npx", "args": ["srv"], "env": {"API_KEY": "abc"}}
+      and E("") is None and E("https://a b") is None and E("X=1") is None)
+(_repo / ".mcp.json").write_text('{"mcpServers": {"lama": {"command": "a"}}, "lain": 1}', encoding="utf-8")
+errs = [ng.mcp_add(_repo, "docs", "https://contoh.id/mcp"), ng.mcp_add(_repo, "nama jelek", "x"), ng.mcp_add(_repo, "kosong", "")]
+data = ng.json.loads((_repo / ".mcp.json").read_text(encoding="utf-8"))
+check("M11 /mcp add menulis ke .mcp.json tanpa mengubah isi lain; nama/isi yang salah ditolak",
+      errs[0] == "" and errs[1] and errs[2] and set(data["mcpServers"]) == {"lama", "docs"} and data["lain"] == 1, repr(errs) + repr(data))
+check("M12 /mcp remove menghapus satu server; yang tidak ada dilaporkan",
+      ng.mcp_remove(_repo, "lama") == "" and ng.mcp_remove(_repo, "lama") != ""
+      and set(ng.json.loads((_repo / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]) == {"docs"})
+class _McpClient:
+    def __init__(self): self.calls = []
+    async def get_mcp_status(self): return {"mcpServers": [{"name": "docs", "status": "connected", "tools": [1, 2]}]}
+    async def toggle_mcp_server(self, name, enabled): self.calls.append((name, enabled))
+    async def reconnect_mcp_server(self, name): self.calls.append(("re", name))
+_mc = _McpClient()
+out = capture(lambda: ng.asyncio.run(ng.mcp_command(_mc, ui, ""))) + capture(lambda: ng.asyncio.run(ng.mcp_command(_mc, ui, "off docs"))) \
+    + capture(lambda: ng.asyncio.run(ng.mcp_command(_mc, ui, "on docs"))) + capture(lambda: ng.asyncio.run(ng.mcp_command(_mc, ui, "reconnect docs"))) \
+    + capture(lambda: ng.asyncio.run(ng.mcp_command(_mc, ui, "add files npx -y srv .")))
+check("M13 /mcp: daftar + cara mengelola; off/on/reconnect lewat mesin; add lewat perintah",
+      "docs" in out and "/mcp add" in out and _mc.calls == [("docs", False), ("docs", True), ("re", "docs")]
+      and "files" in ng.json.loads((_repo / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"], out + repr(_mc.calls))
+(_repo / ".mcp.json").write_text("bukan json", encoding="utf-8")
+check("M14 .mcp.json yang rusak tidak ditimpa", ng.mcp_add(_repo, "x", "cmd") != "" and (_repo / ".mcp.json").read_text(encoding="utf-8") == "bukan json")
+
+ui.session_id = "aaaaaaaa-1"
+_convs["aaaaaaaa-1"][2].append(_sm("assistant", "Kode:\n```py\nprint('<b>hai</b>')\n```\n<script>alert(1)</script>"))
+out = capture(lambda: ng.export_conversation(ui, "hasil.html"))
+page = (_repo / "hasil.html").read_text(encoding="utf-8") if (_repo / "hasil.html").exists() else ""
+check("X1 /export nama.html: satu halaman mandiri (tanpa script dan tanpa file luar), pesan user dan jawaban Claude ada",
+      page.startswith("<!doctype html>") and "tolong perbaiki Timeout" in page and "auth.py" in page and '<section class="you">' in page
+      and "<script" not in page and "&lt;script&gt;" in page and "http" not in page.split("</style>")[0] and "<style>" in page
+      and "rahasia" not in page, out + page[:300])
+out = capture(lambda: ng.export_conversation(ui, "hasil"))
+check("X2 /export tanpa akhiran tetap Markdown", (_repo / "hasil.md").exists() and (_repo / "hasil.md").read_text(encoding="utf-8").startswith("# "), out)
+ng.list_sessions, ng.get_session_messages = _ls, _gm
+
 print("\nFAILS (improvements):", fails[nfails:] or "none")
 
 sys.exit(1 if fails else 0)

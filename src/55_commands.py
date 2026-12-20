@@ -350,7 +350,7 @@ async def cmd_export(client: Any, ui: UI, arg: str) -> Any:
 
 @command("/mcp")
 async def cmd_mcp(client: Any, ui: UI, arg: str) -> Any:
-    await show_mcp(client)
+    await mcp_command(client, ui, arg)
 
 
 @command("/effort")

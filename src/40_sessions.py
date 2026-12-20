@@ -147,13 +147,15 @@ def conversation_markdown(ui: UI, session_id: str) -> str:
 
 
 def export_conversation(ui: UI, arg: str) -> Path | None:
-    """/export [file]: tulis percakapan ini ke file Markdown (bawaan: di folder proyek)."""
+    """/export [file]: tulis percakapan ini ke file Markdown (bawaan: di folder proyek); nama berakhiran .html ->
+    satu halaman HTML mandiri."""
     if not ui.session_id:
         console.print(T("[yellow]No conversation to export yet.[/]", "[yellow]Belum ada percakapan untuk diekspor.[/]"))
         return None
     default = T(f"conversation-{datetime.now():%Y%m%d-%H%M%S}.md", f"percakapan-{datetime.now():%Y%m%d-%H%M%S}.md")
     name = arg.strip().strip('"').strip("'")
     try:
+        as_html = name.lower().endswith((".html", ".htm"))
         text = conversation_markdown(ui, ui.session_id)
         if "\n## " not in text:  # hanya kepala file: belum ada pesan yang bisa diekspor
             console.print(T("[yellow]No messages in this conversation to export yet.[/]",
@@ -162,8 +164,10 @@ def export_conversation(ui: UI, arg: str) -> Path | None:
         path = ui.abs_path(name) if name else ui.repo / default
         if name.endswith(("/", "\\")) or path.is_dir():  # tujuan berupa folder: nama file bawaan di dalamnya
             path = path / default
-        elif path.suffix.lower() not in (".md", ".markdown", ".txt"):
+        elif path.suffix.lower() not in (".md", ".markdown", ".txt", ".html", ".htm"):
             path = path.with_name(path.name + ".md")
+        if as_html and path.suffix.lower() in (".html", ".htm"):  # one self-contained page: opens anywhere, prints well
+            text = conversation_html(ui, ui.session_id)
         stem, n = path.stem, 1
         while path.exists():  # jangan menimpa file yang sudah ada (mis. /export README.md)
             n += 1

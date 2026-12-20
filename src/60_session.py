@@ -180,6 +180,11 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
                                     f"[red]✗ {rich_escape(prompt.split()[0])} gagal: "
                                     f"{rich_escape(clip(oneline(str(e) or type(e).__name__), 300))}[/]"))
                     continue
+                if isinstance(action, tuple) and action[0] == "send":  # the command produced a message (/prompts, /issue)
+                    prompt = action[1]
+                    if getattr(ui, "gui", False):
+                        ui.show_user(prompt)
+                    action = "prompt"
                 if action not in ("forward", "prompt"):
                     if action is not None:
                         return action
