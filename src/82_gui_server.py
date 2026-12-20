@@ -15,7 +15,7 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
             "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
             "X-Content-Type-Options": "nosniff", "Cross-Origin-Opener-Policy": "same-origin",
             "Cross-Origin-Resource-Policy": "same-origin",
-            "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+            "Permissions-Policy": "camera=(), microphone=(self), geolocation=(), payment=(), usb=()",
             "Content-Security-Policy": (f"default-src 'none'; {scripts}style-src 'unsafe-inline'; "
                                         "img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; "
                                         "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"),
@@ -317,6 +317,8 @@ class GuiApp:
         args.resume, args.cont = None, False
         if worktree is not None:
             args.worktree_info = worktree
+        elif repo is not None:  # another project folder: not the worktree the copied conversation runs in
+            args.worktree_info = None
         left = self.budget_left()
         if left is not None:  # batas per proses = sisa budget bersama
             args.budget = round(max(left, 0.01), 4)
@@ -383,6 +385,7 @@ class GuiApp:
             ui = sl.ui
             out.append({"id": sl.id, "title": ui.slot_title or T("New conversation", "Percakapan baru"), "session": ui.session_id or "",
                         "worktree": (ui.worktree or {}).get("name", ""),
+                        "folder": "" if ui.repo == self.repo or ui.worktree else ui.repo.name,  # another project
                         "busy": bool(ui.busy() or ui.auto_running()), "asking": bool(ui.waiters),
                         "tasks": len(ui.running_bg()), "cost": f"${ui.cost_total:.4f}"})
         return out
@@ -399,6 +402,24 @@ class GuiApp:
             for sl in list(self.slots.values()):
                 sl.ui.language_changed()
             return {"ok": True, "lang": code}
+        if action == "share":  # menu "Buka di ponsel": alamat untuk perangkat lain (--host) + kode QR-nya
+            return {"ok": True, "urls": self.share_urls, "qr": qr_rows(self.share_urls[0]) if self.share_urls else []}
+        if action == "projects":
+            slot = self.get(body.get("slot"))
+            return {"ok": True, "items": await asyncio.to_thread(recent_projects, slot.ui.repo)}
+        if action == "spawn" and body.get("project"):  # "Ganti proyek": percakapan baru di folder proyek lain
+            try:
+                path = Path(str(body.get("project"))).expanduser().resolve()
+                found = path.is_dir()
+            except (OSError, RuntimeError):
+                found = False
+            if not found:
+                return {"ok": False, "error": T("That folder doesn't exist.", "Folder itu tidak ada.")}
+            if len(self.slots) >= MAX_SLOTS:
+                return {"ok": False, "error": T(f"At most {MAX_SLOTS} parallel conversations. Close one first.",
+                                                f"Maksimal {MAX_SLOTS} percakapan paralel. Tutup salah satu dulu.")}
+            await asyncio.to_thread(remember_project, path)
+            return {"ok": True, "slot": self.spawn(like=self.get(body.get("slot")), repo=path).id, "project": path.name}
         if action == "spawn":
             from_slot = self.get(body.get("slot"))
             sid = str(body.get("resume") or "")
@@ -411,24 +432,34 @@ class GuiApp:
                     return {"ok": False, "error": T(f"At most {MAX_SLOTS} parallel conversations. Close one first.",
                                                 f"Maksimal {MAX_SLOTS} percakapan paralel. Tutup salah satu dulu.")}
                 name = slugify(str(body.get("name") or "")) if body.get("name") else "paralel-" + time.strftime("%H%M%S")
+                setup = str(body.get("setup") or "")
+                acts, src = await asyncio.to_thread(worktree_setup_actions, self.repo)
+                if acts and not setup and not await asyncio.to_thread(setup_trusted, str(self.repo), acts):
+                    # command dari file proyek: browser bertanya dulu, lalu mengirim ulang dengan pilihannya
+                    return {"ok": False, "confirm_setup": True, "question": setup_question(acts, src),
+                            "commands": [{"name": str(a["name"])[:80], "command": clip(str(a["command"]), 300)} for a in acts],
+                            "options": [{"value": v, "label": lab, "note": note} for v, lab, note in setup_options()]}
                 try:
                     path, info = await asyncio.to_thread(setup_worktree, self.repo, name)
                 except SystemExit as e:  # setup_worktree melapor kesalahan lewat SystemExit (dipakai juga oleh CLI)
                     return {"ok": False, "error": str(e).lstrip("✗ ").strip() or T("Could not create the worktree.", "Worktree gagal dibuat.")}
                 if info.get("created"):
-                    await asyncio.to_thread(run_worktree_setup, path)
+                    await asyncio.to_thread(run_worktree_setup, path, "", lambda _acts, _src: setup)
                 return {"ok": True, "slot": self.spawn(like=from_slot, repo=path, worktree=info).id,
                         "worktree": info["name"], "branch": info["branch"]}
             if sid:
                 open_in = next((sl for sl in self.slots.values() if sl.ui.session_id == sid), None)
                 if open_in is not None:  # sudah terbuka di percakapan lain: pindah ke sana saja
                     return {"ok": True, "slot": open_in.id}
-                if sid not in {x.session_id for x in await asyncio.to_thread(session_infos, self.repo, 500)}:
+                if sid not in {x.session_id for x in await asyncio.to_thread(session_infos, from_slot.ui.repo, 500)}:
                     return {"ok": False, "error": T("That conversation isn't in this folder.", "Percakapan itu tidak ada di folder ini.")}
             if len(self.slots) >= MAX_SLOTS:
                 return {"ok": False, "error": T(f"At most {MAX_SLOTS} parallel conversations. Close one first.",
                                                 f"Maksimal {MAX_SLOTS} percakapan paralel. Tutup salah satu dulu.")}
-            return {"ok": True, "slot": self.spawn(sid or None, like=from_slot).id}
+            # percakapan baru ikut folder percakapan yang sedang dilihat (proyek lain / worktree tetap di tempatnya)
+            same = from_slot.ui.repo == self.repo
+            return {"ok": True, "slot": self.spawn(sid or None, like=from_slot, repo=None if same else from_slot.ui.repo,
+                                                   worktree=None if same else (from_slot.ui.worktree or None)).id}
         if action == "close":
             err = await self.close_slot(str(body.get("id") or ""))
             return {"ok": not err, "error": err, "items": self.summary()}

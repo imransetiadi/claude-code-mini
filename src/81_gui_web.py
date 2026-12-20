@@ -572,11 +572,14 @@ class WebUI(UI):
             return await asyncio.to_thread(save_upload, str(body.get("name") or ""), str(body.get("data") or ""))
         elif action == "sessions":  # sidebar riwayat: percakapan di folder ini, terbaru dulu
             infos = await asyncio.to_thread(session_infos, self.repo, 60)
+            pins = set(await asyncio.to_thread(pinned_sessions))
             return {"current": self.session_id or "", "items": [
                 {"id": s.session_id, "title": clip(session_title(s), 120), "when": ago(s.last_modified),
-                 "ts": epoch_seconds(s.last_modified), "branch": s.git_branch or ""} for s in infos]}
+                 "ts": epoch_seconds(s.last_modified), "branch": s.git_branch or "", "pinned": s.session_id in pins}
+                for s in infos]}
         else:
-            return {"ok": False, "error": "unknown action"}
+            extra = await gui_extra_api(self, action, body)
+            return extra if extra is not None else {"ok": False, "error": "unknown action"}
         return {"ok": True}
 
 

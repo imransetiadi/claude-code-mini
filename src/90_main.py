@@ -263,6 +263,7 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
     repo = Path(args.repo).expanduser().resolve()
     if not repo.is_dir():
         sys.exit(T(f"Folder not found: {repo}", f"Folder tidak ditemukan: {repo}"))
+    remember_project(repo)
     if args.queue:  # --queue FILE: every line runs as its own -p process, one after another
         if args.print is not None or args.gui:
             sys.exit(T("--queue can't be combined with -p or --gui.", "--queue tidak bisa digabung dengan -p atau --gui."))

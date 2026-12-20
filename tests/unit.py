@@ -1667,6 +1667,67 @@ if _sh.which("git"):
     check("C5 /compare: dua model harus berbeda; argumen kurang = cara pakai", "dua model yang berbeda" in out and "Cara pakai" in out, out)
 ng.start_parallel, ng.forge_run = _sp0, _fr
 
+# ---- GUI extras: file viewer, discard a change, pins, recent projects, snapshot right after a commit ----
+_vd = Path(_tf.mkdtemp())
+(_vd / "a.py").write_text("x = 1\n", encoding="utf-8")
+(_vd / "b.bin").write_bytes(b"\0\1\2")
+_v = ng.view_file(_vd, "a.py")
+check("GV1 view_file: isi + path relatif; di luar folder, biner, tidak ada -> ditolak",
+      _v == {"ok": True, "path": "a.py", "text": "x = 1\n", "truncated": False, "size": 6}
+      and not ng.view_file(_vd, "../x")["ok"] and not ng.view_file(_vd, "b.bin")["ok"] and not ng.view_file(_vd, "tidak-ada")["ok"]
+      and ng.view_file(_vd, str(_vd / "a.py"))["ok"], repr(_v))
+_keep = ng.VIEW_MAX_BYTES
+ng.VIEW_MAX_BYTES = 20
+(_vd / "besar.txt").write_text("baris satu\nbaris dua\nbaris tiga\n", encoding="utf-8")
+_v = ng.view_file(_vd, "besar.txt")
+check("GV2 view_file: file besar dipotong di batas baris", _v["truncated"] and _v["text"] == "baris satu", repr(_v))
+ng.VIEW_MAX_BYTES = _keep
+if _sh.which("git"):
+    import subprocess as _sp, time as _time
+    _gr = Path(_tf.mkdtemp())
+    _body = "".join(f"baris {i}\n" for i in range(40))
+    (_gr / "f.txt").write_text(_body, encoding="utf-8")
+    _sp.run("git init -q && git add -A && git -c user.email=t@t -c user.name=t commit -qm awal", shell=True, cwd=_gr, capture_output=True)
+    (_gr / "f.txt").write_text(_body.replace("baris 2\n", "DUA\n").replace("baris 35\n", "TIGA LIMA\n"), encoding="utf-8")
+    (_gr / "baru.txt").write_text("baru\n", encoding="utf-8")
+    ui = mkui(); ui.repo = _gr; ui.git_top = False
+    _head, _snap = ng.git_head(_gr), ng.git_snapshot(_gr)
+    _p0, _p1 = ng.patch_for(_gr, _head, _snap, "f.txt", 0), ng.patch_for(_gr, _head, _snap, "f.txt", 1)
+    check("GV3 patch_for: satu potongan saja (kepala patch + hunk itu); di luar jangkauan -> None",
+          _p0 and _p1 and "DUA" in _p0 and "TIGA LIMA" not in _p0 and "TIGA LIMA" in _p1 and "DUA" not in _p1
+          and _p0.startswith("diff --git") and ng.patch_for(_gr, _head, _snap, "f.txt", 2) is None
+          and ng.patch_for(_gr, _head, _snap, "tidak-ada.txt") is None, repr(_p0)[:200])
+    _e1 = ng.discard_change(ui, "uncommitted", "f.txt", 0)
+    _mid = (_gr / "f.txt").read_text(encoding="utf-8")
+    _e2 = ng.discard_change(ui, "uncommitted", "baru.txt")
+    _e3 = ng.discard_change(ui, "branch", "f.txt")
+    _e4 = ng.discard_change(ui, "uncommitted", "f.txt", 5)
+    _e5 = ng.discard_change(ui, "uncommitted", "f.txt")
+    check("GV4 discard_change: potongan pertama dibuang (kedua tetap), file baru terhapus, seluruh file kembali; branch / hunk salah ditolak",
+          _e1 == "" and "baris 2\n" in _mid and "TIGA LIMA" in _mid and _e2 == "" and not (_gr / "baru.txt").exists()
+          and _e3 and _e4 and _e5 == "" and (_gr / "f.txt").read_text(encoding="utf-8") == _body, repr([_e1, _e2, _e3, _e4, _e5]))
+    # same-size edit in the same second as the commit: the snapshot must still see it (the copied index keeps its time)
+    _rr = Path(_tf.mkdtemp())
+    (_rr / "f.txt").write_text("aaaa\n", encoding="utf-8")
+    _sp.run("git init -q && git add -A && git -c user.email=t@t -c user.name=t commit -qm x", shell=True, cwd=_rr, capture_output=True)
+    (_rr / "f.txt").write_text("bbbb\n", encoding="utf-8")
+    _time.sleep(1.2)
+    check("GV5 git_snapshot: edit berukuran sama tepat setelah commit tetap terdeteksi",
+          bool(ng.git_numstat(_rr, ng.git_head(_rr), ng.git_snapshot(_rr))))
+_sid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+_pins = ng.pin_session(_sid, True)
+check("GV6 sematan: pasang lalu lepas, tersimpan di prefs", _pins[0] == _sid and ng.pinned_sessions()[0] == _sid
+      and _sid not in ng.pin_session(_sid, False) and _sid not in ng.pinned_sessions())
+_p1, _p2 = Path(_tf.mkdtemp()), Path(_tf.mkdtemp())
+ng.remember_project(_p1); ng.remember_project(_p2); ng.remember_project(_p1)
+_rp = ng.recent_projects(_p1)
+_sh.rmtree(_p2)
+check("GV7 proyek terakhir: terbaru dulu tanpa duplikat, yang sedang dibuka ditandai, folder yang sudah hilang tidak tampil",
+      [x["path"] for x in _rp[:2]] == [str(_p1.resolve()), str(_p2.resolve())] and _rp[0]["current"] and not _rp[1]["current"]
+      and all(x["path"] != str(_p2.resolve()) for x in ng.recent_projects()), repr(_rp[:2]))
+check("GV8 qr_rows: baris 0/1 persegi untuk URL; teks terlalu panjang -> []",
+      (lambda r: len(r) == len(r[0]) and set("".join(r)) <= {"0", "1"})(ng.qr_rows("http://192.168.1.5:8765/?t=abc")) and ng.qr_rows("x" * 400) == [])
+
 print("\nFAILS (improvements):", fails[nfails:] or "none")
 
 sys.exit(1 if fails else 0)

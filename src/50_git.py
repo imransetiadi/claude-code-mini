@@ -74,7 +74,10 @@ def git_snapshot(repo: Path) -> str | None:
             tmp = Path(td) / "index"
             real = Path(gdir.strip()) / "index"
             if real.is_file():
-                shutil.copyfile(real, tmp)  # info stat ikut tersalin -> file yang tidak berubah tidak di-hash ulang
+                # info stat ikut tersalin -> file yang tidak berubah tidak di-hash ulang. copy2: waktu ubah index ikut
+                # disalin, karena dari situ git tahu entri mana yang harus dicek isinya (edit berukuran sama di detik
+                # yang sama dengan commit terakhir); dengan waktu baru, edit seperti itu terlewat
+                shutil.copy2(real, tmp)
             env = {"GIT_INDEX_FILE": str(tmp)}
             if git_out(top, "add", "-A", "--ignore-errors", env=env, timeout=30) is None:
                 return None
@@ -361,7 +364,13 @@ async def commit_command(ui: UI, arg: str) -> bool:
     if not (porcelain or "").strip():
         console.print(T("[dim]Nothing to commit.[/]", "[dim]Tidak ada perubahan yang bisa masuk commit.[/]"))
         return False
-    data = await asyncio.to_thread(collect_changes, ui, "uncommitted", (), True)
+    # panel Perubahan di GUI: hanya file yang dicentang (path relatif ke akar repo), sekali pakai
+    only: list[str] = list(getattr(ui, "commit_only", None) or [])
+    ui.commit_only = None  # type: ignore[attr-defined]
+    data = await asyncio.to_thread(collect_changes, ui, "uncommitted", tuple(only), True)
+    if only and not data.get("files"):
+        console.print(T("[dim]The ticked files have no changes to commit.[/]", "[dim]File yang dicentang tidak punya perubahan untuk di-commit.[/]"))
+        return False
     print_changes(data, stat_only=True)
     msg = arg.strip()
     if not msg:
@@ -382,8 +391,10 @@ async def commit_command(ui: UI, arg: str) -> bool:
             console.print(T("[dim]Commit canceled.[/]", "[dim]Commit dibatalkan.[/]"))
             return False
     top = ui.git_root() or repo
-    add = await asyncio.to_thread(git_run, top, "add", "-A")
-    res = add if add.returncode else await asyncio.to_thread(git_run, top, "commit", "-F", "-", stdin=msg + "\n", timeout=120)
+    spec = ["--", *only] if only else []
+    add = await asyncio.to_thread(git_run, top, "add", "-A", *spec)
+    res = add if add.returncode else await asyncio.to_thread(git_run, top, "commit", "-F", "-", *(["--only", *spec] if only else []),
+                                                             stdin=msg + "\n", timeout=120)
     ui.git_badge(force=True)
     if res.returncode:
         console.print(T(f"[red]✗ Commit failed:[/] {rich_escape(clip((res.stderr or res.stdout).strip(), 800))}",
@@ -391,8 +402,9 @@ async def commit_command(ui: UI, arg: str) -> bool:
         return False
     sha = (await asyncio.to_thread(git_out, repo, "rev-parse", "--short", "HEAD") or "").strip()
     console.print(f"[green]✓ Commit {sha}[/] {rich_escape(clip(msg.splitlines()[0], 90))}")
-    ui.pending_context.append(T(f"(Note: the user committed all changes as {sha}: {clip(msg.splitlines()[0], 120)})",
-                                f"(Catatan: user meng-commit semua perubahan sebagai {sha}: {clip(msg.splitlines()[0], 120)})"))
+    what = T(f"{len(only)} selected file(s)", f"{len(only)} file pilihan") if only else T("all changes", "semua perubahan")
+    ui.pending_context.append(T(f"(Note: the user committed {what} as {sha}: {clip(msg.splitlines()[0], 120)})",
+                                f"(Catatan: user meng-commit {what} sebagai {sha}: {clip(msg.splitlines()[0], 120)})"))
     return True
 
 

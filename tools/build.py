@@ -45,6 +45,7 @@ PARTS = [
     "80_gui_render.py",  # HTML dari rich/Markdown, lampiran, clipboard, WebConsole
     "81_gui_web.py",  # WebHub (SSE), WebPrompt, WebUI
     "82_gui_server.py",  # server HTTP, GuiApp (percakapan paralel), run_gui
+    "83_gui_extra.py",  # GUI: file viewer, discard a change, projects, pins, MCP panel, QR
     "90_main.py",
 ]
 GUI_OPEN, GUI_CLOSE = "GUI_HTML = r'''", "\n'''\n"

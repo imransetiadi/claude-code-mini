@@ -7988,7 +7988,10 @@ def git_snapshot(repo: Path) -> str | None:
             tmp = Path(td) / "index"
             real = Path(gdir.strip()) / "index"
             if real.is_file():
-                shutil.copyfile(real, tmp)  # info stat ikut tersalin -> file yang tidak berubah tidak di-hash ulang
+                # info stat ikut tersalin -> file yang tidak berubah tidak di-hash ulang. copy2: waktu ubah index ikut
+                # disalin, karena dari situ git tahu entri mana yang harus dicek isinya (edit berukuran sama di detik
+                # yang sama dengan commit terakhir); dengan waktu baru, edit seperti itu terlewat
+                shutil.copy2(real, tmp)
             env = {"GIT_INDEX_FILE": str(tmp)}
             if git_out(top, "add", "-A", "--ignore-errors", env=env, timeout=30) is None:
                 return None
@@ -8275,7 +8278,13 @@ async def commit_command(ui: UI, arg: str) -> bool:
     if not (porcelain or "").strip():
         console.print(T("[dim]Nothing to commit.[/]", "[dim]Tidak ada perubahan yang bisa masuk commit.[/]"))
         return False
-    data = await asyncio.to_thread(collect_changes, ui, "uncommitted", (), True)
+    # panel Perubahan di GUI: hanya file yang dicentang (path relatif ke akar repo), sekali pakai
+    only: list[str] = list(getattr(ui, "commit_only", None) or [])
+    ui.commit_only = None  # type: ignore[attr-defined]
+    data = await asyncio.to_thread(collect_changes, ui, "uncommitted", tuple(only), True)
+    if only and not data.get("files"):
+        console.print(T("[dim]The ticked files have no changes to commit.[/]", "[dim]File yang dicentang tidak punya perubahan untuk di-commit.[/]"))
+        return False
     print_changes(data, stat_only=True)
     msg = arg.strip()
     if not msg:
@@ -8296,8 +8305,10 @@ async def commit_command(ui: UI, arg: str) -> bool:
             console.print(T("[dim]Commit canceled.[/]", "[dim]Commit dibatalkan.[/]"))
             return False
     top = ui.git_root() or repo
-    add = await asyncio.to_thread(git_run, top, "add", "-A")
-    res = add if add.returncode else await asyncio.to_thread(git_run, top, "commit", "-F", "-", stdin=msg + "\n", timeout=120)
+    spec = ["--", *only] if only else []
+    add = await asyncio.to_thread(git_run, top, "add", "-A", *spec)
+    res = add if add.returncode else await asyncio.to_thread(git_run, top, "commit", "-F", "-", *(["--only", *spec] if only else []),
+                                                             stdin=msg + "\n", timeout=120)
     ui.git_badge(force=True)
     if res.returncode:
         console.print(T(f"[red]✗ Commit failed:[/] {rich_escape(clip((res.stderr or res.stdout).strip(), 800))}",
@@ -8305,8 +8316,9 @@ async def commit_command(ui: UI, arg: str) -> bool:
         return False
     sha = (await asyncio.to_thread(git_out, repo, "rev-parse", "--short", "HEAD") or "").strip()
     console.print(f"[green]✓ Commit {sha}[/] {rich_escape(clip(msg.splitlines()[0], 90))}")
-    ui.pending_context.append(T(f"(Note: the user committed all changes as {sha}: {clip(msg.splitlines()[0], 120)})",
-                                f"(Catatan: user meng-commit semua perubahan sebagai {sha}: {clip(msg.splitlines()[0], 120)})"))
+    what = T(f"{len(only)} selected file(s)", f"{len(only)} file pilihan") if only else T("all changes", "semua perubahan")
+    ui.pending_context.append(T(f"(Note: the user committed {what} as {sha}: {clip(msg.splitlines()[0], 120)})",
+                                f"(Catatan: user meng-commit {what} sebagai {sha}: {clip(msg.splitlines()[0], 120)})"))
     return True
 
 
@@ -12394,6 +12406,64 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
 #thememenu button[aria-checked="true"] { background: var(--accent-soft); }
 .menu .menu-head { color: var(--faint); font: 600 12px/16px var(--sans); padding: 8px 12px 4px; }
 
+/* ---------- sheet (file viewer, MCP servers, phone QR) and command palette ---------- */
+#sheet { border: 1px solid var(--border2); border-radius: 16px; background: var(--panel); color: var(--text); padding: 24px;
+  width: min(560px, 94vw); max-height: 88vh; box-shadow: var(--shadow); }
+#sheet.wide { width: min(960px, 96vw); }
+#sheet::backdrop, #palette::backdrop { background: rgba(0,0,0,.6); }
+#sheet[open], #palette[open] { animation: pop var(--t-move) both; }
+#sheet .uhead { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+#sheet h2 { margin: 0; font: 600 18px/28px var(--sans); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#sheet h3 { margin: 24px 0 8px; font: 500 14px/20px var(--sans); color: var(--muted); }
+#sheet .empty-u { color: var(--muted); font: 400 14px/20px var(--sans); margin: 0 0 12px; }
+#sheet .fv { border: 1px solid var(--border); border-radius: 12px; max-height: 66vh; overflow: auto; }
+.dl.fv .hit { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.dl .n:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; color: var(--accent); }
+.dl .h .hk { margin: 0 8px 0 0; padding: 0 8px; font: 500 11px/14px var(--sans); border-radius: 4px; color: var(--err); flex: none; }
+code.fileref { cursor: pointer; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; }
+code.fileref:hover, code.fileref:focus-visible { color: var(--accent); text-decoration-style: solid; }
+.df > summary .pick { flex: none; margin: 0; width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
+.df > summary .mini { width: 24px; height: 24px; flex: none; border-radius: 4px; }
+.df > summary .mini svg { width: 16px; height: 16px; }
+.df > summary .mini.del:hover:not(:disabled) { color: var(--err); }
+.sess .acts .pin.on { color: var(--accent); }
+.sess.hit .open .s { font: 400 12px/16px var(--sans); color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; }
+.qr { display: block; width: min(280px, 70vw); height: auto; margin: 0 auto 16px; border-radius: 12px; }
+.share-url { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; }
+.share-url code { flex: 1; min-width: 0; overflow-wrap: anywhere; font: 400 12px/16px var(--mono); background: var(--code); padding: 8px 12px; border-radius: 8px; }
+.share-url .cpy { position: static; opacity: 1; flex: none; }
+.mcp-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+.mcp-row .info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.mcp-row .info > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font: 400 14px/20px var(--sans); }
+.mcp-row small { color: var(--faint); font: 400 12px/16px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-row .state { font: 400 12px/16px var(--sans); color: var(--muted); padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; }
+.mcp-row .state.connected { color: var(--ok); } .mcp-row .state.failed { color: var(--err); }
+.mcp-row .acts { display: flex; gap: 8px; flex: none; }
+.mcp-add { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.mcp-add input, #palinput { font: 400 14px/20px var(--sans); padding: 8px 12px; border: 1px solid var(--border2); border-radius: 8px;
+  background: var(--bg); color: var(--text); min-width: 0; }
+.mcp-add input { flex: 1 1 200px; } .mcp-add input.nm { flex: 0 1 140px; }
+.mcp-add input:focus, #palinput:focus { outline: none; border-color: var(--accent-line); }
+#palette { border: 1px solid var(--border2); border-radius: 16px; background: var(--panel); color: var(--text); padding: 12px;
+  width: min(640px, 94vw); margin-top: 12vh; box-shadow: var(--shadow); }
+#palette[open] { display: flex; flex-direction: column; gap: 8px; }
+#palinput { width: 100%; font-size: 16px; line-height: 24px; padding: 12px 16px; }
+#pallist { max-height: 52vh; overflow: auto; display: flex; flex-direction: column; }
+.pal-it { display: flex; gap: 16px; align-items: baseline; padding: 8px 12px; border-radius: 8px; cursor: pointer; font: 400 14px/20px var(--sans); }
+.pal-it b { font-weight: 500; flex: none; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pal-it span { color: var(--muted); font: 400 12px/16px var(--sans); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-left: auto; }
+.pal-it[aria-selected="true"] { background: var(--hover); }
+.pal-empty { padding: 16px 12px; color: var(--muted); font: 400 14px/20px var(--sans); }
+#palhint { padding: 4px 12px 0; }
+#mic.rec { color: var(--err); animation: micpulse 1.2s ease-in-out infinite; }
+@keyframes micpulse { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { #mic.rec { animation: none; } }
+#choice p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.hbar.limit .track { background: var(--hover); border-radius: 4px; overflow: hidden; }
+.hbar.limit.near .fill { background: var(--warn, #E5A50A); } .hbar.limit.over .fill { background: var(--err); }
+:root[data-fx="neon"] #sheet, :root[data-fx="neon"] #palette { background: rgba(var(--fx-panel),.94); border-color: rgba(var(--fx),.38); }
+:root[data-fx="neon"] #sheet::backdrop, :root[data-fx="neon"] #palette::backdrop { background: rgba(1,3,12,.7); backdrop-filter: blur(4px); }
+
 </style>
 </head>
 <body>
@@ -12429,6 +12499,10 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
 <dialog id="usage" aria-labelledby="usagetitle"><div class="uhead"><h2 id="usagetitle" data-i18n="text">Cost, last 30 days</h2>
 <form method="dialog"><button class="iconbtn" value="close" aria-label="Close the cost dashboard" title="Close (Esc)" data-i18n="aria-label title"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg></button></form></div>
 <div id="usagebody" aria-live="polite"><div class="chg-loading"><div></div><div></div><div></div></div></div></dialog>
+<dialog id="sheet" aria-labelledby="sheettitle"><div class="uhead"><h2 id="sheettitle"></h2>
+<form method="dialog"><button class="iconbtn" value="close" aria-label="Close" title="Close (Esc)" data-i18n="aria-label title"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg></button></form></div>
+<div id="sheetbody"></div></dialog>
+<dialog id="palette" aria-label="Command palette" data-i18n="aria-label"><input id="palinput" type="text" role="combobox" aria-expanded="true" aria-controls="pallist" aria-autocomplete="list" aria-label="Command palette" autocomplete="off" spellcheck="false" data-i18n="aria-label"><div id="pallist" role="listbox" aria-label="Command palette" data-i18n="aria-label"></div><div id="palhint" class="menu-note"></div></dialog>
 <dialog id="choice" aria-labelledby="choicetitle"><form method="dialog"><h2 id="choicetitle"></h2><p id="choicebody"></p><div class="opts" id="choiceopts"></div></form></dialog>
 <div id="lightbox" role="dialog" aria-modal="true" aria-label="Image preview (Esc or click to close)" tabindex="-1" data-i18n="aria-label"><img alt=""></div>
 <div id="body">
@@ -12454,6 +12528,7 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
   <div class="composer">
     <div id="sugg" role="listbox" aria-label="Command and file suggestions" hidden data-i18n="aria-label"></div>
     <button id="attach" class="iconbtn" title="Attach files or images (you can also drag them onto the window or paste them)" aria-label="Attach files" data-i18n="title aria-label"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M209.66,122.34a8,8,0,0,1,0,11.32l-82.05,82a56,56,0,0,1-79.2-79.21L147.67,35.73a40,40,0,1,1,56.61,56.55L105,193A24,24,0,1,1,71,159L154.3,74.38A8,8,0,1,1,165.7,85.6L82.39,170.31a8,8,0,1,0,11.27,11.36L192.93,81A24,24,0,1,0,159,47L59.76,147.68a40,40,0,1,0,56.53,56.62l82.06-82A8,8,0,0,1,209.66,122.34Z"/></svg></button>
+    <button id="mic" class="iconbtn" type="button" hidden aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
     <input id="fileinput" type="file" multiple hidden>
     <textarea id="input" rows="1" aria-label="Message to Claude" aria-autocomplete="list" aria-controls="sugg" autofocus data-i18n="aria-label"></textarea>
     <button id="send" class="primary" title="Send (Enter)" aria-label="Send" data-i18n="title aria-label"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,117.66a8,8,0,0,1-11.32,0L136,59.31V216a8,8,0,0,1-16,0V59.31L61.66,117.66a8,8,0,0,1-11.32-11.32l72-72a8,8,0,0,1,11.32,0l72,72A8,8,0,0,1,205.66,117.66Z"/></svg></button>
@@ -12482,7 +12557,7 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
     </div>
     <div class="chg-sum" id="chgsum"></div>
     <div id="chglist" role="tabpanel" aria-label="Changed files" data-i18n="aria-label"></div>
-    <div class="chg-hint" data-i18n="text">Click a line number to reference it in your message (e.g. to ask Claude to change that line).</div>
+    <div class="chg-hint" data-i18n="text">Click a line number to reference it in your message. Keyboard: Tab to a number, ↑/↓ to move, Enter to reference it.</div>
     <div class="chg-foot">
       <button id="chgcommit" class="primary" title="Commit all changes; Claude writes the commit message (/commit)" data-i18n="title"><svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M229.66,77.66l-128,128a8,8,0,0,1-11.32,0l-56-56a8,8,0,0,1,11.32-11.32L96,188.69,218.34,66.34a8,8,0,0,1,11.32,11.32Z"/></svg><span>Commit</span></button>
       <button id="chgpr" title="Push the branch and open a GitHub pull request (/pr, needs gh)" data-i18n="title"><svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M104,64A32,32,0,1,0,64,95v66a32,32,0,1,0,16,0V95A32.06,32.06,0,0,0,104,64ZM56,64A16,16,0,1,1,72,80,16,16,0,0,1,56,64ZM88,192a16,16,0,1,1-16-16A16,16,0,0,1,88,192Zm120-31V110.63a23.85,23.85,0,0,0-7-17L163.31,56H192a8,8,0,0,0,0-16H144a8,8,0,0,0-8,8V96a8,8,0,0,0,16,0V67.31L189.66,105a8,8,0,0,1,2.34,5.66V161a32,32,0,1,0,16,0Zm-8,47a16,16,0,1,1,16-16A16,16,0,0,1,200,208Z"/></svg><span data-i18n="text">Create PR</span></button>
@@ -12564,8 +12639,9 @@ const I18N_ID = {
   "Uncommitted": "Belum masuk commit",
   "The whole branch compared with main/master": "Seluruh branch dibanding main/master",
   "Changed files": "Daftar file yang berubah",
-  "Click a line number to reference it in your message (e.g. to ask Claude to change that line).":
-    "Klik nomor baris untuk merujuknya di pesan (mis. minta Claude mengubah baris itu).",
+  "Click a line number to reference it in your message. Keyboard: Tab to a number, ↑/↓ to move, Enter to reference it.":
+    "Klik nomor baris untuk merujuknya di pesan. Keyboard: Tab ke nomornya, ↑/↓ untuk pindah, Enter untuk merujuk.",
+  "Command palette": "Palet perintah",
   "Commit all changes; Claude writes the commit message (/commit)": "Commit semua perubahan; pesan commit ditulis Claude (/commit)",
   "Push the branch and open a GitHub pull request (/pr, needs gh)": "Push branch dan buat pull request GitHub (/pr, butuh gh)",
   "Create PR": "Buat PR",
@@ -12659,7 +12735,8 @@ function emptyState() {
   d.appendChild(mk("p", null, t("Claude works right in your project folder: reading, editing, and running commands.",
     "Claude bekerja langsung di folder proyekmu: membaca, mengedit, dan menjalankan command.")));
   const ideas = mk("div", "ideas");
-  IDEAS().forEach(([head, sub, prompt]) => {
+  const mine = (st.prompts || []).slice(0, 4).map(p => [p.name, p.description || clipText(p.prompt, 70), p.prompt]);  // /prompts save, or "prompts" in .claude-code-mini.json
+  mine.concat(IDEAS()).forEach(([head, sub, prompt]) => {
     const b = mk("button"); b.type = "button";
     b.appendChild(mk("b", null, head)); b.appendChild(mk("span", null, sub));
     b.onclick = () => { input.value = prompt; autosize(); input.focus(); input.setSelectionRange(prompt.length, prompt.length); };
@@ -12728,7 +12805,7 @@ function buildThemes() {  // isi menu tema (dibangun ulang saat bahasa berganti)
   });
 }
 sysLight.addEventListener("change", applyTheme);
-function links(root) { root.querySelectorAll("a[href]").forEach(a => { a.target = "_blank"; a.rel = "noopener noreferrer"; }); }
+function links(root) { root.querySelectorAll("a[href]").forEach(a => { a.target = "_blank"; a.rel = "noopener noreferrer"; }); fileLinks(root); }
 
 // ---------- menyalin: tombol salin + /copy ----------
 const ICON_COPY = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,32H88a8,8,0,0,0-8,8V80H40a8,8,0,0,0-8,8V216a8,8,0,0,0,8,8H168a8,8,0,0,0,8-8V176h40a8,8,0,0,0,8-8V40A8,8,0,0,0,216,32ZM160,208H48V96H160Zm48-48H176V88a8,8,0,0,0-8-8H96V48H208Z"/></svg>';
@@ -12831,16 +12908,21 @@ function renderSessions() {
   if (nav.querySelector(".rename")) return;  // sedang mengetik nama baru
   nav.textContent = "";
   const items = q ? sessItems.filter(it => it.title.toLowerCase().includes(q)) : sessItems;
-  if (!items.length) {
+  const hits = q && sessHitsFor.toLowerCase() === q ? sessHits : [];  // cocok di isi pesan (dicari server)
+  if (!items.length && !hits.length) {
     nav.appendChild(mk("div", "sess-empty", q ? t("No matching conversations.", "Tidak ada percakapan yang cocok.") : t("No conversations in this folder yet.", "Belum ada percakapan di folder ini.")));
     return;
   }
+  const pins = q ? [] : items.filter(it => it.pinned);
+  if (pins.length) { nav.appendChild(mk("div", "sess-group", t("Pinned", "Disematkan"))); pins.forEach(it => nav.appendChild(sessRow(it))); }
   let last = "";
   items.forEach(it => {
+    if (!q && it.pinned) return;
     const g = q ? "" : sessGroup(it.ts);
     if (g && g !== last) { nav.appendChild(mk("div", "sess-group", g)); last = g; }
     nav.appendChild(sessRow(it));
   });
+  if (hits.length) { nav.appendChild(mk("div", "sess-group", t("In messages", "Di isi pesan"))); hits.forEach(h => nav.appendChild(hitRow(h))); }
 }
 function sessGroup(ts) {  // Hari ini / Kemarin / 7 hari terakhir / Lebih lama
   if (!ts) return "";
@@ -12866,6 +12948,8 @@ function sessRow(it) {
   if (cur) open.setAttribute("aria-current", "true");
   open.onclick = () => { if (it.id !== sessCurrent) goConversation("/resume " + it.id, row); };
   const acts = mk("div", "acts");
+  acts.appendChild(iconBtn(it.pinned ? ICON_STAR_ON : ICON_STAR, it.pinned ? t("Unpin", "Lepas sematan") : t("Pin to the top", "Sematkan di atas"),
+    () => togglePin(it), it.pinned ? "pin on" : "pin"));
   acts.appendChild(iconBtn(ICON_EDIT, t("Rename", "Ganti nama"), () => startRename(row, it)));
   const del = iconBtn(ICON_TRASH, cur ? t("The open conversation can't be deleted", "Percakapan yang sedang dibuka tidak bisa dihapus") : t("Delete conversation", "Hapus percakapan"),
     () => deleteSession(it), "del");
@@ -12939,7 +13023,15 @@ async function spawnConversation(resume) {
     if (!where) return;
   }
   if (where === "worktree") toast(t("Creating a worktree…", "Membuat worktree…"), "info");
-  const r = await post("spawn", resume ? { resume } : where === "worktree" ? { worktree: true } : {});
+  const want = resume ? { resume } : where === "worktree" ? { worktree: true } : {};
+  let r = await post("spawn", want);
+  if (r.confirm_setup) {  // setup commands come from a file in the repository: nothing runs before you say so
+    const order = ["skip", "once", "trust"], opts = (r.options || []).slice().sort((a, b) => order.indexOf(a.value) - order.indexOf(b.value));
+    const pick = await chooseDialog(t("Run the project's setup commands?", "Jalankan command setup proyek?"),
+      r.question + "\n\n" + (r.commands || []).map(c => c.name + ": " + c.command).join("\n"), opts.concat([{ value: "cancel", label: t("Cancel", "Batal") }]));
+    if (!pick) return;
+    r = await post("spawn", Object.assign({ setup: pick }, want));
+  }
   if (r.ok) {
     switchSlot(r.slot);
     toast(r.worktree ? t("New conversation in worktree ", "Percakapan baru di worktree ") + r.worktree + " (branch " + r.branch + ")"
@@ -13617,6 +13709,7 @@ const HINT_SENDS = 5;
 function hintCount() { try { return Number(localStorage.getItem("ccmini.hintsends") || 0); } catch (e) { return HINT_SENDS; } }
 function keyHint() { $("keyhint").hidden = st.busy || hintCount() >= HINT_SENDS || !!input.value; }
 function send() {
+  if (rec) rec.stop();  // dikte berhenti saat pesan dikirim
   let text = input.value.trim();
   if (pending.some(a => a.state === "busy")) { toast(t("One moment, attachments are still uploading…", "Tunggu sebentar, lampiran masih diunggah…")); return; }
   const files = pending.filter(a => a.state === "ok");
@@ -13782,7 +13875,7 @@ input.addEventListener("keydown", (e) => {
 document.addEventListener("keydown", (e) => {
   const t = e.target, typing = t === input || t.tagName === "INPUT" || t.tagName === "SELECT";
   if (typing) return;
-  if (e.key === "Escape" && (st.busy || st.asking)) { e.preventDefault(); post("stop"); return; }
+  if (e.key === "Escape" && (st.busy || st.asking) && !dialogOpen()) { e.preventDefault(); post("stop"); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;  // Ctrl/⌘+2 = pindah tab browser, bukan jawaban izin
   if (/^[1-9]$/.test(e.key) && asks.size) {
     const a = [...asks.values()].pop();
@@ -13883,9 +13976,9 @@ function setChanges(open, view) {
   $("changes").inert = !open; $("changes").setAttribute("aria-hidden", open ? "false" : "true");
   if (open) loadChanges();
 }
-function diffBody(path, text) {  // satu file: baris berwarna + nomor baris baru yang bisa diklik
+function diffBody(path, text, canDiscard) {  // satu file: baris berwarna + nomor baris baru yang bisa diklik
   const box = mk("div", "dl");
-  let newNo = 0, oldNo = 0;
+  let newNo = 0, oldNo = 0, hunkNo = 0;
   text.replace(/\n$/, "").split("\n").forEach(line => {
     if (/^(diff --git|index |--- |\+\+\+ |new file|deleted file|old mode|new mode|similarity|Binary files)/.test(line)) {
       if (line.startsWith("Binary files")) { const d = mk("div", "h"); d.appendChild(mk("span", "n", "")); d.appendChild(mk("span", "c", t("(binary file)", "(file biner)"))); box.appendChild(d); }
@@ -13893,7 +13986,15 @@ function diffBody(path, text) {  // satu file: baris berwarna + nomor baris baru
     }
     const row = mk("div"), n = mk("span", "n"), c = mk("span", "c", line || " ");
     const hm = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
-    if (hm) { oldNo = +hm[1]; newNo = +hm[2]; row.className = "h"; }
+    let hk = null;
+    if (hm) {
+      oldNo = +hm[1]; newNo = +hm[2]; row.className = "h";
+      const no = hunkNo++;
+      if (canDiscard) {  // tolak satu potongan perubahan saja
+        hk = mk("button", "hk", t("Discard", "Buang")); hk.type = "button";
+        hk.title = t("Discard this part of the change", "Buang bagian perubahan ini"); hk.onclick = () => discardChange(path, no);
+      }
+    }
     else if (line.startsWith("+")) { row.className = "a"; n.textContent = newNo; n.dataset.ln = newNo++; }
     else if (line.startsWith("-")) { row.className = "r"; n.textContent = oldNo++; n.dataset.old = "1"; }
     else if (line.startsWith("\\")) { /* \ No newline at end of file */ }
@@ -13902,8 +14003,9 @@ function diffBody(path, text) {  // satu file: baris berwarna + nomor baris baru
       n.title = t("Reference ", "Rujuk ") + path + ":" + n.dataset.ln + t(" in your message", " di pesan");
       n.onclick = () => insertRef(path + ":" + n.dataset.ln);
     }
-    row.appendChild(n); row.appendChild(c); box.appendChild(row);
+    row.appendChild(n); if (hk) row.appendChild(hk); row.appendChild(c); box.appendChild(row);
   });
+  lineNav(box);
   return box;
 }
 function insertRef(ref) {  // seperti komentar review inline T3 Code: rujukan baris masuk ke kolom pesan
@@ -13929,6 +14031,9 @@ async function loadChanges() {
   try {
     const r = await post("changes", { view: chg.view });
     list.textContent = "";
+    chg.files = r.ok ? r.files : [];
+    [...chg.off].forEach(x => { if (chg.view === "uncommitted" && !chg.files.some(f => f.path === x)) chg.off.delete(x); });
+    commitLabel();
     if (!r.ok) { sum.textContent = r.branch ? "⎇ " + r.branch : ""; list.appendChild(mk("div", "chg-empty", r.error || t("Couldn't read the changes.", "Tidak bisa membaca perubahan."))); return; }
     sum.textContent = "";
     sum.appendChild(document.createTextNode((r.branch ? "⎇ " + r.branch + " · " : "") + r.label + " · " + r.files.length + t(r.files.length === 1 ? " file " : " files ", " file ")));
@@ -13942,10 +14047,11 @@ async function loadChanges() {
       const p = mk("span", "p", f.path); p.title = f.path; s.appendChild(p);
       if (f.binary) s.appendChild(mk("span", "del", t("binary", "biner")));
       else { s.appendChild(mk("span", "add", "+" + f.add)); s.appendChild(mk("span", "del", "−" + f.del)); }
+      fileTools(f, s);
       d.appendChild(s);
       d.open = r.files.length <= 8 || i === 0;
       let filled = false;
-      const fill = () => { if (filled) return; filled = true; d.appendChild(diffBody(f.path, parts.get(f.path) || "")); };
+      const fill = () => { if (filled) return; filled = true; d.appendChild(diffBody(f.path, parts.get(f.path) || "", chg.view !== "branch")); };
       if (d.open) fill();
       d.addEventListener("toggle", () => { if (d.open) fill(); });
       list.appendChild(d);
@@ -13959,7 +14065,6 @@ $("chgclose").onclick = () => setChanges(false);
 $("scrim").onclick = () => { if (chgOpen()) setChanges(false); };  // narrow screens: tap outside the panel = close (the history panel closes the same way)
 $("skip").onclick = (e) => { e.preventDefault(); input.focus(); };
 $("chgrefresh").onclick = () => loadChanges();
-$("chgcommit").onclick = () => sendCmd("/commit");
 $("chgpr").onclick = () => { if (confirm(t("Push this branch to GitHub and open a pull request? (You'll still be asked to approve the title & description first.)",
   "Push branch ini ke GitHub dan buat pull request? (Kamu tetap diminta menyetujui judul & deskripsinya dulu.)"))) sendCmd("/pr"); };
 $("chgask").onclick = () => {
@@ -13973,7 +14078,7 @@ document.addEventListener("keydown", (e) => {  // Ctrl+Shift+G: panel Perubahan 
     e.preventDefault(); setChanges(!chgOpen(), chgOpen() ? null : (chg.hasTurn ? "turn" : "uncommitted"));
   }
   if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "v") { pasteInline = true; setTimeout(() => { pasteInline = false; }, 400); }
-  if (e.key === "Escape" && chgOpen() && !st.busy && !st.asking && !asks.size) { setChanges(false); }
+  if (e.key === "Escape" && chgOpen() && !st.busy && !st.asking && !asks.size && !dialogOpen()) { setChanges(false); }
 });
 H.changes = (ev) => {  // kartu "N file berubah" di bawah jawaban giliran itu
   chg.hasTurn = true;
@@ -14070,6 +14175,22 @@ async function openUsage() {
     const k = mk("div", "kpi"); k.append(mk("div", "l", l), mk("div", "v", typeof v === "number" && count ? String(v) : fmtUsd(v))); kp.appendChild(k);
   });
   body.appendChild(kp);
+  body.appendChild(mk("h3", null, t("Spending limits", "Batas biaya")));
+  if ((r.limits || []).length) {
+    const lim = mk("div", "hbars");
+    r.limits.forEach(l => {
+      const row = mk("div", "hbar limit" + (l.pct >= 100 ? " over" : l.pct >= 80 ? " near" : "")), tr = mk("div", "track"), f = mk("div", "fill");
+      const name = l.period === "day" ? t("Today", "Hari ini") : t("This month", "Bulan ini");
+      f.style.width = Math.max(0.5, Math.min(100, l.pct)) + "%"; tr.appendChild(f);
+      row.append(mk("span", "n", name), tr, mk("span", "c", fmtUsd(l.spent) + " / " + fmtUsd(l.cap)));
+      row.setAttribute("aria-label", name + ": " + fmtUsd(l.spent) + t(" of ", " dari ") + fmtUsd(l.cap) + " (" + Math.round(l.pct) + "%)");
+      lim.appendChild(row);
+    });
+    body.appendChild(lim);
+  }
+  body.appendChild(mk("p", "empty-u", (r.limits || []).length
+    ? t("New messages are refused once a limit is reached. Change it with /budget.", "Pesan baru ditolak begitu batasnya tercapai. Ubah dengan /budget.")
+    : t("No limit set. Type /budget day 5 or /budget month 50 to cap what you spend.", "Belum ada batas. Ketik /budget day 5 atau /budget month 50 untuk membatasi pengeluaran.")));
   if (!r.turns) { body.appendChild(mk("p", "empty-u", t("No costs recorded in the last 30 days. The numbers show up here after your first turn.",
     "Belum ada biaya tercatat 30 hari terakhir. Angkanya muncul di sini setelah giliran pertama."))); return; }
   body.appendChild(mk("h3", null, t("Per day", "Per hari")));
@@ -14078,6 +14199,11 @@ async function openUsage() {
   body.appendChild(hbars(r.models, r.month));
   body.appendChild(mk("h3", null, t("Per project folder", "Per folder proyek")));
   body.appendChild(hbars(r.repos, r.month));
+  if (r.cache && r.cache.total) {
+    body.appendChild(mk("h3", null, t("Prompt cache", "Cache prompt")));
+    body.appendChild(mk("p", "empty-u", t(r.cache.share + "% of the input tokens were read from the cache, which saved about " + fmtUsd(r.cache.saved) + ".",
+      r.cache.share + "% token input dibaca dari cache, menghemat kira-kira " + fmtUsd(r.cache.saved) + ".")));
+  }
   const det = mk("details"); det.appendChild(mk("summary", null, t("View as a table", "Lihat sebagai tabel")));
   const tb = mk("table"), hd = mk("tr");
   [[t("Date", "Tanggal"), ""], [t("Cost", "Biaya"), "r"], [t("Turns", "Giliran"), "r"]].forEach(([h, c]) => { const th = mk("th", c || null, h); th.scope = "col"; hd.appendChild(th); });
@@ -14102,12 +14228,12 @@ function switchSlot(id) {
   switching(true);
   input.disabled = false; $("send").disabled = false; banner("");
   input.value = drafts[id] || ""; autosize();
-  connect(); renderRunning(); loadSessions();
+  connect(); renderRunning(); loadSessions(); loadPrompts(); loadActions();
   chg.git = ""; chg.hasTurn = false; if (chgOpen()) loadChanges();
   input.focus({ preventScroll: true });
 }
 function slotState(x) {
-  const wt = x.worktree ? " · worktree " + x.worktree : "";
+  const wt = x.worktree ? " · worktree " + x.worktree : x.folder ? " · " + x.folder : "";
   const bg = (n) => n + t(n === 1 ? " background task" : " background tasks", " tugas background");
   if (x.asking) return ["rd-ask", t("waiting for your answer", "menunggu jawabanmu") + wt];
   if (x.busy) return ["rd-busy", t("working", "sedang bekerja") + (x.tasks ? " · " + bg(x.tasks) : "") + wt];
@@ -14267,6 +14393,11 @@ const ICON_EXIT = '<svg class="ic" viewBox="0 0 256 256" fill="currentColor" ari
 const MORE = () => [
   ["/clear", ICON_PLUS, t("New conversation", "Percakapan baru"), t("Old context is dropped (it stays in the history)", "Konteks lama dibuang (tetap ada di riwayat)")],
   ["/rewind", ICON_REWIND, "Rewind", t("Restore files to before a given prompt", "Kembalikan file ke sebelum prompt tertentu")],
+  [() => openPalette(), icon("magnifying-glass"), t("Command palette", "Palet perintah"), t("Find any action, command, or conversation", "Cari aksi, perintah, atau percakapan apa pun") + " (" + PAL_KEY + ")"],
+  [() => openPalette("project"), icon("folder-simple"), t("Switch project", "Ganti proyek"), t("A new conversation in another folder", "Percakapan baru di folder lain")],
+  [() => openPalette("file"), icon("file-text"), t("Open a file", "Buka file"), t("View a project file with line numbers", "Lihat file proyek dengan nomor baris")],
+  [openMcp, icon("list-checks"), t("MCP servers", "Server MCP"), t("See, add, switch off, or remove", "Lihat, tambah, matikan, atau hapus")],
+  [openShare, icon("image"), t("Open on your phone", "Buka di ponsel"), t("QR code of this window's address", "Kode QR alamat jendela ini")],
   ["/help", icon("question"), t("Help", "Bantuan"), t("Commands and shortcuts", "Perintah dan pintasan")],
   null,
   ["/exit", ICON_EXIT, t("Quit", "Keluar"), t("Close claude-code-mini; conversations stay saved", "Tutup claude-code-mini; percakapan tetap tersimpan")],
@@ -14280,11 +14411,10 @@ function buildMore() {  // isi menu ⋯ (dibangun ulang saat bahasa berganti)
     b.type = "button"; b.setAttribute("role", "menuitem");
     const nm = mk("span"); nm.innerHTML = svg; nm.appendChild(document.createTextNode(label));
     b.append(nm, mk("small", null, sub));
-    b.onclick = () => { moreMenu.close(false); runCmd(cmd); };
+    b.onclick = () => { moreMenu.close(false); if (typeof cmd === "function") cmd(); else runCmd(cmd); };
     $("moremenu").appendChild(b);
   });
 }
-buildMore();
 popup($("thememenu"), $("themebtn"), true);
 $("themebtn").addEventListener("click", () => {  // dibuka: fokus ke tema yang sedang dipakai
   const cur = $("thememenu").hidden ? null : $("thememenu").querySelector('[aria-checked="true"]');
@@ -14310,7 +14440,7 @@ $("lang").onchange = (e) => {
 };
 function staticLabels() {  // semua teks yang tidak datang dari server, dalam bahasa aktif
   applyLang();
-  buildThemes(); applyTheme(); notifyUI(); sideTips(); buildMore(); langSelect(); connLabel();
+  buildThemes(); applyTheme(); notifyUI(); sideTips(); buildMore(); langSelect(); connLabel(); micUI(); commitLabel();
   ["mode", "model", "effort"].forEach(id => { $(id).dataset.sig = ""; });  // label opsi bisa berganti walau isinya sama
   selects();
 }
@@ -14336,14 +14466,409 @@ function settingsChip() {  // ringkasan di footer: "Sonnet 5.5 · auto-terima ed
     "Mode izin, model, dan effort (klik untuk ganti) · Shift+Tab = ganti mode");
 }
 
+// ---------- sheet: one dialog for the file viewer, MCP servers, and "Open on your phone" ----------
+function sheet(title, wide) {
+  const dlg = $("sheet"), body = $("sheetbody");
+  $("sheettitle").textContent = title; $("sheettitle").title = title;
+  body.textContent = "";
+  dlg.classList.toggle("wide", !!wide);
+  if (!dlg.open) dlg.showModal();
+  return body;
+}
+function dialogOpen() { return !!document.querySelector("dialog[open]"); }
+function fillInput(text) { input.value = text; autosize(); keyHint(); input.focus(); input.setSelectionRange(text.length, text.length); }
+const clipText = (s, n) => { s = String(s || "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
+
+// ---------- line numbers by keyboard (diff and file viewer): Tab reaches one, ↑/↓ move, Enter/Space reference it ----------
+function lineNav(box) {
+  const nums = () => [...box.querySelectorAll(".n[data-ln]")];
+  nums().forEach((n, i) => { n.setAttribute("role", "button"); n.tabIndex = i ? -1 : 0; if (n.title) n.setAttribute("aria-label", n.title); });
+  box.addEventListener("keydown", (e) => {
+    const n = e.target.closest ? e.target.closest(".n[data-ln]") : null;
+    if (!n) return;
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); n.click(); return; }
+    const d = { ArrowDown: 1, ArrowUp: -1, PageDown: 15, PageUp: -15 }[e.key] || 0;
+    if (!d && e.key !== "Home" && e.key !== "End") return;
+    e.preventDefault(); e.stopPropagation();
+    const list = nums(), i = list.indexOf(n);
+    const j = e.key === "Home" ? 0 : e.key === "End" ? list.length - 1 : Math.max(0, Math.min(list.length - 1, i + d));
+    list.forEach(x => { x.tabIndex = -1; });
+    list[j].tabIndex = 0; list[j].focus();
+  });
+}
+
+// ---------- file viewer: a path in Claude's answer (or in the Changes panel) opens the file, with line numbers ----------
+const FILE_EXT = /\.(?:py|pyi|js|mjs|cjs|ts|tsx|jsx|json|md|mdx|html?|css|scss|ya?ml|toml|txt|sh|bash|ps1|go|rs|java|kt|c|h|cc|cpp|hpp|cs|rb|php|sql|swift|vue|svelte|ini|cfg|conf|xml|csv|gradle|tf|proto)$/i;
+function fileRef(text) {  // "src/app.py", "app.py:42", "docs/x.md:10-20" -> itself; anything else -> ""
+  const s = String(text || "").trim();
+  if (!s || s.length > 200 || /\s/.test(s) || /^[a-z][a-z0-9+.-]*:\/\//i.test(s)) return "";
+  const path = s.replace(/:\d+(?:-\d+)?$/, "");
+  if (!/^[\w.@~+\-\\/()[\]]+$/.test(path) || !/\w$/.test(path)) return "";
+  if (!FILE_EXT.test(path) && !(/[\\/]/.test(path) && /\.\w{1,8}$/.test(path))) return "";
+  return s;
+}
+function fileLinks(root) {
+  root.querySelectorAll("code").forEach(c => {
+    if (c.closest("pre") || c.closest("a") || c.classList.contains("fileref") || !fileRef(c.textContent)) return;
+    c.classList.add("fileref"); c.setAttribute("role", "button"); c.tabIndex = 0;
+    c.title = t("Open this file", "Buka file ini");
+    c.onclick = () => openFile(c.textContent);
+    c.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openFile(c.textContent); } };
+  });
+}
+async function openFile(ref) {
+  ref = String(ref || "").trim();
+  const m = /:(\d+)(?:-\d+)?$/.exec(ref), line = m ? Number(m[1]) : 0;
+  const r = await post("file", { path: m ? ref.slice(0, m.index) : ref });
+  if (!r.ok) { toast(r.error || t("Couldn't open the file", "File tidak bisa dibuka"), "err"); return; }
+  const body = sheet(r.path, true), lines = r.text.replace(/\n$/, "").split("\n");
+  body.appendChild(mk("p", "empty-u", lines.length + t(lines.length === 1 ? " line" : " lines", " baris")
+    + (r.truncated ? t(" (a large file: only the first part is shown)", " (file besar: hanya bagian awalnya yang ditampilkan)") : "")
+    + t(" · click a line number to reference it in your message", " · klik nomor baris untuk merujuknya di pesan")));
+  const box = mk("div", "dl fv");
+  lines.forEach((text, i) => {
+    const row = mk("div"), n = mk("span", "n", String(i + 1));
+    n.dataset.ln = i + 1;
+    n.title = t("Reference ", "Rujuk ") + r.path + ":" + (i + 1) + t(" in your message", " di pesan");
+    n.onclick = () => { $("sheet").close(); insertRef(r.path + ":" + (i + 1)); };
+    row.append(n, mk("span", "c", text || " "));
+    box.appendChild(row);
+  });
+  lineNav(box);
+  body.appendChild(box);
+  const hit = line ? box.children[line - 1] : null;
+  if (hit) { hit.classList.add("hit"); hit.scrollIntoView({ block: "center" }); }
+}
+
+// ---------- Changes panel: discard one file or one hunk, commit only the ticked files ----------
+chg.off = new Set(); chg.files = null;
+function discardChange(path, hunk) {
+  const what = hunk == null ? t('all changes to "', 'semua perubahan di "') + path + '"' : t('this part of "', 'bagian ini dari "') + path + '"';
+  if (!confirm(t("Discard ", "Buang ") + what + t("?\n\nThe file goes back to how it was before. This can't be undone.",
+    "?\n\nFile kembali seperti sebelumnya. Ini tidak bisa dibatalkan."))) return;
+  post("discard", { view: chg.view, path, hunk: hunk == null ? null : hunk }).then(r => {
+    if (r.ok) { toast(t("Change discarded", "Perubahan dibuang"), "ok"); loadChanges(); }
+    else toast(r.error || t("Couldn't discard the change", "Perubahan tidak bisa dibuang"), "err");
+  });
+}
+function commitLabel() {
+  const files = chg.view === "uncommitted" ? (chg.files || []) : [], on = files.filter(f => !chg.off.has(f.path)).length;
+  const part = files.length && on < files.length;
+  $("chgcommit").querySelector("span").textContent = part ? "Commit " + on + "/" + files.length : "Commit";
+  $("chgcommit").title = part ? t("Commit only the ticked files; Claude writes the commit message", "Commit hanya file yang dicentang; pesan commit ditulis Claude")
+    : t("Commit all changes; Claude writes the commit message (/commit)", "Commit semua perubahan; pesan commit ditulis Claude (/commit)");
+}
+function fileTools(f, summary) {  // tick box (uncommitted), open the file, discard the file
+  const stop = (e) => e.stopPropagation();
+  if (chg.view === "uncommitted") {
+    const cb = mk("input", "pick"); cb.type = "checkbox"; cb.checked = !chg.off.has(f.path);
+    cb.title = t("Include this file in the commit", "Ikutkan file ini di commit"); cb.setAttribute("aria-label", cb.title + ": " + f.path);
+    cb.onclick = stop;
+    cb.onchange = () => { if (cb.checked) chg.off.delete(f.path); else chg.off.add(f.path); commitLabel(); };
+    summary.prepend(cb);
+  }
+  if (f.status !== "D" && !f.binary) summary.appendChild(iconBtn(icon("eye"), t("Open the file", "Buka file"), () => openFile(f.path), "mini"));
+  if (chg.view !== "branch") summary.appendChild(iconBtn(icon("arrow-counter-clockwise"),
+    t("Discard the changes to this file", "Buang perubahan di file ini"), () => discardChange(f.path, null), "mini del"));
+}
+$("chgcommit").onclick = () => {
+  const files = chg.view === "uncommitted" ? (chg.files || []) : [], on = files.filter(f => !chg.off.has(f.path));
+  if (files.length && on.length < files.length) {
+    if (!on.length) { toast(t("Tick at least one file to commit", "Centang minimal satu file untuk di-commit")); return; }
+    post("commit", { paths: on.map(f => f.path) }).then(r => { const why = refusal(r); if (why) toast(t("Not sent: ", "Tidak terkirim: ") + why, "err"); });
+  } else sendCmd("/commit");
+};
+
+// ---------- sidebar: pinned conversations and search inside messages ----------
+const ICON_STAR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><polygon points="12,3 14.8,8.9 21,9.7 16.5,14.1 17.6,20.5 12,17.4 6.4,20.5 7.5,14.1 3,9.7 9.2,8.9"/></svg>';
+const ICON_STAR_ON = ICON_STAR.replace('fill="none"', 'fill="currentColor"');
+let sessHits = [], sessHitsFor = "", hitTimer = null;
+async function togglePin(it) {
+  const r = await post("pin", { id: it.id, on: !it.pinned });
+  if (!r.ok) { toast(r.error || t("Couldn't pin", "Gagal menyematkan"), "err"); return; }
+  it.pinned = !it.pinned; renderSessions();
+  announce(it.pinned ? t("Pinned", "Disematkan") : t("Unpinned", "Sematan dilepas"));
+}
+function hitRow(h) {
+  const row = mk("div", "sess hit"), open = mk("button", "open"); open.type = "button"; open.title = h.title;
+  open.append(mk("span", "t", h.title), mk("span", "s", h.snippet),
+    mk("span", "w", h.when + (h.count > 1 ? " · " + h.count + t(" matches", " cocok") : "")));
+  open.onclick = () => { if (h.id !== sessCurrent) goConversation("/resume " + h.id, row); };
+  row.appendChild(open);
+  return row;
+}
+function searchMessages() {
+  const q = $("sesssearch").value.trim();
+  clearTimeout(hitTimer);
+  if (q.length < 3) { sessHits = []; sessHitsFor = ""; return; }
+  hitTimer = setTimeout(async () => {
+    const r = await post("search", { q });
+    if ($("sesssearch").value.trim() !== q) return;
+    sessHits = (r && r.items) || []; sessHitsFor = q; renderSessions();
+  }, 350);
+}
+$("sesssearch").addEventListener("input", searchMessages);
+
+// ---------- start page: your saved prompts next to the built-in ideas ----------
+async function loadPrompts() {
+  const r = await post("prompts", {});
+  st.prompts = (r && r.items) || [];
+  const empty = chat.querySelector(".empty");
+  if (empty && st.prompts.length) empty.replaceWith(emptyState());
+}
+
+// ---------- "Open on your phone": the address for other devices as a QR code ----------
+function qrSvg(rows) {
+  const n = rows.length, q = 4, size = n + 2 * q;
+  let d = "";
+  rows.forEach((row, y) => { for (let x = 0; x < n; x++) if (row[x] === "1") d += "M" + (x + q) + " " + (y + q) + "h1v1h-1z"; });
+  const svg = sv("svg", { viewBox: "0 0 " + size + " " + size, class: "qr", role: "img", "shape-rendering": "crispEdges",
+    "aria-label": t("QR code of the address below", "Kode QR untuk alamat di bawah") });
+  svg.appendChild(sv("rect", { width: size, height: size, fill: "#fff" }));
+  svg.appendChild(sv("path", { d, fill: "#000" }));
+  return svg;
+}
+async function openShare() {
+  const r = await post("share", {}), body = sheet(t("Open on your phone", "Buka di ponsel"));
+  if (!r.urls || !r.urls.length) {
+    body.appendChild(mk("p", "empty-u", t("Right now this window can only be opened on this computer. To use it from your phone, start claude-code-mini with --gui --host tailscale (or --host with this computer's LAN address); a QR code then appears here.",
+      "Saat ini jendela ini hanya bisa dibuka di komputer ini. Untuk memakainya dari ponsel, jalankan claude-code-mini dengan --gui --host tailscale (atau --host dengan alamat LAN komputer ini); kode QR-nya lalu muncul di sini.")));
+    return;
+  }
+  if (r.qr && r.qr.length) body.appendChild(qrSvg(r.qr));
+  r.urls.forEach(u => {
+    const row = mk("div", "share-url"); row.append(mk("code", null, u), copyBtn(t("Copy the address", "Salin alamat"), () => u));
+    body.appendChild(row);
+  });
+  body.appendChild(mk("p", "empty-u", t("Scan the code with your phone's camera. Whoever has this address can use this session, so only open it on your own devices.",
+    "Pindai kodenya dengan kamera ponsel. Siapa pun yang punya alamat ini bisa memakai sesi ini, jadi buka hanya di perangkatmu sendiri.")));
+}
+
+// ---------- MCP servers: see, switch on/off, add, remove ----------
+const MCP_STATE = () => ({ connected: t("connected", "tersambung"), failed: t("failed", "gagal"), "needs-auth": t("needs sign-in", "perlu login"),
+  pending: t("starting…", "memulai…"), disabled: t("off", "mati"), "new": t("loads in the next conversation", "dimuat di percakapan berikutnya") });
+async function mcpCall(op) {
+  const r = await post("mcp", op);
+  if (r.ok === false && op.op !== "list") { toast(r.error || t("That didn't work", "Tidak berhasil"), "err"); return mcpCall({ op: "list" }); }
+  mcpDraw(r);
+}
+function mcpDraw(r) {
+  const body = sheet(t("MCP servers", "Server MCP"));
+  if (!r.items) { body.appendChild(mk("p", "empty-u", r.error || t("Couldn't read the MCP servers.", "Server MCP tidak bisa dibaca."))); return; }
+  if (!r.items.length) body.appendChild(mk("p", "empty-u", t("No MCP servers in this project yet. Add one below.", "Belum ada server MCP di proyek ini. Tambahkan di bawah.")));
+  const names = MCP_STATE();
+  r.items.forEach(sv => {
+    const row = mk("div", "mcp-row"), info = mk("div", "info"), acts = mk("div", "acts");
+    const head = mk("div"); head.append(mk("b", null, sv.name), mk("span", "state " + (sv.status || "none"), names[sv.status] || sv.status || "?"));
+    if (sv.tools) head.appendChild(mk("span", "state", sv.tools + " tool"));
+    info.appendChild(head);
+    if (sv.what) { const w = mk("small", null, sv.what); w.title = sv.what; info.appendChild(w); }
+    if (sv.loaded && sv.status !== "failed") { const b = mk("button", null, sv.status === "disabled" ? t("Turn on", "Nyalakan") : t("Turn off", "Matikan"));
+      b.type = "button"; b.onclick = () => mcpCall({ op: "toggle", name: sv.name, enabled: sv.status === "disabled" }); acts.appendChild(b); }
+    if (sv.loaded && sv.status === "failed") { const b = mk("button", null, t("Reconnect", "Sambung ulang")); b.type = "button";
+      b.onclick = () => mcpCall({ op: "reconnect", name: sv.name }); acts.appendChild(b); }
+    if (sv.saved) { const b = mk("button", "danger", t("Remove", "Hapus")); b.type = "button";
+      b.onclick = () => { if (confirm(t('Remove the MCP server "', 'Hapus server MCP "') + sv.name + t('" from ', '" dari ') + r.file + "?")) mcpCall({ op: "remove", name: sv.name }); };
+      acts.appendChild(b); }
+    row.append(info, acts); body.appendChild(row);
+  });
+  const form = mk("form", "mcp-add"), nm = mk("input"), spec = mk("input"), go = mk("button", "primary", t("Add", "Tambah"));
+  nm.placeholder = t("name", "nama"); nm.setAttribute("aria-label", t("Server name", "Nama server")); nm.maxLength = 64; nm.className = "nm";
+  spec.placeholder = t("https://… or the command that starts it", "https://… atau perintah yang menjalankannya");
+  spec.setAttribute("aria-label", t("URL or command", "URL atau perintah"));
+  go.type = "submit";
+  form.append(nm, spec, go);
+  form.onsubmit = (e) => { e.preventDefault(); if (nm.value.trim() && spec.value.trim()) mcpCall({ op: "add", name: nm.value.trim(), spec: spec.value.trim() }); };
+  body.appendChild(mk("h3", null, t("Add a server", "Tambah server")));
+  body.appendChild(form);
+  body.appendChild(mk("p", "empty-u", t("Saved in ", "Disimpan di ") + r.file + t(" in the project folder. A new server is loaded from the next conversation on (+ New).",
+    " di folder proyek. Server baru dimuat mulai percakapan berikutnya (+ Baru).")));
+}
+function openMcp() { sheet(t("MCP servers", "Server MCP")).appendChild(mk("p", "empty-u", t("loading…", "memuat…"))); mcpCall({ op: "list" }); }
+
+// ---------- voice input: dictate into the message box (the browser's own speech recognition) ----------
+const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null;
+function micUI() {
+  const b = $("mic"), on = !!rec;
+  b.hidden = !SpeechRec; b.classList.toggle("rec", on); b.setAttribute("aria-pressed", on ? "true" : "false");
+  b.title = on ? t("Stop dictating", "Berhenti mendikte") : t("Dictate your message (voice input)", "Dikte pesan (input suara)");
+  b.setAttribute("aria-label", b.title);
+}
+function toggleMic() {
+  if (rec) { rec.stop(); return; }
+  let base = input.value, fin = "";
+  if (base && !/\s$/.test(base)) base += " ";
+  const r = new SpeechRec();
+  r.lang = LANG === "id" ? "id-ID" : "en-US"; r.continuous = true; r.interimResults = true;
+  r.onresult = (e) => {
+    let interim = "";
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      if (e.results[i].isFinal) fin += e.results[i][0].transcript; else interim += e.results[i][0].transcript;
+    }
+    input.value = base + fin + interim; autosize(); keyHint();
+  };
+  r.onerror = (e) => {
+    if (e.error === "aborted") return;
+    const why = { "not-allowed": t("the microphone isn't allowed for this page (check the site settings in your browser; it needs localhost or https)",
+        "mikrofon belum diizinkan untuk halaman ini (cek pengaturan situs di browser; butuh localhost atau https)"),
+      "service-not-allowed": t("this browser doesn't allow speech recognition here", "browser ini tidak mengizinkan pengenalan suara di sini"),
+      "no-speech": t("nothing was heard", "tidak ada suara yang terdengar"), "audio-capture": t("no microphone was found", "mikrofon tidak ditemukan"),
+      network: t("the browser's speech service can't be reached", "layanan suara browser tidak bisa dihubungi") }[e.error] || e.error;
+    toast(t("Voice input stopped: ", "Input suara berhenti: ") + why, "err");
+  };
+  r.onend = () => { rec = null; micUI(); input.focus({ preventScroll: true }); };
+  try { r.start(); } catch (e) { toast(t("Voice input couldn't start", "Input suara tidak bisa dimulai"), "err"); return; }
+  rec = r; micUI();
+  let told = true;
+  try { told = localStorage.getItem("ccmini.mictold") === "1"; localStorage.setItem("ccmini.mictold", "1"); } catch (e) { /* tanpa storage */ }
+  if (!told) toast(t("Listening… Your browser turns the speech into text (Chrome sends the audio to Google for that).",
+    "Mendengarkan… Browser yang mengubah suara jadi teks (Chrome mengirim audionya ke Google untuk itu)."), "info");
+  else announce(t("Listening", "Mendengarkan"));
+}
+$("mic").onclick = toggleMic;
+micUI();
+
+// ---------- command palette (Ctrl+K / ⌘K): actions, commands, conversations, prompts, files, issues, projects ----------
+const PAL_KEY = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl+K";
+const pal = { mode: "", all: [], shown: [], idx: 0, seq: 0, loading: false, cmds: [], timer: null };
+function palEntry(label, sub, run, kw, stay) {
+  return { label, sub: sub || "", run, stay: !!stay, kw: (label + " " + (sub || "") + " " + (kw || "")).toLowerCase() };
+}
+function palRoot() {
+  const E = palEntry, out = [];
+  out.push(E(t("New conversation", "Percakapan baru"), "/clear", () => goConversation("/clear"), "new baru"));
+  out.push(E(t("Open a file…", "Buka file…"), t("view a project file", "lihat file proyek"), () => palMode("file"), "file viewer lihat", true));
+  out.push(E(t("Switch project…", "Ganti proyek…"), t("a new conversation in another folder", "percakapan baru di folder lain"), () => palMode("project"), "project folder proyek", true));
+  if (st.isGit) out.push(E(t("Work on an issue…", "Kerjakan issue…"), "/issue", () => palMode("issue"), "issue github gitlab", true));
+  if (!$("gitbtn").hidden) out.push(E(t("Show changes", "Lihat perubahan"), "Ctrl+Shift+G", () => setChanges(true, chg.hasTurn ? "turn" : "uncommitted"), "diff git changes perubahan"));
+  out.push(E(t("Cost dashboard", "Dashboard biaya"), "/cost", openUsage, "cost budget biaya usage"));
+  out.push(E(t("MCP servers", "Server MCP"), "/mcp", openMcp, "mcp tools"));
+  out.push(E(t("Open on your phone (QR code)", "Buka di ponsel (kode QR)"), "--host", openShare, "qr phone ponsel hp share"));
+  out.push(E(t("Show or hide chat history", "Tampilkan atau sembunyikan riwayat obrolan"), SIDE_KEY, () => setSide(!sideOpen(), true), "sidebar history riwayat"));
+  if (st.busy) out.push(E(t("Stop Claude", "Hentikan Claude"), "Esc", () => post("stop"), "stop cancel batal"));
+  Object.keys(THEMES).forEach(id => out.push(E(t("Theme: ", "Tema: ") + THEMES[id][0](), "", () => setTheme(id), "theme tema " + id)));
+  (st.prompts || []).forEach(p => out.push(E("Prompt: " + p.name, p.description || clipText(p.prompt, 80), () => fillInput(p.prompt), "prompt saved simpanan")));
+  actItems.forEach((a, i) => out.push(E(t("Run: ", "Jalankan: ") + a.name, a.command, () => sendCmd("/run " + (i + 1)), "action aksi run")));
+  pal.cmds.forEach(c => out.push(E(c.label, c.meta, () => fillInput(c.label + " "), "command perintah")));
+  sessItems.forEach(s => out.push(E(s.title, t("conversation · ", "percakapan · ") + s.when, () => goConversation("/resume " + s.id), "conversation percakapan resume")));
+  return out;
+}
+async function palFiles(q) {
+  const r = await post("complete", { text: "@" + q });
+  return ((r && r.items) || []).map(it => {
+    const path = String(it.label || "").replace(/^@/, "");
+    return /[\\/]$/.test(path) ? palEntry(path, t("folder", "folder"), () => { $("palinput").value = path; palInput(); }, "", true)
+      : palEntry(path, "", () => openFile(path));
+  });
+}
+async function palMode(mode) {
+  const inp = $("palinput"), seq = ++pal.seq;
+  Object.assign(pal, { mode, idx: 0, all: [], loading: true });
+  inp.value = "";
+  inp.placeholder = { file: t("File name or path…", "Nama atau path file…"), project: t("A recent project, or type a folder path…", "Proyek terakhir, atau ketik path folder…"),
+    issue: t("Search open issues…", "Cari issue terbuka…") }[mode] || t("Type a command, a conversation, a prompt…", "Ketik perintah, percakapan, prompt…");
+  $("palhint").textContent = mode ? t("↑↓ choose · Enter open · Backspace on an empty box: back · Esc close", "↑↓ pilih · Enter buka · Backspace di kotak kosong: kembali · Esc tutup")
+    : t("↑↓ choose · Enter run · Esc close", "↑↓ pilih · Enter jalankan · Esc tutup");
+  palRender();
+  let all = [];
+  if (!mode) all = palRoot();
+  else if (mode === "file") all = await palFiles("");
+  else if (mode === "project") {
+    const r = await post("projects", {});
+    all = ((r && r.items) || []).map(p => palEntry(p.name + (p.current ? t(" (this one)", " (yang ini)") : ""), p.path, () => openProject(p.path)));
+  } else if (mode === "issue") {
+    const r = await post("issues", {});
+    all = ((r && r.items) || []).map(i => palEntry("#" + i.number + " " + i.title, "/issue " + i.number, () => sendCmd("/issue " + i.number)));
+    if (!all.length) all = [Object.assign(palEntry(r && r.ready ? t("No open issues.", "Tidak ada issue terbuka.")
+      : t("Needs the GitHub CLI (gh) or GitLab CLI (glab), signed in.", "Butuh GitHub CLI (gh) atau GitLab CLI (glab) yang sudah login."), "", null), { fixed: true })];
+  }
+  if (seq !== pal.seq) return;
+  pal.all = all; pal.loading = false; palRender();
+}
+function palRender() {
+  const list = $("pallist"), raw = $("palinput").value.trim(), terms = raw.toLowerCase().split(/\s+/).filter(Boolean);
+  let items = pal.mode === "file" ? pal.all : pal.all.filter(it => it.fixed || terms.every(w => it.kw.includes(w)));
+  if (pal.mode === "project" && /^(~|\/|[A-Za-z]:[\\/])/.test(raw))
+    items = [palEntry(t("Open the folder ", "Buka folder ") + raw, t("new conversation there", "percakapan baru di sana"), () => openProject(raw))].concat(items);
+  pal.shown = items.slice(0, 80);
+  pal.idx = Math.max(0, Math.min(pal.idx, pal.shown.length - 1));
+  list.textContent = "";
+  if (!pal.shown.length) list.appendChild(mk("div", "pal-empty", pal.loading ? t("loading…", "memuat…") : t("Nothing matches.", "Tidak ada yang cocok.")));
+  pal.shown.forEach((it, i) => {
+    const d = mk("div", "pal-it"); d.id = "pal-" + i; d.setAttribute("role", "option");
+    d.append(mk("b", null, it.label), mk("span", null, it.sub));
+    d.onmousemove = () => { if (pal.idx !== i) { pal.idx = i; palMark(); } };
+    d.onclick = () => palRun(it);
+    list.appendChild(d);
+  });
+  palMark();
+}
+function palMark() {
+  const inp = $("palinput");
+  pal.shown.forEach((_, i) => $("pal-" + i).setAttribute("aria-selected", i === pal.idx ? "true" : "false"));
+  const cur = pal.shown.length ? $("pal-" + pal.idx) : null;
+  if (cur) { inp.setAttribute("aria-activedescendant", cur.id); cur.scrollIntoView({ block: "nearest" }); }
+  else inp.removeAttribute("aria-activedescendant");
+}
+function palRun(it) {
+  if (!it || !it.run) return;
+  if (!it.stay) $("palette").close();
+  it.run();
+}
+function palInput() {
+  pal.idx = 0;
+  if (pal.mode !== "file") { palRender(); return; }
+  clearTimeout(pal.timer);
+  const seq = pal.seq, q = $("palinput").value.trim();
+  pal.timer = setTimeout(async () => {
+    const all = await palFiles(q);
+    if (seq !== pal.seq || $("palinput").value.trim() !== q) return;
+    pal.all = all; palRender();
+  }, 120);
+}
+async function openPalette(mode) {
+  const dlg = $("palette");
+  if (dlg.open) { dlg.close(); return; }
+  if (dialogOpen()) return;
+  dlg.showModal();
+  palMode(mode || "");
+  $("palinput").focus();
+  const seq = pal.seq;
+  const [c, s] = await Promise.all([post("complete", { text: "/" }), sessItems.length ? null : post("sessions"), st.prompts ? null : loadPrompts()]);
+  pal.cmds = (c && c.items) || pal.cmds;
+  if (s && Array.isArray(s.items)) { sessCurrent = s.current || ""; sessItems = s.items; }
+  if (seq === pal.seq && !pal.mode && dlg.open) { pal.all = palRoot(); palRender(); }
+}
+async function openProject(path) {
+  const r = await post("spawn", { project: path });
+  if (r.ok) { switchSlot(r.slot); toast(t("New conversation in ", "Percakapan baru di ") + r.project, "ok"); }
+  else toast(r.error || t("Couldn't open that folder", "Folder itu tidak bisa dibuka"), "err");
+}
+$("palinput").addEventListener("input", palInput);
+$("palinput").addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    if (pal.shown.length) { pal.idx = (pal.idx + (e.key === "ArrowDown" ? 1 : -1) + pal.shown.length) % pal.shown.length; palMark(); }
+  } else if (e.key === "Enter") { e.preventDefault(); palRun(pal.shown[pal.idx]); }
+  else if (e.key === "Backspace" && !e.target.value && pal.mode) { e.preventDefault(); palMode(""); }
+});
+$("palette").addEventListener("click", (e) => { if (e.target === $("palette")) $("palette").close(); });  // click on the backdrop = close
+document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") { e.preventDefault(); openPalette(); }
+}, true);
+H.open_file = (ev) => { if (!replaying && ev.path) openFile(ev.path); };
+
 buildThemes();
 applyTheme();
 langSelect();
+buildMore();
 chat.appendChild(emptyState());
 autosize();
 setChanges(false);
 connect();
 loadActions();
+loadPrompts();
 })();
 </script>
 </body>
@@ -15236,11 +15761,14 @@ class WebUI(UI):
             return await asyncio.to_thread(save_upload, str(body.get("name") or ""), str(body.get("data") or ""))
         elif action == "sessions":  # sidebar riwayat: percakapan di folder ini, terbaru dulu
             infos = await asyncio.to_thread(session_infos, self.repo, 60)
+            pins = set(await asyncio.to_thread(pinned_sessions))
             return {"current": self.session_id or "", "items": [
                 {"id": s.session_id, "title": clip(session_title(s), 120), "when": ago(s.last_modified),
-                 "ts": epoch_seconds(s.last_modified), "branch": s.git_branch or ""} for s in infos]}
+                 "ts": epoch_seconds(s.last_modified), "branch": s.git_branch or "", "pinned": s.session_id in pins}
+                for s in infos]}
         else:
-            return {"ok": False, "error": "unknown action"}
+            extra = await gui_extra_api(self, action, body)
+            return extra if extra is not None else {"ok": False, "error": "unknown action"}
         return {"ok": True}
 
 
@@ -15261,7 +15789,7 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
             "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
             "X-Content-Type-Options": "nosniff", "Cross-Origin-Opener-Policy": "same-origin",
             "Cross-Origin-Resource-Policy": "same-origin",
-            "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+            "Permissions-Policy": "camera=(), microphone=(self), geolocation=(), payment=(), usb=()",
             "Content-Security-Policy": (f"default-src 'none'; {scripts}style-src 'unsafe-inline'; "
                                         "img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; "
                                         "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"),
@@ -15563,6 +16091,8 @@ class GuiApp:
         args.resume, args.cont = None, False
         if worktree is not None:
             args.worktree_info = worktree
+        elif repo is not None:  # another project folder: not the worktree the copied conversation runs in
+            args.worktree_info = None
         left = self.budget_left()
         if left is not None:  # batas per proses = sisa budget bersama
             args.budget = round(max(left, 0.01), 4)
@@ -15629,6 +16159,7 @@ class GuiApp:
             ui = sl.ui
             out.append({"id": sl.id, "title": ui.slot_title or T("New conversation", "Percakapan baru"), "session": ui.session_id or "",
                         "worktree": (ui.worktree or {}).get("name", ""),
+                        "folder": "" if ui.repo == self.repo or ui.worktree else ui.repo.name,  # another project
                         "busy": bool(ui.busy() or ui.auto_running()), "asking": bool(ui.waiters),
                         "tasks": len(ui.running_bg()), "cost": f"${ui.cost_total:.4f}"})
         return out
@@ -15645,6 +16176,24 @@ class GuiApp:
             for sl in list(self.slots.values()):
                 sl.ui.language_changed()
             return {"ok": True, "lang": code}
+        if action == "share":  # menu "Buka di ponsel": alamat untuk perangkat lain (--host) + kode QR-nya
+            return {"ok": True, "urls": self.share_urls, "qr": qr_rows(self.share_urls[0]) if self.share_urls else []}
+        if action == "projects":
+            slot = self.get(body.get("slot"))
+            return {"ok": True, "items": await asyncio.to_thread(recent_projects, slot.ui.repo)}
+        if action == "spawn" and body.get("project"):  # "Ganti proyek": percakapan baru di folder proyek lain
+            try:
+                path = Path(str(body.get("project"))).expanduser().resolve()
+                found = path.is_dir()
+            except (OSError, RuntimeError):
+                found = False
+            if not found:
+                return {"ok": False, "error": T("That folder doesn't exist.", "Folder itu tidak ada.")}
+            if len(self.slots) >= MAX_SLOTS:
+                return {"ok": False, "error": T(f"At most {MAX_SLOTS} parallel conversations. Close one first.",
+                                                f"Maksimal {MAX_SLOTS} percakapan paralel. Tutup salah satu dulu.")}
+            await asyncio.to_thread(remember_project, path)
+            return {"ok": True, "slot": self.spawn(like=self.get(body.get("slot")), repo=path).id, "project": path.name}
         if action == "spawn":
             from_slot = self.get(body.get("slot"))
             sid = str(body.get("resume") or "")
@@ -15657,24 +16206,34 @@ class GuiApp:
                     return {"ok": False, "error": T(f"At most {MAX_SLOTS} parallel conversations. Close one first.",
                                                 f"Maksimal {MAX_SLOTS} percakapan paralel. Tutup salah satu dulu.")}
                 name = slugify(str(body.get("name") or "")) if body.get("name") else "paralel-" + time.strftime("%H%M%S")
+                setup = str(body.get("setup") or "")
+                acts, src = await asyncio.to_thread(worktree_setup_actions, self.repo)
+                if acts and not setup and not await asyncio.to_thread(setup_trusted, str(self.repo), acts):
+                    # command dari file proyek: browser bertanya dulu, lalu mengirim ulang dengan pilihannya
+                    return {"ok": False, "confirm_setup": True, "question": setup_question(acts, src),
+                            "commands": [{"name": str(a["name"])[:80], "command": clip(str(a["command"]), 300)} for a in acts],
+                            "options": [{"value": v, "label": lab, "note": note} for v, lab, note in setup_options()]}
                 try:
                     path, info = await asyncio.to_thread(setup_worktree, self.repo, name)
                 except SystemExit as e:  # setup_worktree melapor kesalahan lewat SystemExit (dipakai juga oleh CLI)
                     return {"ok": False, "error": str(e).lstrip("✗ ").strip() or T("Could not create the worktree.", "Worktree gagal dibuat.")}
                 if info.get("created"):
-                    await asyncio.to_thread(run_worktree_setup, path)
+                    await asyncio.to_thread(run_worktree_setup, path, "", lambda _acts, _src: setup)
                 return {"ok": True, "slot": self.spawn(like=from_slot, repo=path, worktree=info).id,
                         "worktree": info["name"], "branch": info["branch"]}
             if sid:
                 open_in = next((sl for sl in self.slots.values() if sl.ui.session_id == sid), None)
                 if open_in is not None:  # sudah terbuka di percakapan lain: pindah ke sana saja
                     return {"ok": True, "slot": open_in.id}
-                if sid not in {x.session_id for x in await asyncio.to_thread(session_infos, self.repo, 500)}:
+                if sid not in {x.session_id for x in await asyncio.to_thread(session_infos, from_slot.ui.repo, 500)}:
                     return {"ok": False, "error": T("That conversation isn't in this folder.", "Percakapan itu tidak ada di folder ini.")}
             if len(self.slots) >= MAX_SLOTS:
                 return {"ok": False, "error": T(f"At most {MAX_SLOTS} parallel conversations. Close one first.",
                                                 f"Maksimal {MAX_SLOTS} percakapan paralel. Tutup salah satu dulu.")}
-            return {"ok": True, "slot": self.spawn(sid or None, like=from_slot).id}
+            # percakapan baru ikut folder percakapan yang sedang dilihat (proyek lain / worktree tetap di tempatnya)
+            same = from_slot.ui.repo == self.repo
+            return {"ok": True, "slot": self.spawn(sid or None, like=from_slot, repo=None if same else from_slot.ui.repo,
+                                                   worktree=None if same else (from_slot.ui.worktree or None)).id}
         if action == "close":
             err = await self.close_slot(str(body.get("id") or ""))
             return {"ok": not err, "error": err, "items": self.summary()}
@@ -15934,6 +16493,217 @@ def after_session(ui: UI, action: Any, repo: Path) -> tuple[bool, str | None]:
     return False, ui.session_id
 
 
+# ---------- GUI: palet perintah, penampil file, tolak perubahan, ganti proyek, sematan, MCP, QR ----------
+RECENT_MAX = 12
+VIEW_MAX_BYTES = 400_000
+
+
+def remember_project(repo: Path) -> None:
+    """Catat folder ini di daftar proyek terakhir (untuk "Ganti proyek" di GUI). Tidak pernah menggagalkan start."""
+    with contextlib.suppress(Exception):
+        here = str(repo.resolve())
+        old = load_prefs().get("recent_projects")
+        items = [here] + [str(p) for p in (old if isinstance(old, list) else []) if str(p) != here]
+        if items[:RECENT_MAX] != old:
+            save_pref("recent_projects", items[:RECENT_MAX])
+
+
+def recent_projects(current: Path | None = None) -> list[dict[str, Any]]:
+    """Proyek yang pernah dibuka dan foldernya masih ada: [{path, name, current}], terbaru dulu."""
+    raw = load_prefs().get("recent_projects")
+    cur = str(current.resolve()) if current else ""
+    out = []
+    for p in raw if isinstance(raw, list) else []:
+        with contextlib.suppress(OSError):
+            if Path(str(p)).is_dir():
+                out.append({"path": str(p), "name": Path(str(p)).name or str(p), "current": str(p) == cur})
+    return out[:RECENT_MAX]
+
+
+def pinned_sessions() -> list[str]:
+    raw = load_prefs().get("pinned_sessions")
+    return [str(x) for x in raw if isinstance(x, str)][:200] if isinstance(raw, list) else []
+
+
+def pin_session(sid: str, on: bool) -> list[str]:
+    pins = [x for x in pinned_sessions() if x != sid]
+    if on:
+        pins.insert(0, sid)
+    save_pref("pinned_sessions", pins[:200])
+    return pins
+
+
+def view_file(repo: Path, raw: str) -> dict[str, Any]:
+    """Isi satu file teks di dalam folder proyek, untuk panel penampil file di GUI."""
+    raw = raw.strip().strip("`'\"")
+    if not raw:
+        return {"ok": False, "error": T("no file given", "file belum disebut")}
+    try:
+        root = repo.resolve()
+        path = Path(raw).expanduser()
+        path = (path if path.is_absolute() else root / path).resolve()
+        rel = path.relative_to(root)
+    except (OSError, RuntimeError, ValueError):
+        return {"ok": False, "error": T("That file is outside the project folder.", "File itu di luar folder proyek.")}
+    try:
+        if not path.is_file():
+            return {"ok": False, "error": T(f"File not found: {raw}", f"File tidak ditemukan: {raw}")}
+        size = path.stat().st_size
+        with open(path, "rb") as f:
+            data = f.read(VIEW_MAX_BYTES + 1)
+    except OSError as e:
+        return {"ok": False, "error": T(f"Can't read the file: {e}", f"File tidak bisa dibaca: {e}")}
+    if b"\0" in data[:8000]:
+        return {"ok": False, "error": T("This is a binary file; it can't be shown as text.",
+                                        "Ini file biner; tidak bisa ditampilkan sebagai teks.")}
+    cut = len(data) > VIEW_MAX_BYTES
+    text = data[:VIEW_MAX_BYTES].decode("utf-8", errors="replace")
+    if cut:
+        text = text.rsplit("\n", 1)[0]
+    return {"ok": True, "path": rel.as_posix(), "text": text, "truncated": cut, "size": size}
+
+
+def patch_for(top: Path, a: str, b: str, path: str, hunk: int | None = None) -> str | None:
+    """Patch satu file antara dua pohon; hunk=N: hanya potongan ke-N (dari 0). None kalau tidak ada / di luar jangkauan."""
+    try:
+        r = git_run(top, "diff", "--no-color", "--no-ext-diff", "--no-renames", "--binary", a, b, "--", path)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if r.returncode or not r.stdout.strip():
+        return None
+    if hunk is None:
+        return r.stdout
+    lines = r.stdout.splitlines(keepends=True)
+    starts = [i for i, line in enumerate(lines) if line.startswith("@@")]
+    if not starts or not 0 <= hunk < len(starts):
+        return None
+    end = starts[hunk + 1] if hunk + 1 < len(starts) else len(lines)
+    return "".join(lines[:starts[0]] + lines[starts[hunk]:end])
+
+
+def discard_change(ui: UI, view: str, path: str, hunk: int | None = None) -> str:
+    """Buang perubahan satu file (atau satu potongannya) dari folder kerja: patch-nya diterapkan terbalik.
+    "" kalau berhasil, kalau tidak pesan kenapa. Hanya untuk tampilan giliran terakhir / belum masuk commit."""
+    if view not in ("turn", "uncommitted"):
+        return T("Changes can only be discarded from Last turn or Uncommitted.",
+                 "Perubahan hanya bisa dibuang dari tab Giliran terakhir atau Belum masuk commit.")
+    refs = changes_refs(ui, view)
+    if isinstance(refs, str):
+        return refs
+    a, b, _ = refs
+    top = ui.git_root() or ui.repo
+    if not path or not git_numstat(ui.repo, a, b, [path]):
+        return T("That file has no changes here.", "File itu tidak punya perubahan di sini.")
+    patch = patch_for(top, a, b, path, hunk)
+    if patch is None:
+        return T("Couldn't build the patch for that change.", "Patch untuk perubahan itu tidak bisa dibuat.")
+    try:
+        r = git_run(top, "apply", "-R", "--whitespace=nowarn", "-", stdin=patch, timeout=60)
+    except (OSError, subprocess.SubprocessError, ValueError) as e:
+        return str(e)
+    if r.returncode:
+        return T("The file has changed since then, so this change can't be discarded cleanly. Reload the panel and try again.",
+                 "File-nya sudah berubah lagi sejak itu, jadi perubahan ini tidak bisa dibuang dengan bersih. Muat ulang panel lalu coba lagi.")
+    ui.git_badge(force=True)
+    return ""
+
+
+def qr_rows(text: str) -> list[str]:
+    """Kode QR sebagai baris "0101…" (1 = gelap) untuk digambar browser; [] kalau teksnya terlalu panjang."""
+    m = qr_matrix(text)
+    return ["".join("1" if c else "0" for c in row) for row in m] if m else []
+
+
+async def mcp_panel(ui: Any, body: dict[str, Any]) -> dict[str, Any]:
+    """Panel server MCP di GUI: daftar (.mcp.json + status dari mesin), tambah, hapus, nyala/mati."""
+    op, name = str(body.get("op") or "list"), str(body.get("name") or "").strip()
+    err = ""
+    if op == "add":
+        err = await asyncio.to_thread(mcp_add, ui.repo, name, str(body.get("spec") or "")) if name else T(
+            "give a name", "tulis namanya")
+    elif op == "remove":
+        err = await asyncio.to_thread(mcp_remove, ui.repo, name)
+    elif op == "toggle":
+        err = (await mcp_toggle(ui.client, name, bool(body.get("enabled")))) if ui.client else T(
+            "Claude isn't connected yet", "Claude belum tersambung")
+    elif op == "reconnect":
+        fn = getattr(ui.client, "reconnect_mcp_server", None) if ui.client else None
+        if fn is None:
+            err = T("not available", "belum tersedia")
+        else:
+            try:
+                await asyncio.wait_for(fn(name), 30)
+            except Exception as e:
+                err = clip(oneline(str(e) or type(e).__name__), 200)
+    if err:
+        return {"ok": False, "error": err}
+    live: dict[str, dict[str, Any]] = {}
+    if ui.client:
+        with contextlib.suppress(Exception):
+            status = await asyncio.wait_for(ui.client.get_mcp_status(), 10)
+            for sv in (status or {}).get("mcpServers") or []:
+                if isinstance(sv, dict) and sv.get("name"):
+                    live[str(sv["name"])] = sv
+    try:
+        saved = (await asyncio.to_thread(mcp_read, ui.repo))["mcpServers"]
+    except (OSError, ValueError) as e:
+        return {"ok": False, "error": str(e)}
+    items = []
+    for nm in list(dict.fromkeys([*saved, *live])):
+        cfg, sv = saved.get(nm), live.get(nm) or {}
+        what = ""
+        if isinstance(cfg, dict):
+            what = str(cfg.get("url") or " ".join([str(cfg.get("command") or ""), *map(str, cfg.get("args") or [])])).strip()
+        items.append({"name": nm, "what": clip(what, 140), "status": str(sv.get("status") or ("" if nm in live else "new")),
+                      "tools": len(sv.get("tools") or []), "saved": nm in saved, "loaded": nm in live})
+    return {"ok": True, "items": items, "file": MCP_FILE}
+
+
+async def gui_extra_api(ui: Any, action: str, body: dict[str, Any]) -> dict[str, Any] | None:
+    """Aksi GUI tambahan untuk satu percakapan. None = aksi tidak dikenal."""
+    if action == "file":
+        return await asyncio.to_thread(view_file, ui.repo, str(body.get("path") or ""))
+    if action == "discard":
+        hunk = body.get("hunk")
+        err = await asyncio.to_thread(discard_change, ui, str(body.get("view") or ""), str(body.get("path") or ""),
+                                      hunk if isinstance(hunk, int) and not isinstance(hunk, bool) else None)
+        return {"ok": not err, "error": err}
+    if action == "commit":  # commit hanya file yang dicentang di panel Perubahan
+        paths = [str(p) for p in body.get("paths") or [] if isinstance(p, str) and p][:500]
+        if not paths:
+            return {"ok": False, "error": T("Tick at least one file.", "Centang minimal satu file.")}
+        ui.commit_only = paths
+        cmd = ("/commit " + oneline(str(body.get("message") or ""))).strip()  # tanpa pesan: Claude yang menulisnya
+        if ui.busy():
+            ui.submit_while_busy(cmd)
+        else:
+            ui.prompt.submit(cmd)
+        return {"ok": True}
+    if action == "pin":
+        sid = str(body.get("id") or "")
+        if not re.fullmatch(r"[0-9a-fA-F-]{8,64}", sid):
+            return {"ok": False, "error": T("unknown conversation", "percakapan tidak dikenal")}
+        return {"ok": True, "pinned": await asyncio.to_thread(pin_session, sid, bool(body.get("on")))}
+    if action == "search":
+        q = str(body.get("q") or "").strip()
+        if len(q) < 2:
+            return {"ok": True, "items": []}
+        hits = await asyncio.to_thread(search_sessions, ui.repo, q, False, 20)
+        return {"ok": True, "items": [{"id": h["id"], "title": clip(h["title"], 120), "when": h["when"],
+                                       "snippet": h["snippet"], "count": h["count"], "role": h["role"]} for h in hits]}
+    if action == "prompts":
+        items = await asyncio.to_thread(load_prompts, ui.repo)
+        return {"ok": True, "items": [{"name": p["name"], "prompt": p["prompt"], "description": p["description"],
+                                       "source": p["source"]} for p in items]}
+    if action == "issues":
+        if ui.git_root() is None or not shutil.which(FORGE_CLI[forge_kind(ui.repo)]):
+            return {"ok": True, "items": [], "ready": False}
+        items = await asyncio.to_thread(issue_list, ui.repo)
+        return {"ok": True, "ready": items is not None,
+                "items": [{"number": i["number"], "title": clip(i["title"], 120)} for i in items or []]}
+    if action == "mcp":
+        return await mcp_panel(ui, body)
+    return None
 STDIN_MAX = 1_000_000  # batas isi pipe yang ikut dikirim ke Claude di mode -p (karakter)
 
 
@@ -16199,6 +16969,7 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
     repo = Path(args.repo).expanduser().resolve()
     if not repo.is_dir():
         sys.exit(T(f"Folder not found: {repo}", f"Folder tidak ditemukan: {repo}"))
+    remember_project(repo)
     if args.queue:  # --queue FILE: every line runs as its own -p process, one after another
         if args.print is not None or args.gui:
             sys.exit(T("--queue can't be combined with -p or --gui.", "--queue tidak bisa digabung dengan -p atau --gui."))
