@@ -563,6 +563,57 @@ def test_flow(g):
           and "Traceback" not in out, f"code={code} {out[-500:]}")
 
 
+def test_jcode():
+    """Dari jcode: kartu command berbahaya, /btw, pemberitahuan konflik file antar percakapan, /catchup, pill edit."""
+    g = Gui()
+    try:
+        (REPO / "bersama.py").write_text("a = 1\n", encoding="utf-8")
+        m = g.mark()
+        g.api("send", {"text": "[[sh:git reset --hard]]"})
+        ask = g.wait(lambda e: e["type"] == "ask" and "berbahaya" in e.get("title", ""), 60, m)
+        g.api("answer", {"id": ask["id"], "value": "no", "reason": "jangan reset"})
+        g.turn_done(m)
+        check("GJ1 command berbahaya: kartu merah dengan alasannya, ditolak -> Claude diberi tahu",
+              "git reset --hard" in ask.get("body", "") and "Tidak bisa dibatalkan" in ask.get("body", ""),
+              json.dumps(ask, ensure_ascii=False)[:500])
+
+        m = g.mark()
+        g.api("send", {"text": "/btw [[say:JAWABAN-SAMPING]]"})
+        g.wait(lambda e: e["type"] == "log" and "JAWABAN-SAMPING" in e.get("html", ""), 90, m)
+        check("GJ2 /btw: jawaban sampingan tampil di panel tanpa memulai giliran baru",
+              "Ngomong-ngomong" in g.logs(m) and not any(e["type"] == "assistant" for e in g.events[m:]), g.logs(m)[-500:])
+
+        m = g.mark()
+        g.api("send", {"text": "[[read:bersama.py]]"})
+        g.turn_done(m)
+        sp = g.api("spawn", {})
+        slot2 = sp.get("slot", "")
+        g.api("send", {"slot": slot2, "text": "[[edit:bersama.py|a = 1|a = 2]]"})
+        end = time.time() + 90
+        while time.time() < end and "a = 2" not in (REPO / "bersama.py").read_text(encoding="utf-8"):
+            time.sleep(0.3)
+        note = g.wait(lambda e: e["type"] == "log" and "bersama.py" in e.get("html", "") and "dibaca percakapan ini" in e.get("html", ""), 30, m)
+        check("GJ3 konflik: percakapan pertama diberi tahu bahwa percakapan lain mengubah file yang dibacanya", bool(note))
+        time.sleep(2)
+        m = g.mark()
+        g.api("send", {"text": "/catchup"})
+        g.wait(lambda e: e["type"] == "log" and "Yang terjadi" in e.get("html", ""), 30, m)
+        st = [e for e in g.replay(1.5, slot2) if e["type"] == "status"]
+        check("GJ4 /catchup: percakapan lain tampil dengan jawaban terakhirnya; pill edit di percakapan yang mengedit",
+              "edit:bersama.py" in g.logs(m) or "SELESAI" in g.logs(m), g.logs(m)[-600:])
+        check("GJ5 pill edit di status percakapan yang mengedit (+1 −1)", bool(st) and st[-1].get("edits") == "+1 −1",
+              json.dumps(st[-1:], ensure_ascii=False)[:400])
+        g.api("close", {"id": slot2})
+    except Exception as e:
+        check("GJ (exception)", False, str(e)[-1500:])
+    finally:
+        (OUT / "gui-jcode-events.json").write_text(json.dumps(g.events, ensure_ascii=False, indent=1), encoding="utf-8")
+        if g.proc.poll() is None:
+            g.proc.kill()
+        with contextlib.suppress(OSError):
+            (REPO / "bersama.py").unlink()
+
+
 def test_extras():
     """Palet perintah, penampil file, tolak perubahan, commit file pilihan, sematan, proyek lain, MCP, QR."""
     g = Gui()
@@ -785,6 +836,7 @@ def main():
             if g.proc.poll() is None:
                 g.proc.kill()
     try:
+        test_jcode()
         test_extras()
         test_english()
         test_ctrl_c()

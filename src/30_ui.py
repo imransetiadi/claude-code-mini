@@ -51,6 +51,10 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         sl = statusline_setting(args)  # /statusline atau statusLine di ~/.claude/settings.json (--user-settings)
         self.statusline: StatusLine | None = StatusLine(sl[0], repo) if sl else None
         self.memory_watch: tuple[Path, bytes] | None = None  # /memory edit tanpa menunggu editor (GUI, open -t)
+        self.btw_tasks: set[asyncio.Task] = set()  # /btw questions still being answered
+        self.catchup_seen: dict[str, float] = {}  # /catchup: when each other GUI conversation was last reported
+        self.catchup_since = time.monotonic()  # /catchup: background tasks that finished after this
+        self.last_activity = 0.0  # time.time() of the last finished turn (/catchup in other conversations)
         self.begin_turn(None)
         self.reset()
         self.attach(None)
@@ -92,6 +96,12 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         # proses baru langsung membawa biaya lama percakapan itu. Angka itu titik nol, bukan pengeluaran run ini.
         self.cost_offset = 0.0
         self.cost_seen = False  # hasil pertama proses ini sudah diterima
+        # prompt cache notice (jcode): end of the previous API turn in this process, first call's usage of this turn
+        self.cache_prev_end = 0.0
+        self.cache_first: dict[str, Any] | None = None
+        self.cache_expected = False  # /compact or a model switch: a cold cache is expected, no notice
+        self.cache_model = self.args.model
+        self.edit_pending: dict[str, tuple[str, dict[str, Any], str | None, str]] = {}  # tool id -> edit in progress
 
     def reset(self) -> None:
         """Mulai percakapan baru dari nol (awal script, /clear, /resume)."""
@@ -106,6 +116,13 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         self.goal: Goal | None = None  # goal aktif (/goal); hilang saat /clear & /resume, tetap saat sambung ulang
         self.last_goal: Goal | None = None
         self.plan_file: str | None = None  # file rencana yang terakhir ditulis Claude di plan mode (~/.claude/plans/…)
+        self.todos: list[dict[str, Any]] = []  # Claude's latest todo list (TodoWrite), for /poke
+        self.poke_sig: tuple | None = None  # unfinished todos at the last nudge: never nudge twice for the same list
+        self.poke_count = 0  # nudges since the user's last message
+        self.edit_stats: dict[str, Any] = {"add": 0, "del": 0, "files": set()}  # lines changed by Claude's file tools
+        self.token_stats = {"in": 0, "out": 0, "cache": 0}  # this conversation's tokens (in = new + cache read + written)
+        self.read_paths: dict[str, float] = {}  # files Claude read in this conversation (conflict notices in the GUI)
+        self.first_prompt = ""  # first message, as a name for this conversation in /catchup and conflict notices
 
     def on_reconnect(self) -> None:
         """Proses baru setelah error (atau CLI me-reset hitungannya): biaya proses lama disimpan, hitungan baru dari 0."""
@@ -588,6 +605,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             elif msg.subtype == "background_tasks_changed":
                 self.on_bg_changed(msg.data.get("tasks") or [])
             elif msg.subtype == "compact_boundary":
+                self.cache_expected = True
                 console.print(T("[dim]✻ Conversation compacted[/]", "[dim]✻ Konteks percakapan dipadatkan (compact)[/]"))
             elif msg.subtype == "notification":
                 self.on_notification(msg.data)
@@ -611,6 +629,9 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             if usage.get("output_tokens"):
                 key = getattr(msg, "message_id", None) or str(id(msg))
                 self.out_tokens[key] = usage["output_tokens"]
+            if not nested and self.cache_first is None and ("cache_read_input_tokens" in usage
+                                                            or "cache_creation_input_tokens" in usage):
+                self.cache_first = dict(usage)  # the turn's first API call: was the prompt cache still warm?
             if self.goal and not nested and getattr(msg, "stop_reason", None) == "end_turn":
                 self.goal_note = T("🎯 checker is evaluating the goal…", "🎯 pemeriksa menilai goal…")  # Claude selesai bicara -> Stop hook (pemeriksa) jalan
             for b in msg.content:
@@ -629,6 +650,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
                 elif isinstance(b, ToolUseBlock):
                     self.spin_stop()
                     self.tool_names[b.id] = b.name
+                    note_tool_use(self, b.name, b.id, b.input or {}, nested)
                     path = (b.input or {}).get("file_path") if b.name in ("Write", "Edit", "MultiEdit") else None
                     if path and Path(str(path)).parent.name == "plans" and str(path).endswith(".md"):
                         self.plan_file = str(path)
@@ -648,6 +670,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             if results:
                 self.spin_stop()
                 for b in results:
+                    note_tool_result(self, b.tool_use_id, bool(b.is_error))
                     self.print_tool_result(b, nested)
                 self.spin_start()
             elif (not nested and blocks and isinstance(blocks[0], TextBlock)
@@ -862,7 +885,12 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         spent = max(total - self.cost_offset, 0.0)
         turn_cost = max(spent - self.cost_proc, 0.0)
         self.cost_proc = max(spent, self.cost_proc)
-        log_cost(turn_cost, self.args.model, self.repo, self.turn_usage(msg.usage))
+        usage_now = self.turn_usage(msg.usage)
+        log_cost(turn_cost, self.args.model, self.repo, usage_now)
+        tokens_in = add_turn_tokens(self, usage_now)
+        check_cache(self, msg)
+        if msg.num_turns:
+            self.last_activity = time.time()
         budget_after_turn(self)
         LOG.info("giliran selesai: %s · %s langkah · %.1f dtk · $%.4f · model %s", msg.subtype, msg.num_turns,
                  (msg.duration_ms or 0) / 1000, turn_cost, self.args.model)
@@ -877,8 +905,9 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             console.print(T("[yellow]⚠ Claude declined to continue with this request.[/]",
                             "[yellow]⚠ Claude menolak melanjutkan permintaan ini.[/]"))
         usage = msg.usage or {}
-        tokens = (T(f" · ↓ {fmt_tokens(usage['output_tokens'])} tokens", f" · ↓ {fmt_tokens(usage['output_tokens'])} token")
-                  if usage.get("output_tokens") else "")
+        tokens = (f" · ↑ {fmt_tokens(tokens_in)}" if tokens_in else "") + (
+            T(f" · ↓ {fmt_tokens(usage['output_tokens'])} tokens", f" · ↓ {fmt_tokens(usage['output_tokens'])} token")
+            if usage.get("output_tokens") else "")
         checks = T(f" · 🎯 {self.turn_checks} check{'' if self.turn_checks == 1 else 's'}", f" · 🎯 {self.turn_checks} cek") if self.turn_checks else ""
         stats = T(f"{msg.num_turns} steps · {msg.duration_ms / 1000:.1f}s{tokens}{checks} · "
                   f"cost: ${turn_cost:.4f} · session total: ${self.cost_total:.4f}",

@@ -85,6 +85,29 @@ turn changed. Every part of the screen is explained in [Your first session](#you
 - **Edit an earlier message**: `/edit` (or ✎ under your message in the GUI) takes the conversation, and optionally
   the files, back to before that message and puts it in the message box to change and resend; the original
   conversation stays in the history as it was.
+- **A guard for dangerous commands** (ideas in this group adopted from [jcode](https://github.com/1jehuang/jcode)):
+  commands that destroy work and can't be undone, such as `rm -rf ~`, `git reset --hard`, `git push --force`,
+  `git clean -f`, `curl … | sh`, `mkfs` or `DROP TABLE`, always show a red card and wait for your yes, in every
+  permission mode including `auto` and `--yolo`. Without a terminal (`-p` in a script) they are blocked and Claude is
+  told why. `/guard off` (remembered), `--no-guard` or `CCMINI_GUARD=off` turn it off.
+- **A nudge when Claude stops halfway**: when a turn ends with items on Claude's todo list still open, Claude is
+  asked once to continue them (at most twice per message, never when it asked you a question, while a `/goal` or a
+  background task is running, or when the list didn't change). `/poke off` turns it off.
+- **Side questions with `/btw`**: `/btw what does parse_limit do?` asks Claude in a separate process that knows the
+  conversation but can only read files, while the main turn keeps working. The answer appears in its own panel and
+  stays out of the conversation and the history.
+- **Know when the prompt cache went cold**: when a reply comes more than about 5 minutes after the previous one,
+  Anthropic's prompt cache has expired and the whole context is read at full price again. claude-code-mini then says
+  so, with the number of tokens and the extra cost.
+- **Statistics per reply and per conversation**: the line under each reply shows the tokens read (↑) and written
+  (↓); `/status` adds the lines Claude's file tools added and removed in this conversation and its tokens, with the
+  share that came from the cache; the GUI shows `+120 −35` in the bottom bar.
+- **`/catchup`**: what happened while you were looking elsewhere: in the GUI, every other conversation with its
+  state, its last answer and the files it edited; in the terminal, the background tasks and `/paralel` runs that
+  finished since you last looked.
+- **Parallel conversations don't trip over each other**: when a conversation in the GUI changes a file that another
+  open conversation has read, that conversation shows a notice and Claude there is told with your next message to
+  read the file again.
 - **Watch a pull request's CI**: `/pr watch` checks the PR every 30 seconds; when a check fails, Claude gets the
   failure log and is asked to fix it and push (up to 3 times), and you get a notification when it is green.
 - **Hit a rate limit? Continue when it resets**: when a turn stops on an API limit (429 rate limit, your monthly
@@ -832,6 +855,10 @@ that is how the app opens Terminal.
 | ↑ / ↓ | Your earlier messages |
 | `/tasks`, `/stop 2` | Watch or stop background agents and commands |
 | `/goal <condition>` | Keep working until the condition is met (`/goal` shows status, `/goal clear` cancels) |
+| `/btw <question>` | Ask a side question while Claude keeps working; the answer can use the conversation and read files, and changes nothing |
+| `/catchup` | What happened in your other GUI conversations, and which background tasks finished, since you last looked |
+| `/guard`, `/guard off`, `/guard on` | Ask before dangerous commands (`rm -rf ~`, `git reset --hard`, `git push --force`, …) in every mode, `--yolo` too (remembered) |
+| `/poke`, `/poke off`, `/poke on` | Nudge Claude when it stops with todos unfinished (remembered) |
 | `/copy`, `/copy 2` | Copy Claude's last answer, or code block 2 (see [Copying answers and commands](#copying-answers-and-commands)) |
 | `/export`, `/export notes.md`, `/export notes.html` | Save this conversation as a Markdown file, or as a self-contained web page, in the project folder |
 | `/budget`, `/budget day 5`, `/budget month 50`, `/budget day off` | Daily and monthly spending limits across all sessions (see [More tools](#more-tools)) |
@@ -1387,7 +1414,8 @@ themes, plus one picture of the other themes side by side (`gui-themes.png`).
 ## Notes
 
 - API usage is billed to the Anthropic account that owns the key. Use `--budget` to cap a session.
-- `--yolo` lets Claude run any command without asking. Use it only in a disposable sandbox.
+- `--yolo` lets Claude run any command without asking, except the dangerous ones the guard catches (`/guard`). Use it
+  only in a disposable sandbox: the guard knows a short list of destructive commands, not every way to do damage.
 - The terminal screenshots in this README come from a real session with Claude Sonnet, recorded with `tests/terminal_screenshots.py --real` (it costs a few cents); only the project folder's
   path was replaced with a generic one. The GUI screenshots show a scripted demo session in English
   (`tests/screenshots.py`, no API key).

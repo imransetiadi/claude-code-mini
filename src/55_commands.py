@@ -290,6 +290,11 @@ async def cmd_status(client: Any, ui: UI, arg: str) -> Any:
         + T(f"  ⧗ Background   {len(ui.running_bg())} running · {len(ui.tasks)} total this session (/tasks)\n",
             f"  ⧗ Background   {len(ui.running_bg())} berjalan · {len(ui.tasks)} total di sesi ini (/tasks)\n")
         + f"  🎯 Goal         {goal_status_row(ui)}\n"
+        + T(f"  ✏️  Edits        {edits_label(ui) or 'none yet'}"
+            + (f" lines in {len(ui.edit_stats['files'])} file(s)" if ui.edit_stats['files'] else "") + "\n",
+            f"  ✏️  Edit         {edits_label(ui) or 'belum ada'}"
+            + (f" baris di {len(ui.edit_stats['files'])} file" if ui.edit_stats['files'] else "") + "\n")
+        + f"  🔢 Token        {tokens_label(ui)}\n"
         + T(f"  🗂  Settings     {' + '.join(setting_sources(args))}",
             f"  🗂  Setelan      {' + '.join(setting_sources(args))}")
         + ("" if user_settings_enabled(args) else T(" (~/.claude not loaded: --user-settings)",
@@ -631,6 +636,9 @@ def build_options(ui: UI, resume_id: str | None = None, continue_last: bool = Fa
         kwargs["include_partial_messages"] = True  # jawaban mengalir di browser saat ditulis
     if a.effort:
         kwargs["effort"] = a.effort
+    hooks = guard_hooks(ui)  # dangerous command guard (/guard): asks first in every permission mode
+    if hooks:
+        kwargs["hooks"] = hooks
     if a.budget:
         kwargs["max_budget_usd"] = a.budget
     fork = getattr(ui, "fork_at", None)

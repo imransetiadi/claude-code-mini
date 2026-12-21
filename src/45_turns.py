@@ -92,8 +92,13 @@ async def turn_job(client: ClaudeSDKClient, ui: UI, to_send: str, label: str) ->
     """Giliran user di mode interaktif: jalan sebagai task supaya prompt tetap bisa dipakai (pesan susulan,
     antrean perintah). Error diteruskan ke loop prompt lewat prompt.abort."""
     try:
+        ui.poke_count = 0
+        if not ui.first_prompt:
+            ui.first_prompt = clip(oneline(label), 80)
         await run_turn(client, ui, to_send, label)
         await goal_after_turn(client, ui)
+        while await poke_after_turn(client, ui):  # Claude stopped with todos left: nudge it (at most POKE_MAX times)
+            pass
     except asyncio.CancelledError:
         raise
     except Exception as e:  # WrongAuthSource / mesin Claude mati -> loop utama yang menangani (recover)

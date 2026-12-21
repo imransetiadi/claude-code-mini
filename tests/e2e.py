@@ -134,6 +134,17 @@ def test_setup():
     check("S5 perintah hasil setup ulang jalan", r.returncode == 0)
 
 
+# ---------------------------------------------------------------- penjaga command berbahaya (/guard, dari jcode)
+def test_guard():
+    rc, out = run_p("[[sh:git reset --hard]]", "--yolo")
+    (OUT / "guard1.txt").write_text(out, encoding="utf-8")
+    check("G1 -p --yolo: command berbahaya tetap diblokir tanpa terminal (Claude diberi tahu, lalu selesai)",
+          "Command berbahaya diblokir" in out and "git reset --hard" in out and "SELESAI" in out, f"rc={rc} {out[-600:]}")
+    rc, out = run_p("[[sh:git reset --hard]]", "--yolo", "--no-guard")
+    (OUT / "guard2.txt").write_text(out, encoding="utf-8")
+    check("G2 --no-guard: penjaga mati, command dijalankan", "diblokir" not in out and "SELESAI" in out, f"rc={rc} {out[-600:]}")
+
+
 # ---------------------------------------------------------------- mode -p
 def test_print_mode():
     rc, out = run_p("tes [[sh:echo halo-p]]", "--yolo")
@@ -827,6 +838,7 @@ def main():
         else:
             test_setup()
             test_print_mode()
+            test_guard()
             test_interactive()
             test_questions()
             test_paste_and_tools()

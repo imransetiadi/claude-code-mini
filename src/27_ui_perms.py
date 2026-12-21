@@ -65,6 +65,11 @@ class UIPermissionMixin:
                 return self.ask_questions(inp)
             return self.ask_tool(tool, inp, ctx)
 
+        return await self.run_question(question)
+
+    async def run_question(self, question: Any) -> Any:
+        """Run a question for the user in the terminal (a permission, a plan, a dangerous command): above the prompt
+        when it is active, otherwise with the spinner paused and Ctrl+C cancelling the question."""
         if self.prompt.active():  # diminta agent background / giliran otomatis saat user sedang di prompt
             return await self.prompt.run_above(question)
         self.spin_stop()
@@ -83,6 +88,33 @@ class UIPermissionMixin:
                     signal.signal(signal.SIGINT, old_sigint)
             self.keys.resume()
             self.spin_start(self.current_tool)
+
+    async def ask_danger(self, cmd: str, why: str) -> tuple[bool, str]:
+        """Dangerous command guard (/guard): (run it?, what to tell Claude otherwise)."""
+        if not is_terminal(sys.stdin):  # -p in a script or CI: nobody can approve it
+            console.print(T(f"[yellow]✗ Dangerous command blocked: it {why}.[/] [dim]Nobody can approve it without a "
+                            "terminal. Turn the guard off with --no-guard or CCMINI_GUARD=off if this is intended.[/]",
+                            f"[yellow]✗ Command berbahaya diblokir: command ini {why}.[/] [dim]Tidak ada yang bisa "
+                            "menyetujuinya tanpa terminal. Matikan penjaganya dengan --no-guard atau CCMINI_GUARD=off "
+                            "kalau memang disengaja.[/]"))
+            return False, T(f"Blocked: this command {why}, and no user is present to approve it.",
+                            f"Diblokir: command ini {why}, dan tidak ada user yang bisa menyetujuinya.")
+
+        def question() -> tuple[bool, str]:
+            self.bell("ask")
+            console.print(danger_panel(cmd, why))
+            ans = choose_menu([T("[bold]1[/] Yes, run it this once", "[bold]1[/] Ya, jalankan sekali ini"),
+                               T("[bold]2[/] No, and tell Claude what to do instead",
+                                 "[bold]2[/] Tidak, dan beri tahu Claude harus bagaimana")],
+                              T("[red]Run it?[/] [dim]\\[1/2, Enter=2][/] › ", "[red]Jalankan?[/] [dim]\\[1/2, Enter=2][/] › "),
+                              default=1).strip().lower()
+            if ans in ("1", "y", "ya", "yes"):
+                return True, ""
+            why_not = "" if ans == CANCEL else ask(T("[dim]Tell Claude what to do instead (optional, Enter to skip):[/] ",
+                                                     "[dim]Kasih tahu Claude harus gimana (opsional, Enter untuk lewati):[/] "))
+            return False, "" if why_not == CANCEL else why_not
+
+        return await self.run_question(question)
 
     async def plan_text(self, inp: dict[str, Any]) -> str:
         """Isi rencana untuk persetujuan ExitPlanMode. Claude Code versi baru menulis rencananya ke file rencana
