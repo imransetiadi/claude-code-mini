@@ -123,6 +123,9 @@ def main() -> None:
                         "/language remembers a choice")
     p.add_argument("--yolo", action="store_true", help=T("run every tool without asking for permission - be careful!",
                                                          "semua tool jalan tanpa tanya izin - hati-hati!"))
+    p.add_argument("--no-guard", action="store_true",
+                   help=T("don't ask before dangerous commands such as rm -rf ~ (the guard is on in every mode, --yolo too)",
+                          "jangan tanya sebelum command berbahaya seperti rm -rf ~ (penjaga aktif di semua mode, juga --yolo)"))
     p.add_argument("-c", "--continue", dest="cont", action="store_true",
                    help=T("continue the last conversation", "lanjutkan percakapan terakhir"))
     p.add_argument("-r", "--resume", nargs="?", const="", metavar="SESSION_ID",

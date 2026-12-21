@@ -9,6 +9,34 @@ To release: bump `VERSION` in `src/00_bootstrap.py`, add a section here, run `py
 tag `vX.Y.Z` on `main`. The release workflow checks that the tag matches `VERSION` and publishes the release with this
 section as its notes.
 
+## [1.2.0] - 2026-12-21
+
+Seven ideas adopted from [jcode](https://github.com/1jehuang/jcode), another coding agent, chosen because they fit a
+tool that runs on your API key with no extra dependencies.
+
+### New
+
+- **A guard for dangerous commands**: `rm -rf ~`, `git reset --hard`, `git push --force`, `git clean -f`,
+  `curl … | sh`, `mkfs`, `DROP TABLE` and similar commands always wait for your yes on a red card, in every permission
+  mode including `auto`, `dontAsk` and `--yolo`. In `-p` without a terminal they are blocked and Claude is told why.
+  Turn it off with `/guard off`, `--no-guard` or `CCMINI_GUARD=off`.
+- **`/poke`**: when Claude stops with todo items still open, it is asked once to continue them (at most twice per
+  message; not after a question to you, during a `/goal` or background task, or when the list didn't change).
+  `/poke off` turns it off.
+- **`/btw <question>`**: a side question answered while Claude keeps working, by a separate process that knows the
+  conversation and can only read files. It is removed from the history afterwards; its cost counts toward the session.
+- **Prompt cache notice**: when a reply comes after the prompt cache expired, a line says how many tokens were read
+  again at full price and roughly what that cost.
+- **`/catchup`**: the other GUI conversations with their state, last answer and edited files, and the background
+  tasks and `/paralel` runs that finished since you last looked.
+- **Conflict notice between GUI conversations**: a conversation that read a file another conversation then changed
+  shows a notice, and Claude there is told to read the file again with your next message.
+
+### Improved
+
+- The line under each reply also shows the tokens read (↑). `/status` shows the lines Claude's file tools added and
+  removed in this conversation and its tokens with the share from the cache; the GUI shows `+N −N` in the bottom bar.
+
 ## [1.1.2] - 2026-12-20
 
 A new logo, and an alignment pass over every icon in the browser GUI: each one was measured on the rendered page (the

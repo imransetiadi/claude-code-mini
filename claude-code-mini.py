@@ -939,7 +939,7 @@ def setup() -> None:
 
 # Versi rilis (GitHub Releases, tag vX.Y.Z, CHANGELOG.md). Dinaikkan saat rilis; workflow release memastikan tag dan
 # angka ini sama. --update tetap membandingkan isi file (sha), jadi perbaikan di main juga sampai ke user.
-VERSION = "1.1.2"
+VERSION = "1.2.0"
 GITHUB_REPO = "imransetiadi/claude-code-mini"
 UPDATE_FILE = DATA_DIR / "update-check.json"
 
@@ -2526,6 +2526,14 @@ def _texts_commands() -> None:
                      "batas biaya harian dan bulanan ( /budget day 5 · /budget month 50 · /budget day off )"),
         "/notify": T("phone notifications through ntfy, Telegram or a webhook ( /notify ntfy:topic · test · off )",
                      "notifikasi ke ponsel lewat ntfy, Telegram, atau webhook ( /notify ntfy:topik · test · off )"),
+        "/btw": T("ask a side question without interrupting Claude; it can read files but changes nothing ( /btw what does X do? )",
+                  "tanya hal sampingan tanpa mengganggu Claude; boleh membaca file, tidak mengubah apa pun ( /btw X itu untuk apa? )"),
+        "/catchup": T("what happened in your other conversations and background tasks since you last looked",
+                      "apa yang terjadi di percakapan lain dan tugas background sejak terakhir kamu melihat"),
+        "/guard": T("always ask before dangerous commands such as rm -rf ~ or git push --force, in every mode ( /guard on · off )",
+                    "selalu tanya sebelum command berbahaya seperti rm -rf ~ atau git push --force, di semua mode ( /guard on · off )"),
+        "/poke": T("nudge Claude when it stops with todos unfinished ( /poke on · off )",
+                   "dorong Claude kalau berhenti dengan todo belum selesai ( /poke on · off )"),
         "/context": T("context window usage",
                       "pemakaian context window"),
         "/copy": T("copy Claude's last answer ( /copy 2 = code block number 2 )",
@@ -2666,7 +2674,8 @@ GOAL_CLEAR_WORDS = {"clear", "stop", "off", "reset", "none", "cancel"}
 GOAL_CLEAR_ALIASES = {"batal", "hapus"}
 
 # Perintah lokal yang aman dijalankan saat Claude sedang bekerja (cuma membaca status / tidak menyentuh percakapan).
-IMMEDIATE_COMMANDS = {"/help", "/tasks", "/status", "/cost", "/allow", "/stop", "/mode", "/copy", "/limit"}
+IMMEDIATE_COMMANDS = {"/help", "/tasks", "/status", "/cost", "/allow", "/stop", "/mode", "/copy", "/limit", "/btw",
+                      "/catchup", "/guard", "/poke"}
 DRAIN = object()  # hasil khusus prompt: ditutup sementara untuk memproses antrean (bukan ketikan user)
 
 
@@ -4688,6 +4697,11 @@ class UIPermissionMixin:
                 return self.ask_questions(inp)
             return self.ask_tool(tool, inp, ctx)
 
+        return await self.run_question(question)
+
+    async def run_question(self, question: Any) -> Any:
+        """Run a question for the user in the terminal (a permission, a plan, a dangerous command): above the prompt
+        when it is active, otherwise with the spinner paused and Ctrl+C cancelling the question."""
         if self.prompt.active():  # diminta agent background / giliran otomatis saat user sedang di prompt
             return await self.prompt.run_above(question)
         self.spin_stop()
@@ -4706,6 +4720,33 @@ class UIPermissionMixin:
                     signal.signal(signal.SIGINT, old_sigint)
             self.keys.resume()
             self.spin_start(self.current_tool)
+
+    async def ask_danger(self, cmd: str, why: str) -> tuple[bool, str]:
+        """Dangerous command guard (/guard): (run it?, what to tell Claude otherwise)."""
+        if not is_terminal(sys.stdin):  # -p in a script or CI: nobody can approve it
+            console.print(T(f"[yellow]✗ Dangerous command blocked: it {why}.[/] [dim]Nobody can approve it without a "
+                            "terminal. Turn the guard off with --no-guard or CCMINI_GUARD=off if this is intended.[/]",
+                            f"[yellow]✗ Command berbahaya diblokir: command ini {why}.[/] [dim]Tidak ada yang bisa "
+                            "menyetujuinya tanpa terminal. Matikan penjaganya dengan --no-guard atau CCMINI_GUARD=off "
+                            "kalau memang disengaja.[/]"))
+            return False, T(f"Blocked: this command {why}, and no user is present to approve it.",
+                            f"Diblokir: command ini {why}, dan tidak ada user yang bisa menyetujuinya.")
+
+        def question() -> tuple[bool, str]:
+            self.bell("ask")
+            console.print(danger_panel(cmd, why))
+            ans = choose_menu([T("[bold]1[/] Yes, run it this once", "[bold]1[/] Ya, jalankan sekali ini"),
+                               T("[bold]2[/] No, and tell Claude what to do instead",
+                                 "[bold]2[/] Tidak, dan beri tahu Claude harus bagaimana")],
+                              T("[red]Run it?[/] [dim]\\[1/2, Enter=2][/] › ", "[red]Jalankan?[/] [dim]\\[1/2, Enter=2][/] › "),
+                              default=1).strip().lower()
+            if ans in ("1", "y", "ya", "yes"):
+                return True, ""
+            why_not = "" if ans == CANCEL else ask(T("[dim]Tell Claude what to do instead (optional, Enter to skip):[/] ",
+                                                     "[dim]Kasih tahu Claude harus gimana (opsional, Enter untuk lewati):[/] "))
+            return False, "" if why_not == CANCEL else why_not
+
+        return await self.run_question(question)
 
     async def plan_text(self, inp: dict[str, Any]) -> str:
         """Isi rencana untuk persetujuan ExitPlanMode. Claude Code versi baru menulis rencananya ke file rencana
@@ -5201,6 +5242,10 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         sl = statusline_setting(args)  # /statusline atau statusLine di ~/.claude/settings.json (--user-settings)
         self.statusline: StatusLine | None = StatusLine(sl[0], repo) if sl else None
         self.memory_watch: tuple[Path, bytes] | None = None  # /memory edit tanpa menunggu editor (GUI, open -t)
+        self.btw_tasks: set[asyncio.Task] = set()  # /btw questions still being answered
+        self.catchup_seen: dict[str, float] = {}  # /catchup: when each other GUI conversation was last reported
+        self.catchup_since = time.monotonic()  # /catchup: background tasks that finished after this
+        self.last_activity = 0.0  # time.time() of the last finished turn (/catchup in other conversations)
         self.begin_turn(None)
         self.reset()
         self.attach(None)
@@ -5242,6 +5287,12 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         # proses baru langsung membawa biaya lama percakapan itu. Angka itu titik nol, bukan pengeluaran run ini.
         self.cost_offset = 0.0
         self.cost_seen = False  # hasil pertama proses ini sudah diterima
+        # prompt cache notice (jcode): end of the previous API turn in this process, first call's usage of this turn
+        self.cache_prev_end = 0.0
+        self.cache_first: dict[str, Any] | None = None
+        self.cache_expected = False  # /compact or a model switch: a cold cache is expected, no notice
+        self.cache_model = self.args.model
+        self.edit_pending: dict[str, tuple[str, dict[str, Any], str | None, str]] = {}  # tool id -> edit in progress
 
     def reset(self) -> None:
         """Mulai percakapan baru dari nol (awal script, /clear, /resume)."""
@@ -5256,6 +5307,13 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         self.goal: Goal | None = None  # goal aktif (/goal); hilang saat /clear & /resume, tetap saat sambung ulang
         self.last_goal: Goal | None = None
         self.plan_file: str | None = None  # file rencana yang terakhir ditulis Claude di plan mode (~/.claude/plans/…)
+        self.todos: list[dict[str, Any]] = []  # Claude's latest todo list (TodoWrite), for /poke
+        self.poke_sig: tuple | None = None  # unfinished todos at the last nudge: never nudge twice for the same list
+        self.poke_count = 0  # nudges since the user's last message
+        self.edit_stats: dict[str, Any] = {"add": 0, "del": 0, "files": set()}  # lines changed by Claude's file tools
+        self.token_stats = {"in": 0, "out": 0, "cache": 0}  # this conversation's tokens (in = new + cache read + written)
+        self.read_paths: dict[str, float] = {}  # files Claude read in this conversation (conflict notices in the GUI)
+        self.first_prompt = ""  # first message, as a name for this conversation in /catchup and conflict notices
 
     def on_reconnect(self) -> None:
         """Proses baru setelah error (atau CLI me-reset hitungannya): biaya proses lama disimpan, hitungan baru dari 0."""
@@ -5738,6 +5796,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             elif msg.subtype == "background_tasks_changed":
                 self.on_bg_changed(msg.data.get("tasks") or [])
             elif msg.subtype == "compact_boundary":
+                self.cache_expected = True
                 console.print(T("[dim]✻ Conversation compacted[/]", "[dim]✻ Konteks percakapan dipadatkan (compact)[/]"))
             elif msg.subtype == "notification":
                 self.on_notification(msg.data)
@@ -5761,6 +5820,9 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             if usage.get("output_tokens"):
                 key = getattr(msg, "message_id", None) or str(id(msg))
                 self.out_tokens[key] = usage["output_tokens"]
+            if not nested and self.cache_first is None and ("cache_read_input_tokens" in usage
+                                                            or "cache_creation_input_tokens" in usage):
+                self.cache_first = dict(usage)  # the turn's first API call: was the prompt cache still warm?
             if self.goal and not nested and getattr(msg, "stop_reason", None) == "end_turn":
                 self.goal_note = T("🎯 checker is evaluating the goal…", "🎯 pemeriksa menilai goal…")  # Claude selesai bicara -> Stop hook (pemeriksa) jalan
             for b in msg.content:
@@ -5779,6 +5841,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
                 elif isinstance(b, ToolUseBlock):
                     self.spin_stop()
                     self.tool_names[b.id] = b.name
+                    note_tool_use(self, b.name, b.id, b.input or {}, nested)
                     path = (b.input or {}).get("file_path") if b.name in ("Write", "Edit", "MultiEdit") else None
                     if path and Path(str(path)).parent.name == "plans" and str(path).endswith(".md"):
                         self.plan_file = str(path)
@@ -5798,6 +5861,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             if results:
                 self.spin_stop()
                 for b in results:
+                    note_tool_result(self, b.tool_use_id, bool(b.is_error))
                     self.print_tool_result(b, nested)
                 self.spin_start()
             elif (not nested and blocks and isinstance(blocks[0], TextBlock)
@@ -6012,7 +6076,12 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         spent = max(total - self.cost_offset, 0.0)
         turn_cost = max(spent - self.cost_proc, 0.0)
         self.cost_proc = max(spent, self.cost_proc)
-        log_cost(turn_cost, self.args.model, self.repo, self.turn_usage(msg.usage))
+        usage_now = self.turn_usage(msg.usage)
+        log_cost(turn_cost, self.args.model, self.repo, usage_now)
+        tokens_in = add_turn_tokens(self, usage_now)
+        check_cache(self, msg)
+        if msg.num_turns:
+            self.last_activity = time.time()
         budget_after_turn(self)
         LOG.info("giliran selesai: %s · %s langkah · %.1f dtk · $%.4f · model %s", msg.subtype, msg.num_turns,
                  (msg.duration_ms or 0) / 1000, turn_cost, self.args.model)
@@ -6027,8 +6096,9 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             console.print(T("[yellow]⚠ Claude declined to continue with this request.[/]",
                             "[yellow]⚠ Claude menolak melanjutkan permintaan ini.[/]"))
         usage = msg.usage or {}
-        tokens = (T(f" · ↓ {fmt_tokens(usage['output_tokens'])} tokens", f" · ↓ {fmt_tokens(usage['output_tokens'])} token")
-                  if usage.get("output_tokens") else "")
+        tokens = (f" · ↑ {fmt_tokens(tokens_in)}" if tokens_in else "") + (
+            T(f" · ↓ {fmt_tokens(usage['output_tokens'])} tokens", f" · ↓ {fmt_tokens(usage['output_tokens'])} token")
+            if usage.get("output_tokens") else "")
         checks = T(f" · 🎯 {self.turn_checks} check{'' if self.turn_checks == 1 else 's'}", f" · 🎯 {self.turn_checks} cek") if self.turn_checks else ""
         stats = T(f"{msg.num_turns} steps · {msg.duration_ms / 1000:.1f}s{tokens}{checks} · "
                   f"cost: ${turn_cost:.4f} · session total: ${self.cost_total:.4f}",
@@ -6585,8 +6655,13 @@ async def turn_job(client: ClaudeSDKClient, ui: UI, to_send: str, label: str) ->
     """Giliran user di mode interaktif: jalan sebagai task supaya prompt tetap bisa dipakai (pesan susulan,
     antrean perintah). Error diteruskan ke loop prompt lewat prompt.abort."""
     try:
+        ui.poke_count = 0
+        if not ui.first_prompt:
+            ui.first_prompt = clip(oneline(label), 80)
         await run_turn(client, ui, to_send, label)
         await goal_after_turn(client, ui)
+        while await poke_after_turn(client, ui):  # Claude stopped with todos left: nudge it (at most POKE_MAX times)
+            pass
     except asyncio.CancelledError:
         raise
     except Exception as e:  # WrongAuthSource / mesin Claude mati -> loop utama yang menangani (recover)
@@ -9207,6 +9282,11 @@ async def cmd_status(client: Any, ui: UI, arg: str) -> Any:
         + T(f"  ⧗ Background   {len(ui.running_bg())} running · {len(ui.tasks)} total this session (/tasks)\n",
             f"  ⧗ Background   {len(ui.running_bg())} berjalan · {len(ui.tasks)} total di sesi ini (/tasks)\n")
         + f"  🎯 Goal         {goal_status_row(ui)}\n"
+        + T(f"  ✏️  Edits        {edits_label(ui) or 'none yet'}"
+            + (f" lines in {len(ui.edit_stats['files'])} file(s)" if ui.edit_stats['files'] else "") + "\n",
+            f"  ✏️  Edit         {edits_label(ui) or 'belum ada'}"
+            + (f" baris di {len(ui.edit_stats['files'])} file" if ui.edit_stats['files'] else "") + "\n")
+        + f"  🔢 Token        {tokens_label(ui)}\n"
         + T(f"  🗂  Settings     {' + '.join(setting_sources(args))}",
             f"  🗂  Setelan      {' + '.join(setting_sources(args))}")
         + ("" if user_settings_enabled(args) else T(" (~/.claude not loaded: --user-settings)",
@@ -9548,6 +9628,9 @@ def build_options(ui: UI, resume_id: str | None = None, continue_last: bool = Fa
         kwargs["include_partial_messages"] = True  # jawaban mengalir di browser saat ditulis
     if a.effort:
         kwargs["effort"] = a.effort
+    hooks = guard_hooks(ui)  # dangerous command guard (/guard): asks first in every permission mode
+    if hooks:
+        kwargs["hooks"] = hooks
     if a.budget:
         kwargs["max_budget_usd"] = a.budget
     fork = getattr(ui, "fork_at", None)
@@ -10982,6 +11065,532 @@ def compare_rows(cmp: dict[str, Any]) -> list[dict[str, Any]]:
 @command("/compare")
 async def cmd_compare(client: Any, ui: UI, arg: str) -> Any:
     await compare_command(ui, arg)
+
+# ---------- ideas adopted from jcode (https://github.com/1jehuang/jcode) ----------
+# 1. a notice when the prompt cache had gone cold · 2. a guard for dangerous shell commands · 3. a nudge when Claude
+# stops with todos unfinished (/poke) · 4. /btw side questions · 5. per-reply and per-conversation statistics ·
+# 6. /catchup · 7. a notice when another GUI conversation changes a file this one has read.
+try:
+    from claude_agent_sdk import HookMatcher
+except ImportError:  # old SDK: no PreToolUse hooks -> the guard only works through permission prompts
+    HookMatcher = None  # type: ignore[assignment,misc]
+
+CACHE_TTL = 300  # seconds: the default lifetime of Anthropic's prompt cache
+CACHE_COLD_MIN = 4096  # tokens written to the cache in the first call of a turn before "cold" is worth a notice
+EDIT_TOOLS = ("Edit", "MultiEdit", "Write", "NotebookEdit")
+POKE_MAX = 2  # nudges per message from the user
+WRITE_SNAPSHOT_MAX = 2_000_000  # bytes: larger files are not read to count a Write's changed lines
+
+
+# ---------- 1. prompt cache ----------
+def cache_cold_tokens(usage: Any) -> int:
+    """Tokens of context written to the prompt cache again in a turn's first API call, when almost nothing could be
+    read from it (the cache had expired); 0 when the cache was warm or the turn was too small to matter."""
+    if not isinstance(usage, dict):
+        return 0
+    try:
+        written = int(usage.get("cache_creation_input_tokens") or 0)
+        read = int(usage.get("cache_read_input_tokens") or 0)
+    except (TypeError, ValueError):
+        return 0
+    return written if written >= CACHE_COLD_MIN and read < written * 0.1 else 0
+
+
+def input_price(model: str) -> float | None:
+    """Base input price in dollars per million tokens, from the fallback price table."""
+    m = re.match(r"\$([\d.]+)/", MODEL_PRICES.get(model_base(model), ""))
+    return float(m.group(1)) if m else None
+
+
+def cache_notice(ui: Any, tokens: int, idle: float, model: str) -> str:
+    price = input_price(model)
+    extra = f" (~${tokens * price * 1.15 / 1e6:.3f} {T('more', 'lebih mahal')})" if price else ""
+    why = (T(f"{fmt_dur(idle)} since the last reply", f"{fmt_dur(idle)} sejak jawaban terakhir") if idle >= CACHE_TTL
+           else T("dropped early by the API", "dibuang lebih awal oleh API"))
+    return T(f"[cyan]❄ The prompt cache had gone cold[/] [dim]({why}): Claude re-read {fmt_tokens(tokens)} tokens of "
+             f"context at full price{extra}. Replies less than 5 minutes apart reuse the cache.[/]",
+             f"[cyan]❄ Prompt cache sudah dingin[/] [dim]({why}): Claude membaca ulang {fmt_tokens(tokens)} token "
+             f"konteks dengan harga penuh{extra}. Balasan yang berjarak kurang dari 5 menit memakai cache lagi.[/]")
+
+
+def check_cache(ui: Any, msg: Any) -> None:
+    """After a result: was the cache cold in this turn's first API call? Expected cases are left out: the first turn
+    of a Claude process, after /compact and after a model switch."""
+    first, ui.cache_first = ui.cache_first, None
+    if msg.num_turns == 0 or first is None:
+        return
+    now = time.monotonic()
+    prev, ui.cache_prev_end = ui.cache_prev_end, now
+    expected, ui.cache_expected = ui.cache_expected, False
+    model, ui.cache_model = ui.cache_model, ui.args.model
+    if not prev or expected or model != ui.args.model or os.environ.get("CCMINI_NO_CACHE_NOTICE"):
+        return
+    tokens = cache_cold_tokens(first)
+    if tokens:
+        console.print(cache_notice(ui, tokens, now - prev, ui.args.model))
+
+
+# ---------- 2. dangerous command guard ----------
+_SPLIT = re.compile(r"\s*(?:;|&&|\|\||\||\n)\s*")
+DANGER_DIRS = re.compile(r"^/(?:bin|boot|dev|etc|home|lib|lib64|opt|root|sbin|srv|sys|usr|var|Users|System|"
+                         r"Applications|Library|Volumes|mnt|media)?/?\*?$")
+DANGER_TARGETS = {"~", "~/", "~/*", "~/.", "$HOME", "$HOME/", "$HOME/*", "${HOME}", "${HOME}/", "${HOME}/*",
+                  ".", "./", "./*", "..", "../", "../*", "*", ".*", "/*", "/"}
+
+
+def _danger_rules() -> list[tuple[re.Pattern, str]]:
+    I = re.I
+    return [
+        (re.compile(r"\bmkfs(?:\.\w+)?\b|\bwipefs\b|\bfdisk\b|\bparted\b|\bdiskpart\b|\bclear-disk\b|\bformat-volume\b"
+                    r"|\bformat\s+[a-z]:", I),
+         T("formats or repartitions a disk", "memformat atau mempartisi ulang disk")),
+        (re.compile(r"\bdd\b[^\n]*\bof=/dev/|>\s*/dev/(?:sd|nvme|disk|hd)\w*", I),
+         T("writes straight onto a disk device", "menulis langsung ke perangkat disk")),
+        (re.compile(r":\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:"), T("is a fork bomb", "adalah fork bomb")),
+        (re.compile(r"(?:^|[;&|]\s*|sudo\s+)(?:shutdown|reboot|halt|poweroff)\b|\b(?:stop|restart)-computer\b", I),
+         T("shuts down or restarts the computer", "mematikan atau me-restart komputer")),
+        (re.compile(r"\bgit\s+push\b(?=[^\n;&|]*(?:\s--force(?!-with-lease)\b|\s-f\b|\s\+\S))"),
+         T("force-pushes, which rewrites history on the remote", "force-push, yang menulis ulang riwayat di remote")),
+        (re.compile(r"\bgit\s+reset\b[^\n;&|]*\s--hard\b"),
+         T("throws away uncommitted changes (git reset --hard)", "membuang perubahan yang belum di-commit (git reset --hard)")),
+        (re.compile(r"\bgit\s+clean\b[^\n;&|]*\s-\w*f\w*"),
+         T("deletes untracked files (git clean -f)", "menghapus file yang tidak dilacak git (git clean -f)")),
+        (re.compile(r"\bchmod\s+(?:-\w*R\w*|--recursive)\b[^\n;&|]*\s/(?:\s|$)|\bchown\s+(?:-\w*R\w*|--recursive)\b"
+                    r"[^\n;&|]*\s/(?:\s|$)"),
+         T("changes permissions of the whole system", "mengubah izin seluruh sistem")),
+        (re.compile(r"\b(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:ba|z|k|da)?sh\b|\b(?:irm|iwr|invoke-webrequest|"
+                    r"invoke-restmethod)\b[^\n]*\|\s*iex\b|\biex\s*\(\s*(?:new-object|irm|iwr)", I),
+         T("runs a script straight from the internet", "menjalankan script langsung dari internet")),
+        (re.compile(r"\bdrop\s+(?:database|schema|table)\b|\btruncate\s+table\b", I),
+         T("deletes a database or table", "menghapus database atau tabel")),
+        (re.compile(r"\b(?:remove-item|ri|rd|rmdir|del|erase)\b[^\n;]*(?:-recurse|/s)\b[^\n;]*?(?:^|\s|['\"])"
+                    r"(?:[a-z]:\\?\*?|~|\$env:userprofile|\$home|\\)(?:['\"]|\s|$)", I),
+         T("deletes a whole drive or your home folder", "menghapus seluruh drive atau folder home-mu")),
+    ]
+
+
+def _rm_reason(segment: str) -> str:
+    try:
+        words = shlex.split(segment)
+    except ValueError:
+        words = segment.split()
+    while words and words[0] in ("sudo", "command", "nice", "env", "doas"):
+        words = words[1:]
+    if not words or os.path.basename(words[0]) != "rm":
+        return ""
+    flags = [w for w in words[1:] if w.startswith("-")]
+    targets = [w for w in words[1:] if not w.startswith("-")]
+    if "--no-preserve-root" in flags:
+        return T("deletes everything from the root of the disk", "menghapus semua mulai dari akar disk")
+    recursive = any(f in ("--recursive", "-r", "-R") or (not f.startswith("--") and ("r" in f or "R" in f))
+                    for f in flags)
+    if not recursive:
+        return ""
+    for t in targets:
+        t = t.rstrip()
+        if t in DANGER_TARGETS or DANGER_DIRS.match(t) or re.fullmatch(r"(?:\.\./)+\.?\.?/?\*?", t):
+            return T(f"deletes {t} and everything in it", f"menghapus {t} beserta seluruh isinya")
+    return ""
+
+
+def danger_reason(cmd: Any) -> str:
+    """Why a shell command is dangerous enough to always ask first, or "" when it isn't. Deliberately narrow: things
+    that destroy work or a system and can't be undone, so it rarely asks about ordinary commands."""
+    if not isinstance(cmd, str) or not cmd.strip():
+        return ""
+    for segment in _SPLIT.split(cmd):
+        why = _rm_reason(segment)
+        if why:
+            return why
+    for rule, why in _danger_rules():
+        if rule.search(cmd):
+            return why
+    return ""
+
+
+def guard_enabled(args: Any) -> bool:
+    if getattr(args, "no_guard", False) or os.environ.get("CCMINI_GUARD", "").lower() in ("0", "off", "no"):
+        return False
+    return load_prefs().get("guard", True) is not False
+
+
+def guard_hooks(ui: Any) -> dict[str, Any] | None:
+    """PreToolUse hook on shell commands: runs in every permission mode (also auto, dontAsk and --yolo), before the
+    engine's own permission check, so a dangerous command is always shown to the user first."""
+    if HookMatcher is None:
+        return None
+
+    async def hook(data: Any, tool_use_id: Any, context: Any) -> dict[str, Any]:
+        if not guard_enabled(ui.args):
+            return {}
+        cmd = (data.get("tool_input") or {}).get("command") if isinstance(data, dict) else None
+        why = danger_reason(cmd)
+        if not why:
+            return {}
+        LOG.info("guard: %s: %s", why, clip(oneline(str(cmd)), 200))
+        ok, reason = await ui.ask_danger(str(cmd), why)
+        out: dict[str, Any] = {"hookEventName": "PreToolUse"}
+        if ok:
+            if ui.args.mode == "plan":  # approved, but plan mode keeps its own rules
+                return {}
+            out.update(permissionDecision="allow", permissionDecisionReason="approved by the user")
+        else:
+            out.update(permissionDecision="deny", permissionDecisionReason=reason or T(
+                f"The user did not allow this command because it {why}. Find a safer way, or ask the user.",
+                f"User tidak mengizinkan command ini karena {why}. Cari cara yang lebih aman, atau tanyakan ke user."))
+        return {"hookSpecificOutput": out}
+
+    return {"PreToolUse": [HookMatcher(matcher="Bash|PowerShell", hooks=[hook], timeout=86400)]}
+
+
+def danger_panel(cmd: str, why: str) -> Any:
+    return Panel(Group(Text(clip(cmd, 2000), style="bold"),
+                       Text(T(f"This command {why}. It can't be undone.", f"Command ini {why}. Tidak bisa dibatalkan."),
+                            style="red")),
+                 title=T("⚠ Dangerous command: check it before it runs", "⚠ Command berbahaya: periksa dulu sebelum jalan"),
+                 title_align="left", border_style="red")
+
+
+@command("/guard")
+async def cmd_guard(client: Any, ui: UI, arg: str) -> Any:
+    word = arg.strip().lower()
+    if word in ("on", "nyala", "off", "mati"):
+        save_pref("guard", word in ("on", "nyala"))
+    state = guard_enabled(ui.args)
+    console.print(T(f"🛡 Dangerous command guard: [bold]{'on' if state else 'off'}[/]",
+                    f"🛡 Penjaga command berbahaya: [bold]{'nyala' if state else 'mati'}[/]")
+                  + T(" [dim]· asks before commands like rm -rf ~, git reset --hard or git push --force, in every "
+                      "mode including --yolo · /guard on|off (saved)[/]",
+                      " [dim]· bertanya dulu sebelum command seperti rm -rf ~, git reset --hard atau git push --force, "
+                      "di semua mode termasuk --yolo · /guard on|off (tersimpan)[/]"))
+    if HookMatcher is None:
+        console.print(T("[yellow]The installed SDK has no hooks; run claude-code-mini --update.[/]",
+                        "[yellow]SDK yang terpasang belum punya hook; jalankan claude-code-mini --update.[/]"))
+
+
+# ---------- 3. nudge when todos are left unfinished ----------
+def poke_enabled() -> bool:
+    return load_prefs().get("poke", True) is not False
+
+
+def poke_due(ui: Any) -> list[dict[str, Any]]:
+    """Todo items to nudge Claude about after a turn, or [] when a nudge isn't wanted: the turn failed or was
+    stopped, a goal or background task will continue anyway, Claude asked the user something, the user already sent
+    something new, or nothing changed since the previous nudge."""
+    res = ui.last_result
+    if (not poke_enabled() or res is None or res.is_error or res.subtype != "success" or res.num_turns == 0
+            or ui.interrupted or ui.goal or ui.running_bg() or ui.cli_busy or ui.sent_pending or ui.prompt.queue
+            or ui.poke_count >= POKE_MAX or ui.limit_hit):
+        return []
+    todo = [t for t in ui.todos if isinstance(t, dict) and t.get("status") != "completed"]
+    if not todo:
+        return []
+    last = (ui.answers[-1] if ui.answers else "").rstrip()
+    if last.endswith("?"):
+        return []
+    sig = tuple((str(t.get("content")), str(t.get("status"))) for t in ui.todos if isinstance(t, dict))
+    if sig == ui.poke_sig:
+        return []
+    ui.poke_sig = sig
+    return todo
+
+
+async def poke_after_turn(client: Any, ui: Any) -> bool:
+    todo = poke_due(ui)
+    if not todo:
+        return False
+    ui.poke_count += 1
+    n = len(todo)
+    await ui.say(T(f"[cyan]↻ Claude stopped with {n} todo item{'' if n == 1 else 's'} unfinished. We nudged it to "
+                   "continue.[/] [dim]/poke off to stop.[/]",
+                   f"[cyan]↻ Claude berhenti dengan {n} todo belum selesai. Kami dorong supaya lanjut.[/] "
+                   "[dim]/poke off untuk mematikan.[/]"))
+    items = "\n".join(f"- {t.get('content')}" for t in todo[:12])
+    prompt = T(f"You stopped with {n} todo item(s) unfinished:\n{items}\n\nContinue with them. If you stopped on "
+               "purpose (blocked, need a decision from me, or they're no longer needed), say so briefly and update "
+               "the todo list instead.",
+               f"Kamu berhenti dengan {n} todo yang belum selesai:\n{items}\n\nLanjutkan. Kalau kamu sengaja berhenti "
+               "(terhambat, butuh keputusan dari saya, atau todo itu tidak diperlukan lagi), jelaskan singkat dan "
+               "perbarui daftar todo-nya.")
+    await run_turn(client, ui, prompt, T(f"(nudge: {n} todo unfinished)", f"(dorongan: {n} todo belum selesai)"))
+    return True
+
+
+@command("/poke")
+async def cmd_poke(client: Any, ui: UI, arg: str) -> Any:
+    word = arg.strip().lower()
+    if word in ("on", "nyala", "off", "mati"):
+        save_pref("poke", word in ("on", "nyala"))
+    on = poke_enabled()
+    console.print(T(f"↻ Nudge when todos are left unfinished: [bold]{'on' if on else 'off'}[/] [dim]· at most "
+                    f"{POKE_MAX} per message, never while a goal or background task runs · /poke on|off (saved)[/]",
+                    f"↻ Dorongan saat todo belum selesai: [bold]{'nyala' if on else 'mati'}[/] [dim]· paling banyak "
+                    f"{POKE_MAX}x per pesan, tidak saat goal atau tugas background berjalan · /poke on|off (tersimpan)[/]"))
+
+
+# ---------- 4. /btw: a side question ----------
+async def btw_ask(ui: Any, question: str) -> tuple[str, float]:
+    """Ask in a separate Claude process that forks the current conversation (so it knows the context) and may only
+    read files. The fork is deleted afterwards, so it doesn't show up in the history."""
+    async def deny(tool: str, inp: dict[str, Any], ctx: Any) -> Any:
+        return PermissionResultDeny(message=T("Side questions can only read files.", "Pertanyaan sampingan hanya boleh membaca file."))
+
+    a = ui.args
+    kwargs: dict[str, Any] = dict(cwd=str(ui.repo), model=a.model, system_prompt={"type": "preset", "preset": "claude_code"},
+                                  setting_sources=setting_sources(a), allowed_tools=["Read", "Glob", "Grep"],
+                                  disallowed_tools=["Write", "Edit", "MultiEdit", "NotebookEdit", "Bash", "PowerShell",
+                                                    "Task", "Agent"],
+                                  permission_mode="default", can_use_tool=deny, max_turns=8, stderr=on_cli_stderr)
+    if ui.session_id:
+        kwargs.update(resume=ui.session_id, fork_session=True)
+    prompt = T("Side question from the user. Answer briefly. Don't change anything and don't continue the main task; "
+               "this answer is not part of it.\n\n",
+               "Pertanyaan sampingan dari user. Jawab singkat. Jangan mengubah apa pun dan jangan melanjutkan tugas "
+               "utama; jawaban ini bukan bagian darinya.\n\n") + question
+    client = ClaudeSDKClient(options=ClaudeAgentOptions(**kwargs))
+    texts: list[str] = []
+    cost, fork_id = 0.0, ""
+    await client.connect()
+    try:
+        await client.query(prompt)
+        async for msg in client.receive_response():
+            if isinstance(msg, SystemMessage) and msg.subtype == "init":
+                if msg.data.get("apiKeySource") != "ANTHROPIC_API_KEY":  # never bill a subscription
+                    raise WrongAuthSource(msg.data.get("apiKeySource", "?"))
+                fork_id = msg.data.get("session_id") or fork_id
+            elif isinstance(msg, AssistantMessage) and not msg.parent_tool_use_id:
+                texts += [b.text for b in msg.content if isinstance(b, TextBlock) and b.text.strip()]
+            elif isinstance(msg, ResultMessage):
+                cost, fork_id = msg.total_cost_usd or 0.0, msg.session_id or fork_id
+                if msg.is_error and not texts:
+                    texts.append(T(f"(stopped: {msg.subtype})", f"(berhenti: {msg.subtype})"))
+    finally:
+        with contextlib.suppress(Exception):
+            await client.disconnect()
+        if ui.session_id and fork_id and fork_id != ui.session_id and delete_session is not None:
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(delete_session, fork_id, str(ui.repo))
+    return (texts[-1] if texts else ""), cost
+
+
+async def btw_job(ui: Any, question: str) -> None:
+    try:
+        answer, cost = await btw_ask(ui, question)
+    except WrongAuthSource:
+        await ui.say(T("[red]✗ /btw stopped: Claude Code wasn't using ANTHROPIC_API_KEY.[/]",
+                       "[red]✗ /btw dihentikan: Claude Code tidak memakai ANTHROPIC_API_KEY.[/]"))
+        return
+    except Exception as e:
+        await ui.say(T(f"[red]✗ /btw failed: {rich_escape(clip(str(e), 300))}[/]",
+                       f"[red]✗ /btw gagal: {rich_escape(clip(str(e), 300))}[/]"))
+        return
+    if cost > 0:
+        ui.cost_base += cost
+        log_cost(cost, ui.args.model, ui.repo)
+    title = T("💬 By the way: ", "💬 Ngomong-ngomong: ") + clip(oneline(question), 70)
+    await ui.say(Panel(Markdown(answer or T("(no answer)", "(tidak ada jawaban)")), title=rich_escape(title),
+                       title_align="left", border_style="magenta",
+                       subtitle=f"${cost:.4f}" if cost else None, subtitle_align="right"))
+
+
+@command("/btw")
+async def cmd_btw(client: Any, ui: UI, arg: str) -> Any:
+    if not arg.strip():
+        console.print(T("[dim]Ask something on the side without interrupting Claude: /btw what does parse_limit do?[/]",
+                        "[dim]Tanya sesuatu di samping tanpa mengganggu Claude: /btw parse_limit itu untuk apa?[/]"))
+        return None
+    over = budget_over()
+    if over:
+        console.print(f"[red]✗ {rich_escape(over)}[/]")
+        return None
+    console.print(T("[dim]💬 Asking on the side; Claude keeps working. The answer appears here.[/]",
+                    "[dim]💬 Ditanyakan di samping; Claude tetap bekerja. Jawabannya muncul di sini.[/]"))
+    task = asyncio.ensure_future(btw_job(ui, arg.strip()))
+    ui.btw_tasks.add(task)
+    task.add_done_callback(ui.btw_tasks.discard)
+    return None
+
+
+# ---------- 5. statistics ----------
+def line_delta(old: str, new: str) -> tuple[int, int]:
+    """Lines added and removed going from old to new (a changed line counts once each way)."""
+    a, b = (old or "").splitlines(), (new or "").splitlines()
+    add = rem = 0
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if op != "equal":
+            rem += i2 - i1
+            add += j2 - j1
+    return add, rem
+
+
+def edit_delta(name: str, inp: dict[str, Any], before: str | None) -> tuple[int, int]:
+    if name == "Edit":
+        return line_delta(str(inp.get("old_string") or ""), str(inp.get("new_string") or ""))
+    if name == "MultiEdit":
+        add = rem = 0
+        for e in inp.get("edits") or []:
+            if isinstance(e, dict):
+                x, y = line_delta(str(e.get("old_string") or ""), str(e.get("new_string") or ""))
+                add, rem = add + x, rem + y
+        return add, rem
+    if name == "Write":
+        return line_delta(before or "", str(inp.get("content") or ""))
+    return 0, 0
+
+
+def note_tool_use(ui: Any, name: str, tool_id: str, inp: dict[str, Any], nested: bool) -> None:
+    """Called for each tool call as Claude makes it: todos (/poke), files read (conflict notices) and the content a
+    Write replaces (edit statistics)."""
+    if name == "TodoWrite" and not nested:
+        ui.todos = [t for t in inp.get("todos") or [] if isinstance(t, dict)]
+    path = inp.get("file_path") or inp.get("notebook_path")
+    if not path:
+        return
+    full = file_key(ui, str(path))
+    if name == "Read":
+        ui.read_paths[full] = time.time()
+    elif name in EDIT_TOOLS:
+        before = None
+        if name == "Write":
+            with contextlib.suppress(OSError):
+                p = Path(full)
+                if p.is_file() and p.stat().st_size <= WRITE_SNAPSHOT_MAX:
+                    before = p.read_text(encoding="utf-8", errors="replace")
+        ui.edit_pending[tool_id] = (name, inp, before, full)
+
+
+def note_tool_result(ui: Any, tool_id: str, is_error: bool) -> None:
+    pending = ui.edit_pending.pop(tool_id, None)
+    if pending is None or is_error:
+        return
+    name, inp, before, full = pending
+    add, rem = edit_delta(name, inp, before)
+    ui.edit_stats["add"] += add
+    ui.edit_stats["del"] += rem
+    ui.edit_stats["files"].add(full)
+    ui.read_paths[full] = time.time()  # it has the new content now
+    notify_conflicts(ui, full)
+
+
+def edits_label(ui: Any) -> str:
+    s = ui.edit_stats
+    return f"+{s['add']} −{s['del']}" if s["files"] else ""
+
+
+def tokens_label(ui: Any) -> str:
+    s = ui.token_stats
+    if not s["in"] and not s["out"]:
+        return T("none yet", "belum ada")
+    cached = f" · {s['cache'] * 100 // max(s['in'], 1)}% {T('from cache', 'dari cache')}" if s["cache"] else ""
+    return f"↑ {fmt_tokens(s['in'])}{cached} · ↓ {fmt_tokens(s['out'])}"
+
+
+def add_turn_tokens(ui: Any, usage: dict[str, int]) -> int:
+    """Count a turn's tokens for the conversation; returns the turn's input tokens (new + cache written + read)."""
+    total_in = usage["input_tokens"] + usage["cache_creation_input_tokens"] + usage["cache_read_input_tokens"]
+    ui.token_stats["in"] += total_in
+    ui.token_stats["out"] += usage["output_tokens"]
+    ui.token_stats["cache"] += usage["cache_read_input_tokens"]
+    return total_in
+
+
+# ---------- 6. /catchup ----------
+def slot_state(ui: Any) -> str:
+    if getattr(ui, "waiters", None):
+        return T("waiting for your answer", "menunggu jawabanmu")
+    if ui.busy() or ui.auto_running():
+        return T("working", "sedang bekerja")
+    return T("ready", "siap")
+
+
+def catchup_rows(ui: Any) -> list[str]:
+    """What happened elsewhere since you last looked: the other GUI conversations, and (in the terminal) background
+    tasks and /paralel runs that finished since your last message."""
+    rows: list[str] = []
+    seen = ui.catchup_seen
+    app = getattr(ui, "app", None)
+    if app is not None:
+        for sl in app.slots.values():
+            o = sl.ui
+            if o is ui:
+                continue
+            new = o.last_activity > seen.get(sl.id, 0)
+            seen[sl.id] = time.time()
+            title = rich_escape(clip(getattr(o, "slot_title", "") or o.first_prompt or T("New conversation", "Percakapan baru"), 60))
+            head = f"[bold]{title}[/] [dim]· {slot_state(o)}" + (f" · {ago(o.last_activity)}" if o.last_activity else "") \
+                + f" · ${o.cost_total:.2f}[/]" + (T(" [cyan]new[/]", " [cyan]baru[/]") if new else "")
+            rows.append(head)
+            if o.answers:
+                rows.append("  [dim]" + rich_escape(clip(oneline(o.answers[-1]), 220)) + "[/]")
+            if o.edit_stats["files"]:
+                rows.append(T(f"  [dim]✏ {len(o.edit_stats['files'])} file(s) edited {edits_label(o)}[/]",
+                              f"  [dim]✏ {len(o.edit_stats['files'])} file diedit {edits_label(o)}[/]"))
+    since = ui.catchup_since
+    for t in ui.tasks.values():
+        if t.ended is not None and t.ended > since:
+            icon, _, word = STATUS_VIEW.get(t.status, ("•", "dim", t.status))
+            rows.append(f"{icon} #{t.num} {rich_escape(clip(oneline(t.desc), 70))} [dim]· {word}"
+                        + (f" · {rich_escape(clip(oneline(t.summary), 120))}" if t.summary else "") + "[/]")
+    for r in PARALLEL_RUNS:
+        if r.ended and r.ended > since:
+            rc = getattr(r.proc, "returncode", None)
+            word = T("done", "selesai") if rc == 0 else T(f"stopped (exit {rc})", f"berhenti (exit {rc})")
+            rows.append(f"⇉ /paralel {r.num} [dim]· {rich_escape(clip(oneline(r.task), 80))} · {word}[/]")
+    ui.catchup_since = time.monotonic()
+    return rows
+
+
+@command("/catchup")
+async def cmd_catchup(client: Any, ui: UI, arg: str) -> Any:
+    rows = catchup_rows(ui)
+    if not rows:
+        console.print(T("[dim]Nothing new elsewhere: no other conversations, and no background tasks finished since "
+                        "you last looked.[/]",
+                        "[dim]Tidak ada yang baru di tempat lain: tidak ada percakapan lain, dan tidak ada tugas "
+                        "background yang selesai sejak terakhir kamu melihat.[/]"))
+        return None
+    console.print(T("[bold]Catch up[/]", "[bold]Yang terjadi selagi kamu pergi[/]"))
+    for row in rows:
+        console.print(row)
+    return None
+
+
+# ---------- 7. another conversation changed a file this one read ----------
+def file_key(ui: Any, path: str) -> str:
+    p = Path(path).expanduser()
+    if not p.is_absolute():
+        p = ui.repo / p
+    with contextlib.suppress(OSError, RuntimeError):
+        p = p.resolve()
+    return os.path.normcase(str(p))
+
+
+def notify_conflicts(ui: Any, full: str) -> None:
+    """GUI with parallel conversations: tell every other conversation that read this file that it changed. Claude
+    there gets a note with the user's next message; the user sees it right away."""
+    app = getattr(ui, "app", None)
+    if app is None:
+        return
+    who = clip(getattr(ui, "slot_title", "") or ui.first_prompt or T("another conversation", "percakapan lain"), 50)
+    for sl in list(app.slots.values()):
+        o = sl.ui
+        if o is ui or full not in o.read_paths:
+            continue
+        del o.read_paths[full]  # once per read: reading it again re-arms the notice
+        rel = o.rel(full)
+        o.pending_context.append(T(
+            f"(Note: another conversation (“{who}”) changed {rel} after you read it. Read it again before you edit it, "
+            "and check that the change doesn't conflict with your work.)",
+            f"(Catatan: percakapan lain (“{who}”) mengubah {rel} setelah kamu membacanya. Baca ulang sebelum "
+            "mengeditnya, dan pastikan perubahan itu tidak bentrok dengan pekerjaanmu.)"))
+        token = _CONSOLE_VAR.set(sl.console)
+        try:
+            console.print(T(f"[yellow]⚠ “{rich_escape(who)}” changed {rich_escape(rel)}, which this conversation read.[/] "
+                            "[dim]Claude is told with your next message.[/]",
+                            f"[yellow]⚠ “{rich_escape(who)}” mengubah {rich_escape(rel)}, yang dibaca percakapan ini.[/] "
+                            "[dim]Claude diberi tahu bersama pesanmu berikutnya.[/]"))
+        finally:
+            _CONSOLE_VAR.reset(token)
 async def session(ui: UI, resume_id: str | None, continue_last: bool = False) -> Any:
     """Satu proses Claude. Return "exit", "clear", "recover" (error), atau ("resume", id)."""
     # asyncio.run (Python 3.11+) membatalkan seluruh sesi saat Ctrl+C; kita mau perilaku klasik:
@@ -12381,7 +12990,7 @@ footer { padding: 8px 0 0; } .hintkeys { padding: 8px 0 0; } .rows { padding: 0 
   <div id="keyhint" class="hintkeys" hidden data-i18n="html"><kbd>Enter</kbd> send · <kbd>Shift+Enter</kbd> new line · <kbd>/</kbd> commands · <kbd>@</kbd> files · <kbd>!</kbd> shell</div>
   <footer role="group" aria-label="Settings and status" data-i18n="aria-label">
     <button id="setbtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="setpanel"><span id="settext"></span><svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M213.66,101.66l-80,80a8,8,0,0,1-11.32,0l-80-80A8,8,0,0,1,53.66,90.34L128,164.69l74.34-74.35a8,8,0,0,1,11.32,11.32Z"/></svg></button>
-    <span class="fstat"><span id="ci" class="pill" title="CI status of the watched pull request (/pr watch)" data-i18n="title"></span><span id="limit" class="pill" role="status" title="Waiting for the API limit to reset · /limit to choose automatic or manual resume" data-i18n="title"></span><span id="goal" class="pill"></span><span id="ctx" class="pill"></span><button id="cost" class="pill" type="button" title="Cost · click for the cost dashboard (/cost)" aria-haspopup="dialog"></button>
+    <span class="fstat"><span id="ci" class="pill" title="CI status of the watched pull request (/pr watch)" data-i18n="title"></span><span id="limit" class="pill" role="status" title="Waiting for the API limit to reset · /limit to choose automatic or manual resume" data-i18n="title"></span><span id="goal" class="pill"></span><span id="edits" class="pill" title="Lines Claude added and removed in this conversation (/status)" data-i18n="title"></span><span id="ctx" class="pill"></span><button id="cost" class="pill" type="button" title="Cost · click for the cost dashboard (/cost)" aria-haspopup="dialog"></button>
       <button id="actbtn" type="button" title="Project actions (.claude-code-mini.json / t3.json): setup, dev, test…" aria-haspopup="menu" aria-expanded="false" aria-controls="actmenu" hidden data-i18n="title"><svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M232.4,114.49,88.32,26.35a16,16,0,0,0-16.2-.3A15.86,15.86,0,0,0,64,39.87V216.13A15.94,15.94,0,0,0,80,232a16.07,16.07,0,0,0,8.36-2.35L232.4,141.51a15.81,15.81,0,0,0,0-27ZM80,215.94V40l143.83,88Z"/></svg><span data-i18n="text">Actions</span></button>
       <button id="notifybtn" class="iconbtn" type="button"></button>
       <span id="conn">connecting…</span></span>
@@ -12432,6 +13041,7 @@ function t(en, id) { return LANG === "id" ? id : en; }
 // applyLang() swaps them using this dictionary (English -> Indonesian)
 const I18N_ID = {
   "Open conversations": "Percakapan yang sedang terbuka",
+  "Lines Claude added and removed in this conversation (/status)": "Baris yang ditambah dan dihapus Claude di percakapan ini (/status)",
   "More": "Menu lainnya",
   "Skip to the message box": "Langsung ke kolom pesan",
   "Close message": "Tutup pesan",
@@ -13346,6 +13956,7 @@ const H = {
     (s.queued || []).forEach(x => rows.appendChild(mk("div", null, t("⏳ after this turn: ", "⏳ setelah giliran selesai: ") + x)));
     (s.tasks || []).forEach(x => rows.appendChild(mk("div", null, x)));
     selects();
+    $("edits").textContent = s.edits || "";
     $("ctx").textContent = s.ctx == null ? "" : t("context ", "konteks ") + s.ctx + "%";
     $("ctx").style.setProperty("--pct", s.ctx == null ? 0 : Math.min(100, s.ctx));
     $("ctx").classList.toggle("high", s.ctx != null && s.ctx >= 80);
@@ -15448,6 +16059,15 @@ class WebUI(UI):
             reason=T("Tell Claude what to do instead (optional)", "Kasih tahu Claude harus gimana (opsional)"))
         return self.cancelled(T(f"{tool} permission", f"Izin {tool}")) if ans is None else self.permission_answer(tool, ans, suggestions, rules, why)
 
+    async def ask_danger(self, cmd: str, why: str) -> tuple[bool, str]:
+        ans, reason = await self.ask_web(
+            "permission", T("⚠ Dangerous command: check it before it runs", "⚠ Command berbahaya: periksa dulu sebelum jalan"),
+            rich_html(danger_panel(cmd, why).renderable),
+            [("yes", T("Yes, run it this once", "Ya, jalankan sekali ini")),
+             ("no", T("No, and tell Claude what to do instead", "Tidak, dan beri tahu Claude harus bagaimana"))],
+            reason=T("Tell Claude what to do instead (optional)", "Kasih tahu Claude harus gimana (opsional)"))
+        return ans == "yes", reason
+
     def cancelled(self, what: str) -> PermissionResultDeny:
         console.print(T(f"[yellow]✗ {what} cancelled[/]", f"[yellow]✗ {what} dibatalkan[/]"))
         if self.fg_active:
@@ -15509,6 +16129,7 @@ class WebUI(UI):
             "cost_all": (f"${self.app.total_cost():.4f}" if getattr(self, "app", None) is not None and len(self.app.slots) > 1 else ""),
             "worktree": (self.worktree or {}).get("name", ""), "ci": self.ci_status,
             "limit": self.limit_label() if self.limit_at else "",
+            "edits": edits_label(self),
         }
 
     async def show_turn_changes(self, files: list[dict[str, Any]]) -> None:
@@ -16697,6 +17318,9 @@ def main() -> None:
                         "/language remembers a choice")
     p.add_argument("--yolo", action="store_true", help=T("run every tool without asking for permission - be careful!",
                                                          "semua tool jalan tanpa tanya izin - hati-hati!"))
+    p.add_argument("--no-guard", action="store_true",
+                   help=T("don't ask before dangerous commands such as rm -rf ~ (the guard is on in every mode, --yolo too)",
+                          "jangan tanya sebelum command berbahaya seperti rm -rf ~ (penjaga aktif di semua mode, juga --yolo)"))
     p.add_argument("-c", "--continue", dest="cont", action="store_true",
                    help=T("continue the last conversation", "lanjutkan percakapan terakhir"))
     p.add_argument("-r", "--resume", nargs="?", const="", metavar="SESSION_ID",

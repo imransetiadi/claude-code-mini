@@ -38,6 +38,7 @@ PARTS = [
     "56_commands_more.py",  # /memory, /statusline, /vim
     "57_commands_extra.py",  # /budget, /notify, /search, /prompts, /mcp add, /export .html
     "58_workflows.py",  # GitHub or GitLab, /issue, /pr review, /queue, /compare
+    "59_jcode.py",  # from jcode: cache notice, /guard, /poke, /btw, edit & token stats, /catchup, conflict notices
     "60_session.py",
     "70_gui_head.py",
     "71_gui_fonts.py",

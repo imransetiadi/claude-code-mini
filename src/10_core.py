@@ -303,6 +303,14 @@ def _texts_commands() -> None:
                      "batas biaya harian dan bulanan ( /budget day 5 · /budget month 50 · /budget day off )"),
         "/notify": T("phone notifications through ntfy, Telegram or a webhook ( /notify ntfy:topic · test · off )",
                      "notifikasi ke ponsel lewat ntfy, Telegram, atau webhook ( /notify ntfy:topik · test · off )"),
+        "/btw": T("ask a side question without interrupting Claude; it can read files but changes nothing ( /btw what does X do? )",
+                  "tanya hal sampingan tanpa mengganggu Claude; boleh membaca file, tidak mengubah apa pun ( /btw X itu untuk apa? )"),
+        "/catchup": T("what happened in your other conversations and background tasks since you last looked",
+                      "apa yang terjadi di percakapan lain dan tugas background sejak terakhir kamu melihat"),
+        "/guard": T("always ask before dangerous commands such as rm -rf ~ or git push --force, in every mode ( /guard on · off )",
+                    "selalu tanya sebelum command berbahaya seperti rm -rf ~ atau git push --force, di semua mode ( /guard on · off )"),
+        "/poke": T("nudge Claude when it stops with todos unfinished ( /poke on · off )",
+                   "dorong Claude kalau berhenti dengan todo belum selesai ( /poke on · off )"),
         "/context": T("context window usage",
                       "pemakaian context window"),
         "/copy": T("copy Claude's last answer ( /copy 2 = code block number 2 )",
@@ -443,7 +451,8 @@ GOAL_CLEAR_WORDS = {"clear", "stop", "off", "reset", "none", "cancel"}
 GOAL_CLEAR_ALIASES = {"batal", "hapus"}
 
 # Perintah lokal yang aman dijalankan saat Claude sedang bekerja (cuma membaca status / tidak menyentuh percakapan).
-IMMEDIATE_COMMANDS = {"/help", "/tasks", "/status", "/cost", "/allow", "/stop", "/mode", "/copy", "/limit"}
+IMMEDIATE_COMMANDS = {"/help", "/tasks", "/status", "/cost", "/allow", "/stop", "/mode", "/copy", "/limit", "/btw",
+                      "/catchup", "/guard", "/poke"}
 DRAIN = object()  # hasil khusus prompt: ditutup sementara untuk memproses antrean (bukan ketikan user)
 
 

@@ -393,6 +393,15 @@ class WebUI(UI):
             reason=T("Tell Claude what to do instead (optional)", "Kasih tahu Claude harus gimana (opsional)"))
         return self.cancelled(T(f"{tool} permission", f"Izin {tool}")) if ans is None else self.permission_answer(tool, ans, suggestions, rules, why)
 
+    async def ask_danger(self, cmd: str, why: str) -> tuple[bool, str]:
+        ans, reason = await self.ask_web(
+            "permission", T("⚠ Dangerous command: check it before it runs", "⚠ Command berbahaya: periksa dulu sebelum jalan"),
+            rich_html(danger_panel(cmd, why).renderable),
+            [("yes", T("Yes, run it this once", "Ya, jalankan sekali ini")),
+             ("no", T("No, and tell Claude what to do instead", "Tidak, dan beri tahu Claude harus bagaimana"))],
+            reason=T("Tell Claude what to do instead (optional)", "Kasih tahu Claude harus gimana (opsional)"))
+        return ans == "yes", reason
+
     def cancelled(self, what: str) -> PermissionResultDeny:
         console.print(T(f"[yellow]✗ {what} cancelled[/]", f"[yellow]✗ {what} dibatalkan[/]"))
         if self.fg_active:
@@ -454,6 +463,7 @@ class WebUI(UI):
             "cost_all": (f"${self.app.total_cost():.4f}" if getattr(self, "app", None) is not None and len(self.app.slots) > 1 else ""),
             "worktree": (self.worktree or {}).get("name", ""), "ci": self.ci_status,
             "limit": self.limit_label() if self.limit_at else "",
+            "edits": edits_label(self),
         }
 
     async def show_turn_changes(self, files: list[dict[str, Any]]) -> None:

@@ -18,6 +18,7 @@ function t(en, id) { return LANG === "id" ? id : en; }
 // applyLang() swaps them using this dictionary (English -> Indonesian)
 const I18N_ID = {
   "Open conversations": "Percakapan yang sedang terbuka",
+  "Lines Claude added and removed in this conversation (/status)": "Baris yang ditambah dan dihapus Claude di percakapan ini (/status)",
   "More": "Menu lainnya",
   "Skip to the message box": "Langsung ke kolom pesan",
   "Close message": "Tutup pesan",
@@ -932,6 +933,7 @@ const H = {
     (s.queued || []).forEach(x => rows.appendChild(mk("div", null, t("⏳ after this turn: ", "⏳ setelah giliran selesai: ") + x)));
     (s.tasks || []).forEach(x => rows.appendChild(mk("div", null, x)));
     selects();
+    $("edits").textContent = s.edits || "";
     $("ctx").textContent = s.ctx == null ? "" : t("context ", "konteks ") + s.ctx + "%";
     $("ctx").style.setProperty("--pct", s.ctx == null ? 0 : Math.min(100, s.ctx));
     $("ctx").classList.toggle("high", s.ctx != null && s.ctx >= 80);
