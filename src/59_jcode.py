@@ -262,24 +262,24 @@ async def cmd_poke(client: Any, ui: UI, arg: str) -> Any:
 
 
 # ---------- 4. /btw: a side question ----------
-async def btw_ask(ui: Any, question: str) -> tuple[str, float]:
+async def btw_ask(ui: Any, question: str, model: str | None = None, fork: bool = True, tools: bool = True) -> tuple[str, float]:
     """Ask in a separate Claude process that forks the current conversation (so it knows the context) and may only
     read files. The fork is deleted afterwards, so it doesn't show up in the history."""
     async def deny(tool: str, inp: dict[str, Any], ctx: Any) -> Any:
         return PermissionResultDeny(message=T("Side questions can only read files.", "Pertanyaan sampingan hanya boleh membaca file."))
 
     a = ui.args
-    kwargs: dict[str, Any] = dict(cwd=str(ui.repo), model=a.model, system_prompt={"type": "preset", "preset": "claude_code"},
-                                  setting_sources=setting_sources(a), allowed_tools=["Read", "Glob", "Grep"],
+    kwargs: dict[str, Any] = dict(cwd=str(ui.repo), model=model or a.model, system_prompt={"type": "preset", "preset": "claude_code"},
+                                  setting_sources=setting_sources(a), allowed_tools=["Read", "Glob", "Grep"] if tools else [],
                                   disallowed_tools=["Write", "Edit", "MultiEdit", "NotebookEdit", "Bash", "PowerShell",
-                                                    "Task", "Agent"],
-                                  permission_mode="default", can_use_tool=deny, max_turns=8, stderr=on_cli_stderr)
-    if ui.session_id:
+                                                    "Task", "Agent", *([] if tools else ["Read", "Glob", "Grep", "WebFetch", "WebSearch", "TodoWrite"])],
+                                  permission_mode="default", can_use_tool=deny, max_turns=8 if tools else 3, stderr=on_cli_stderr)
+    if ui.session_id and fork:
         kwargs.update(resume=ui.session_id, fork_session=True)
     prompt = T("Side question from the user. Answer briefly. Don't change anything and don't continue the main task; "
                "this answer is not part of it.\n\n",
                "Pertanyaan sampingan dari user. Jawab singkat. Jangan mengubah apa pun dan jangan melanjutkan tugas "
-               "utama; jawaban ini bukan bagian darinya.\n\n") + question
+               "utama; jawaban ini bukan bagian darinya.\n\n") + question if fork else question
     client = ClaudeSDKClient(options=ClaudeAgentOptions(**kwargs))
     texts: list[str] = []
     cost, fork_id = 0.0, ""
@@ -300,7 +300,7 @@ async def btw_ask(ui: Any, question: str) -> tuple[str, float]:
     finally:
         with contextlib.suppress(Exception):
             await client.disconnect()
-        if ui.session_id and fork_id and fork_id != ui.session_id and delete_session is not None:
+        if fork_id and fork_id != ui.session_id and delete_session is not None:
             with contextlib.suppress(Exception):
                 await asyncio.to_thread(delete_session, fork_id, str(ui.repo))
     return (texts[-1] if texts else ""), cost

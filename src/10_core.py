@@ -7,6 +7,7 @@ try:
     from rich.padding import Padding
     from rich.panel import Panel
     from rich.spinner import Spinner
+    from rich.table import Table
     from rich.text import Text
 except ImportError:
     sys.exit(T(f"Library 'rich' is not installed. Run: {PY_CMD} claude-code-mini.py --setup",
@@ -301,8 +302,8 @@ def _texts_commands() -> None:
                    "total biaya sesi ini"),
         "/budget": T("daily and monthly spending limits ( /budget day 5 · /budget month 50 · /budget day off )",
                      "batas biaya harian dan bulanan ( /budget day 5 · /budget month 50 · /budget day off )"),
-        "/notify": T("phone notifications through ntfy, Telegram or a webhook ( /notify ntfy:topic · test · off )",
-                     "notifikasi ke ponsel lewat ntfy, Telegram, atau webhook ( /notify ntfy:topik · test · off )"),
+        "/notify": T("notifications through ntfy, Telegram, e-mail or a webhook ( /notify ntfy:topic · email:you@x.com · test · off )",
+                     "notifikasi lewat ntfy, Telegram, e-mail, atau webhook ( /notify ntfy:topik · email:kamu@x.com · test · off )"),
         "/btw": T("ask a side question without interrupting Claude; it can read files but changes nothing ( /btw what does X do? )",
                   "tanya hal sampingan tanpa mengganggu Claude; boleh membaca file, tidak mengubah apa pun ( /btw X itu untuk apa? )"),
         "/catchup": T("what happened in your other conversations and background tasks since you last looked",
@@ -311,6 +312,14 @@ def _texts_commands() -> None:
                     "selalu tanya sebelum command berbahaya seperti rm -rf ~ atau git push --force, di semua mode ( /guard on · off )"),
         "/poke": T("nudge Claude when it stops with todos unfinished ( /poke on · off )",
                    "dorong Claude kalau berhenti dengan todo belum selesai ( /poke on · off )"),
+        "/fork": T("branch the conversation: carry on in a copy, the original stays as it is in the history",
+                   "cabangkan percakapan: lanjut di salinannya, yang asli tetap utuh di riwayat"),
+        "/autoreview": T("a second model reviews each turn's changes in the background ( /autoreview on · off · now )",
+                         "model kedua meninjau perubahan tiap giliran di latar ( /autoreview on · off · now )"),
+        "/wrapped": T("your usage summary: busiest day, streak, favourite model ( /wrapped week · month · year · all · save )",
+                      "rekap pemakaianmu: hari tersibuk, hari beruntun, model favorit ( /wrapped minggu · bulan · tahun · semua · simpan )"),
+        "/speak": T("GUI: read every answer aloud ( /speak on · off )",
+                    "GUI: bacakan setiap jawaban ( /speak on · off )"),
         "/context": T("context window usage",
                       "pemakaian context window"),
         "/copy": T("copy Claude's last answer ( /copy 2 = code block number 2 )",
@@ -452,7 +461,7 @@ GOAL_CLEAR_ALIASES = {"batal", "hapus"}
 
 # Perintah lokal yang aman dijalankan saat Claude sedang bekerja (cuma membaca status / tidak menyentuh percakapan).
 IMMEDIATE_COMMANDS = {"/help", "/tasks", "/status", "/cost", "/allow", "/stop", "/mode", "/copy", "/limit", "/btw",
-                      "/catchup", "/guard", "/poke"}
+                      "/catchup", "/guard", "/poke", "/autoreview", "/wrapped", "/speak"}
 DRAIN = object()  # hasil khusus prompt: ditutup sementara untuk memproses antrean (bukan ketikan user)
 
 

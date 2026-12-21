@@ -58,6 +58,8 @@ def view_file(repo: Path, raw: str) -> dict[str, Any]:
             data = f.read(VIEW_MAX_BYTES + 1)
     except OSError as e:
         return {"ok": False, "error": T(f"Can't read the file: {e}", f"File tidak bisa dibaca: {e}")}
+    if path.suffix.lower() == ".pdf" and data.startswith(b"%PDF"):
+        return pdf_view(path, rel.as_posix(), size)
     if b"\0" in data[:8000]:
         return {"ok": False, "error": T("This is a binary file; it can't be shown as text.",
                                         "Ini file biner; tidak bisa ditampilkan sebagai teks.")}
@@ -65,7 +67,10 @@ def view_file(repo: Path, raw: str) -> dict[str, Any]:
     text = data[:VIEW_MAX_BYTES].decode("utf-8", errors="replace").replace("\r\n", "\n")
     if cut:
         text = text.rsplit("\n", 1)[0]
-    return {"ok": True, "path": rel.as_posix(), "text": text, "truncated": cut, "size": size}
+    out = {"ok": True, "path": rel.as_posix(), "text": text, "truncated": cut, "size": size}
+    if path.suffix.lower() in (".md", ".markdown", ".mdx"):
+        out["html"] = md_html(text)  # shown rendered, with a switch to the numbered source
+    return out
 
 
 def patch_for(top: Path, a: str, b: str, path: str, hunk: int | None = None) -> bytes | None:
@@ -210,4 +215,6 @@ async def gui_extra_api(ui: Any, action: str, body: dict[str, Any]) -> dict[str,
                 "items": [{"number": i["number"], "title": clip(i["title"], 120)} for i in items or []]}
     if action == "mcp":
         return await mcp_panel(ui, body)
+    if action == "preview":  # a Mermaid diagram or an HTML code block, shown in a sandboxed frame
+        return preview_api(body)
     return None

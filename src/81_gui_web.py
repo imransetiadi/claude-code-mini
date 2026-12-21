@@ -101,9 +101,14 @@ class WebPrompt:
             if self.queue and not self.ui.busy():  # antrean dari saat Claude bekerja
                 text = self.queue.popleft()
                 self.ui.show_user(text)
+                self.ui.awake_since = time.time()
                 return text
             item = await box.get()
             if item is DRAIN:
+                continue
+            if item is SLEEP:  # idle long enough (hibernate_watch): stop the Claude process unless something started
+                if hibernate_ready(self.ui, time.time(), hibernate_minutes() * 60):
+                    raise Hibernate()
                 continue
             if isinstance(item, BaseException):
                 raise item
@@ -113,6 +118,7 @@ class WebPrompt:
             if not getattr(self.ui, "slot_title", "") and not item.startswith(("/", "!", "#")):
                 self.ui.slot_title = clip(oneline(item), 80)  # judul percakapan di daftar "Sedang berjalan"
             self.ui.show_user(item)
+            self.ui.awake_since = time.time()
             return item
 
     def drain(self) -> None:
@@ -464,6 +470,7 @@ class WebUI(UI):
             "worktree": (self.worktree or {}).get("name", ""), "ci": self.ci_status,
             "limit": self.limit_label() if self.limit_at else "",
             "edits": edits_label(self),
+            "sleeping": bool(getattr(self, "sleeping", False)),
         }
 
     async def show_turn_changes(self, files: list[dict[str, Any]]) -> None:
@@ -481,7 +488,8 @@ class WebUI(UI):
     def hello(self) -> dict[str, Any]:
         return {"slot": getattr(self, "slot_id", ""), "repo": str(self.repo), "name": self.repo.name or str(self.repo), "modes": MODE_LABEL,
                 "cycle": MODE_CYCLE, **self.models_payload(), "efforts": EFFORT_LABEL, "windows": WINDOWS,
-                "update": update_notice() or "", "lang": LANG, "langs": LANGS}
+                "update": update_notice() or "", "lang": LANG, "langs": LANGS, "speak": bool(load_prefs().get("speak", False)),
+                "katex": {"js": KATEX_JS[0], "js_sri": KATEX_JS[1], "css": KATEX_CSS[0], "css_sri": KATEX_CSS[1]}}
 
     def completions(self, text: str) -> list[dict[str, str]]:
         """Saran untuk kolom chat: /perintah di awal baris, @path di mana saja."""

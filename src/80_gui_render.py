@@ -259,7 +259,10 @@ def md_html(text: str, copy_nums: list[int] | None = None) -> str:
         from markdown_it import MarkdownIt
 
         _MD = MarkdownIt("commonmark", {"html": False, "breaks": True}).enable(["table", "strikethrough"])
+    text, formulas, tag = math_protect(text)
     html = _MD.render(text)
+    if formulas:
+        html = math_restore(html, formulas, tag)
     if copy_nums:
         nums = iter(copy_nums)  # isi blok kode di-escape, jadi "<pre><code" hanya muncul sebagai tag blok kode
 

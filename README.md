@@ -108,6 +108,26 @@ turn changed. Every part of the screen is explained in [Your first session](#you
 - **Parallel conversations don't trip over each other**: when a conversation in the GUI changes a file that another
   open conversation has read, that conversation shows a notice and Claude there is told with your next message to
   read the file again.
+- **Formulas, diagrams and HTML previews in the GUI**: `$E=mc^2$` and `$$…$$` in an answer are drawn as formulas
+  (KaTeX, loaded only when an answer has one); a ` ```mermaid ` block is drawn as a diagram, with a button back to
+  the code; a ` ```html ` block gets a Preview button that shows the page in a sealed frame with no network and no
+  access to the app. Both renderers are pinned versions from cdn.jsdelivr.net checked against their hash; offline,
+  the code is shown instead.
+- **Markdown and PDF files in the GUI**: click a `.md` file name and it opens rendered, with a button for the source
+  with line numbers; a `.pdf` opens in the browser's own PDF viewer.
+- **`/fork`**: carry on in a copy of the conversation and try another direction; the original stays as it was in the
+  history (`/resume`).
+- **`/autoreview`**: after each turn that changes files, a second, cheaper model (Haiku) reads the diff in the
+  background and lists real bugs it sees, or says it found none. `/autoreview now` reviews the last turn once.
+  Off by default; it costs a little per turn.
+- **`/wrapped`**: your usage at a glance from the local cost log: turns, spend, active days and the longest streak,
+  the busiest day, your favourite hour, model and project, and the share read from the cache. `/wrapped year`,
+  `/wrapped all`, and `save` writes it as a Markdown file.
+- **Answers read aloud in the GUI**: 🔊 Listen under an answer reads it with the browser's voice (code blocks are
+  skipped); `/speak on` reads every answer.
+- **Idle GUI conversations sleep**: a conversation that has done nothing for 30 minutes stops its Claude process to
+  free memory, and wakes up with the same conversation when you send the next message (a few seconds).
+  `CCMINI_HIBERNATE_MIN` sets the minutes, `0` turns it off.
 - **Watch a pull request's CI**: `/pr watch` checks the PR every 30 seconds; when a check fails, Claude gets the
   failure log and is asked to fix it and push (up to 3 times), and you get a notification when it is green.
 - **Hit a rate limit? Continue when it resets**: when a turn stops on an API limit (429 rate limit, your monthly
@@ -859,10 +879,14 @@ that is how the app opens Terminal.
 | `/catchup` | What happened in your other GUI conversations, and which background tasks finished, since you last looked |
 | `/guard`, `/guard off`, `/guard on` | Ask before dangerous commands (`rm -rf ~`, `git reset --hard`, `git push --force`, …) in every mode, `--yolo` too (remembered) |
 | `/poke`, `/poke off`, `/poke on` | Nudge Claude when it stops with todos unfinished (remembered) |
+| `/fork` | Carry on in a copy of this conversation; the original stays in the history |
+| `/autoreview on`, `/autoreview off`, `/autoreview now` | A second model reviews each turn's changes in the background (remembered) |
+| `/wrapped`, `/wrapped year`, `/wrapped all save` | Your usage summary: busiest day, streak, favourite model and project |
+| `/speak on`, `/speak off` | GUI: read every answer aloud (remembered) |
 | `/copy`, `/copy 2` | Copy Claude's last answer, or code block 2 (see [Copying answers and commands](#copying-answers-and-commands)) |
 | `/export`, `/export notes.md`, `/export notes.html` | Save this conversation as a Markdown file, or as a self-contained web page, in the project folder |
 | `/budget`, `/budget day 5`, `/budget month 50`, `/budget day off` | Daily and monthly spending limits across all sessions (see [More tools](#more-tools)) |
-| `/notify ntfy:topic`, `/notify test`, `/notify off` | Notifications on your phone when Claude finishes, asks, or a limit is reached |
+| `/notify ntfy:topic`, `/notify email:you@example.com`, `/notify test`, `/notify off` | Notifications on your phone or by e-mail when Claude finishes, asks, or a limit is reached |
 | `/search login bug`, `/search --all login bug` | Find earlier conversations by what was said in them, in this folder or everywhere |
 | `/prompts`, `/prompts 2`, `/prompts save <name>: <text>` | Ready-made prompts from the project and your own |
 | `/issue`, `/issue 12` | List the open issues; start work on one in its own branch |
@@ -994,6 +1018,7 @@ or a spending limit is reached:
 /notify ntfy:my-secret-topic                    the free ntfy app (subscribe to the same topic on your phone)
 /notify telegram:<bot token>/<chat id>          a Telegram bot
 /notify https://hooks.slack.com/services/...    Slack, Discord, or any webhook URL (it gets JSON)
+/notify email:you@example.com                   e-mail, through the SMTP server in CCMINI_SMTP_URL
 /notify test                                    send one now
 /notify off
 ```
@@ -1002,6 +1027,10 @@ The message holds only the project folder's name, how long the turn took and wha
 Claude's answers. The address is a secret (anyone who knows an ntfy topic can read it), so it is stored in a file
 only you can read and is masked in `--doctor --bundle`. `CCMINI_NOTIFY_URL` sets it from the environment and
 `CCMINI_NO_NOTIFY=1` turns it off.
+
+E-mail needs an SMTP server, given in the environment so the password stays out of claude-code-mini's files:
+`CCMINI_SMTP_URL=smtps://you%40gmail.com:app-password@smtp.gmail.com:465` (or `smtp://…:587`, which must offer
+STARTTLS before the password is sent). `CCMINI_SMTP_FROM` sets the sender; by default it is the user name.
 
 **Find an old conversation by what was said.** `/search login bug` lists the conversations in this folder that
 contain all those words, with the matching line; `/search --all login bug` looks in every project folder. Pick one

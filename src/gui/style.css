@@ -239,6 +239,18 @@ main { flex: 1; overflow-y: auto; position: relative; scroll-behavior: smooth; }
   font: 400 12px/16px var(--sans); box-shadow: var(--shadow); pointer-events: none; }
 .codewrap > .cpy { position: absolute; top: 8px; right: 8px; opacity: .7; }
 .codewrap:hover > .cpy, .codewrap > .cpy:focus-visible, .codewrap > .cpy.ok { opacity: 1; }
+/* Mermaid diagrams, HTML previews, formulas, Markdown and PDF files (ideas from jcode) */
+.codewrap > .cpy.pvbtn { right: 48px; width: auto; padding: 0 10px; gap: 6px; font: 500 12px/16px var(--sans); opacity: .85; }
+.codewrap > .pvbtn::after { right: 0; }
+iframe.pv { display: block; width: 100%; height: 120px; margin: 0 0 8px; border: 1px solid var(--border); border-radius: 12px;
+  background: transparent; color-scheme: normal; }
+iframe.pv.html { background: #fff; }
+.codewrap:has(> iframe.pv.mermaid:not([hidden])) > pre[hidden] + .cpy { top: 16px; }
+.md .math-d { display: block; margin: 8px 0; overflow-x: auto; overflow-y: hidden; text-align: center; }
+.md .math:not(.done) { font-family: var(--mono); color: var(--muted); }
+.mdfile { padding: 4px 16px 16px; }
+.mdswitch { align-self: flex-end; margin: 0 0 8px auto; width: auto !important; padding: 0 10px; gap: 6px; font: 500 12px/16px var(--sans); }
+iframe.pdfview { display: block; width: 100%; height: calc(100vh - 140px); border: 0; border-radius: 8px; background: var(--raised); }
 .reply { display: flex; flex-direction: column; gap: 4px; }
 .reply .acts { display: flex; gap: 4px; opacity: .45; transition: opacity var(--t-ui); }
 .reply:hover .acts, .reply .acts:focus-within { opacity: 1; }

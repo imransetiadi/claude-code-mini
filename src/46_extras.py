@@ -254,6 +254,9 @@ def notify_parse(raw: str) -> dict[str, str] | None:
     if low.startswith("ntfy:") and not low.startswith("ntfy://"):
         topic = raw[5:].strip().strip("/")
         return {"kind": "ntfy", "url": "https://ntfy.sh/", "topic": topic} if re.fullmatch(r"[\w-]{1,64}", topic) else None
+    if low.startswith(("email:", "mailto:")):  # e-mail through the SMTP server in CCMINI_SMTP_URL
+        to = raw.split(":", 1)[1].strip()
+        return {"kind": "email", "url": "", "to": to} if re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+", to) else None
     if low.startswith("telegram:"):
         token, _, chat = raw[9:].strip().rpartition("/")
         if re.fullmatch(r"\d+:[\w-]{20,}", token) and re.fullmatch(r"-?\d+|@\w+", chat):
@@ -282,6 +285,9 @@ def notify_label(raw: str) -> str:
     p = notify_parse(raw)
     if p is None:
         return T("(not a valid address)", "(alamat tidak sah)")
+    if p["kind"] == "email":
+        user, _, dom = p["to"].partition("@")
+        return f"e-mail ({user[:2]}…@{dom})"
     host = urllib.parse.urlsplit(p["url"]).hostname or "?"
     return {"ntfy": f"ntfy ({host})", "telegram": "Telegram", "slack": "Slack", "discord": "Discord"}.get(p["kind"], f"webhook ({host})")
 
@@ -291,6 +297,8 @@ def notify_send(raw: str, title: str, text: str, event: str = "event") -> str:
     p = notify_parse(raw)
     if p is None:
         return T("the address isn't valid", "alamatnya tidak sah")
+    if p["kind"] == "email":
+        return email_send(p["to"], title, text)
     if p["kind"] == "ntfy":
         body: dict[str, Any] = {"topic": p["topic"], "title": title, "message": text,
                                 "tags": [{"done": "white_check_mark", "ask": "lock", "budget": "moneybag"}.get(event, "bell")]}
@@ -314,6 +322,63 @@ def notify_send(raw: str, title: str, text: str, event: str = "event") -> str:
         return f"HTTP {e.code}"
     except (OSError, ValueError) as e:
         return clip(oneline(str(getattr(e, "reason", e)) or type(e).__name__), 120)
+
+
+def smtp_settings() -> dict[str, Any] | None:
+    """CCMINI_SMTP_URL=smtps://user:password@smtp.example.com:465 (or smtp://…:587 for STARTTLS) -> settings; None if unset
+    or malformed. CCMINI_SMTP_FROM overrides the sender (default: the user name when it is an address)."""
+    raw = os.environ.get("CCMINI_SMTP_URL", "").strip()
+    if not raw:
+        return None
+    try:
+        u = urllib.parse.urlsplit(raw)
+        port = u.port
+    except ValueError:
+        return None
+    if u.scheme not in ("smtp", "smtps") or not u.hostname:
+        return None
+    user = urllib.parse.unquote(u.username or "")
+    sender = os.environ.get("CCMINI_SMTP_FROM", "").strip() or (user if "@" in user else f"claude-code-mini@{u.hostname}")
+    return {"ssl": u.scheme == "smtps", "host": u.hostname, "port": port or (465 if u.scheme == "smtps" else 587),
+            "user": user, "password": urllib.parse.unquote(u.password or ""), "from": sender}
+
+
+def email_send(to: str, title: str, text: str) -> str:
+    """One notification e-mail. "" when sent, otherwise what went wrong (never the password)."""
+    s = smtp_settings()
+    if s is None:
+        return T("set CCMINI_SMTP_URL first, e.g. smtps://you%40gmail.com:app-password@smtp.gmail.com:465",
+                 "atur CCMINI_SMTP_URL dulu, mis. smtps://kamu%40gmail.com:app-password@smtp.gmail.com:465")
+    import smtplib
+    import ssl
+    from email.message import EmailMessage
+
+    msg = EmailMessage()
+    msg["Subject"], msg["From"], msg["To"] = title, s["from"], to
+    msg.set_content(text + "\n\n— claude-code-mini")
+    try:
+        ctx = ssl.create_default_context()
+        if s["ssl"]:
+            server: Any = smtplib.SMTP_SSL(s["host"], s["port"], timeout=NOTIFY_TIMEOUT, context=ctx)
+        else:
+            server = smtplib.SMTP(s["host"], s["port"], timeout=NOTIFY_TIMEOUT)
+        with server:
+            if not s["ssl"]:
+                server.ehlo()
+                if server.has_extn("starttls"):
+                    server.starttls(context=ctx)
+                    server.ehlo()
+                elif s["user"] and s["host"] not in ("localhost", "127.0.0.1", "::1"):
+                    return T("the server offers no STARTTLS; refusing to send the password unencrypted",
+                             "server tidak menawarkan STARTTLS; kata sandi tidak dikirim tanpa enkripsi")
+            if s["user"]:
+                server.login(s["user"], s["password"])
+            server.send_message(msg)
+        return ""
+    except smtplib.SMTPAuthenticationError:
+        return T("the SMTP server rejected the user name or password", "server SMTP menolak nama user atau kata sandinya")
+    except (smtplib.SMTPException, OSError, ValueError) as e:
+        return clip(oneline(str(e) or type(e).__name__), 120)
 
 
 def phone_notify(ui: Any, event: str, text: str) -> None:
@@ -351,12 +416,14 @@ def notify_command(ui: Any, arg: str) -> None:
         else:
             console.print(T("Phone notifications are off.", "Notifikasi ponsel belum dipasang."))
         console.print(T("[dim]Set an address: /notify ntfy:my-secret-topic (the free ntfy app) · /notify telegram:<bot token>/<chat id> "
-                        "· /notify https://… (Slack, Discord or any webhook that takes JSON).\nYou get a message when a turn "
+                        "· /notify https://… (Slack, Discord or any webhook that takes JSON) · /notify email:you@example.com "
+                        "(needs CCMINI_SMTP_URL).\nYou get a message when a turn "
                         f"of {BELL_AFTER}s or more finishes, when Claude needs your permission, when an API limit resets, when CI "
                         "or a background run ends, and when a spending limit is reached. It carries the folder name and the "
                         "status only, never your messages or code.[/]",
                         "[dim]Pasang alamat: /notify ntfy:topik-rahasia-saya (aplikasi ntfy, gratis) · /notify telegram:<token bot>/<chat id> "
-                        "· /notify https://… (Slack, Discord, atau webhook apa pun yang menerima JSON).\nKamu dikabari saat giliran "
+                        "· /notify https://… (Slack, Discord, atau webhook apa pun yang menerima JSON) · /notify email:kamu@contoh.com "
+                        "(perlu CCMINI_SMTP_URL).\nKamu dikabari saat giliran "
                         f"yang berjalan {BELL_AFTER} detik atau lebih selesai, saat Claude butuh izin, saat limit API reset, saat CI "
                         "atau tugas latar selesai, dan saat batas biaya tercapai. Isinya hanya nama folder dan status, "
                         "tidak pernah pesan atau kodemu.[/]"))
@@ -376,11 +443,16 @@ def notify_command(ui: Any, arg: str) -> None:
                              f"[green]✓ Terkirim ke {rich_escape(notify_label(cur))}.[/] Cek ponselmu."))
         return
     if notify_parse(word) is None:
-        console.print(T("[yellow]That isn't an address I can send to.[/] Use ntfy:<topic>, telegram:<bot token>/<chat id>, or an "
-                        "http(s) webhook URL.",
-                        "[yellow]Alamat itu tidak bisa dipakai.[/] Gunakan ntfy:<topik>, telegram:<token bot>/<chat id>, atau URL "
-                        "webhook http(s)."))
+        console.print(T("[yellow]That isn't an address I can send to.[/] Use ntfy:<topic>, telegram:<bot token>/<chat id>, "
+                        "email:<address> or an http(s) webhook URL.",
+                        "[yellow]Alamat itu tidak bisa dipakai.[/] Gunakan ntfy:<topik>, telegram:<token bot>/<chat id>, "
+                        "email:<alamat>, atau URL webhook http(s)."))
         return
+    if notify_parse(word)["kind"] == "email" and smtp_settings() is None:  # type: ignore[index]
+        console.print(T("[yellow]E-mail needs an SMTP server:[/] set CCMINI_SMTP_URL, e.g. "
+                        "smtps://you%40gmail.com:app-password@smtp.gmail.com:465 [dim](saved anyway; /notify test once it's set)[/]",
+                        "[yellow]E-mail perlu server SMTP:[/] atur CCMINI_SMTP_URL, mis. "
+                        "smtps://kamu%40gmail.com:app-password@smtp.gmail.com:465 [dim](tetap disimpan; /notify test setelah diatur)[/]"))
     save_pref("notify_url", word)
     with contextlib.suppress(OSError):
         PREFS_FILE.chmod(0o600)  # alamatnya memuat topik / token: hanya pemiliknya yang boleh membaca

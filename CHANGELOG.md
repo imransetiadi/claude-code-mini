@@ -9,6 +9,35 @@ To release: bump `VERSION` in `src/00_bootstrap.py`, add a section here, run `py
 tag `vX.Y.Z` on `main`. The release workflow checks that the tag matches `VERSION` and publishes the release with this
 section as its notes.
 
+## [1.3.0] - 2026-12-21
+
+The other nine ideas from [jcode](https://github.com/1jehuang/jcode).
+
+### New
+
+- **Formulas in the GUI**: `$…$`, `$$…$$`, `\(…\)` and `\[…\]` in an answer are drawn with KaTeX, loaded only when an
+  answer has a formula (a pinned version, checked against its hash). Prices like "$5 and $10" stay text.
+- **Mermaid diagrams in the GUI**: a ` ```mermaid ` block is drawn as a diagram in a sealed frame, with a button to
+  switch to the code.
+- **HTML previews in the GUI**: a ` ```html ` block gets a Preview button; the page runs in a sandboxed frame with no
+  network and no access to the app or its token.
+- **Markdown and PDF files in the GUI file viewer**: `.md` files open rendered (formulas and diagrams too), with a
+  button for the numbered source; `.pdf` files open in the browser's PDF viewer.
+- **`/fork`**: continue in a copy of the conversation; the original stays in the history.
+- **`/autoreview`**: after each turn that changes files, Haiku reviews the diff in the background and reports real
+  bugs, or that it found none. `/autoreview now` reviews the last turn once. Off by default.
+- **`/wrapped`**: a summary of your usage from the local cost log (turns, spend, streak, busiest day, favourite hour,
+  model and project, cache share), for the last week, month, year or all time; `save` writes it to a Markdown file.
+- **Read aloud in the GUI**: a Listen button under each answer, and `/speak on` to read every answer.
+- **E-mail notifications**: `/notify email:you@example.com`, sent through the SMTP server in `CCMINI_SMTP_URL`.
+- **Idle GUI conversations sleep**: after 30 minutes with nothing to do, a conversation's Claude process stops to
+  free memory and resumes the same conversation with your next message. `CCMINI_HIBERNATE_MIN` changes the minutes
+  (`0` turns it off).
+
+### Fixed
+
+- `/btw` side questions asked before the first message no longer leave an empty conversation in the history.
+
 ## [1.2.0] - 2026-12-21
 
 Seven ideas adopted from [jcode](https://github.com/1jehuang/jcode), another coding agent, chosen because they fit a
