@@ -68,7 +68,7 @@ def permission_rules(repo: Path) -> list[dict[str, str]]:
     out = []
     for rel, note in SETTINGS_FILES:
         try:
-            perms = json.loads((repo / rel).read_text(encoding="utf-8")).get("permissions") or {}
+            perms = json.loads((repo / rel).read_text(encoding="utf-8-sig")).get("permissions") or {}
         except (OSError, ValueError, AttributeError):
             continue
         for kind in ("allow", "ask", "deny"):
@@ -86,7 +86,7 @@ def remove_permission_rule(repo: Path, item: dict[str, str]) -> None:
     """Hapus satu aturan dari file settings-nya (isi lain file itu tidak berubah). Mesin Claude Code membaca ulang
     file ini sendiri, sekitar 1,5 detik kemudian."""
     path = repo / item["file"]
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
     rules = data["permissions"][item["kind"]]
     rules.remove(item["rule"])
     tmp = path.with_name(f".{path.name}.claude-code-mini.new")
@@ -278,30 +278,31 @@ async def cmd_help(client: Any, ui: UI, arg: str) -> Any:
 
 @command("/status")
 async def cmd_status(client: Any, ui: UI, arg: str) -> Any:
-    args = ui.args
-    console.print(
-        f"  📂 Folder       {ui.repo}\n"
-        f"  🤖 Model        {args.model}\n"
-        f"  🧠 Effort       {args.effort or T('model default', 'bawaan model')}\n"
-        f"  🔐 Mode         {args.mode}\n"
-        f"  🔑 Auth         {ui.auth_source}\n"
-        f"  🧾 Session      {ui.session_id or T('(none yet)', '(belum ada)')}\n"
-        f"  ⚙️  Claude Code  {ui.cli_version or T('(shown after the first message)', '(muncul setelah pesan pertama)')}\n"
-        + T(f"  ⧗ Background   {len(ui.running_bg())} running · {len(ui.tasks)} total this session (/tasks)\n",
-            f"  ⧗ Background   {len(ui.running_bg())} berjalan · {len(ui.tasks)} total di sesi ini (/tasks)\n")
-        + f"  🎯 Goal         {goal_status_row(ui)}\n"
-        + T(f"  ✏️  Edits        {edits_label(ui) or 'none yet'}"
-            + (f" lines in {len(ui.edit_stats['files'])} file(s)" if ui.edit_stats['files'] else "") + "\n",
-            f"  ✏️  Edit         {edits_label(ui) or 'belum ada'}"
-            + (f" baris di {len(ui.edit_stats['files'])} file" if ui.edit_stats['files'] else "") + "\n")
-        + f"  🔢 Token        {tokens_label(ui)}\n"
-        + T(f"  🗂  Settings     {' + '.join(setting_sources(args))}",
-            f"  🗂  Setelan      {' + '.join(setting_sources(args))}")
-        + ("" if user_settings_enabled(args) else T(" (~/.claude not loaded: --user-settings)",
-                                                     " (~/.claude tidak dimuat: --user-settings)")) + "\n"
-        + T(f"  💰 Cost         ${ui.cost_total:.4f}", f"  💰 Biaya        ${ui.cost_total:.4f}")
-        + (f" / budget ${args.budget}" if args.budget else "")
-    )
+    args, files = ui.args, len(ui.edit_stats["files"])
+    name, edits = model_name(args.model), edits_label(ui)
+    settings = " + ".join(setting_sources(args))
+    if not user_settings_enabled(args):
+        settings += T(" (~/.claude not loaded: --user-settings)", " (~/.claude tidak dimuat: --user-settings)")
+    if edits and files:
+        edits += T(f" lines in {files} {'file' if files == 1 else 'files'}", f" baris di {files} file")
+    rows = [  # ikon di terminal selalu selebar dua kolom, supaya nilainya rata; GUI memakai huruf lain dan tanpa ikon
+        ("📂", "Folder", rich_escape(str(ui.repo))),
+        ("🤖", "Model", f"{name} [dim]({rich_escape(args.model)})[/]" if name else rich_escape(args.model)),
+        ("🧠", "Effort", args.effort or T("model default", "bawaan model")),
+        ("🔐", "Mode", args.mode),
+        ("🔑", "Auth", ui.auth_source),
+        ("🧾", T("Session", "Sesi"), ui.session_id or T("(none yet)", "(belum ada)")),
+        ("🔧", "Claude Code", ui.cli_version or T("(shown after the first message)", "(muncul setelah pesan pertama)")),
+        ("⏳", "Background", T(f"{len(ui.running_bg())} running · {len(ui.tasks)} total this session (/tasks)",
+                              f"{len(ui.running_bg())} berjalan · {len(ui.tasks)} total di sesi ini (/tasks)")),
+        ("🎯", "Goal", goal_status_row(ui)),
+        ("📝", T("Edits", "Edit"), edits or T("none yet", "belum ada")),
+        ("🔢", T("Tokens", "Token"), tokens_label(ui)),
+        ("📋", T("Settings", "Setelan"), settings),
+        ("💰", T("Cost", "Biaya"), f"${ui.cost_total:.4f}" + (f" / budget ${args.budget}" if args.budget else "")),
+    ]
+    icons = not getattr(ui, "gui", False)
+    console.print("\n".join("  " + (f"{icon} " if icons else "") + f"{label:<13}{value}" for icon, label, value in rows))
 
 
 @command("/copy")
@@ -334,16 +335,18 @@ async def cmd_model(client: Any, ui: UI, arg: str) -> Any:
     args = ui.args
     if not arg:
         console.print(T(f"Current model: [bold]{args.model}[/]", f"Model sekarang: [bold]{args.model}[/]"))
-        for k, v in model_choices():
+        choices = model_choices()
+        wide = max(len(k) for k, _ in choices)
+        for k, v in choices:
             desc = model_label(v)
-            console.print(f"  [cyan]{k:<7}[/] {v}" + (f" [dim]· {rich_escape(desc)}[/]" if desc else ""))
-        console.print(T("[dim]Switch with /model <alias or full id>, e.g. /model sonnet[/]",
-                        "[dim]Ganti dengan /model <alias atau id lengkap>, mis. /model sonnet[/]"))
+            console.print(f"  [cyan]{k:<{wide}}[/] {v}" + (f" [dim]· {rich_escape(desc)}[/]" if desc else "")
+                          + (T(" [dim]· previous version[/]", " [dim]· versi sebelumnya[/]") if older_model(v) else ""))
+        console.print(T("[dim]Switch with /model <alias or full id>, e.g. /model sonnet or /model opus 5.5[/]",
+                        "[dim]Ganti dengan /model <alias atau id lengkap>, mis. /model sonnet atau /model opus 5.5[/]"))
         return
-    model = MODEL_ALIASES.get(arg.lower(), arg)
+    model, alias = resolve_model(arg)
     await client.set_model(model)
-    args.model = model
-    args.model_alias = arg.lower() if arg.lower() in MODEL_ALIASES else None
+    args.model, args.model_alias = model, alias
     console.print(T(f"[green]✓ Model set to {model}[/]", f"[green]✓ Model diganti ke {model}[/]")
                   + (f" [dim]· {rich_escape(model_label(model))}[/]" if model_label(model) else ""))
 
@@ -461,11 +464,12 @@ async def cmd_rewind(client: Any, ui: UI, arg: str) -> Any:
     try:
         await client.rewind_files(uuid)
     except Exception as e:
-        console.print(T(f"[red]✗ Rewind failed: {e}[/]", f"[red]✗ Gagal rewind: {e}[/]"))
+        err = rich_escape(str(e) or type(e).__name__)
+        console.print(T(f"[red]✗ Rewind failed: {err}[/]", f"[red]✗ Gagal rewind: {err}[/]"))
         return None
     del ui.checkpoints[idx:]
-    console.print(T(f"[green]✓ Files restored to how they were before:[/] {clip(oneline(label), 80)}",
-                    f"[green]✓ File dikembalikan ke kondisi sebelum:[/] {clip(oneline(label), 80)}"))
+    console.print(T(f"[green]✓ Files restored to how they were before:[/] {rich_escape(clip(oneline(label), 80))}",
+                    f"[green]✓ File dikembalikan ke kondisi sebelum:[/] {rich_escape(clip(oneline(label), 80))}"))
     ui.pending_context.append(T(
         f'(Note: the user used /rewind. All file changes since the message "{clip(oneline(label), 120)}" '
         "have been undone, so the files are back to how they were before that message.)",
@@ -584,7 +588,9 @@ async def load_commands(client: ClaudeSDKClient, ui: UI) -> None:
 
 async def load_models(client: Any, ui: UI, models: Any) -> None:
     """Daftar model dari mesin Claude Code: alias -> id terbaru, keterangan + harga, level effort yang didukung.
-    Kalau user memilih model lewat alias dan mesin memetakannya ke id yang lebih baru, model sesi ikut diganti."""
+    Kalau user memilih model lewat alias dan mesin memetakannya ke id yang lebih baru, model sesi ikut diganti.
+    Mesin yang lebih lama daripada tabel di 10_core.py (mis. belum mengenal Opus 5.6) tidak menurunkan alias ke model
+    lama, kecuali alias itu sengaja diatur lewat ANTHROPIC_DEFAULT_<ALIAS>_MODEL."""
     changed = False
     for m in models or []:
         if not isinstance(m, dict):
@@ -594,8 +600,18 @@ async def load_models(client: Any, ui: UI, models: Any) -> None:
             continue
         info = {"alias": alias, "desc": str(m.get("description") or ""),
                 "efforts": [e for e in m.get("supportedEffortLevels") or [] if e in EFFORTS]}
-        if MODEL_ALIASES.get(alias) != rid or MODEL_INFO.get(rid) != info:
+        cur = MODEL_ALIASES.get(alias, "")
+        if newer_model(cur, rid) and not os.environ.get(f"ANTHROPIC_DEFAULT_{alias.upper()}_MODEL"):
+            changed = changed or MODEL_INFO.get(rid) != info
+            MODEL_INFO[rid] = info
+            continue
+        if cur != rid or MODEL_INFO.get(rid) != info:
             changed = True
+        if newer_model(rid, cur):  # versi yang digantikan tetap bisa dipilih: /model opus-5.6
+            v = model_version(cur)
+            for old in [a for a in MODEL_ALIASES if a.startswith(alias + "-")]:
+                del MODEL_ALIASES[old]
+            MODEL_ALIASES[f"{alias}-{v[1][0]}" + (f".{v[1][1]}" if v[1][1] else "")] = cur  # type: ignore[index]
         MODEL_ALIASES[alias] = rid
         MODEL_INFO[rid] = info
     alias = getattr(ui.args, "model_alias", None)
@@ -667,7 +683,19 @@ def explain_error(e: Exception, buffer_mb: int) -> str:
             "  Tips: jalankan ulang dengan --buffer-mb lebih besar, atau minta Claude membaca "
             "file per bagian / memotong output (mis. `| tail -200`)."
         )
-    return text
+    hint = api_error_hint(text)
+    return f"{text}\n  {hint}" if hint else text
+
+
+def api_error_hint(text: str) -> str:
+    """Petunjuk untuk error API yang penyebabnya jelas dan bisa diatasi user; "" kalau tidak ada."""
+    low = (text or "").lower()
+    if "retention" in low:  # Opus 5.6 / Fable 5.x: ditolak untuk organisasi dengan zero data retention
+        return T("This model needs 30-day data retention, which your organization has switched off. "
+                 "Use the previous version: /model opus 5.5",
+                 "Model ini butuh retensi data 30 hari, dan organisasimu mematikannya. "
+                 "Pakai versi sebelumnya: /model opus 5.5")
+    return ""
 
 
 def compose(ui: UI, prompt: str) -> str:

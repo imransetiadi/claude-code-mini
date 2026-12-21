@@ -127,22 +127,56 @@ function mk(tag, cls, text) {
   if (text != null) e.textContent = text;
   return e;
 }
-function nearBottom() { return main.scrollHeight - main.scrollTop - main.clientHeight < 160; }
+// Follow the newest message: `stuck` = the reader is at the bottom. It is worked out when they scroll, not at every new
+// message (measuring a long page each time is what made long conversations slow to open); when the page then grows, for
+// a message or for a diagram or picture that arrives later, the observer below brings the bottom back into view.
+let stuck = true, readerActs = -Infinity, readerScrolls = -Infinity, grew = 0, lastTop = 0;
+const atBottom = () => main.scrollHeight - main.scrollTop - main.clientHeight < 160;
+function nearBottom() { return stuck; }
 function jump() { const sb = main.style.scrollBehavior; main.style.scrollBehavior = "auto"; main.scrollTop = main.scrollHeight; main.style.scrollBehavior = sb; }
-function toBottom(stick) { if (stick) jump(); else if (!nearBottom()) { $("tobottom").hidden = false; $("tobottom").classList.add("new"); } }
+function toBottom(stick) { if (!stick) { $("tobottom").hidden = false; $("tobottom").classList.add("new"); } }
+if (window.ResizeObserver) {
+  const ro = new ResizeObserver(() => {
+    grew = performance.now();
+    if (performance.now() - readerActs < 400) { stuck = atBottom(); return; }  // the reader opened something: leave the view where it is
+    if (stuck && !chat.querySelector(":scope > .empty")) jump();
+  });
+  ro.observe(chat); ro.observe(main);
+  chat.addEventListener("click", ev => {  // answering a card is not opening something: what comes next must be followed
+    if (!ev.target.closest(".ask")) readerActs = performance.now();
+  }, true);
+}
+const KEEP = 40;  // the newest elements always have their real height, so "to the bottom" lands exactly
+function place(node) {  // append to the chat; elements far above are skipped by the browser until they come near (.far in the CSS)
+  chat.appendChild(node);
+  const old = chat.children[chat.children.length - KEEP - 1];
+  if (old) old.classList.add("far");
+}
 function add(node, isLog) {
   const stick = nearBottom();
   sealSteps();
   const empty = chat.querySelector(".empty");
   if (empty) empty.remove();
-  chat.appendChild(node);
+  place(node);
   lastLog = isLog ? node : null;
   toBottom(stick);
   return node;
 }
+const scrollsUp = {  // the reader's own ways to go up: wheel, touch, keys, the scroll bar
+  wheel: ev => ev.deltaY < 0, touchmove: () => true, pointerdown: ev => ev.target === main,
+  keydown: ev => ev.key === "PageUp" || (["ArrowUp", "Home", " "].includes(ev.key) && ev.target !== input),
+};
+for (const type of Object.keys(scrollsUp)) {
+  addEventListener(type, ev => { if (scrollsUp[type](ev)) readerScrolls = performance.now(); }, { capture: true, passive: true });
+}
 main.addEventListener("scroll", () => {  // tombol "ke pesan terbaru" muncul saat layar digulir ke atas
-  const near = nearBottom(), b = $("tobottom");
-  b.hidden = near;
+  const near = atBottom(), b = $("tobottom");
+  if (near) stuck = true;
+  // Only going up lets go: the page may have grown since the last jump. While the page is changing it must be the reader
+  // who goes up: the browser itself moves up for a moment too (a group of steps folds, then the answer appears).
+  else if (main.scrollTop < lastTop - 1 && (performance.now() - readerScrolls < 1000 || performance.now() - grew > 300)) stuck = false;
+  lastTop = main.scrollTop;
+  b.hidden = near || stuck;
   if (near) b.classList.remove("new");
 }, { passive: true });
 $("tobottom").onclick = () => { main.scrollTop = main.scrollHeight; input.focus({ preventScroll: true }); };
@@ -208,6 +242,7 @@ function themeMode() { try { const t = localStorage.getItem("ccmini.theme"); ret
 function applyTheme() {
   const mode = themeMode(), b = $("themebtn");
   window.ccmTheme(mode);
+  repaintDiagrams();
   b.innerHTML = THEMES[mode][1];
   b.title = t("Theme: ", "Tema: ") + THEMES[mode][0]() + t(" (click to change)", " (klik untuk ganti)"); b.setAttribute("aria-label", b.title);
   document.querySelectorAll("#thememenu [data-theme-id]").forEach(x => x.setAttribute("aria-checked", x.dataset.themeId === mode ? "true" : "false"));
@@ -218,7 +253,7 @@ function setTheme(mode) {
     // "Match the system" switches between the dark and the light theme picked last
     if (mode !== "auto") localStorage.setItem("ccmini.theme." + window.CCM_THEMES[mode][0], mode);
   } catch (e) { /* tanpa storage: tema berlaku sampai halaman dimuat ulang */ }
-  if (themeMode() !== mode) { window.ccmTheme(mode); return; }  // storage ditolak browser: tetap terapkan untuk sesi ini
+  if (themeMode() !== mode) { window.ccmTheme(mode); repaintDiagrams(); return; }  // storage ditolak browser: tetap terapkan untuk sesi ini
   applyTheme(); announce(t("Theme: ", "Tema: ") + THEMES[mode][0]());
 }
 function buildThemes() {  // isi menu tema (dibangun ulang saat bahasa berganti)
@@ -312,6 +347,7 @@ function setSide(open, remember) {
   sideTips();
   $("side").inert = !open;  // tersembunyi: isinya tidak bisa difokus lewat Tab
   $("side").setAttribute("aria-hidden", open ? "false" : "true");
+  if (remember) chg.hidSide = false;  // chosen by hand: closing the Changes panel leaves it alone
   if (remember) { try { localStorage.setItem("ccmini.side", open ? "1" : "0"); } catch (e) { /* tanpa storage */ } }
   if (open) loadSessions();
 }
@@ -652,9 +688,16 @@ function renderMath(root) {
     catch (e) { /* the TeX source stays visible */ }
   })).catch(() => els.forEach(el => { el.title = t("Formula (the renderer couldn't be loaded; are you offline?)", "Rumus (penggambarnya tidak bisa dimuat; sedang offline?)"); }));
 }
-function isDark() {
-  const m = getComputedStyle(document.body).backgroundColor.match(/\d+/g);
-  return !m || (Number(m[0]) * 0.299 + Number(m[1]) * 0.587 + Number(m[2]) * 0.114) < 128;
+const isDark = () => (window.CCM_THEMES[document.documentElement.dataset.theme] || ["dark"])[0] === "dark";
+let diagramsDark = null;  // the colours the diagrams on the page were drawn in
+function repaintDiagrams() {  // a diagram is drawn for a dark or a light page: draw it again when the theme crosses over
+  const dark = isDark();
+  if (diagramsDark === null || dark === diagramsDark) return;
+  diagramsDark = dark;
+  document.querySelectorAll("iframe.pv.mermaid").forEach(async f => {
+    const r = f._code ? await post("preview", { kind: "mermaid", code: f._code, dark }) : null;
+    if (r && r.ok && dark === diagramsDark) f.src = r.url;
+  });
 }
 function previewFrame(url, title, cls) {
   const f = mk("iframe", "pv" + (cls ? " " + cls : ""));
@@ -669,11 +712,27 @@ window.addEventListener("message", (e) => {  // a preview frame says how tall it
   if (f) f.style.height = Math.min(Math.max(e.data.h, 32), f.classList.contains("html") ? 900 : 1600) + "px";
 });
 async function showPreview(kind, code, wrap, pre) {
-  const r = await post("preview", { kind, code, dark: isDark() });
+  const dark = isDark(), r = await post("preview", { kind, code, dark });
   if (!r.ok) { toast(r.error || t("Couldn't show it", "Tidak bisa ditampilkan"), "err"); return null; }
   const f = previewFrame(r.url, kind === "html" ? t("Preview of the HTML", "Pratinjau HTML") : t("Diagram", "Diagram"), kind);
+  if (kind === "mermaid") { f._code = code; diagramsDark = dark; }
   wrap.insertBefore(f, pre);
   return f;
+}
+// a code block that scrolls sideways can be scrolled with the keyboard too; the others are not an extra Tab stop
+const codeScroll = window.ResizeObserver ? new ResizeObserver(list => list.forEach(({ target: el }) => {
+  if (el.scrollWidth > el.clientWidth + 1) el.tabIndex = 0; else el.removeAttribute("tabindex");
+})) : null;
+function dressMarkdown(root) {  // rendered Markdown (answer, plan, file): links, copy + preview buttons on code blocks, formulas
+  links(root);
+  root.querySelectorAll("pre").forEach(pre => {
+    const wrap = mk("div", "codewrap"), n = pre.dataset.copy;
+    pre.replaceWith(wrap); wrap.appendChild(pre);
+    wrap.appendChild(copyBtn(n ? t("Copy code · /copy ", "Salin kode · /copy ") + n : t("Copy code", "Salin kode"), () => codeText(pre)));
+    codePreview(pre, wrap);
+    if (codeScroll) codeScroll.observe(pre);
+  });
+  renderMath(root);
 }
 function codePreview(pre, wrap) {
   const code = pre.querySelector("code"), lang = code ? (code.className.match(/language-(\w+)/) || [])[1] : "";
@@ -683,7 +742,7 @@ function codePreview(pre, wrap) {
   const b = mk("button", "cpy pvbtn"); b.type = "button";
   const paint = () => {
     const label = lang === "mermaid" ? (shown ? t("Code", "Kode") : t("Diagram", "Diagram")) : (shown ? t("Hide preview", "Tutup pratinjau") : t("Preview", "Pratinjau"));
-    b.innerHTML = icon(shown && lang === "mermaid" ? "file-text" : "play"); b.appendChild(document.createTextNode(label));
+    b.innerHTML = shown ? (lang === "mermaid" ? icon("file-text") : ICON_X) : icon("play"); b.appendChild(document.createTextNode(label));
     b.dataset.tip = lang === "html" ? t("Runs in a sealed frame: no network, no access to this page", "Jalan di bingkai tertutup: tanpa jaringan, tanpa akses ke halaman ini") : label;
     pre.hidden = lang === "mermaid" && shown && !!frame;
   };
@@ -693,31 +752,64 @@ function codePreview(pre, wrap) {
     paint();
   };
   b.onclick = (e) => { e.stopPropagation(); shown = !shown; show(); };
-  wrap.appendChild(b); paint();
+  wrap.appendChild(b);
+  if (shown && nearView) { shown = false; wrap._show = () => { if (!frame && !shown) { shown = true; show(); } }; nearView.observe(wrap); }
+  paint();
   if (shown) show();
 }
+// Diagrams are drawn when they come near the screen: a long conversation doesn't load a renderer per diagram at once
+const nearView = window.IntersectionObserver ? new IntersectionObserver(list => list.forEach(e => {
+  if (e.isIntersecting) { nearView.unobserve(e.target); if (e.target._show) e.target._show(); }
+}), { rootMargin: "800px 0px", scrollMargin: "800px 0px" }) : null;
 
 // ---------- read answers aloud (the browser's own speech) ----------
 function speakable(text) {
   return String(text || "").replace(/```[\s\S]*?```/g, " " + t("(code)", "(kode)") + " ").replace(/`([^`]*)`/g, "$1")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[#*_>|~]/g, " ").replace(/\s+/g, " ").trim();
 }
-function speak(text) {
+function speechParts(text) {  // short pieces at sentence ends: Chrome goes silent in the middle of one long utterance
+  const out = [];
+  (text.match(/[^.!?]+[.!?]*\s*/g) || []).forEach(s => {
+    while (s.length > 220) { const cut = s.lastIndexOf(" ", 220), at = cut > 60 ? cut : 220; out.push(s.slice(0, at)); s = s.slice(at); }
+    if (out.length && out[out.length - 1].length + s.length <= 220) out[out.length - 1] += s; else out.push(s);
+  });
+  return out.map(x => x.trim()).filter(Boolean);
+}
+let speaking = null;  // { btn } of the answer being read
+function stopSpeaking() {
+  const was = speaking;
+  speaking = null;
+  if (window.speechSynthesis) window.speechSynthesis.cancel();
+  if (was && was.btn) paintSpeak(was.btn, false);
+}
+function speak(text, btn) {
   const s = window.speechSynthesis;
   if (!s) return;
-  s.cancel();
-  const u = new SpeechSynthesisUtterance(speakable(text).slice(0, 6000));
-  u.lang = LANG === "id" ? "id-ID" : "en-US";
-  const v = s.getVoices().find(x => x.lang && x.lang.toLowerCase().startsWith(u.lang.slice(0, 2)));
-  if (v) u.voice = v;
-  s.speak(u);
+  stopSpeaking();
+  const parts = speechParts(speakable(text)), me = speaking = { btn }, lang = LANG === "id" ? "id-ID" : "en-US";
+  const voice = s.getVoices().find(x => x.lang && x.lang.toLowerCase().startsWith(lang.slice(0, 2)));
+  if (btn) paintSpeak(btn, true);
+  const next = (i) => {
+    if (speaking !== me) return;  // stopped, or another answer took over
+    if (i >= parts.length) { stopSpeaking(); return; }
+    const u = new SpeechSynthesisUtterance(parts[i]);
+    u.lang = lang; if (voice) u.voice = voice;
+    u.onend = () => next(i + 1); u.onerror = () => { if (speaking === me) stopSpeaking(); };
+    me.u = u;  // kept: a collected utterance never fires "end"
+    s.speak(u);
+  };
+  next(0);
+}
+function paintSpeak(b, on) {
+  b.innerHTML = icon(on ? "stop" : "speaker-high"); b.appendChild(document.createTextNode(on ? t("Stop", "Berhenti") : t("Listen", "Dengar")));
+  b.setAttribute("aria-pressed", on ? "true" : "false");
 }
 function speakBtn(text) {
   const b = mk("button", "cpy wide"); b.type = "button";
   const tip = t("Read this answer aloud (again to stop) · /speak on reads every answer", "Bacakan jawaban ini (klik lagi untuk berhenti) · /speak on membacakan semua jawaban");
   b.dataset.tip = tip; b.setAttribute("aria-label", tip);
-  b.innerHTML = icon("speaker-high"); b.appendChild(document.createTextNode(t("Listen", "Dengar")));
-  b.onclick = (e) => { e.stopPropagation(); if (window.speechSynthesis.speaking) window.speechSynthesis.cancel(); else speak(text); };
+  paintSpeak(b, false);
+  b.onclick = (e) => { e.stopPropagation(); if (speaking && speaking.btn === b) stopSpeaking(); else speak(text, b); };
   return b;
 }
 
@@ -741,7 +833,7 @@ function stepsGroup() {
   head.onclick = () => { const o = !el.classList.contains("open"); el.classList.toggle("open", o); head.setAttribute("aria-expanded", o ? "true" : "false"); el.dataset.user = "1"; };
   el.append(head, body);
   const stick = nearBottom();
-  chat.appendChild(el); lastLog = null;
+  place(el); lastLog = null;
   toBottom(stick);
   steps = { el, head, body, cards: [] };
   return steps;
@@ -778,7 +870,6 @@ function addTool(card) {
 const H = {
   user(ev) {  // lampiran tampil sebagai label kecil, bukan daftar path
     lastSpeaker = "user"; lastUserText = ev.text || "";
-    setTimeout(() => { if (ev.uuid) attachEdit(chat.querySelector(".user:last-of-type"), ev.uuid); }, 0);
     chat.querySelectorAll(".retry, .retryrow").forEach(x => x.remove());  // giliran baru: tombol ulangi lama tidak relevan
     const d = mk("div", "user"), text = ev.text || "";
     const i = attIndex(text);
@@ -802,7 +893,8 @@ const H = {
       d.appendChild(att);
     }
     add(d);
-    jump();  // pesan sendiri selalu terlihat, walau layar sedang digulir ke atas
+    if (ev.uuid) attachEdit(d, ev.uuid);
+    stuck = true; $("tobottom").hidden = true; readerActs = -Infinity;  // pesan sendiri selalu terlihat, walau layar sedang digulir ke atas
   },
   draft(ev) {  // teks yang sedang ditulis Claude; diganti jawaban final (event assistant)
     speaker();
@@ -819,7 +911,7 @@ const H = {
     attachEdit(b, ev.uuid);
   },
   prefill(ev) { input.value = ev.text || ""; autosize(); input.focus(); toast(t("Edit the message, then send it", "Ubah pesannya lalu kirim"), "pencil-simple"); },
-  speak(ev) { st.speak = !!ev.on; if (!ev.on && window.speechSynthesis) window.speechSynthesis.cancel(); },
+  speak(ev) { st.speak = !!ev.on; if (!ev.on) stopSpeaking(); },
   notice(ev) { if (!replaying) { toast(ev.text, "info"); notify(ev.text, st.name || "claude-code-mini"); announce(ev.text); } },
   models(ev) { st.models = ev.models || {}; st.modelInfo = ev.model_info || {}; selects(); },
   lang(ev) {  // the language was switched (from this tab or another): labels from the server + every text on the page
@@ -831,12 +923,12 @@ const H = {
     relabel();
   },
   reset(ev) {  // percakapan berganti: lembar baru, bukan lanjut di bawah percakapan sebelumnya
-    switching(false);
+    switching(false); stopSpeaking();
     chat.textContent = ""; tools.clear(); asks.clear(); lastLog = null; steps = null; answers.length = 0; lastSpeaker = ""; lastUserText = "";
     if (ev.kind === "resume") {
       const ct = mk("div", "convtitle"); ct.appendChild(mk("span", null, ev.title || t("Previous conversation", "Percakapan sebelumnya"))); chat.appendChild(ct);
     } else chat.appendChild(emptyState());
-    main.scrollTop = 0;
+    main.scrollTop = lastTop = 0; stuck = true;
     if (chat.animate) chat.animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }],
       { duration: 240, easing: "ease-out" });
     title();
@@ -844,22 +936,15 @@ const H = {
   assistant(ev) {
     speaker();
     const box = mk("div", "reply"), d = mk("div", "md");
-    d.innerHTML = ev.html; links(d);
-    d.querySelectorAll("pre").forEach(pre => {
-      const wrap = mk("div", "codewrap");
-      pre.replaceWith(wrap); wrap.appendChild(pre);
-      const n = pre.dataset.copy;
-      wrap.appendChild(copyBtn(n ? t("Copy code · /copy ", "Salin kode · /copy ") + n : t("Copy code", "Salin kode"), () => codeText(pre)));
-      codePreview(pre, wrap);
-    });
-    renderMath(d);
+    d.innerHTML = ev.html; dressMarkdown(d);
     box.appendChild(d);
     if (ev.text) {
       answers.push(ev.text);
       const acts = mk("div", "acts");
       acts.appendChild(copyBtn(t("Copy answer · /copy", "Salin jawaban · /copy"), () => ev.text, t("Copy", "Salin")));
-      if (window.speechSynthesis) acts.appendChild(speakBtn(ev.text));
-      if (st.speak && !replaying) speak(ev.text);
+      const listen = window.speechSynthesis ? speakBtn(ev.text) : null;
+      if (listen) acts.appendChild(listen);
+      if (st.speak && !replaying) speak(ev.text, listen);
       if (lastUserText && !lastUserText.startsWith("/")) acts.appendChild(retryBtn(lastUserText));
       box.appendChild(acts);
     }
@@ -935,7 +1020,7 @@ const H = {
         const parts = stats.split(" · ").map(x => x.trim());
         const dur = parts.find(x => / detik$|^\d+(?:\.\d+)?s$/.test(x));
         const cost = (parts.find(x => /^(?:biaya|cost): /i.test(x)) || "").replace(/^(?:biaya|cost): /i, "");
-        [dur, cost.replace(/^\$(\d+\.\d{2})\d*$/, "$$$1")].filter(Boolean).forEach(x => row.appendChild(mk("span", null, x)));
+        [dur, /^\$\d+(?:\.\d+)?$/.test(cost) ? fmtUsd(Number(cost.slice(1))) : cost].filter(Boolean).forEach(x => row.appendChild(mk("span", null, x)));
         row.title = row.title + " · " + parts.join(" · ");
         row.dataset.full = "1";
       }
@@ -972,7 +1057,7 @@ const H = {
       const plan = ev.kind === "plan";
       const b = mk(plan ? "div" : "pre", "body" + (plan ? " md" : ""));
       b.innerHTML = ev.body;
-      if (plan) links(b);
+      if (plan) dressMarkdown(b);
       card.appendChild(b);
     }
     const opts = mk("div", "opts");
@@ -1069,7 +1154,7 @@ function handle(ev) {
     st.langs = ev.langs || st.langs;
     switching(false);
     chat.textContent = ""; chat.appendChild(emptyState());
-    tools.clear(); asks.clear(); lastLog = null; lastSeq = 0; replaying = true; lastSpeaker = ""; lastUserText = "";
+    tools.clear(); asks.clear(); lastLog = null; steps = null; answers.length = 0; lastSeq = 0; replaying = true; lastSpeaker = ""; lastUserText = "";
     st.modes = ev.modes || {}; st.cycle = ev.cycle || []; st.models = ev.models || {}; st.efforts = ev.efforts || {};
     st.modelInfo = ev.model_info || {};
     st.name = ev.name || "";
@@ -1081,6 +1166,7 @@ function handle(ev) {
     return;
   }
   if (ev.type === "ready") { replaying = false; return; }
+  if (ev.type !== "status") grew = performance.now();
   if (ev.seq) { if (ev.seq <= lastSeq) return; lastSeq = ev.seq; }
   if (!["draft", "status", "update", "copy", "models", "lang"].includes(ev.type)) dropDraft();
   const f = H[ev.type];
@@ -1328,10 +1414,13 @@ function selects() {
   const sig = entries.map(e => e.join("=") + ((st.modelInfo || {})[e[1]] || {}).label).join();
   if (md.dataset.sig !== sig) {
     md.textContent = "";
+    const older = mk("optgroup"); older.label = t("Previous versions", "Versi sebelumnya");
     entries.forEach(([k, v]) => {
       const info = (st.modelInfo || {})[v] || {};
-      const o = mk("option", null, info.label || (k === v ? v : k + " · " + v)); o.value = v; o.title = k + " · " + v; md.appendChild(o);
+      const o = mk("option", null, info.label || (k === v ? v : k + " · " + v)); o.value = v; o.title = k + " · " + v;
+      (info.older ? older : md).appendChild(o);
     });
+    if (older.children.length) md.appendChild(older);
     md.dataset.sig = sig;
   }
   md.value = st.model;
@@ -1351,10 +1440,11 @@ function selects() {
 // saran /perintah dan @path
 let suggSaid = false;  // daftar saran diumumkan ke pembaca layar sekali saat muncul, tidak di tiap ketukan
 function hideSugg() { sugg.hidden = true; suggItems = []; suggSaid = false; input.removeAttribute("aria-activedescendant"); }
+const LASTWORD = /(?<!\S)(?:\\ |\S)*$/;  // the word before the cursor; "\ " is a space inside a file name
 function scheduleSugg() { clearTimeout(suggTimer); suggTimer = setTimeout(updateSugg, 90); }
 async function updateSugg() {
   const before = input.value.slice(0, input.selectionStart);
-  const word = (before.match(/(?<!\S)\S*$/) || [""])[0];
+  const word = (before.match(LASTWORD) || [""])[0];
   if (!((word.startsWith("/") && before.trimStart() === word) || word.startsWith("@"))) { hideSugg(); return; }
   const r = await post("complete", { text: before });
   if (input.value.slice(0, input.selectionStart) !== before) return;  // sudah berubah lagi
@@ -1383,7 +1473,7 @@ function moveSugg(d) {
 }
 function applySugg(it) {
   const pos = input.selectionStart, before = input.value.slice(0, pos), after = input.value.slice(pos);
-  const word = (before.match(/(?<!\S)\S*$/) || [""])[0], start = before.length - word.length;
+  const word = (before.match(LASTWORD) || [""])[0], start = before.length - word.length;
   input.value = before.slice(0, start) + it.value + after;
   const np = start + it.value.length;
   input.setSelectionRange(np, np);
@@ -1398,7 +1488,7 @@ input.addEventListener("keydown", (e) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); moveSugg(e.key === "ArrowDown" ? 1 : -1); return; }
     if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
       const it = suggItems[suggIdx];
-      const word = (input.value.slice(0, input.selectionStart).match(/(?<!\S)\S*$/) || [""])[0];
+      const word = (input.value.slice(0, input.selectionStart).match(LASTWORD) || [""])[0];
       if (!it.label.startsWith(word)) hideSugg();  // saran sudah basi (ketikan lebih cepat dari jawabannya)
       else if (!(e.key === "Enter" && word === it.label)) { e.preventDefault(); applySugg(it); return; }
     }
@@ -1411,7 +1501,7 @@ input.addEventListener("keydown", (e) => {
     return;
   }
   if (e.key === "Tab" && e.shiftKey) { e.preventDefault(); post("mode", { mode: "cycle" }); return; }
-  if (e.key === "Escape") { if (st.busy || st.asking) { e.preventDefault(); post("stop"); } return; }
+  if (e.key === "Escape") { if ((st.busy || st.asking) && !(sideOpen() && !sideWide())) { e.preventDefault(); post("stop"); } return; }
   if (e.key === "ArrowUp" && sent.length && (!input.value || (histIdx >= 0 && input.value === sent[histIdx]))) {
     e.preventDefault(); histIdx = histIdx < 0 ? sent.length - 1 : Math.max(0, histIdx - 1);
     input.value = sent[histIdx]; autosize();
@@ -1422,6 +1512,11 @@ input.addEventListener("keydown", (e) => {
 });
 document.addEventListener("keydown", (e) => {
   const t = e.target, typing = t === input || t.tagName === "INPUT" || t.tagName === "SELECT";
+  // Escape closes the panel the focus is in; it only stops Claude when there is nothing to close
+  if (e.key === "Escape" && !dialogOpen()) {
+    if (chgOpen() && $("changes").contains(t)) { e.preventDefault(); setChanges(false); $("gitbtn").focus({ preventScroll: true }); return; }
+    if (sideOpen() && !sideWide() && !t.closest(".rename")) { e.preventDefault(); setSide(false, false); $("sidetoggle").focus({ preventScroll: true }); return; }
+  }
   if (typing) return;
   if (e.key === "Escape" && (st.busy || st.asking) && !dialogOpen()) { e.preventDefault(); post("stop"); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;  // Ctrl/⌘+2 = pindah tab browser, bukan jawaban izin
@@ -1514,11 +1609,12 @@ document.addEventListener("keydown", (e) => {
 }
 
 // ---------- panel Perubahan: diff per giliran / belum masuk commit / branch + commit & PR (diadopsi dari T3 Code) ----------
-const chg = { view: "turn", open: false, loading: false, hasTurn: false, git: "" };
+const chg = { view: "turn", seq: 0, shown: "", hidSide: false, hasTurn: false, git: "" };
 function chgOpen() { return document.body.classList.contains("chg-open"); }
 function setChanges(open, view) {
   if (view) chg.view = view;
-  if (open && innerWidth < 1400 && sideOpen()) setSide(false, false);  // layar sedang: beri ruang untuk chat + diff
+  if (open && innerWidth < 1400 && sideOpen()) { chg.hidSide = sideWide(); setSide(false, false); }  // layar sedang: beri ruang untuk chat + diff
+  else if (!open && chg.hidSide) { chg.hidSide = false; if (sideWide() && !sideOpen()) setSide(true, false); }  // dan kembalikan setelahnya
   document.body.classList.toggle("chg-open", open);
   $("gitbtn").setAttribute("aria-pressed", open ? "true" : "false");
   $("changes").inert = !open; $("changes").setAttribute("aria-hidden", open ? "false" : "true");
@@ -1528,7 +1624,8 @@ function diffBody(path, text, canDiscard) {  // satu file: baris berwarna + nomo
   const box = mk("div", "dl");
   let newNo = 0, oldNo = 0, hunkNo = 0;
   text.replace(/\n$/, "").split("\n").forEach(line => {
-    if (/^(diff --git|index |--- |\+\+\+ |new file|deleted file|old mode|new mode|similarity|Binary files)/.test(line)) {
+    // header lines only stand before the first hunk: inside one, "--- x" is a removed line that starts with "-- " (an SQL comment)
+    if (!hunkNo && /^(diff --git|index |--- |\+\+\+ |new file|deleted file|old mode|new mode|similarity|dissimilarity|rename |copy |Binary files)/.test(line)) {
       if (line.startsWith("Binary files")) { const d = mk("div", "h"); d.appendChild(mk("span", "n", "")); d.appendChild(mk("span", "c", t("(binary file)", "(file biner)"))); box.appendChild(d); }
       return;
     }
@@ -1570,45 +1667,51 @@ function splitDiff(text, files) {  // urutan diff git = urutan numstat (sama-sam
   return map;
 }
 async function loadChanges() {
-  if (!chgOpen() || chg.loading) return;
-  chg.loading = true;
+  if (!chgOpen()) return;
+  const seq = ++chg.seq, view = chg.view;  // a newer request (another tab of the panel, the end of a turn) replaces this one
   document.querySelectorAll(".chg-tabs button").forEach(b => { const on = b.dataset.view === chg.view; b.classList.toggle("on", on); b.setAttribute("aria-selected", on ? "true" : "false"); b.tabIndex = on ? 0 : -1; });
   const list = $("chglist"), sum = $("chgsum");
   sum.textContent = t("loading…", "memuat…");
   if (!list.children.length || list.querySelector(".chg-empty")) { list.textContent = ""; const sk = mk("div", "chg-loading"); for (let k = 0; k < 3; k++) sk.appendChild(mk("div")); list.appendChild(sk); }
-  try {
-    const r = await post("changes", { view: chg.view });
-    list.textContent = "";
-    chg.files = r.ok ? r.files : [];
-    [...chg.off].forEach(x => { if (chg.view === "uncommitted" && !chg.files.some(f => f.path === x)) chg.off.delete(x); });
-    commitLabel();
-    if (!r.ok) { sum.textContent = ""; if (r.branch) { sum.insertAdjacentHTML("beforeend", ICON_BRANCH); sum.appendChild(document.createTextNode(r.branch)); } list.appendChild(mk("div", "chg-empty", r.error || t("Couldn't read the changes.", "Tidak bisa membaca perubahan."))); return; }
-    sum.textContent = "";
-    if (r.branch) sum.insertAdjacentHTML("beforeend", ICON_BRANCH);
-    sum.appendChild(document.createTextNode((r.branch ? r.branch + " · " : "") + r.label + " · "));
-    const cnt = mk("span", "cnt", r.files.length + t(r.files.length === 1 ? " file " : " files ", " file "));  // "1 file +3 −0" never splits across lines
-    cnt.appendChild(mk("span", "add", "+" + r.add)); cnt.appendChild(document.createTextNode(" "));
-    cnt.appendChild(mk("span", "del", "−" + r.del));
-    sum.appendChild(cnt);
-    if (!r.files.length) { list.appendChild(mk("div", "chg-empty", t("No changes.", "Tidak ada perubahan."))); return; }
-    const parts = splitDiff(r.diff, r.files);
-    r.files.forEach((f, i) => {
-      const d = mk("details", "df"), s = mk("summary");
-      s.appendChild(mk("span", "st " + f.status, f.status));
-      const p = mk("span", "p", f.path); p.title = f.path; s.appendChild(p);
-      if (f.binary) s.appendChild(mk("span", "del", t("binary", "biner")));
-      else { s.appendChild(mk("span", "add", "+" + f.add)); s.appendChild(mk("span", "del", "−" + f.del)); }
-      fileTools(f, s);
-      d.appendChild(s);
-      d.open = r.files.length <= 8 || i === 0;
-      let filled = false;
-      const fill = () => { if (filled) return; filled = true; d.appendChild(diffBody(f.path, parts.get(f.path) || "", chg.view !== "branch")); };
-      if (d.open) fill();
-      d.addEventListener("toggle", () => { if (d.open) fill(); });
-      list.appendChild(d);
-    });
-    if (r.truncated) list.appendChild(mk("div", "chg-empty", t("… the diff is too large and was cut. Narrow it down with /diff <file>.", "… diff terlalu besar, sebagian dipotong. Persempit dengan /diff <file>.")));
-  } finally { chg.loading = false; }
+  const r = await post("changes", { view });
+  if (seq !== chg.seq) return;
+  // reloading the same view (a turn ended, a file was discarded): files stay open or closed and the list keeps its place
+  const key = st.slot + "/" + view, same = chg.shown === key, top = list.scrollTop;
+  const was = new Map(same ? [...list.querySelectorAll("details.df")].map(d => [d.dataset.path, d.open]) : []);
+  chg.shown = key;
+  list.textContent = "";
+  chg.files = r.ok ? r.files : [];
+  [...chg.off].forEach(x => { if (chg.view === "uncommitted" && !chg.files.some(f => f.path === x)) chg.off.delete(x); });
+  commitLabel();
+  if (!r.ok) { sum.textContent = ""; if (r.branch) { sum.insertAdjacentHTML("beforeend", ICON_BRANCH); sum.appendChild(document.createTextNode(r.branch)); } list.appendChild(mk("div", "chg-empty", r.error || t("Couldn't read the changes.", "Tidak bisa membaca perubahan."))); return; }
+  sum.textContent = "";
+  if (r.branch) sum.insertAdjacentHTML("beforeend", ICON_BRANCH);
+  sum.appendChild(document.createTextNode((r.branch ? r.branch + " · " : "") + r.label + " · "));
+  const cnt = mk("span", "cnt", r.files.length + t(r.files.length === 1 ? " file " : " files ", " file "));  // "1 file +3 −0" never splits across lines
+  cnt.appendChild(mk("span", "add", "+" + r.add)); cnt.appendChild(document.createTextNode(" "));
+  cnt.appendChild(mk("span", "del", "−" + r.del));
+  sum.appendChild(cnt);
+  if (!r.files.length) { list.appendChild(mk("div", "chg-empty", t("No changes.", "Tidak ada perubahan."))); return; }
+  const parts = splitDiff(r.diff, r.files);
+  r.files.forEach((f, i) => {
+    const d = mk("details", "df"), s = mk("summary");
+    d.dataset.path = f.path;
+    s.appendChild(mk("span", "st " + f.status, f.status));
+    const p = mk("span", "p", f.path); p.title = f.path; s.appendChild(p);
+    if (f.binary) s.appendChild(mk("span", "del", t("binary", "biner")));
+    else { s.appendChild(mk("span", "add", "+" + f.add)); s.appendChild(mk("span", "del", "−" + f.del)); }
+    d.appendChild(s);
+    d.open = was.has(f.path) ? was.get(f.path) : r.files.length <= 8 || i === 0;
+    let filled = false;
+    const fill = () => { if (filled) return; filled = true; d.appendChild(diffBody(f.path, parts.get(f.path) || "", chg.view !== "branch")); };
+    if (d.open) fill();
+    d.addEventListener("toggle", () => { if (d.open) fill(); });
+    const row = mk("div", "dfw");  // the tick box and the buttons stand next to the <summary>, not inside it (nested controls confuse screen readers)
+    row.appendChild(d); fileTools(f, row);
+    list.appendChild(row);
+  });
+  if (r.truncated) list.appendChild(mk("div", "chg-empty", t("… the diff is too large and was cut. Narrow it down with /diff <file>.", "… diff terlalu besar, sebagian dipotong. Persempit dengan /diff <file>.")));
+  list.scrollTop = same ? top : 0;
 }
 document.querySelectorAll(".chg-tabs button").forEach(b => b.onclick = () => { chg.view = b.dataset.view; loadChanges(); });
 $("gitbtn").onclick = () => setChanges(!chgOpen(), chgOpen() ? null : (chg.hasTurn ? "turn" : "uncommitted"));
@@ -1641,7 +1744,10 @@ H.changes = (ev) => {  // kartu "N file berubah" di bawah jawaban giliran itu
   card.appendChild(names);
   const b = mk("button", null, t("View changes", "Lihat perubahan")); b.onclick = () => setChanges(true, "turn"); card.appendChild(b);
   const c = mk("button", null, "Commit"); c.title = t("Commit all changes (/commit)", "Commit semua perubahan (/commit)"); c.onclick = () => sendCmd("/commit"); card.appendChild(c);
-  add(card);
+  // it arrives a moment after the turn: when the next message is already there, the card still goes under its own turn
+  const done = [...chat.querySelectorAll(":scope > .donestat")].pop(), later = chat.querySelectorAll(":scope > .user");
+  if (done && later.length && done.compareDocumentPosition(later[later.length - 1]) & Node.DOCUMENT_POSITION_FOLLOWING) done.after(card);
+  else add(card);
   if (!replaying && chgOpen()) loadChanges();
 };
 H.open_changes = (ev) => { if (!replaying) setChanges(true, ev.view || "uncommitted"); };
@@ -1675,9 +1781,9 @@ const sv = (tag, attrs, text) => { const e = document.createElementNS(SVGNS, tag
 function dailyChart(days) {
   // drawn at the width it is shown at, so the axis text is a real 12px on a phone too (it used to be scaled down to 5px)
   const W = Math.max(280, Math.min(712, $("usagebody").clientWidth || 640)), H = 200, L = 48, R = 8, T = 20, B = 28, ih = H - T - B, n = days.length, band = (W - L - R) / n;
-  const bw = Math.min(24, band - 2), max = niceMax(Math.max(...days.map(d => d.cost)));
+  const bw = Math.min(24, band - 2), max = niceMax(Math.max(...days.map(d => d.cost)) * 1.1);  // room above the tallest bar for its label
   const box = mk("div", "ucol"), tip = mk("div", "utip"); tip.hidden = true;
-  const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": t("Cost per day, last 30 days", "Biaya per hari, 30 hari terakhir") });
+  const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, role: "group", "aria-label": t("Cost per day, last 30 days", "Biaya per hari, 30 hari terakhir") });
   [0, 0.5, 1].forEach(f => {  // garis bantu tipis + angka sumbu yang bulat
     const y = T + ih - f * ih;
     svg.appendChild(sv("line", { class: "grid", x1: L, x2: W - R, y1: y, y2: y }));
@@ -1686,7 +1792,7 @@ function dailyChart(days) {
   const peak = days.reduce((a, d, i) => d.cost > days[a].cost ? i : a, 0);
   days.forEach((d, i) => {
     const x = L + i * band + (band - bw) / 2, h = d.cost > 0 ? Math.max(2, d.cost / max * ih) : 0, y = T + ih - h, r = Math.min(4, h);
-    const hit = sv("rect", { class: "hit", x: L + i * band, y: T, width: band, height: ih, tabindex: 0,
+    const hit = sv("rect", { class: "hit", x: L + i * band, y: T, width: band, height: ih, role: "img", tabindex: i === n - 1 ? 0 : -1,
       "aria-label": fmtDay(d.date) + ": " + fmtUsd(d.cost) + ", " + d.turns + t(" turns", " giliran") });
     const show = () => { tip.textContent = ""; const b = mk("b", null, fmtUsd(d.cost)); tip.append(b, document.createTextNode(" · " + fmtDay(d.date) + " · " + d.turns + t(" turns", " giliran")));
       const fx = (x + bw / 2) / W; tip.style.left = (fx * 100) + "%"; tip.style.top = ((Math.min(y, T + ih - 8) - 8) / H * 100) + "%";
@@ -1701,6 +1807,12 @@ function dailyChart(days) {
     if (i === peak && d.cost > 0) svg.appendChild(sv("text", { class: "vlab", x: x + bw / 2, y: y - 6, "text-anchor": "middle" }, fmtUsd(d.cost)));
     if (i === 0 || i === n - 1 || i === Math.floor(n / 2)) svg.appendChild(sv("text", { class: "axis", x: i === 0 ? L : i === n - 1 ? W - R : x + bw / 2, y: H - 8,
       "text-anchor": i === 0 ? "start" : i === n - 1 ? "end" : "middle" }, fmtDay(d.date)));  // first and last dates stay inside the chart
+  });
+  svg.addEventListener("keydown", (e) => {  // one Tab stop for the whole chart; the arrows walk through the days
+    const hits = [...svg.querySelectorAll(".hit")], i = hits.indexOf(e.target), last = hits.length - 1;
+    const j = { ArrowLeft: Math.max(0, i - 1), ArrowRight: Math.min(last, i + 1), Home: 0, End: last }[e.key];
+    if (i < 0 || j === undefined) return;
+    e.preventDefault(); hits[i].setAttribute("tabindex", -1); hits[j].setAttribute("tabindex", 0); hits[j].focus();
   });
   box.append(svg, tip);
   return box;
@@ -1719,7 +1831,7 @@ function hbars(items, total) {
 }
 async function openUsage() {
   const dlg = $("usage"), body = $("usagebody");
-  if (!dlg.open) dlg.showModal();
+  if (!dlg.open) { body.textContent = ""; body.appendChild(mk("p", "empty-u", t("Loading…", "Memuat…"))); dlg.showModal(); }
   const r = await post("usage", {});
   body.textContent = "";
   if (!r || !r.days) { body.appendChild(mk("p", "empty-u", t("Couldn't read the cost data.", "Data biaya tidak bisa dibaca."))); return; }
@@ -1754,8 +1866,10 @@ async function openUsage() {
   body.appendChild(hbars(r.repos, r.month));
   if (r.cache && r.cache.total) {
     body.appendChild(mk("h3", null, t("Prompt cache", "Cache prompt")));
-    body.appendChild(mk("p", "empty-u", t(r.cache.share + "% of the input tokens were read from the cache, which saved about " + fmtUsd(r.cache.saved) + ".",
-      r.cache.share + "% token input dibaca dari cache, menghemat kira-kira " + fmtUsd(r.cache.saved) + ".")));
+    body.appendChild(mk("p", "empty-u", r.cache.saved > 0
+      ? t(r.cache.share + "% of the input tokens were read from the cache, which saved about " + fmtUsd(r.cache.saved) + ".",
+        r.cache.share + "% token input dibaca dari cache, menghemat kira-kira " + fmtUsd(r.cache.saved) + ".")
+      : t(r.cache.share + "% of the input tokens were read from the cache.", r.cache.share + "% token input dibaca dari cache.")));
   }
   const det = mk("details"); det.appendChild(mk("summary", null, t("View as a table", "Lihat sebagai tabel")));
   const tb = mk("table"), hd = mk("tr");
@@ -2008,7 +2122,7 @@ function relabel() {  // bahasa berganti tanpa reload: teks statis + bagian yang
   title();
 }
 ["mode", "model", "effort"].forEach(id => $(id).addEventListener("change", settingsChip));
-function settingsChip() {  // ringkasan di footer: "Sonnet 5.5 · auto-terima edit · effort tinggi"
+function settingsChip() {  // ringkasan di footer: "Sonnet 5.6 · auto-terima edit · effort high"
   const label = (sel) => { const o = sel.options[sel.selectedIndex]; return o ? o.textContent : ""; };
   const model = (((st.modelInfo || {})[st.model] || {}).label || label($("model")) || st.model || "").split(" · ")[0];
   const mode = (label($("mode")) || "").replace(/^[^\p{L}\p{N}]+/u, "");
@@ -2085,8 +2199,7 @@ async function openFile(ref) {
   const body = sheet(r.path, true), lines = r.text.replace(/\n$/, "").split("\n");
   let md = null;
   if (r.html && !line) {  // Markdown: rendered first, the numbered source one click away
-    md = mk("div", "md mdfile"); md.innerHTML = r.html; links(md); renderMath(md);
-    md.querySelectorAll("pre").forEach(pre => { const w = mk("div", "codewrap"); pre.replaceWith(w); w.appendChild(pre); codePreview(pre, w); });
+    md = mk("div", "md mdfile"); md.innerHTML = r.html; dressMarkdown(md);
     const sw = mk("button", "cpy wide mdswitch"); sw.type = "button";
     const paint = () => { const src = md.hidden; sw.innerHTML = icon(src ? "file-text" : "list-checks");
       sw.appendChild(document.createTextNode(src ? t("Rendered", "Tampilan") : t("Source with line numbers", "Sumber dengan nomor baris"))); };
@@ -2131,18 +2244,19 @@ function commitLabel() {
   $("chgcommit").title = part ? t("Commit only the ticked files; Claude writes the commit message", "Commit hanya file yang dicentang; pesan commit ditulis Claude")
     : t("Commit all changes; Claude writes the commit message (/commit)", "Commit semua perubahan; pesan commit ditulis Claude (/commit)");
 }
-function fileTools(f, summary) {  // tick box (uncommitted), open the file, discard the file
-  const stop = (e) => e.stopPropagation();
+function fileTools(f, row) {  // tick box (uncommitted), open the file, discard the file
   if (chg.view === "uncommitted") {
     const cb = mk("input", "pick"); cb.type = "checkbox"; cb.checked = !chg.off.has(f.path);
     cb.title = t("Include this file in the commit", "Ikutkan file ini di commit"); cb.setAttribute("aria-label", cb.title + ": " + f.path);
-    cb.onclick = stop;
     cb.onchange = () => { if (cb.checked) chg.off.delete(f.path); else chg.off.add(f.path); commitLabel(); };
-    summary.prepend(cb);
+    row.prepend(cb); row.classList.add("ticks");
   }
-  if (f.status !== "D" && !f.binary) summary.appendChild(iconBtn(icon("eye"), t("Open the file", "Buka file"), () => openFile(f.path), "mini"));
-  if (chg.view !== "branch") summary.appendChild(iconBtn(icon("arrow-counter-clockwise"),
+  const acts = mk("div", "dfacts");
+  if (f.status !== "D" && !f.binary) acts.appendChild(iconBtn(icon("eye"), t("Open the file", "Buka file"), () => openFile(f.path), "mini"));
+  if (chg.view !== "branch") acts.appendChild(iconBtn(icon("arrow-counter-clockwise"),
     t("Discard the changes to this file", "Buang perubahan di file ini"), () => discardChange(f.path, null), "mini del"));
+  acts.querySelectorAll("button").forEach(b => b.setAttribute("aria-label", b.title + ": " + f.path));
+  if (acts.children.length) { row.appendChild(acts); row.style.setProperty("--acts", acts.children.length * 32 + "px"); }
 }
 $("chgcommit").onclick = () => {
   const files = chg.view === "uncommitted" ? (chg.files || []) : [], on = files.filter(f => !chg.off.has(f.path));
@@ -2247,7 +2361,7 @@ function mcpDraw(r) {
   });
   const form = mk("form", "mcp-add"), nm = mk("input"), spec = mk("input"), go = mk("button", "primary", t("Add", "Tambah"));
   nm.placeholder = t("name", "nama"); nm.setAttribute("aria-label", t("Server name", "Nama server")); nm.maxLength = 64; nm.className = "nm";
-  spec.placeholder = t("https://… or the command that starts it", "https://… atau perintah yang menjalankannya");
+  spec.placeholder = t("https://… or a command", "https://… atau command");
   spec.setAttribute("aria-label", t("URL or command", "URL atau perintah"));
   go.type = "submit";
   form.append(nm, spec, go);
@@ -2328,9 +2442,9 @@ function palRoot() {
   return out;
 }
 async function palFiles(q) {
-  const r = await post("complete", { text: "@" + q });
+  const r = await post("complete", { text: "@" + q.replace(/ /g, "\\ ") });
   return ((r && r.items) || []).map(it => {
-    const path = String(it.label || "").replace(/^@/, "");
+    const path = String(it.label || "").replace(/^@/, "").replace(/\\ /g, " ");
     return /[\\/]$/.test(path) ? palEntry(path, t("folder", "folder"), () => { $("palinput").value = path; palInput(); }, "", true)
       : palEntry(path, "", () => openFile(path));
   });

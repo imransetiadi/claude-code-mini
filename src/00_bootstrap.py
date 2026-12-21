@@ -315,7 +315,7 @@ def read_config() -> dict[str, Any]:
     try:
         import json
 
-        data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        data = json.loads(CONFIG_FILE.read_text(encoding="utf-8-sig"))
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -397,7 +397,7 @@ def saved_key() -> str:
     if WINDOWS:
         return win_user_env("ANTHROPIC_API_KEY").strip()
     try:
-        return KEY_FILE.read_text(encoding="utf-8").strip()
+        return KEY_FILE.read_text(encoding="utf-8-sig").strip()
     except (OSError, UnicodeDecodeError):
         return ""
 
@@ -939,7 +939,7 @@ def setup() -> None:
 
 # Versi rilis (GitHub Releases, tag vX.Y.Z, CHANGELOG.md). Dinaikkan saat rilis; workflow release memastikan tag dan
 # angka ini sama. --update tetap membandingkan isi file (sha), jadi perbaikan di main juga sampai ke user.
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 GITHUB_REPO = "imransetiadi/claude-code-mini"
 UPDATE_FILE = DATA_DIR / "update-check.json"
 

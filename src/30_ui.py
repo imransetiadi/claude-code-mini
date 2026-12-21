@@ -472,8 +472,8 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             if name == "/stop":
                 targets = stop_targets(self, arg)
                 for t in targets:
-                    console.print(T(f"[yellow]⏹ Stopping #{t.num} {clip(oneline(t.desc), 60)}…[/]",
-                                    f"[yellow]⏹ Menghentikan #{t.num} {clip(oneline(t.desc), 60)}…[/]"))
+                    desc = rich_escape(clip(oneline(t.desc), 60))
+                    console.print(T(f"[yellow]⏹ Stopping #{t.num} {desc}…[/]", f"[yellow]⏹ Menghentikan #{t.num} {desc}…[/]"))
                 if targets and client is not None:
                     asyncio.ensure_future(stop_bg(client, self, targets))
             elif name == "/mode" and arg in MODES:
@@ -499,7 +499,8 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         try:
             await self.prompt.above(job)
         except Exception as e:
-            self.note(T(f"[red]✗ {name} failed: {e}[/]", f"[red]✗ {name} gagal: {e}[/]"))
+            err = rich_escape(str(e) or type(e).__name__)
+            self.note(T(f"[red]✗ {rich_escape(name)} failed: {err}[/]", f"[red]✗ {rich_escape(name)} gagal: {err}[/]"))
 
     async def steer(self, text: str) -> None:
         """Pesan susulan: dikirim sekarang juga. Claude Code menyisipkannya setelah tool call yang sedang jalan
@@ -516,7 +517,8 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         except Exception as e:
             with contextlib.suppress(ValueError):
                 self.sent_pending.remove(entry)
-            self.note(T(f"[red]✗ Couldn't send the follow-up message: {e}[/]", f"[red]✗ Gagal mengirim pesan susulan: {e}[/]"))
+            err = rich_escape(str(e) or type(e).__name__)
+            self.note(T(f"[red]✗ Couldn't send the follow-up message: {err}[/]", f"[red]✗ Gagal mengirim pesan susulan: {err}[/]"))
 
     def take_sent(self, content: str) -> str | None:
         """Gema pesan user dari mesin Claude: cocokkan dengan pesan susulan yang menunggu -> labelnya."""
@@ -670,7 +672,8 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             if results:
                 self.spin_stop()
                 for b in results:
-                    note_tool_result(self, b.tool_use_id, bool(b.is_error))
+                    note_tool_result(self, b.tool_use_id, bool(b.is_error),
+                                     getattr(msg, "tool_use_result", None) if len(results) == 1 else None)
                     self.print_tool_result(b, nested)
                 self.spin_start()
             elif (not nested and blocks and isinstance(blocks[0], TextBlock)
@@ -973,6 +976,9 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
                             f"[red]✗ Berhenti ({'kena limit' if limited else msg.subtype})[/]"))
             if msg.result and not (self.api_error and msg.result.strip() == self.api_error[1].strip()):
                 console.print(f"[red]{rich_escape(clip(msg.result, 500))}[/]")
+            hint = api_error_hint(f"{msg.result or ''}\n{(self.api_error or ('', ''))[1]}")
+            if hint:
+                console.print(f"[yellow]→ {rich_escape(hint)}[/]")
         elif g and self.turn_capped:
             console.print(T("[yellow]⏹ Turn force-ended — goal paused[/]", "[yellow]⏹ Giliran diakhiri paksa — goal dijeda[/]"), end="")
         else:

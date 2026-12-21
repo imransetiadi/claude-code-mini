@@ -14,10 +14,19 @@ def period_start(period: str, now: float | None = None) -> float:
     return d.timestamp()
 
 
+_COST_ROWS: tuple[Any, list[dict[str, Any]]] = (None, [])  # (path, mtime, ukuran) -> baris yang sudah dibaca
+
+
 def cost_rows() -> list[dict[str, Any]]:
-    """Baris catatan biaya yang sah (baris rusak dilewati)."""
+    """Baris catatan biaya yang sah (baris rusak dilewati). Hanya dibaca ulang kalau filenya berubah: batas biaya
+    diperiksa di tiap pesan dan dasbor memakainya beberapa kali sekaligus. Isinya jangan diubah pemanggil."""
+    global _COST_ROWS
     try:
-        lines = COST_LOG.read_text(encoding="utf-8").splitlines()
+        st = COST_LOG.stat()
+        key = (str(COST_LOG), st.st_mtime_ns, st.st_size)
+        if _COST_ROWS[0] == key:
+            return _COST_ROWS[1]
+        lines = COST_LOG.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return []
     rows = []
@@ -28,6 +37,7 @@ def cost_rows() -> list[dict[str, Any]]:
         except (ValueError, KeyError, TypeError):
             continue
         rows.append(row)
+    _COST_ROWS = (key, rows)
     return rows
 
 
@@ -205,24 +215,34 @@ def price_in(model: str) -> float:
     return 0.0
 
 
+CACHE_WRITE_SHARE = 1.25  # menulis ke prompt cache (5 menit) ditagih 125% harga input
+
+
+def cache_saving(rows: list[dict[str, Any]]) -> float:
+    """Perkiraan hemat dolar karena prompt cache, dibanding semua token itu ditagih harga input biasa: baca cache jauh
+    lebih murah (5-10% harga input, tergantung modelnya), dikurangi biaya tambahan saat menulis ke cache."""
+    saved = 0.0
+    for r in rows:
+        with contextlib.suppress(TypeError, ValueError):
+            model = str(r.get("model") or "")
+            saved += price_in(model) / 1e6 * (int(r.get("cr") or 0) * (1 - cache_read_share(model))
+                                              - int(r.get("cw") or 0) * (CACHE_WRITE_SHARE - 1))
+    return max(saved, 0.0)
+
+
 def cache_stats(days: int = 30, now: float | None = None) -> dict[str, Any]:
-    """Token input 30 hari terakhir: baru, ditulis ke cache, dibaca dari cache; porsi cache dan perkiraan hemat.
-    Baca cache ditagih sekitar 10% harga input, jadi hematnya ~90% dari harga input token itu."""
+    """Token input 30 hari terakhir: baru, ditulis ke cache, dibaca dari cache; porsi cache dan perkiraan hemat."""
     now = now or time.time()
     fresh = written = read = 0
-    saved = 0.0
-    for r in cost_rows():
-        if r["t"] < now - days * 86400:
-            continue
+    rows = [r for r in cost_rows() if r["t"] >= now - days * 86400]
+    for r in rows:
         with contextlib.suppress(TypeError, ValueError):
-            cr = int(r.get("cr") or 0)
             fresh += int(r.get("in") or 0)
             written += int(r.get("cw") or 0)
-            read += cr
-            saved += cr / 1e6 * price_in(str(r.get("model") or "")) * 0.9
+            read += int(r.get("cr") or 0)
     total = fresh + written + read
     return {"input": fresh, "written": written, "read": read, "total": total,
-            "share": round(read / total * 100, 1) if total else 0.0, "saved": round(saved, 4)}
+            "share": round(read / total * 100, 1) if total else 0.0, "saved": round(cache_saving(rows), 4)}
 
 
 def cache_line() -> str:

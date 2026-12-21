@@ -29,15 +29,10 @@ def cache_cold_tokens(usage: Any) -> int:
     return written if written >= CACHE_COLD_MIN and read < written * 0.1 else 0
 
 
-def input_price(model: str) -> float | None:
-    """Base input price in dollars per million tokens, from the fallback price table."""
-    m = re.match(r"\$([\d.]+)/", MODEL_PRICES.get(model_base(model), ""))
-    return float(m.group(1)) if m else None
-
-
 def cache_notice(ui: Any, tokens: int, idle: float, model: str) -> str:
-    price = input_price(model)
-    extra = f" (~${tokens * price * 1.15 / 1e6:.3f} {T('more', 'lebih mahal')})" if price else ""
+    price = price_in(model)  # written to the cache again instead of read from it
+    dollars = tokens * price * (CACHE_WRITE_SHARE - cache_read_share(model)) / 1e6
+    extra = f" (~${dollars:.3f} {T('more', 'lebih mahal')})" if price else ""
     why = (T(f"{fmt_dur(idle)} since the last reply", f"{fmt_dur(idle)} sejak jawaban terakhir") if idle >= CACHE_TTL
            else T("dropped early by the API", "dibuang lebih awal oleh API"))
     return T(f"[cyan]❄ The prompt cache had gone cold[/] [dim]({why}): Claude re-read {fmt_tokens(tokens)} tokens of "
@@ -63,84 +58,7 @@ def check_cache(ui: Any, msg: Any) -> None:
         console.print(cache_notice(ui, tokens, now - prev, ui.args.model))
 
 
-# ---------- 2. dangerous command guard ----------
-_SPLIT = re.compile(r"\s*(?:;|&&|\|\||\||\n)\s*")
-DANGER_DIRS = re.compile(r"^/(?:bin|boot|dev|etc|home|lib|lib64|opt|root|sbin|srv|sys|usr|var|Users|System|"
-                         r"Applications|Library|Volumes|mnt|media)?/?\*?$")
-DANGER_TARGETS = {"~", "~/", "~/*", "~/.", "$HOME", "$HOME/", "$HOME/*", "${HOME}", "${HOME}/", "${HOME}/*",
-                  ".", "./", "./*", "..", "../", "../*", "*", ".*", "/*", "/"}
-
-
-def _danger_rules() -> list[tuple[re.Pattern, str]]:
-    I = re.I
-    return [
-        (re.compile(r"\bmkfs(?:\.\w+)?\b|\bwipefs\b|\bfdisk\b|\bparted\b|\bdiskpart\b|\bclear-disk\b|\bformat-volume\b"
-                    r"|\bformat\s+[a-z]:", I),
-         T("formats or repartitions a disk", "memformat atau mempartisi ulang disk")),
-        (re.compile(r"\bdd\b[^\n]*\bof=/dev/|>\s*/dev/(?:sd|nvme|disk|hd)\w*", I),
-         T("writes straight onto a disk device", "menulis langsung ke perangkat disk")),
-        (re.compile(r":\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:"), T("is a fork bomb", "adalah fork bomb")),
-        (re.compile(r"(?:^|[;&|]\s*|sudo\s+)(?:shutdown|reboot|halt|poweroff)\b|\b(?:stop|restart)-computer\b", I),
-         T("shuts down or restarts the computer", "mematikan atau me-restart komputer")),
-        (re.compile(r"\bgit\s+push\b(?=[^\n;&|]*(?:\s--force(?!-with-lease)\b|\s-f\b|\s\+\S))"),
-         T("force-pushes, which rewrites history on the remote", "force-push, yang menulis ulang riwayat di remote")),
-        (re.compile(r"\bgit\s+reset\b[^\n;&|]*\s--hard\b"),
-         T("throws away uncommitted changes (git reset --hard)", "membuang perubahan yang belum di-commit (git reset --hard)")),
-        (re.compile(r"\bgit\s+clean\b[^\n;&|]*\s-\w*f\w*"),
-         T("deletes untracked files (git clean -f)", "menghapus file yang tidak dilacak git (git clean -f)")),
-        (re.compile(r"\bchmod\s+(?:-\w*R\w*|--recursive)\b[^\n;&|]*\s/(?:\s|$)|\bchown\s+(?:-\w*R\w*|--recursive)\b"
-                    r"[^\n;&|]*\s/(?:\s|$)"),
-         T("changes permissions of the whole system", "mengubah izin seluruh sistem")),
-        (re.compile(r"\b(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:ba|z|k|da)?sh\b|\b(?:irm|iwr|invoke-webrequest|"
-                    r"invoke-restmethod)\b[^\n]*\|\s*iex\b|\biex\s*\(\s*(?:new-object|irm|iwr)", I),
-         T("runs a script straight from the internet", "menjalankan script langsung dari internet")),
-        (re.compile(r"\bdrop\s+(?:database|schema|table)\b|\btruncate\s+table\b", I),
-         T("deletes a database or table", "menghapus database atau tabel")),
-        (re.compile(r"\b(?:remove-item|ri|rd|rmdir|del|erase)\b[^\n;]*(?:-recurse|/s)\b[^\n;]*?(?:^|\s|['\"])"
-                    r"(?:[a-z]:\\?\*?|~|\$env:userprofile|\$home|\\)(?:['\"]|\s|$)", I),
-         T("deletes a whole drive or your home folder", "menghapus seluruh drive atau folder home-mu")),
-    ]
-
-
-def _rm_reason(segment: str) -> str:
-    try:
-        words = shlex.split(segment)
-    except ValueError:
-        words = segment.split()
-    while words and words[0] in ("sudo", "command", "nice", "env", "doas"):
-        words = words[1:]
-    if not words or os.path.basename(words[0]) != "rm":
-        return ""
-    flags = [w for w in words[1:] if w.startswith("-")]
-    targets = [w for w in words[1:] if not w.startswith("-")]
-    if "--no-preserve-root" in flags:
-        return T("deletes everything from the root of the disk", "menghapus semua mulai dari akar disk")
-    recursive = any(f in ("--recursive", "-r", "-R") or (not f.startswith("--") and ("r" in f or "R" in f))
-                    for f in flags)
-    if not recursive:
-        return ""
-    for t in targets:
-        t = t.rstrip()
-        if t in DANGER_TARGETS or DANGER_DIRS.match(t) or re.fullmatch(r"(?:\.\./)+\.?\.?/?\*?", t):
-            return T(f"deletes {t} and everything in it", f"menghapus {t} beserta seluruh isinya")
-    return ""
-
-
-def danger_reason(cmd: Any) -> str:
-    """Why a shell command is dangerous enough to always ask first, or "" when it isn't. Deliberately narrow: things
-    that destroy work or a system and can't be undone, so it rarely asks about ordinary commands."""
-    if not isinstance(cmd, str) or not cmd.strip():
-        return ""
-    for segment in _SPLIT.split(cmd):
-        why = _rm_reason(segment)
-        if why:
-            return why
-    for rule, why in _danger_rules():
-        if rule.search(cmd):
-            return why
-    return ""
-
-
+# ---------- 2. dangerous command guard (danger_reason: 59_guard.py) ----------
 def guard_enabled(args: Any) -> bool:
     if getattr(args, "no_guard", False) or os.environ.get("CCMINI_GUARD", "").lower() in ("0", "off", "no"):
         return False
@@ -157,7 +75,7 @@ def guard_hooks(ui: Any) -> dict[str, Any] | None:
         if not guard_enabled(ui.args):
             return {}
         cmd = (data.get("tool_input") or {}).get("command") if isinstance(data, dict) else None
-        why = danger_reason(cmd)
+        why = danger_reason(cmd, ui.repo)
         if not why:
             return {}
         LOG.info("guard: %s: %s", why, clip(oneline(str(cmd)), 200))
@@ -213,7 +131,7 @@ def poke_due(ui: Any) -> list[dict[str, Any]]:
     res = ui.last_result
     if (not poke_enabled() or res is None or res.is_error or res.subtype != "success" or res.num_turns == 0
             or ui.interrupted or ui.goal or ui.running_bg() or ui.cli_busy or ui.sent_pending or ui.prompt.queue
-            or ui.poke_count >= POKE_MAX or ui.limit_hit):
+            or ui.poke_count >= POKE_MAX or ui.limit_hit or budget_over()):
         return []
     todo = [t for t in ui.todos if isinstance(t, dict) and t.get("status") != "completed"]
     if not todo:
@@ -392,17 +310,27 @@ def note_tool_use(ui: Any, name: str, tool_id: str, inp: dict[str, Any], nested:
         ui.edit_pending[tool_id] = (name, inp, before, full)
 
 
-def note_tool_result(ui: Any, tool_id: str, is_error: bool) -> None:
+def patch_delta(result: Any) -> tuple[int, int] | None:
+    """Lines added and removed according to the engine's own diff of an edit (exact, also for replace_all); None when
+    the result doesn't carry one."""
+    hunks = result.get("structuredPatch") if isinstance(result, dict) else None
+    if not isinstance(hunks, list) or not hunks:  # [] for a new file: count its content instead
+        return None
+    lines = [str(x) for h in hunks if isinstance(h, dict) for x in h.get("lines") or []]
+    return sum(x.startswith("+") for x in lines), sum(x.startswith("-") for x in lines)
+
+
+def note_tool_result(ui: Any, tool_id: str, is_error: bool, result: Any = None) -> None:
     pending = ui.edit_pending.pop(tool_id, None)
     if pending is None or is_error:
         return
     name, inp, before, full = pending
-    add, rem = edit_delta(name, inp, before)
+    add, rem = patch_delta(result) or edit_delta(name, inp, before)
     ui.edit_stats["add"] += add
     ui.edit_stats["del"] += rem
     ui.edit_stats["files"].add(full)
     ui.read_paths[full] = time.time()  # it has the new content now
-    notify_conflicts(ui, full)
+    notify_conflicts(ui, full, str(inp.get("file_path") or inp.get("notebook_path") or full))
 
 
 def edits_label(ui: Any) -> str:
@@ -498,9 +426,10 @@ def file_key(ui: Any, path: str) -> str:
     return os.path.normcase(str(p))
 
 
-def notify_conflicts(ui: Any, full: str) -> None:
+def notify_conflicts(ui: Any, full: str, shown: str = "") -> None:
     """GUI with parallel conversations: tell every other conversation that read this file that it changed. Claude
-    there gets a note with the user's next message; the user sees it right away."""
+    there gets a note with the user's next message; the user sees it right away. full: the file's key (lower case on
+    Windows), shown: its path as Claude wrote it."""
     app = getattr(ui, "app", None)
     if app is None:
         return
@@ -510,7 +439,7 @@ def notify_conflicts(ui: Any, full: str) -> None:
         if o is ui or full not in o.read_paths:
             continue
         del o.read_paths[full]  # once per read: reading it again re-arms the notice
-        rel = o.rel(full)
+        rel = o.rel(str(ui.abs_path(shown or full)))
         o.pending_context.append(T(
             f"(Note: another conversation (“{who}”) changed {rel} after you read it. Read it again before you edit it, "
             "and check that the change doesn't conflict with your work.)",

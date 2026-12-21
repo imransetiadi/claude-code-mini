@@ -157,7 +157,7 @@ class WebUI(UI):
         self.keys = _NoKeys()  # type: ignore[assignment]
         self.draft_idx: Any = None  # blok teks yang sedang mengalir (streaming)
         self.draft_text = ""
-        self.draft_sent = 0.0
+        self.draft_sent, self.draft_wait = 0.0, 0.08  # when the last draft went out, and the pause until the next one
         self.slot_id = ""  # percakapan paralel di GUI: id slot ini (lihat GuiApp)
         self.slot_title = ""
 
@@ -186,9 +186,12 @@ class WebUI(UI):
             if delta.get("type") == "text_delta":
                 self.draft_text += delta.get("text") or ""
                 now = time.monotonic()
-                if now - self.draft_sent >= 0.08:
-                    self.draft_sent = now
+                if now - self.draft_sent >= self.draft_wait:
                     self.hub.emit("draft", {"html": md_html(self.draft_text)})
+                    self.draft_sent = time.monotonic()
+                    # The whole draft is rendered again each time: a long answer gets fewer, still smooth updates, so
+                    # rendering never takes more than about a tenth of the time Claude spends writing.
+                    self.draft_wait = min(max(0.08, (self.draft_sent - now) * 10, len(self.draft_text) / 200_000), 1.5)
         elif kind == "content_block_stop" and ev.get("index") == self.draft_idx:
             if self.draft_text.strip():
                 self.hub.emit("draft", {"html": md_html(self.draft_text)})
@@ -329,7 +332,7 @@ class WebUI(UI):
     def models_payload(self) -> dict[str, Any]:
         ids = [*MODEL_ALIASES.values(), *([self.args.model] if getattr(self.args, "model", None) else [])]
         return {"models": dict(model_choices()),
-                "model_info": {v: {"label": model_label(v),
+                "model_info": {v: {"label": model_label(v), "older": older_model(v),
                                    "efforts": (MODEL_INFO.get(v) or MODEL_INFO.get(model_base(v)) or {}).get("efforts") or []}
                                for v in ids}}
 
@@ -493,7 +496,7 @@ class WebUI(UI):
 
     def completions(self, text: str) -> list[dict[str, str]]:
         """Saran untuk kolom chat: /perintah di awal baris, @path di mana saja."""
-        word = re.search(r"(?<!\S)\S*$", text).group(0)  # type: ignore[union-attr]
+        word = LAST_WORD.search(text).group(0)  # type: ignore[union-attr]
         if word.startswith("/") and text.lstrip() == word:
             # every match (the list scrolls): a cut at 60 in alphabetical order hid the commands from /t… on
             return [{"value": c + " ", "label": c, "meta": clip(self.prompt.commands.get(c) or "", 70)}
@@ -526,9 +529,8 @@ class WebUI(UI):
                     asyncio.ensure_future(self._call(self.client.set_permission_mode(mode)))
         elif action == "model":
             model = str(body.get("model") or "")
-            alias = model.lower() if model.lower() in MODEL_ALIASES else next(
-                (k for k, v in MODEL_ALIASES.items() if v == model), None)
-            model = MODEL_ALIASES.get(model.lower(), model)
+            model, alias = resolve_model(model)
+            alias = alias or next((k for k, v in MODEL_ALIASES.items() if v == model), None)
             if model and model != self.args.model:
                 try:
                     if self.client:
@@ -537,7 +539,8 @@ class WebUI(UI):
                     self.args.model_alias = alias
                     console.print(T(f"[green]✓ Model switched to {model}[/]", f"[green]✓ Model diganti ke {model}[/]"))
                 except Exception as e:
-                    console.print(T(f"[red]✗ Could not switch the model: {e}[/]", f"[red]✗ Gagal mengganti model: {e}[/]"))
+                    err = rich_escape(str(e) or type(e).__name__)
+                    console.print(T(f"[red]✗ Could not switch the model: {err}[/]", f"[red]✗ Gagal mengganti model: {err}[/]"))
         elif action == "lang":  # GUI language menu: every open conversation switches together
             code = lang_code(body.get("lang"))
             if code is None:

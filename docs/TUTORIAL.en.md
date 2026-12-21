@@ -406,12 +406,12 @@ $ cd ~/proyek/kalkulator && claude-code-mini --model sonnet --budget 0.5
 ╭─────────────────────────────────────────────────────────╮
 │ ⚛ claude-code-mini (Claude Code via API key)            │
 │ 📂 /home/dev/proyek/kalkulator                          │
-│ 🤖 claude-sonnet-5-5 · mode: acceptEdits · budget: $0.5 │
+│ 🤖 claude-sonnet-5-6 · mode: acceptEdits · budget: $0.5 │
 │ ? help · ! shell · @ file · # memory · Esc stops Claude │
 ╰─────────────────────────────────────────────────────────╯
 
 › jalankan test-nya, lalu perbaiki kalau ada yang gagal
-✓ Connected · model claude-sonnet-5-5 · mode acceptEdits · auth: ANTHROPIC_API_KEY · 32 tools available
+✓ Connected · model claude-sonnet-5-6 · mode acceptEdits · auth: ANTHROPIC_API_KEY · 32 tools available
   … (2 attempts trimmed: python & pytest aren't installed on this machine)
 ● Bash(python3 -m unittest -v 2>&1 | tail -40; head -20 test_kalkulator.py)
 ╭─ 🔐 Claude needs your permission ───────────────────────────────────╮
@@ -540,7 +540,7 @@ Everything works as in the terminal; only the presentation differs:
   choice back to Claude (section 6.7).
 - **New version.** When a newer version is on GitHub, a strip at the top of the page says so, with a button that
   copies the `claude-code-mini --update` command (section 17).
-- **Bottom bar.** One button summarizing the model and permission mode (e.g. `Sonnet 5.5 · auto-accept edits`); click
+- **Bottom bar.** One button summarizing the model and permission mode (e.g. `Sonnet 5.6 · auto-accept edits`); click
   it to change the permission mode, model, effort and language (sections 10 and 3.6). Next to it: context usage,
   cost, goal, and background tasks.
 - **Top bar.** The sidebar button (show or hide the history), the project folder, the git branch
@@ -597,7 +597,7 @@ above it, and the working status is shown in the toolbar, right under the prompt
 
 ```text
 › type a follow-up… Enter = send (Claude reads it after this step) · Esc = stop
-  ⏵⏵ auto-accept edits (shift+tab)  ·  sonnet-5-5 · context 12% · $0.0379
+  ⏵⏵ auto-accept edits (shift+tab)  ·  sonnet-5-6 · context 12% · $0.0379
   ─╱╲╱─ Tinkering… Bash (12s · ↓ 1.2k tokens · esc to interrupt)
 ```
 
@@ -610,7 +610,7 @@ as the last line of the screen.
 ### 5.3 The toolbar under the prompt
 
 ```text
-  ⏵⏵ auto-accept edits (shift+tab)  ·  sonnet-5-5 · context 12% · $0.0379 · ? for help
+  ⏵⏵ auto-accept edits (shift+tab)  ·  sonnet-5-6 · context 12% · $0.0379 · ? for help
 ```
 
 From left to right: the permission mode (switch with Shift+Tab), the model, context usage, and the total cost of the
@@ -1045,7 +1045,7 @@ Example list from `/resume` or `-r` (with how long ago and the git branch):
 Earlier conversations in this folder:
    1  5 minutes ago  run the tests, then fix whatever fails ⎇ main
    2    2 hours ago  add a CSV export feature ⎇ feature/csv
-Choose (↑↓ then Enter, or a number · Esc cancel) ›
+Choose (↑↓ then Enter, or a number · Esc to cancel) ›
 ```
 
 When a conversation is continued, its last few messages are shown as a reminder. Claude Code's auto-compact stays
@@ -1060,13 +1060,20 @@ branch of it).
 
 | Alias | Model |
 |---|---|
-| `opus` (default) | `claude-opus-5-5` |
-| `sonnet` | `claude-sonnet-5-5` |
+| `opus` (default) | `claude-opus-5-6` |
+| `sonnet` | `claude-sonnet-5-6` |
 | `haiku` | `claude-haiku-5-5` |
 | `fable` | `claude-fable-5-2` |
+| `opus-5.5` | `claude-opus-5-5` (previous version) |
+| `sonnet-5.5` | `claude-sonnet-5-5` (previous version) |
 
 This list is refreshed from the Claude Code engine every time it connects, so an alias always points to the newest
-model the engine knows.
+model known to the engine or to claude-code-mini. Any other version can be typed as you say it: `/model opus 5.5`,
+`--model sonnet-5.5`.
+
+**Opus 5.6 needs 30-day data retention.** If your organization has zero data retention, Anthropic refuses it with an
+error; use `opus-5.5`, which costs the same. Opus 5.6 and Sonnet 5.6 also use `medium` effort when you don't choose
+one (Sonnet 5.5 used `high`): raise it with `/effort high` for difficult work.
 
 - At startup: `claude-code-mini --model sonnet` (or the full ID of any other model).
 - During a session: `/model` shows the current model with the list of models and their prices, `/model haiku`
@@ -1106,7 +1113,7 @@ helping you. Just ask, for example:
 While tasks run, the toolbar looks roughly like this:
 
 ```text
-  ⏵⏵ auto-accept edits (shift+tab)  ·  opus-5-5 · context 9% · $0.0412  ·  ⧗ 2 background (/tasks)
+  ⏵⏵ auto-accept edits (shift+tab)  ·  opus-5-6 · context 9% · $0.0412  ·  ⧗ 2 background (/tasks)
   ⧗ #1 Run the dev server · bash · 1m 05s · ⎿ ready on http://localhost:3000
   ⧗ #2 Find uses of calculate_tax · agent · 40s · 12 tools · 8.1k tokens · Grep(calculate_tax)
 ```
@@ -1210,7 +1217,7 @@ claude-code-mini . --budget 3 -p "/goal all tests pass (pytest -q exits 0), at m
 
   ```json
   {"type": "result", "is_error": false, "exit_code": 0, "result": "…Claude's answer…",
-   "session_id": "9f09…", "model": "claude-sonnet-5-5", "num_turns": 1, "duration_ms": 4210,
+   "session_id": "9f09…", "model": "claude-sonnet-5-6", "num_turns": 1, "duration_ms": 4210,
    "cost_usd": 0.0123, "usage": {"input_tokens": 1200, "output_tokens": 310, …}, "error": null}
   ```
 
@@ -1774,7 +1781,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | Option | What it does |
 |---|---|
 | `repo` | the project folder (default: the current folder) |
-| `--model MODEL` | a model or the alias `opus`/`sonnet`/`haiku`/`fable` (default: `claude-opus-5-5`) |
+| `--model MODEL` | a model or the alias `opus`/`sonnet`/`haiku`/`fable`, or an older version such as `opus-5.5` (default: `claude-opus-5-6`) |
 | `--mode MODE` | the starting permission mode (default: `acceptEdits`) |
 | `--effort LEVEL` | `low`, `medium`, `high`, `xhigh`, `max` |
 | `--budget USD` | cost limit, e.g. `5` (in the GUI: the total of all conversations, section 21) |

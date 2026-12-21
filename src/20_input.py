@@ -81,17 +81,29 @@ def choose_menu(lines: list[Any], prompt: str, multi: bool = False, default: int
             console.print(Text("  ") + (line if isinstance(line, Text) else Text.from_markup(str(line))))
         return ask(prompt, raw=True)
     n = len(lines)
-    cur, checked, typed, drawn = max(0, min(default, n - 1)), set(), "", 0
+    cur, checked, typed, drawn, top = max(0, min(default, n - 1)), set(), "", 0, 0
     hint = (T("↑↓ move · space toggle · Enter send", "↑↓ pindah · spasi centang · Enter kirim") if multi
             else T("↑↓ select · Enter send", "↑↓ pilih · Enter kirim")) + T(" · or type", " · atau ketik")
 
     def render() -> None:
-        nonlocal drawn
-        width = max(shutil.get_terminal_size().columns - 1, 20)
+        nonlocal drawn, top
+        size = shutil.get_terminal_size()
+        width = max(size.columns - 1, 20)
         rows: list[Text] = []
-        for i, line in enumerate(lines):
+        # nomor yang diketik menyorot pilihannya; teks bebas tidak menyorot apa pun
+        pick = (int(typed) - 1 if typed.isdecimal() else -1) if typed else cur
+        # lebih banyak pilihan daripada baris layar: tampilkan jendela yang bergulir (menggambar ulang lewat "naik N
+        # baris" hanya benar selama seluruh menu muat di layar)
+        room = max(size.lines - 2, 3)
+        show = n if n <= room else max(room - 2, 1)
+        if 0 <= pick < n:
+            top = min(max(top, pick - show + 1), pick)
+        top = max(0, min(top, n - show))
+        if show < n:
+            rows.append(Text(T(f"  ↑ {top} more", f"  ↑ {top} lagi") if top else "", style="dim"))
+        for i, line in list(enumerate(lines))[top:top + show]:
             t = line.copy() if isinstance(line, Text) else Text.from_markup(str(line))
-            on = i == cur and not typed
+            on = i == pick
             mark = ("[x] " if i in checked else "[ ] ") if multi else ""
             row = Text.assemble(("❯ " if on else "  ", "bold cyan"), (mark, "cyan" if i in checked else "dim"))
             row.append_text(t)
@@ -99,6 +111,9 @@ def choose_menu(lines: list[Any], prompt: str, multi: bool = False, default: int
                 row.stylize("bold cyan", 2 + len(mark))
             row.truncate(width, overflow="ellipsis")
             rows.append(row)
+        if show < n:
+            below = n - top - show
+            rows.append(Text(T(f"  ↓ {below} more", f"  ↓ {below} lagi") if below else "", style="dim"))
         head = Text.from_markup(prompt)
         head.append(typed, style="bold")
         if not typed:
@@ -304,6 +319,10 @@ class KeyWatcher:
 
 
 # ---------- input prompt (prompt_toolkit: riwayat, completion, Shift+Tab, paste, status live) ----------
+# Kata terakhir sebelum kursor; "\ " = spasi di dalam nama file. Lookbehind: tetap cepat untuk tempelan panjang.
+LAST_WORD = re.compile(r"(?<!\S)(?:\\ |\S)*$")
+
+
 class Completions(Completer):
     """/perintah di awal baris dan @path di mana saja (muncul saat mengetik, Tab untuk memilih)."""
 
@@ -312,7 +331,7 @@ class Completions(Completer):
 
     def get_completions(self, document: Any, complete_event: Any) -> Any:
         before = document.text_before_cursor
-        word = re.search(r"(?<!\S)\S*$", before).group(0)  # type: ignore[union-attr]  # lookbehind: tetap cepat untuk tempelan panjang
+        word = LAST_WORD.search(before).group(0)  # type: ignore[union-attr]
         if word.startswith("/") and before.lstrip() == word:
             for c in sorted(self.prompt.commands):
                 if c.startswith(word):

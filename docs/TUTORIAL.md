@@ -392,12 +392,12 @@ $ cd ~/proyek/kalkulator && claude-code-mini --model sonnet --budget 0.5
 ╭───────────────────────────────────────────────────────────────────╮
 │ ⚛ claude-code-mini (Claude Code via API key)                      │
 │ 📂 /home/dev/proyek/kalkulator                                    │
-│ 🤖 claude-sonnet-5-5 · mode: acceptEdits · budget: $0.5           │
+│ 🤖 claude-sonnet-5-6 · mode: acceptEdits · budget: $0.5           │
 │ ? bantuan · ! shell · @ file · # memori · Esc menghentikan Claude │
 ╰───────────────────────────────────────────────────────────────────╯
 
 › jalankan test-nya, lalu perbaiki kalau ada yang gagal
-✓ Terhubung · model claude-sonnet-5-5 · mode acceptEdits · auth: ANTHROPIC_API_KEY · 32 tool tersedia
+✓ Terhubung · model claude-sonnet-5-6 · mode acceptEdits · auth: ANTHROPIC_API_KEY · 32 tool tersedia
   … (2 percobaan dipotong: python & pytest belum terpasang di mesin ini)
 ● Bash(python3 -m unittest -v 2>&1 | tail -40; head -20 test_kalkulator.py)
 ╭─ 🔐 Claude minta izin ──────────────────────────────────────────────╮
@@ -521,7 +521,7 @@ Isinya sama dengan versi terminal, hanya tampilannya berbeda:
   **Biarkan Claude memutuskan** menyerahkan pilihannya ke Claude (bagian 6.7).
 - **Versi baru.** Kalau ada versi baru di GitHub, strip di atas halaman memberi tahu, dengan tombol untuk menyalin
   perintah `claude-code-mini --update` (bagian 17).
-- **Bawah.** Satu tombol ringkasan model & mode izin (mis. `Sonnet 5.5 · auto-terima edit`); klik untuk mengganti
+- **Bawah.** Satu tombol ringkasan model & mode izin (mis. `Sonnet 5.6 · auto-terima edit`); klik untuk mengganti
   mode izin, model, dan effort (bagian 10). Di sebelahnya pemakaian konteks, biaya, goal, dan tugas background.
 - **Atas.** Tombol sidebar (tampilkan/sembunyikan riwayat), folder proyek, branch git (`main · 3 berubah`), tombol
   tema, dan menu **⋯** berisi **Percakapan baru** (`/clear`), **Rewind**, **Bantuan**, dan **Keluar**.
@@ -576,7 +576,7 @@ dan status kerjanya tampil di toolbar, tepat di bawah prompt:
 
 ```text
 › ketik pesan susulan… Enter = kirim (dibaca Claude setelah langkah ini) · Esc = hentikan
-  ⏵⏵ auto-terima edit (shift+tab)  ·  sonnet-5-5 · konteks 12% · $0.0379
+  ⏵⏵ auto-terima edit (shift+tab)  ·  sonnet-5-6 · konteks 12% · $0.0379
   ─╱╲╱─ Mengulik… Bash (12s · ↓ 1.2k token · esc untuk berhenti)
 ```
 
@@ -589,7 +589,7 @@ sama tampil sebagai baris terakhir di layar.
 ### 5.3 Toolbar di bawah prompt
 
 ```text
-  ⏵⏵ auto-terima edit (shift+tab)  ·  sonnet-5-5 · konteks 12% · $0.0379 · ? untuk bantuan
+  ⏵⏵ auto-terima edit (shift+tab)  ·  sonnet-5-6 · konteks 12% · $0.0379 · ? untuk bantuan
 ```
 
 Dari kiri: mode izin (ganti dengan Shift+Tab), model, pemakaian konteks, dan total biaya sesi. Kalau ada goal
@@ -925,7 +925,7 @@ polos di antara dua garis, siap diblok dengan mouse. Di GUI, pakai tombol salin 
 Kembalikan file ke kondisi sebelum prompt:
    1 tambahkan validasi input
    2 jalankan test-nya, lalu perbaiki kalau ada yang gagal
-Pilih nomor (Enter untuk batal) › 1
+Pilih (↑↓ lalu Enter, atau nomor · Esc batal) › 1
 ✓ File dikembalikan ke kondisi sebelum: tambahkan validasi input
 ```
 
@@ -1015,7 +1015,7 @@ Contoh daftar di `/resume` atau `-r`:
 Percakapan lama di folder ini:
    1    5 menit lalu  jalankan test-nya, lalu perbaiki kalau ada yang gagal ⎇ main
    2      2 jam lalu  tambahkan fitur ekspor CSV ⎇ fitur/csv
-Pilih nomor (Enter untuk batal) ›
+Pilih (↑↓ lalu Enter, atau nomor · Esc batal) ›
 ```
 
 Saat percakapan dilanjutkan, beberapa pesan terakhirnya ditampilkan sebagai pengingat. Auto-compact Claude Code
@@ -1029,13 +1029,20 @@ ketik untuk diubah lalu dikirim lagi. Percakapan aslinya tetap ada di riwayat se
 
 | Alias | Model |
 |---|---|
-| `opus` (bawaan) | `claude-opus-5-5` |
-| `sonnet` | `claude-sonnet-5-5` |
+| `opus` (bawaan) | `claude-opus-5-6` |
+| `sonnet` | `claude-sonnet-5-6` |
 | `haiku` | `claude-haiku-5-5` |
 | `fable` | `claude-fable-5-2` |
+| `opus-5.5` | `claude-opus-5-5` (versi sebelumnya) |
+| `sonnet-5.5` | `claude-sonnet-5-5` (versi sebelumnya) |
 
 Daftar di atas diperbarui otomatis dari mesin Claude Code setiap kali tersambung, jadi alias selalu menunjuk model
-terbaru yang dikenalnya.
+terbaru yang dikenal mesinnya atau claude-code-mini. Versi lain bisa diketik seperti menyebutnya: `/model opus 5.5`,
+`--model sonnet-5.5`.
+
+**Opus 5.6 butuh retensi data 30 hari.** Kalau organisasimu memakai zero data retention, Anthropic menolaknya dengan
+pesan error; pakai `opus-5.5`, harganya sama. Opus 5.6 dan Sonnet 5.6 juga memakai effort `medium` kalau kamu tidak
+memilih (Sonnet 5.5 memakai `high`): naikkan dengan `/effort high` untuk pekerjaan yang sulit.
 
 - Saat start: `claude-code-mini --model sonnet` (atau ID lengkap model lain).
 - Di tengah sesi: `/model` menampilkan model sekarang beserta daftar model dan harganya, `/model haiku`
@@ -1076,7 +1083,7 @@ tetap melayanimu. Cukup minta, misalnya:
 Selama tugas berjalan, toolbar kira-kira terlihat seperti ini:
 
 ```text
-  ⏵⏵ auto-terima edit (shift+tab)  ·  opus-5-5 · konteks 9% · $0.0412  ·  ⧗ 2 background (/tasks)
+  ⏵⏵ auto-terima edit (shift+tab)  ·  opus-5-6 · konteks 9% · $0.0412  ·  ⧗ 2 background (/tasks)
   ⧗ #1 Jalankan server dev · bash · 1m 05s · ⎿ ready on http://localhost:3000
   ⧗ #2 Cari pemakaian hitung_pajak · agent · 40s · 12 tool · 8.1k token · Grep(hitung_pajak)
 ```
@@ -1178,7 +1185,7 @@ claude-code-mini . --budget 3 -p "/goal semua test lulus (pytest -q exit 0), mak
 
   ```json
   {"type": "result", "is_error": false, "exit_code": 0, "result": "…jawaban Claude…",
-   "session_id": "9f09…", "model": "claude-sonnet-5-5", "num_turns": 1, "duration_ms": 4210,
+   "session_id": "9f09…", "model": "claude-sonnet-5-6", "num_turns": 1, "duration_ms": 4210,
    "cost_usd": 0.0123, "usage": {"input_tokens": 1200, "output_tokens": 310, …}, "error": null}
   ```
 
@@ -1745,7 +1752,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | Opsi | Fungsi |
 |---|---|
 | `repo` | folder proyek (bawaan: folder sekarang) |
-| `--model MODEL` | model atau alias `opus`/`sonnet`/`haiku`/`fable` (bawaan: `claude-opus-5-5`) |
+| `--model MODEL` | model atau alias `opus`/`sonnet`/`haiku`/`fable`, atau versi lama seperti `opus-5.5` (bawaan: `claude-opus-5-6`) |
 | `--mode MODE` | mode izin awal (bawaan: `acceptEdits`) |
 | `--effort LEVEL` | `low`, `medium`, `high`, `xhigh`, `max` |
 | `--budget USD` | batas biaya, misalnya `5` (di GUI: total semua percakapan, bagian 21) |

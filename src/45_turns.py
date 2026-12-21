@@ -51,6 +51,9 @@ async def run_turn(client: ClaudeSDKClient, ui: UI, prompt: str, label: str | No
              and not prompt.lstrip().startswith("/") and turn_diff_enabled() and ui.git_root() is not None)
     before = None
     if track:
+        last = getattr(ui, "turn_diff_task", None)
+        if last is not None and not last.done():  # perubahan giliran sebelumnya dicatat dulu, sebelum giliran ini mengubah file
+            await asyncio.wait({last}, timeout=SNAPSHOT_SLOW)
         t0 = time.monotonic()
         before = await asyncio.to_thread(git_snapshot, ui.repo)
         if time.monotonic() - t0 > SNAPSHOT_SLOW:  # repo raksasa / folder besar yang tidak di-.gitignore
@@ -85,7 +88,10 @@ async def run_turn(client: ClaudeSDKClient, ui: UI, prompt: str, label: str | No
     if before:  # di latar: giliran sudah selesai, prompt tidak boleh tetap "sibuk" menunggu git (lambat di Windows)
         ui.turn_diff_task = asyncio.ensure_future(record_turn_changes(ui, before, label or prompt))
     if not quiet:
-        await ui.refresh_context(client)
+        if tui:  # di latar: hitungan konteks bisa makan beberapa detik (paling lama 5), padahal gilirannya sudah selesai
+            ui.ctx_task = asyncio.ensure_future(ui.refresh_context(client))
+        else:
+            await ui.refresh_context(client)
 
 
 async def turn_job(client: ClaudeSDKClient, ui: UI, to_send: str, label: str) -> None:
@@ -99,7 +105,7 @@ async def turn_job(client: ClaudeSDKClient, ui: UI, to_send: str, label: str) ->
         await goal_after_turn(client, ui)
         while await poke_after_turn(client, ui):  # Claude stopped with todos left: nudge it (at most POKE_MAX times)
             pass
-        await autoreview_after_turn(ui)  # /autoreview: a second model looks over the changes, in the background
+        autoreview_after_turn(ui)  # /autoreview: a second model looks over the changes, in the background
     except asyncio.CancelledError:
         raise
     except Exception as e:  # WrongAuthSource / mesin Claude mati -> loop utama yang menangani (recover)
@@ -449,14 +455,15 @@ async def stop_bg(client: ClaudeSDKClient, ui: UI, targets: list[BgTask]) -> Non
         try:
             await client.stop_task(t.id)
         except Exception as e:
-            ui.note(T(f"[red]✗ Couldn't stop #{t.num}: {e}[/]", f"[red]✗ Gagal menghentikan #{t.num}: {e}[/]"))
+            ui.note(T(f"[red]✗ Couldn't stop #{t.num}: {rich_escape(str(e))}[/]",
+                      f"[red]✗ Gagal menghentikan #{t.num}: {rich_escape(str(e))}[/]"))
 
 
 async def stop_tasks(client: ClaudeSDKClient, ui: UI, arg: str) -> None:
     targets = stop_targets(ui, arg)
     for t in targets:
-        console.print(T(f"[yellow]⏹ Stopping #{t.num} {clip(oneline(t.desc), 60)}…[/]",
-                        f"[yellow]⏹ Menghentikan #{t.num} {clip(oneline(t.desc), 60)}…[/]"))
+        desc = rich_escape(clip(oneline(t.desc), 60))
+        console.print(T(f"[yellow]⏹ Stopping #{t.num} {desc}…[/]", f"[yellow]⏹ Menghentikan #{t.num} {desc}…[/]"))
     await stop_bg(client, ui, targets)
 
 
@@ -464,7 +471,8 @@ async def show_context(client: ClaudeSDKClient) -> None:
     try:
         u = await asyncio.wait_for(client.get_context_usage(), 15)
     except Exception as e:
-        console.print(T(f"[red]Couldn't read context usage: {e}[/]", f"[red]Gagal membaca pemakaian konteks: {e}[/]"))
+        console.print(T(f"[red]Couldn't read context usage: {rich_escape(str(e) or type(e).__name__)}[/]",
+                        f"[red]Gagal membaca pemakaian konteks: {rich_escape(str(e) or type(e).__name__)}[/]"))
         return
     pct = float(u.get("percentage", 0))
     filled = int(round(pct / 100 * 30))
@@ -476,7 +484,7 @@ async def show_context(client: ClaudeSDKClient) -> None:
     total = max(u.get("maxTokens", 0), 1)
     for c in sorted(u.get("categories", []), key=lambda c: -c.get("tokens", 0)):
         if c.get("tokens"):
-            console.print(f"  [dim]●[/] {c['name']:<28} {c['tokens']:>9,}  [dim]{c['tokens'] / total * 100:4.1f}%[/]")
+            console.print(f"  [dim]●[/] {rich_escape(str(c.get('name') or '?')):<28} {c['tokens']:>9,}  [dim]{c['tokens'] / total * 100:4.1f}%[/]")
     if u.get("isAutoCompactEnabled"):
         console.print(T("[dim]Auto-compact is on. Type /compact to summarize now.[/]",
                         "[dim]Auto-compact aktif. Ketik /compact untuk meringkas sekarang.[/]"))
@@ -486,7 +494,7 @@ def settings_rules(repo: Path) -> list[str]:
     rules = []
     for f in (repo / ".claude" / "settings.local.json", repo / ".claude" / "settings.json"):
         try:
-            data = json.loads(f.read_text(encoding="utf-8"))
+            data = json.loads(f.read_text(encoding="utf-8-sig"))
             rules += [f"{r} [dim]({f.name})[/]" for r in data.get("permissions", {}).get("allow", [])]
         except (OSError, ValueError, AttributeError):
             continue
@@ -515,26 +523,25 @@ def log_cost(cost: float, model: str, repo: Path, usage: Any = None) -> None:
         trim_cost_log()  # the log never grows without bound: old rows go once it passes COST_LOG_MAX
 
 
+def cost_model(row: dict[str, Any]) -> str:
+    """Nama model sebuah baris catatan biaya: "Sonnet 5.6"; id bertanggal dan id pendek dari model yang sama sama saja."""
+    model = str(row.get("model") or "?")
+    return model_name(model) or model
+
+
 def cost_history(now: float | None = None) -> dict[str, Any]:
     """Jumlah biaya dari catatan lokal: hari ini, 7 hari, 30 hari terakhir, dan per model (30 hari)."""
     now = now or time.time()
     today = datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     out: dict[str, Any] = {"today": 0.0, "week": 0.0, "month": 0.0, "models": {}, "turns": 0}
-    try:
-        lines = COST_LOG.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return out
-    for line in lines:
-        try:
-            row = json.loads(line)
-            t, cost = float(row["t"]), float(row["cost"])
-        except (ValueError, KeyError, TypeError):
-            continue
+    for row in cost_rows():
+        t, cost = row["t"], row["cost"]
         if t < now - 30 * 86400:
             continue
         out["month"] += cost
         out["turns"] += 1
-        out["models"][str(row.get("model") or "?")] = out["models"].get(str(row.get("model") or "?"), 0.0) + cost
+        name = cost_model(row)
+        out["models"][name] = out["models"].get(name, 0.0) + cost
         if t >= now - 7 * 86400:
             out["week"] += cost
         if t >= today:
@@ -551,23 +558,15 @@ def usage_stats(days: int = 30, now: float | None = None) -> dict[str, Any]:
         per_day[datetime.fromtimestamp(start + i * 86400 + 3600).strftime("%Y-%m-%d")] = [0.0, 0]
     models: dict[str, float] = {}
     repos: dict[str, float] = {}
-    try:
-        lines = COST_LOG.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        lines = []
-    for line in lines:
-        try:
-            row = json.loads(line)
-            t, cost = float(row["t"]), float(row["cost"])
-        except (ValueError, KeyError, TypeError):
-            continue
+    for row in cost_rows():
+        t, cost = row["t"], row["cost"]
         if t < start or t > now + 60:
             continue
         day = datetime.fromtimestamp(t).strftime("%Y-%m-%d")
         if day in per_day:
             per_day[day][0] += cost
             per_day[day][1] += 1
-        m = str(row.get("model") or "?")
+        m = cost_model(row)
         models[m] = models.get(m, 0.0) + cost
         r = str(row.get("repo") or T("(unnamed)", "(tanpa nama)"))
         repos[r] = repos.get(r, 0.0) + cost
@@ -591,7 +590,7 @@ def show_cost_history() -> None:
     top = sorted(h["models"].items(), key=lambda kv: -kv[1])[:4]
     if top:
         console.print(T("[dim]By model (30 days): ", "[dim]Per model (30 hari): ")
-                      + " · ".join(f"{m.replace('claude-', '')} ${c:.2f}" for m, c in top) + "[/]")
+                      + " · ".join(f"{rich_escape(m)} ${c:.2f}" for m, c in top) + "[/]")
     line = cache_line()
     if line:
         console.print(line)

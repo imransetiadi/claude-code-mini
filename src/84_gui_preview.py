@@ -9,7 +9,7 @@ KATEX_JS = (CDN + "katex@0.19.1/dist/katex.min.js", "sha384-a1WQdjRj162i159OYq04
 KATEX_CSS = (CDN + "katex@0.19.1/dist/katex.min.css", "sha384-WwGtaC6ywCHxA5cstpj/3+xIZvTez8dq2IcBQaXRkenHZ7FVVq1ZROtURwfbtTlG")
 KATEX_FONTS = CDN + "katex@0.19.1/dist/fonts/"
 MERMAID_JS = (CDN + "mermaid@13.0.0/dist/mermaid.min.js", "sha384-TxQHtmX41zT7+Usuq2Lc2q3Scx8O5jnvSSzQp9Gc4i6ikEsihcZ8gi3eLehP3b5F")
-PREVIEW_MAX = 80  # previews kept in memory (oldest dropped)
+PREVIEW_MAX, PREVIEW_BYTES_MAX = 80, 96 * 1024 * 1024  # previews kept in memory: how many, and how large together
 PREVIEW_CODE_MAX = 262_144  # bytes of HTML / Mermaid code per preview (the limit jcode uses for inline HTML)
 PDF_MAX = 30 * 1024 * 1024
 PREVIEWS: dict[str, tuple[str, bytes, bool]] = {}  # id -> (kind, content, dark)
@@ -18,7 +18,7 @@ PREVIEWS: dict[str, tuple[str, bytes, bool]] = {}  # id -> (kind, content, dark)
 def preview_put(kind: str, data: bytes, dark: bool = True) -> str:
     pid = secrets.token_urlsafe(24)  # unguessable: the URL itself is the permission (no token in the frame)
     PREVIEWS[pid] = (kind, data, dark)
-    while len(PREVIEWS) > PREVIEW_MAX:
+    while len(PREVIEWS) > 1 and (len(PREVIEWS) > PREVIEW_MAX or sum(len(p[1]) for p in PREVIEWS.values()) > PREVIEW_BYTES_MAX):
         PREVIEWS.pop(next(iter(PREVIEWS)))
     return pid
 
@@ -88,7 +88,8 @@ def pdf_view(path: Path, rel: str, size: int) -> dict[str, Any]:
         data = path.read_bytes()
     except OSError as e:
         return {"ok": False, "error": T(f"Can't read the file: {e}", f"File tidak bisa dibaca: {e}")}
-    return {"ok": True, "path": rel, "pdf": "/preview/" + preview_put("pdf", data), "size": size}
+    # nama file di ujung URL: judul di penampil PDF dan nama saat diunduh, bukan id acak
+    return {"ok": True, "path": rel, "pdf": f"/preview/{preview_put('pdf', data)}/{urllib.parse.quote(path.name)}", "size": size}
 
 
 # ---------- formulas: $…$, $$…$$, \(…\), \[…\] become elements the page renders with KaTeX ----------

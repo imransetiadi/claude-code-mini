@@ -191,6 +191,7 @@ class UIInputMixin:
             if raw in seen:
                 continue
             seen.add(raw)
+            shown = rich_escape(raw)  # app/[id]/page.tsx: [id] is part of the name, not a colour tag
             p = self.abs_path(raw)
             try:
                 if p.is_file():
@@ -200,20 +201,20 @@ class UIInputMixin:
                     with p.open("rb") as fh:  # file berukuran GB tidak dimuat seluruhnya ke memori
                         data = fh.read(MAX_MENTION_BYTES + 1)
                     if b"\0" in data[:8000]:
-                        console.print(T(f"[dim]  ⎿ @{raw}: binary file, only its path is mentioned[/]",
-                                        f"[dim]  ⎿ @{raw}: file biner, cuma path-nya yang disebut[/]"))
+                        console.print(T(f"[dim]  ⎿ @{shown}: binary file, only its path is mentioned[/]",
+                                        f"[dim]  ⎿ @{shown}: file biner, cuma path-nya yang disebut[/]"))
                         continue
                     text = data[:MAX_MENTION_BYTES].decode("utf-8", "replace")
                     cut = T("\n…(truncated)…", "\n…(dipotong)…") if len(data) > MAX_MENTION_BYTES else ""
                     blocks.append(f'<file path="{raw}">\n{text}{cut}\n</file>')
-                    console.print(T(f"[dim]  ⎿ Attaching @{raw} ({len(text.splitlines())} lines)[/]",
-                                    f"[dim]  ⎿ Melampirkan @{raw} ({len(text.splitlines())} baris)[/]"))
+                    console.print(T(f"[dim]  ⎿ Attaching @{shown} ({len(text.splitlines())} lines)[/]",
+                                    f"[dim]  ⎿ Melampirkan @{shown} ({len(text.splitlines())} baris)[/]"))
                 elif p.is_dir():
                     names = sorted(x.name + ("/" if x.is_dir() else "") for x in p.iterdir()
                                    if x.name not in (".git", "node_modules", "__pycache__"))
                     blocks.append(f'<directory path="{raw}">\n' + "\n".join(names[:300]) + "\n</directory>")
-                    console.print(T(f"[dim]  ⎿ Attaching the listing of @{raw} ({len(names)} items)[/]",
-                                    f"[dim]  ⎿ Melampirkan isi folder @{raw} ({len(names)} item)[/]"))
+                    console.print(T(f"[dim]  ⎿ Attaching the listing of @{shown} ({len(names)} items)[/]",
+                                    f"[dim]  ⎿ Melampirkan isi folder @{shown} ({len(names)} item)[/]"))
             except OSError:
                 continue
         if not blocks:

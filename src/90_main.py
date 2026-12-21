@@ -105,8 +105,10 @@ def main() -> None:
     p.add_argument("repo", nargs="?", default=".", help=T("repo folder to work in (default: current folder)",
                                                           "folder repo yang dikerjakan (default: folder sekarang)"))
     p.add_argument("--model", default=DEFAULT_MODEL,
-                   help=T(f"Claude model or alias {'/'.join(MODEL_ALIASES)} (default: {DEFAULT_MODEL})",
-                          f"model Claude atau alias {'/'.join(MODEL_ALIASES)} (default: {DEFAULT_MODEL})"))
+                   help=T(f"Claude model or alias {'/'.join(MODEL_FAMILIES)}, an older version such as opus-5.5, or a full id "
+                          f"(default: {DEFAULT_MODEL})",
+                          f"model Claude atau alias {'/'.join(MODEL_FAMILIES)}, versi lama seperti opus-5.5, atau id lengkap "
+                          f"(default: {DEFAULT_MODEL})"))
     p.add_argument("--mode", default="acceptEdits", choices=MODES,
                    help=T("initial permission mode (default: acceptEdits)", "mode izin awal (default: acceptEdits)"))
     p.add_argument("--effort", choices=EFFORTS, help=T("how hard Claude thinks (default: model default)",
@@ -260,8 +262,7 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
         p.error(T("--host and --allow-host only work with --gui", "--host dan --allow-host hanya untuk --gui"))
     if args.yolo:
         args.mode = "bypassPermissions"
-    args.model_alias = args.model.lower() if args.model.lower() in MODEL_ALIASES else None
-    args.model = MODEL_ALIASES.get(args.model.lower(), args.model)
+    args.model, args.model_alias = resolve_model(args.model)
 
     repo = Path(args.repo).expanduser().resolve()
     if not repo.is_dir():
@@ -309,7 +310,7 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
         console.print(
             Panel.fit(
                 f"[bold]⚛ claude-code-mini[/] [dim](Claude Code via API key)[/]\n"
-                f"📂 {repo}\n"
+                f"📂 {rich_escape(str(repo))}\n"
                 f"🤖 {args.model} · mode: {args.mode}"
                 + (f" · effort: {args.effort}" if args.effort else "")
                 + (f" · budget: ${args.budget}" if args.budget else "")
@@ -383,18 +384,18 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
         sys.exit(1)
     except StartFailed as e:
         console.print(T(
-            f"[red]✗ The Claude Code engine failed to start:[/] {clip(str(e), 300)}\n"
+            f"[red]✗ The Claude Code engine failed to start:[/] {rich_escape(clip(str(e), 300))}\n"
             "[dim]Check: internet/proxy connection to api.anthropic.com, a valid ANTHROPIC_API_KEY, "
             f"then update with: {self_command()} --setup\n"
             "Error details from the Claude engine (if any) are shown above this message.[/]",
-            f"[red]✗ Mesin Claude Code gagal start:[/] {clip(str(e), 300)}\n"
+            f"[red]✗ Mesin Claude Code gagal start:[/] {rich_escape(clip(str(e), 300))}\n"
             "[dim]Cek: koneksi internet/proxy ke api.anthropic.com, ANTHROPIC_API_KEY valid, "
             f"lalu update dengan: {self_command()} --setup\n"
             "Detail error dari mesin Claude (kalau ada) tampil di atas pesan ini.[/]"
         ))
         sys.exit(1)
     except ClaudeSDKError as e:
-        console.print(T(f"[red]SDK error: {e}[/]", f"[red]Error SDK: {e}[/]"))
+        console.print(T(f"[red]SDK error: {rich_escape(str(e))}[/]", f"[red]Error SDK: {rich_escape(str(e))}[/]"))
         sys.exit(1)
     except KeyboardInterrupt:
         if args.print:  # dihentikan sebelum giliran selesai (mis. saat menyambung): bukan sukses
