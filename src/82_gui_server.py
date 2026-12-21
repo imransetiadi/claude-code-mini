@@ -16,8 +16,9 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
             "X-Content-Type-Options": "nosniff", "Cross-Origin-Opener-Policy": "same-origin",
             "Cross-Origin-Resource-Policy": "same-origin",
             "Permissions-Policy": "camera=(), microphone=(self), geolocation=(), payment=(), usb=()",
-            "Content-Security-Policy": (f"default-src 'none'; {scripts}style-src 'unsafe-inline'; "
-                                        "img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; "
+            "Content-Security-Policy": (f"default-src 'none'; {scripts.replace('; ', ' ' + KATEX_JS[0] + '; ') if scripts else ''}"
+                                        f"style-src 'unsafe-inline' {KATEX_CSS[0]}; img-src 'self' data: blob:; "
+                                        f"font-src 'self' {KATEX_FONTS}; connect-src 'self'; frame-src 'self'; "
                                         "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"),
         }
 
@@ -136,6 +137,16 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
             "Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff",
             "Content-Security-Policy": "default-src 'none'", "Content-Disposition": "inline"})
 
+    async def preview(request: Any) -> Any:
+        """A diagram, HTML preview or PDF (84_gui_preview). No token: the long random id is the permission, so the
+        sandboxed frame never sees the token."""
+        if not host_ok(request):
+            return PlainTextResponse("forbidden", status_code=403)
+        out = preview_response(str(request.path_params.get("pid") or ""))
+        if out is None:
+            return PlainTextResponse("not found", status_code=404)
+        return Response(out[0], media_type=out[1], headers=out[2])
+
     async def font(request: Any) -> Any:
         """Huruf GUI (Geist). Tanpa token: isinya publik dan tidak mengandung data user."""
         if not host_ok(request):
@@ -147,7 +158,7 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
         return Response(base64.b64decode(data), media_type="font/woff2", headers={
             "Cache-Control": "public, max-age=604800, immutable", "X-Content-Type-Options": "nosniff"})
 
-    return Starlette(routes=[Route("/", page), Route("/events", events), Route("/upload", upload_file), Route("/font/{name}", font),
+    return Starlette(routes=[Route("/", page), Route("/events", events), Route("/upload", upload_file), Route("/font/{name}", font), Route("/preview/{pid}", preview),
                              Route("/api/{action}", api, methods=["POST"])])
 
 
@@ -331,6 +342,7 @@ class GuiApp:
         _CONSOLE_VAR.set(slot.console)  # semua output percakapan ini (dan task turunannya) ke tab-nya sendiri
         ui, hub = slot.ui, slot.hub
         ticker = asyncio.ensure_future(status_ticker(ui, hub))
+        sleeper = asyncio.ensure_future(hibernate_watch(ui))
         try:
             if cont and not rid:  # -c: lembar riwayat percakapan terakhir ikut ditampilkan
                 latest = await asyncio.to_thread(session_infos, self.repo, 1)
@@ -339,9 +351,12 @@ class GuiApp:
             if rid:
                 ui.new_view("resume", rid)
             while True:
+                ui.awake_since = time.time()
                 action = await session(ui, rid, cont)
                 cont = False
                 done, rid = after_session(ui, action, self.repo)
+                if isinstance(action, tuple) and action[0] == "sleep":
+                    await hibernate_wait(ui)
                 if done:  # /exit (tombol Keluar) dari percakapan mana pun menutup seluruh GUI
                     self.finish()
                     return
@@ -355,6 +370,7 @@ class GuiApp:
             self.finish(e)
         finally:
             ticker.cancel()
+            sleeper.cancel()
 
     def finish(self, err: BaseException | None = None) -> None:
         if err is not None and self.error is None:
@@ -387,6 +403,7 @@ class GuiApp:
                         "worktree": (ui.worktree or {}).get("name", ""),
                         "folder": "" if ui.repo == self.repo or ui.worktree else ui.repo.name,  # another project
                         "busy": bool(ui.busy() or ui.auto_running()), "asking": bool(ui.waiters),
+                        "sleeping": bool(getattr(ui, "sleeping", False)),
                         "tasks": len(ui.running_bg()), "cost": f"${ui.cost_total:.4f}"})
         return out
 
@@ -669,6 +686,10 @@ def after_session(ui: UI, action: Any, repo: Path) -> tuple[bool, str | None]:
                             "[dim]✻ Percakapan baru dimulai (konteks lama dibuang"
                             + (f' · goal "{goal}" ikut dibatalkan' if had_goal else "") + ")[/]"))
         return False, None
+    if isinstance(action, tuple) and action[0] == "branch":  # /fork
+        return after_branch(ui, action[1])
+    if isinstance(action, tuple) and action[0] == "sleep":  # GUI: idle, Claude process stopped; resumes on the next message
+        return False, action[1]
     if isinstance(action, tuple) and action[0] == "fork":  # /edit: cabang baru sampai sebelum pesan yang diedit
         cost = ui.cost_total
         fork = getattr(ui, "fork_at", None)

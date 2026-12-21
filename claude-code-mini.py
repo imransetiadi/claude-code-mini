@@ -939,7 +939,7 @@ def setup() -> None:
 
 # Versi rilis (GitHub Releases, tag vX.Y.Z, CHANGELOG.md). Dinaikkan saat rilis; workflow release memastikan tag dan
 # angka ini sama. --update tetap membandingkan isi file (sha), jadi perbaikan di main juga sampai ke user.
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 GITHUB_REPO = "imransetiadi/claude-code-mini"
 UPDATE_FILE = DATA_DIR / "update-check.json"
 
@@ -2230,6 +2230,7 @@ try:
     from rich.padding import Padding
     from rich.panel import Panel
     from rich.spinner import Spinner
+    from rich.table import Table
     from rich.text import Text
 except ImportError:
     sys.exit(T(f"Library 'rich' is not installed. Run: {PY_CMD} claude-code-mini.py --setup",
@@ -2524,8 +2525,8 @@ def _texts_commands() -> None:
                    "total biaya sesi ini"),
         "/budget": T("daily and monthly spending limits ( /budget day 5 · /budget month 50 · /budget day off )",
                      "batas biaya harian dan bulanan ( /budget day 5 · /budget month 50 · /budget day off )"),
-        "/notify": T("phone notifications through ntfy, Telegram or a webhook ( /notify ntfy:topic · test · off )",
-                     "notifikasi ke ponsel lewat ntfy, Telegram, atau webhook ( /notify ntfy:topik · test · off )"),
+        "/notify": T("notifications through ntfy, Telegram, e-mail or a webhook ( /notify ntfy:topic · email:you@x.com · test · off )",
+                     "notifikasi lewat ntfy, Telegram, e-mail, atau webhook ( /notify ntfy:topik · email:kamu@x.com · test · off )"),
         "/btw": T("ask a side question without interrupting Claude; it can read files but changes nothing ( /btw what does X do? )",
                   "tanya hal sampingan tanpa mengganggu Claude; boleh membaca file, tidak mengubah apa pun ( /btw X itu untuk apa? )"),
         "/catchup": T("what happened in your other conversations and background tasks since you last looked",
@@ -2534,6 +2535,14 @@ def _texts_commands() -> None:
                     "selalu tanya sebelum command berbahaya seperti rm -rf ~ atau git push --force, di semua mode ( /guard on · off )"),
         "/poke": T("nudge Claude when it stops with todos unfinished ( /poke on · off )",
                    "dorong Claude kalau berhenti dengan todo belum selesai ( /poke on · off )"),
+        "/fork": T("branch the conversation: carry on in a copy, the original stays as it is in the history",
+                   "cabangkan percakapan: lanjut di salinannya, yang asli tetap utuh di riwayat"),
+        "/autoreview": T("a second model reviews each turn's changes in the background ( /autoreview on · off · now )",
+                         "model kedua meninjau perubahan tiap giliran di latar ( /autoreview on · off · now )"),
+        "/wrapped": T("your usage summary: busiest day, streak, favourite model ( /wrapped week · month · year · all · save )",
+                      "rekap pemakaianmu: hari tersibuk, hari beruntun, model favorit ( /wrapped minggu · bulan · tahun · semua · simpan )"),
+        "/speak": T("GUI: read every answer aloud ( /speak on · off )",
+                    "GUI: bacakan setiap jawaban ( /speak on · off )"),
         "/context": T("context window usage",
                       "pemakaian context window"),
         "/copy": T("copy Claude's last answer ( /copy 2 = code block number 2 )",
@@ -2675,7 +2684,7 @@ GOAL_CLEAR_ALIASES = {"batal", "hapus"}
 
 # Perintah lokal yang aman dijalankan saat Claude sedang bekerja (cuma membaca status / tidak menyentuh percakapan).
 IMMEDIATE_COMMANDS = {"/help", "/tasks", "/status", "/cost", "/allow", "/stop", "/mode", "/copy", "/limit", "/btw",
-                      "/catchup", "/guard", "/poke"}
+                      "/catchup", "/guard", "/poke", "/autoreview", "/wrapped", "/speak"}
 DRAIN = object()  # hasil khusus prompt: ditutup sementara untuk memproses antrean (bukan ketikan user)
 
 
@@ -6662,6 +6671,7 @@ async def turn_job(client: ClaudeSDKClient, ui: UI, to_send: str, label: str) ->
         await goal_after_turn(client, ui)
         while await poke_after_turn(client, ui):  # Claude stopped with todos left: nudge it (at most POKE_MAX times)
             pass
+        await autoreview_after_turn(ui)  # /autoreview: a second model looks over the changes, in the background
     except asyncio.CancelledError:
         raise
     except Exception as e:  # WrongAuthSource / mesin Claude mati -> loop utama yang menangani (recover)
@@ -7415,6 +7425,9 @@ def notify_parse(raw: str) -> dict[str, str] | None:
     if low.startswith("ntfy:") and not low.startswith("ntfy://"):
         topic = raw[5:].strip().strip("/")
         return {"kind": "ntfy", "url": "https://ntfy.sh/", "topic": topic} if re.fullmatch(r"[\w-]{1,64}", topic) else None
+    if low.startswith(("email:", "mailto:")):  # e-mail through the SMTP server in CCMINI_SMTP_URL
+        to = raw.split(":", 1)[1].strip()
+        return {"kind": "email", "url": "", "to": to} if re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+", to) else None
     if low.startswith("telegram:"):
         token, _, chat = raw[9:].strip().rpartition("/")
         if re.fullmatch(r"\d+:[\w-]{20,}", token) and re.fullmatch(r"-?\d+|@\w+", chat):
@@ -7443,6 +7456,9 @@ def notify_label(raw: str) -> str:
     p = notify_parse(raw)
     if p is None:
         return T("(not a valid address)", "(alamat tidak sah)")
+    if p["kind"] == "email":
+        user, _, dom = p["to"].partition("@")
+        return f"e-mail ({user[:2]}…@{dom})"
     host = urllib.parse.urlsplit(p["url"]).hostname or "?"
     return {"ntfy": f"ntfy ({host})", "telegram": "Telegram", "slack": "Slack", "discord": "Discord"}.get(p["kind"], f"webhook ({host})")
 
@@ -7452,6 +7468,8 @@ def notify_send(raw: str, title: str, text: str, event: str = "event") -> str:
     p = notify_parse(raw)
     if p is None:
         return T("the address isn't valid", "alamatnya tidak sah")
+    if p["kind"] == "email":
+        return email_send(p["to"], title, text)
     if p["kind"] == "ntfy":
         body: dict[str, Any] = {"topic": p["topic"], "title": title, "message": text,
                                 "tags": [{"done": "white_check_mark", "ask": "lock", "budget": "moneybag"}.get(event, "bell")]}
@@ -7475,6 +7493,63 @@ def notify_send(raw: str, title: str, text: str, event: str = "event") -> str:
         return f"HTTP {e.code}"
     except (OSError, ValueError) as e:
         return clip(oneline(str(getattr(e, "reason", e)) or type(e).__name__), 120)
+
+
+def smtp_settings() -> dict[str, Any] | None:
+    """CCMINI_SMTP_URL=smtps://user:password@smtp.example.com:465 (or smtp://…:587 for STARTTLS) -> settings; None if unset
+    or malformed. CCMINI_SMTP_FROM overrides the sender (default: the user name when it is an address)."""
+    raw = os.environ.get("CCMINI_SMTP_URL", "").strip()
+    if not raw:
+        return None
+    try:
+        u = urllib.parse.urlsplit(raw)
+        port = u.port
+    except ValueError:
+        return None
+    if u.scheme not in ("smtp", "smtps") or not u.hostname:
+        return None
+    user = urllib.parse.unquote(u.username or "")
+    sender = os.environ.get("CCMINI_SMTP_FROM", "").strip() or (user if "@" in user else f"claude-code-mini@{u.hostname}")
+    return {"ssl": u.scheme == "smtps", "host": u.hostname, "port": port or (465 if u.scheme == "smtps" else 587),
+            "user": user, "password": urllib.parse.unquote(u.password or ""), "from": sender}
+
+
+def email_send(to: str, title: str, text: str) -> str:
+    """One notification e-mail. "" when sent, otherwise what went wrong (never the password)."""
+    s = smtp_settings()
+    if s is None:
+        return T("set CCMINI_SMTP_URL first, e.g. smtps://you%40gmail.com:app-password@smtp.gmail.com:465",
+                 "atur CCMINI_SMTP_URL dulu, mis. smtps://kamu%40gmail.com:app-password@smtp.gmail.com:465")
+    import smtplib
+    import ssl
+    from email.message import EmailMessage
+
+    msg = EmailMessage()
+    msg["Subject"], msg["From"], msg["To"] = title, s["from"], to
+    msg.set_content(text + "\n\n— claude-code-mini")
+    try:
+        ctx = ssl.create_default_context()
+        if s["ssl"]:
+            server: Any = smtplib.SMTP_SSL(s["host"], s["port"], timeout=NOTIFY_TIMEOUT, context=ctx)
+        else:
+            server = smtplib.SMTP(s["host"], s["port"], timeout=NOTIFY_TIMEOUT)
+        with server:
+            if not s["ssl"]:
+                server.ehlo()
+                if server.has_extn("starttls"):
+                    server.starttls(context=ctx)
+                    server.ehlo()
+                elif s["user"] and s["host"] not in ("localhost", "127.0.0.1", "::1"):
+                    return T("the server offers no STARTTLS; refusing to send the password unencrypted",
+                             "server tidak menawarkan STARTTLS; kata sandi tidak dikirim tanpa enkripsi")
+            if s["user"]:
+                server.login(s["user"], s["password"])
+            server.send_message(msg)
+        return ""
+    except smtplib.SMTPAuthenticationError:
+        return T("the SMTP server rejected the user name or password", "server SMTP menolak nama user atau kata sandinya")
+    except (smtplib.SMTPException, OSError, ValueError) as e:
+        return clip(oneline(str(e) or type(e).__name__), 120)
 
 
 def phone_notify(ui: Any, event: str, text: str) -> None:
@@ -7512,12 +7587,14 @@ def notify_command(ui: Any, arg: str) -> None:
         else:
             console.print(T("Phone notifications are off.", "Notifikasi ponsel belum dipasang."))
         console.print(T("[dim]Set an address: /notify ntfy:my-secret-topic (the free ntfy app) · /notify telegram:<bot token>/<chat id> "
-                        "· /notify https://… (Slack, Discord or any webhook that takes JSON).\nYou get a message when a turn "
+                        "· /notify https://… (Slack, Discord or any webhook that takes JSON) · /notify email:you@example.com "
+                        "(needs CCMINI_SMTP_URL).\nYou get a message when a turn "
                         f"of {BELL_AFTER}s or more finishes, when Claude needs your permission, when an API limit resets, when CI "
                         "or a background run ends, and when a spending limit is reached. It carries the folder name and the "
                         "status only, never your messages or code.[/]",
                         "[dim]Pasang alamat: /notify ntfy:topik-rahasia-saya (aplikasi ntfy, gratis) · /notify telegram:<token bot>/<chat id> "
-                        "· /notify https://… (Slack, Discord, atau webhook apa pun yang menerima JSON).\nKamu dikabari saat giliran "
+                        "· /notify https://… (Slack, Discord, atau webhook apa pun yang menerima JSON) · /notify email:kamu@contoh.com "
+                        "(perlu CCMINI_SMTP_URL).\nKamu dikabari saat giliran "
                         f"yang berjalan {BELL_AFTER} detik atau lebih selesai, saat Claude butuh izin, saat limit API reset, saat CI "
                         "atau tugas latar selesai, dan saat batas biaya tercapai. Isinya hanya nama folder dan status, "
                         "tidak pernah pesan atau kodemu.[/]"))
@@ -7537,11 +7614,16 @@ def notify_command(ui: Any, arg: str) -> None:
                              f"[green]✓ Terkirim ke {rich_escape(notify_label(cur))}.[/] Cek ponselmu."))
         return
     if notify_parse(word) is None:
-        console.print(T("[yellow]That isn't an address I can send to.[/] Use ntfy:<topic>, telegram:<bot token>/<chat id>, or an "
-                        "http(s) webhook URL.",
-                        "[yellow]Alamat itu tidak bisa dipakai.[/] Gunakan ntfy:<topik>, telegram:<token bot>/<chat id>, atau URL "
-                        "webhook http(s)."))
+        console.print(T("[yellow]That isn't an address I can send to.[/] Use ntfy:<topic>, telegram:<bot token>/<chat id>, "
+                        "email:<address> or an http(s) webhook URL.",
+                        "[yellow]Alamat itu tidak bisa dipakai.[/] Gunakan ntfy:<topik>, telegram:<token bot>/<chat id>, "
+                        "email:<alamat>, atau URL webhook http(s)."))
         return
+    if notify_parse(word)["kind"] == "email" and smtp_settings() is None:  # type: ignore[index]
+        console.print(T("[yellow]E-mail needs an SMTP server:[/] set CCMINI_SMTP_URL, e.g. "
+                        "smtps://you%40gmail.com:app-password@smtp.gmail.com:465 [dim](saved anyway; /notify test once it's set)[/]",
+                        "[yellow]E-mail perlu server SMTP:[/] atur CCMINI_SMTP_URL, mis. "
+                        "smtps://kamu%40gmail.com:app-password@smtp.gmail.com:465 [dim](tetap disimpan; /notify test setelah diatur)[/]"))
     save_pref("notify_url", word)
     with contextlib.suppress(OSError):
         PREFS_FILE.chmod(0o600)  # alamatnya memuat topik / token: hanya pemiliknya yang boleh membaca
@@ -9634,7 +9716,10 @@ def build_options(ui: UI, resume_id: str | None = None, continue_last: bool = Fa
     if a.budget:
         kwargs["max_budget_usd"] = a.budget
     fork = getattr(ui, "fork_at", None)
-    if resume_id and fork:  # /edit: cabang baru dari titik sebelum pesan yang diedit (percakapan aslinya utuh)
+    if resume_id and getattr(ui, "fork_next", False):  # /fork: a copy of the conversation; the original stays as it is
+        kwargs["resume"], kwargs["fork_session"] = resume_id, True
+        ui.fork_next = False  # type: ignore[attr-defined]
+    elif resume_id and fork:  # /edit: cabang baru dari titik sebelum pesan yang diedit (percakapan aslinya utuh)
         kwargs["resume"], kwargs["fork_session"] = resume_id, True
         kwargs["resume_session_at"], kwargs["resume_drops_turn"] = fork
         ui.fork_at, ui.fork_used = None, True  # type: ignore[attr-defined]
@@ -11329,24 +11414,24 @@ async def cmd_poke(client: Any, ui: UI, arg: str) -> Any:
 
 
 # ---------- 4. /btw: a side question ----------
-async def btw_ask(ui: Any, question: str) -> tuple[str, float]:
+async def btw_ask(ui: Any, question: str, model: str | None = None, fork: bool = True, tools: bool = True) -> tuple[str, float]:
     """Ask in a separate Claude process that forks the current conversation (so it knows the context) and may only
     read files. The fork is deleted afterwards, so it doesn't show up in the history."""
     async def deny(tool: str, inp: dict[str, Any], ctx: Any) -> Any:
         return PermissionResultDeny(message=T("Side questions can only read files.", "Pertanyaan sampingan hanya boleh membaca file."))
 
     a = ui.args
-    kwargs: dict[str, Any] = dict(cwd=str(ui.repo), model=a.model, system_prompt={"type": "preset", "preset": "claude_code"},
-                                  setting_sources=setting_sources(a), allowed_tools=["Read", "Glob", "Grep"],
+    kwargs: dict[str, Any] = dict(cwd=str(ui.repo), model=model or a.model, system_prompt={"type": "preset", "preset": "claude_code"},
+                                  setting_sources=setting_sources(a), allowed_tools=["Read", "Glob", "Grep"] if tools else [],
                                   disallowed_tools=["Write", "Edit", "MultiEdit", "NotebookEdit", "Bash", "PowerShell",
-                                                    "Task", "Agent"],
-                                  permission_mode="default", can_use_tool=deny, max_turns=8, stderr=on_cli_stderr)
-    if ui.session_id:
+                                                    "Task", "Agent", *([] if tools else ["Read", "Glob", "Grep", "WebFetch", "WebSearch", "TodoWrite"])],
+                                  permission_mode="default", can_use_tool=deny, max_turns=8 if tools else 3, stderr=on_cli_stderr)
+    if ui.session_id and fork:
         kwargs.update(resume=ui.session_id, fork_session=True)
     prompt = T("Side question from the user. Answer briefly. Don't change anything and don't continue the main task; "
                "this answer is not part of it.\n\n",
                "Pertanyaan sampingan dari user. Jawab singkat. Jangan mengubah apa pun dan jangan melanjutkan tugas "
-               "utama; jawaban ini bukan bagian darinya.\n\n") + question
+               "utama; jawaban ini bukan bagian darinya.\n\n") + question if fork else question
     client = ClaudeSDKClient(options=ClaudeAgentOptions(**kwargs))
     texts: list[str] = []
     cost, fork_id = 0.0, ""
@@ -11367,7 +11452,7 @@ async def btw_ask(ui: Any, question: str) -> tuple[str, float]:
     finally:
         with contextlib.suppress(Exception):
             await client.disconnect()
-        if ui.session_id and fork_id and fork_id != ui.session_id and delete_session is not None:
+        if fork_id and fork_id != ui.session_id and delete_session is not None:
             with contextlib.suppress(Exception):
                 await asyncio.to_thread(delete_session, fork_id, str(ui.repo))
     return (texts[-1] if texts else ""), cost
@@ -11591,6 +11676,309 @@ def notify_conflicts(ui: Any, full: str) -> None:
                             "[dim]Claude diberi tahu bersama pesanmu berikutnya.[/]"))
         finally:
             _CONSOLE_VAR.reset(token)
+# ---------- more ideas from jcode: /fork, /autoreview, /wrapped, /speak, idle hibernation (GUI) ----------
+AUTOREVIEW_MODEL = "claude-haiku-5-5"  # quick and cheap: the review only reads a diff
+AUTOREVIEW_DIFF_MAX = 60_000  # bytes of diff sent for review
+HIBERNATE_DEFAULT_MIN = 30.0
+SLEEP = object()  # GUI prompt item: an idle conversation's Claude process should stop until the next message
+
+
+class Hibernate(Exception):
+    """Raised by the GUI prompt so the session loop stops its Claude process; the conversation resumes on the next
+    message."""
+
+
+# ---------- /fork: a branch of the conversation ----------
+@command("/fork")
+async def cmd_fork(client: Any, ui: UI, arg: str) -> Any:
+    if not ui.session_id:
+        console.print(T("[dim]Nothing to branch yet: send a message first.[/]", "[dim]Belum ada yang bisa dicabangkan: kirim pesan dulu.[/]"))
+        return None
+    if not confirm_drop_tasks(ui, T("branching the conversation", "mencabangkan percakapan")):
+        return None
+    return ("branch", ui.session_id)
+
+
+def after_branch(ui: Any, sid: str) -> tuple[bool, str | None]:
+    """after_session for /fork: the same history in view; the next Claude process starts a copy of the conversation."""
+    cost = ui.cost_total
+    ui.reset()
+    ui.cost_base = cost
+    ui.pending_context.clear()
+    ui.fork_next = True
+    ui.new_view("resume", sid)
+    console.print(T("[dim]⑂ Branched: you are now in a copy of the conversation. The original stays as it was in the "
+                    "history (/resume).[/]",
+                    "[dim]⑂ Dicabangkan: sekarang kamu di salinan percakapan ini. Aslinya tetap utuh di riwayat (/resume).[/]"))
+    return False, sid
+
+
+# ---------- /autoreview: a second model looks over each turn's changes ----------
+def autoreview_enabled() -> bool:
+    env = os.environ.get("CCMINI_AUTOREVIEW", "").strip().lower()
+    if env:
+        return env not in ("0", "off", "false", "no")
+    return bool(load_prefs().get("autoreview", False))
+
+
+def autoreview_prompt(label: str, diff: str, cut: bool) -> str:
+    return T("Review this change for real bugs only: wrong logic, crashes, security holes, data loss, missed edge "
+             "cases. Skip style. Reply in at most 6 short bullet points, each naming the file. If nothing is wrong, reply "
+             "exactly: LGTM",
+             "Tinjau perubahan ini hanya untuk bug nyata: logika salah, crash, celah keamanan, data hilang, kasus tepi "
+             "yang terlewat. Abaikan gaya. Jawab paling banyak 6 butir singkat, masing-masing menyebut filenya. Kalau "
+             "tidak ada masalah, jawab persis: LGTM") + \
+        f"\n\n{T('The user asked', 'User meminta')}: {clip(oneline(label), 300)}\n\n```diff\n{diff}\n```" + \
+        (T("\n(the diff was truncated)", "\n(diff dipotong)") if cut else "")
+
+
+async def autoreview_job(ui: Any, turn: tuple[str, str, str]) -> None:
+    a, b, label = turn
+    try:
+        diff, cut = await asyncio.to_thread(git_diff_text, ui.repo, a, b, (), AUTOREVIEW_DIFF_MAX)
+        if not diff.strip():
+            return
+        answer, cost = await btw_ask(ui, autoreview_prompt(label, diff, cut), model=AUTOREVIEW_MODEL, fork=False, tools=False)
+    except WrongAuthSource:
+        await ui.say(T("[red]✗ Auto-review stopped: Claude Code wasn't using ANTHROPIC_API_KEY.[/]",
+                       "[red]✗ Review otomatis dihentikan: Claude Code tidak memakai ANTHROPIC_API_KEY.[/]"))
+        return
+    except Exception as e:
+        await ui.say(T(f"[yellow]⚠ Auto-review failed: {rich_escape(clip(str(e), 200))}[/]",
+                       f"[yellow]⚠ Review otomatis gagal: {rich_escape(clip(str(e), 200))}[/]"))
+        return
+    if cost > 0:
+        ui.cost_base += cost
+        log_cost(cost, AUTOREVIEW_MODEL, ui.repo)
+    clean = answer.strip().upper().startswith("LGTM")
+    if clean:
+        await ui.say(T(f"[green]🔎 Auto-review: no problems found[/] [dim]· {model_name(AUTOREVIEW_MODEL)} · ${cost:.4f}[/]",
+                       f"[green]🔎 Review otomatis: tidak ada masalah[/] [dim]· {model_name(AUTOREVIEW_MODEL)} · ${cost:.4f}[/]"))
+        return
+    await ui.say(Panel(Markdown(answer or T("(no answer)", "(tidak ada jawaban)")),
+                       title=T("🔎 Auto-review of the last changes", "🔎 Review otomatis perubahan terakhir"),
+                       title_align="left", border_style="yellow",
+                       subtitle=f"{model_name(AUTOREVIEW_MODEL)} · ${cost:.4f}", subtitle_align="right"))
+
+
+async def autoreview_after_turn(ui: Any) -> None:
+    """After a turn that changed files (in a git repository): start a review in the background."""
+    if not autoreview_enabled() or ui.interrupted or budget_over():
+        return
+    task = getattr(ui, "turn_diff_task", None)
+    if task is not None:
+        with contextlib.suppress(Exception):
+            await asyncio.shield(task)
+    turn = ui.last_turn
+    if not turn or turn == getattr(ui, "reviewed_turn", None):
+        return
+    ui.reviewed_turn = turn
+    job = asyncio.ensure_future(autoreview_job(ui, turn))
+    ui.btw_tasks.add(job)
+    job.add_done_callback(ui.btw_tasks.discard)
+
+
+@command("/autoreview")
+async def cmd_autoreview(client: Any, ui: UI, arg: str) -> Any:
+    word = arg.strip().lower()
+    if word in ("on", "nyala", "off", "mati"):
+        save_pref("autoreview", word in ("on", "nyala"))
+    elif word in ("now", "sekarang"):
+        if not ui.last_turn:
+            console.print(T("[dim]No changes from the last turn to review.[/]", "[dim]Tidak ada perubahan dari giliran terakhir untuk ditinjau.[/]"))
+            return None
+        console.print(T("[dim]🔎 Reviewing the last turn's changes in the background…[/]", "[dim]🔎 Meninjau perubahan giliran terakhir di latar…[/]"))
+        ui.reviewed_turn = ui.last_turn
+        job = asyncio.ensure_future(autoreview_job(ui, ui.last_turn))
+        ui.btw_tasks.add(job)
+        job.add_done_callback(ui.btw_tasks.discard)
+        return None
+    on = autoreview_enabled()
+    console.print(T(f"🔎 Auto-review after each turn that changes files: [bold]{'on' if on else 'off'}[/] [dim]· "
+                    f"{model_name(AUTOREVIEW_MODEL)} reads the diff in the background (costs a little) · /autoreview on|off "
+                    "(saved) · /autoreview now[/]",
+                    f"🔎 Review otomatis setelah giliran yang mengubah file: [bold]{'nyala' if on else 'mati'}[/] [dim]· "
+                    f"{model_name(AUTOREVIEW_MODEL)} membaca diff-nya di latar (sedikit berbiaya) · /autoreview on|off "
+                    "(tersimpan) · /autoreview now[/]"))
+    return None
+
+
+# ---------- /wrapped: a summary of your usage ----------
+def usage_rows(since: float = 0.0) -> list[dict[str, Any]]:
+    rows = []
+    with contextlib.suppress(OSError):
+        for line in COST_LOG.read_text(encoding="utf-8").splitlines():
+            try:
+                r = json.loads(line)
+                if isinstance(r, dict) and float(r.get("t", 0)) >= since:
+                    rows.append(r)
+            except (ValueError, TypeError):
+                continue
+    return rows
+
+
+def wrapped_stats(rows: list[dict[str, Any]], now: float | None = None) -> dict[str, Any]:
+    """Totals, busiest day, longest streak of active days, favourite model, project and hour."""
+    now = now or time.time()
+    days: dict[str, float] = {}
+    hours: dict[int, int] = {}
+    models: dict[str, int] = {}
+    repos: dict[str, int] = {}
+    tok = {"in": 0, "out": 0, "cr": 0, "cw": 0}
+    cost = 0.0
+    for r in rows:
+        try:
+            t, c = float(r["t"]), float(r.get("cost") or 0)
+        except (KeyError, TypeError, ValueError):
+            continue
+        d = datetime.fromtimestamp(t)
+        key = d.strftime("%Y-%m-%d")
+        days[key] = days.get(key, 0.0) + c
+        hours[d.hour] = hours.get(d.hour, 0) + 1
+        m = model_name(str(r.get("model") or "?"))
+        models[m] = models.get(m, 0) + 1
+        repo = str(r.get("repo") or "?")
+        repos[repo] = repos.get(repo, 0) + 1
+        cost += c
+        for k in tok:
+            with contextlib.suppress(TypeError, ValueError):
+                tok[k] += int(r.get(k) or 0)
+    streak = best = 0
+    prev = None
+    for key in sorted(days):
+        cur = datetime.strptime(key, "%Y-%m-%d").date()
+        streak = streak + 1 if prev is not None and (cur - prev).days == 1 else 1
+        best, prev = max(best, streak), cur
+    top = lambda d: max(d.items(), key=lambda kv: kv[1]) if d else None  # noqa: E731
+    total_in = tok["in"] + tok["cr"] + tok["cw"]
+    return {"turns": sum(hours.values()), "cost": cost, "days": len(days), "streak": best,
+            "busiest": top(days), "model": top(models), "repo": top(repos), "repos": len(repos),
+            "hour": top(hours), "tokens_in": total_in, "tokens_out": tok["out"],
+            "cache_pct": tok["cr"] * 100 // total_in if total_in else 0}
+
+
+def wrapped_text(s: dict[str, Any], label: str) -> list[tuple[str, str]]:
+    if not s["turns"]:
+        return []
+    rows = [(T("Paid turns", "Giliran berbayar"), f"{s['turns']:,}"),
+            (T("Spent", "Biaya"), f"${s['cost']:.2f}"),
+            (T("Active days", "Hari aktif"), f"{s['days']} · " + T(f"longest streak {s['streak']} days", f"beruntun terpanjang {s['streak']} hari"))]
+    if s["busiest"]:
+        day, c = s["busiest"]
+        rows.append((T("Busiest day", "Hari tersibuk"), f"{day} · ${c:.2f}"))
+    if s["hour"]:
+        h = s["hour"][0]
+        rows.append((T("Favourite hour", "Jam favorit"), f"{h:02d}:00–{(h + 1) % 24:02d}:00"))
+    if s["model"]:
+        rows.append((T("Most used model", "Model terfavorit"), f"{s['model'][0]} · {s['model'][1]:,}×"))
+    if s["repo"]:
+        rows.append((T("Top project", "Proyek teratas"), f"{s['repo'][0]} · {s['repo'][1]:,}× "
+                     + T(f"(of {s['repos']})", f"(dari {s['repos']})")))
+    if s["tokens_in"]:
+        rows.append((T("Tokens", "Token"), f"↑ {fmt_tokens(s['tokens_in'])} · ↓ {fmt_tokens(s['tokens_out'])} · "
+                     + T(f"{s['cache_pct']}% read from cache (≈90% cheaper)", f"{s['cache_pct']}% dibaca dari cache (≈90% lebih murah)")))
+    return rows
+
+
+WRAPPED_PERIODS = {"week": 7, "minggu": 7, "month": 30, "bulan": 30, "year": 365, "tahun": 365, "all": 0, "semua": 0}
+
+
+@command("/wrapped")
+async def cmd_wrapped(client: Any, ui: UI, arg: str) -> Any:
+    words = arg.lower().split()
+    days = next((WRAPPED_PERIODS[w] for w in words if w in WRAPPED_PERIODS), 30)
+    since = time.time() - days * 86400 if days else 0.0
+    label = (T(f"last {days} days", f"{days} hari terakhir") if days else T("all time", "sepanjang waktu"))
+    stats = await asyncio.to_thread(lambda: wrapped_stats(usage_rows(since)))
+    rows = wrapped_text(stats, label)
+    if not rows:
+        console.print(T(f"[dim]No paid turns recorded on this computer ({label}).[/]",
+                        f"[dim]Belum ada giliran berbayar yang tercatat di komputer ini ({label}).[/]"))
+        return None
+    table = Table.grid(padding=(0, 2))
+    table.add_column(style="dim")
+    table.add_column()
+    for k, v in rows:
+        table.add_row(k, rich_escape(v))
+    console.print(Panel(table, title=T(f"🎁 Your claude-code-mini wrapped · {label}", f"🎁 Rekap claude-code-mini kamu · {label}"),
+                        title_align="left", border_style="magenta",
+                        subtitle=T("/wrapped week|month|year|all · save", "/wrapped minggu|bulan|tahun|semua · simpan"),
+                        subtitle_align="right"))
+    if any(w in ("save", "simpan") for w in words):
+        md = [f"# claude-code-mini wrapped · {label}", ""] + [f"- **{k}:** {v}" for k, v in rows] + [
+            "", T("_Only totals from this computer; no messages or code._", "_Hanya angka total dari komputer ini; tanpa pesan atau kode._")]
+        out = ui.repo / f"ccmini-wrapped-{datetime.now():%Y%m%d}.md"
+        try:
+            out.write_text("\n".join(md) + "\n", encoding="utf-8")
+            console.print(T(f"[green]✓ Saved to[/] {rich_escape(str(out))}", f"[green]✓ Disimpan ke[/] {rich_escape(str(out))}"))
+        except OSError as e:
+            console.print(T(f"[red]✗ Couldn't save it: {e}[/]", f"[red]✗ Tidak bisa disimpan: {e}[/]"))
+    return None
+
+
+# ---------- /speak: read answers aloud (GUI) ----------
+@command("/speak")
+async def cmd_speak(client: Any, ui: UI, arg: str) -> Any:
+    if not getattr(ui, "gui", False):
+        console.print(T("[dim]/speak works in the GUI (claude-code-mini --gui), which reads answers with the browser's voice.[/]",
+                        "[dim]/speak berlaku di GUI (claude-code-mini --gui), yang membacakan jawaban dengan suara browser.[/]"))
+        return None
+    word = arg.strip().lower()
+    if word in ("on", "nyala", "off", "mati"):
+        save_pref("speak", word in ("on", "nyala"))
+    on = bool(load_prefs().get("speak", False))
+    ui.hub.emit("speak", {"on": on})
+    console.print(T(f"🔊 Read every answer aloud: [bold]{'on' if on else 'off'}[/] [dim]· the 🔊 Listen button under an "
+                    "answer reads just that one · /speak on|off (saved)[/]",
+                    f"🔊 Bacakan setiap jawaban: [bold]{'nyala' if on else 'mati'}[/] [dim]· tombol 🔊 Dengar di bawah "
+                    "jawaban membacakan jawaban itu saja · /speak on|off (tersimpan)[/]"))
+    return None
+
+
+# ---------- GUI: idle conversations stop their Claude process to save memory ----------
+def hibernate_minutes() -> float:
+    try:
+        return max(float(os.environ.get("CCMINI_HIBERNATE_MIN", HIBERNATE_DEFAULT_MIN)), 0.0)
+    except ValueError:
+        return HIBERNATE_DEFAULT_MIN
+
+
+def hibernate_ready(ui: Any, now: float, limit_s: float) -> bool:
+    """Nothing would be lost by stopping this conversation's Claude process now."""
+    if limit_s <= 0 or getattr(ui, "sleeping", False) or ui.client is None:
+        return False
+    if ui.busy() or ui.auto_running() or ui.waiters or ui.running_bg() or ui.btw_tasks or ui.goal or ui.prompt.queue:
+        return False
+    return now - max(ui.last_activity, getattr(ui, "awake_since", 0.0)) >= limit_s
+
+
+async def hibernate_watch(ui: Any) -> None:
+    limit = hibernate_minutes() * 60
+    if limit <= 0:
+        return
+    step = min(60.0, max(limit / 4, 0.5))
+    while True:
+        await asyncio.sleep(step)
+        if hibernate_ready(ui, time.time(), limit):
+            ui.prompt.submit(SLEEP)
+
+
+async def hibernate_wait(ui: Any) -> None:
+    """The process has stopped: wait for the next message (it stays queued and goes to the resumed process)."""
+    ui.sleeping = True
+    box = ui.prompt._box()
+    try:
+        while True:
+            item = await box.get()
+            if item is SLEEP or item is DRAIN or isinstance(item, BaseException):
+                continue
+            box.put_nowait(item)
+            return
+    finally:
+        ui.sleeping = False
+        ui.awake_since = time.time()
+    
+
 async def session(ui: UI, resume_id: str | None, continue_last: bool = False) -> Any:
     """Satu proses Claude. Return "exit", "clear", "recover" (error), atau ("resume", id)."""
     # asyncio.run (Python 3.11+) membatalkan seluruh sesi saat Ctrl+C; kita mau perilaku klasik:
@@ -11726,6 +12114,9 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
                 continue
             except WrongAuthSource:
                 raise
+            except Hibernate:  # GUI: idle for a while; the process stops and the conversation resumes on the next message
+                LOG.info("percakapan menganggur: proses Claude dihentikan sampai pesan berikutnya")
+                return ("sleep", ui.session_id)
             except Exception as e:  # mesin Claude mati saat user di prompt (dilempar lewat prompt.abort)
                 console.print(T("\n[red]✗ Error:[/] ", "\n[red]✗ Terjadi error:[/] ") + f"{explain_error(e, ui.args.buffer_mb)}")
                 return "recover"
@@ -12184,6 +12575,18 @@ main { flex: 1; overflow-y: auto; position: relative; scroll-behavior: smooth; }
   font: 400 12px/16px var(--sans); box-shadow: var(--shadow); pointer-events: none; }
 .codewrap > .cpy { position: absolute; top: 8px; right: 8px; opacity: .7; }
 .codewrap:hover > .cpy, .codewrap > .cpy:focus-visible, .codewrap > .cpy.ok { opacity: 1; }
+/* Mermaid diagrams, HTML previews, formulas, Markdown and PDF files (ideas from jcode) */
+.codewrap > .cpy.pvbtn { right: 48px; width: auto; padding: 0 10px; gap: 6px; font: 500 12px/16px var(--sans); opacity: .85; }
+.codewrap > .pvbtn::after { right: 0; }
+iframe.pv { display: block; width: 100%; height: 120px; margin: 0 0 8px; border: 1px solid var(--border); border-radius: 12px;
+  background: transparent; color-scheme: normal; }
+iframe.pv.html { background: #fff; }
+.codewrap:has(> iframe.pv.mermaid:not([hidden])) > pre[hidden] + .cpy { top: 16px; }
+.md .math-d { display: block; margin: 8px 0; overflow-x: auto; overflow-y: hidden; text-align: center; }
+.md .math:not(.done) { font-family: var(--mono); color: var(--muted); }
+.mdfile { padding: 4px 16px 16px; }
+.mdswitch { align-self: flex-end; margin: 0 0 8px auto; width: auto !important; padding: 0 10px; gap: 6px; font: 500 12px/16px var(--sans); }
+iframe.pdfview { display: block; width: 100%; height: calc(100vh - 140px); border: 0; border-radius: 8px; background: var(--raised); }
 .reply { display: flex; flex-direction: column; gap: 4px; }
 .reply .acts { display: flex; gap: 4px; opacity: .45; transition: opacity var(--t-ui); }
 .reply:hover .acts, .reply .acts:focus-within { opacity: 1; }
@@ -13348,7 +13751,7 @@ const ICON_BRANCH = '<svg class="ic br" viewBox="0 0 256 256" fill="currentColor
 const ICON_EDIT = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M227.31,73.37,182.63,28.68a16,16,0,0,0-22.63,0L36.69,152A15.86,15.86,0,0,0,32,163.31V208a16,16,0,0,0,16,16H92.69A15.86,15.86,0,0,0,104,219.31L227.31,96a16,16,0,0,0,0-22.63ZM92.69,208H48V163.31l88-88L180.69,120ZM192,108.68,147.31,64l24-24L216,84.68Z"/></svg>';
 const LOGO_S = document.querySelector(".brand .logo").outerHTML.replace('class="logo"', 'class="logo" aria-hidden="true"');
 const LOGO = '<svg class="logo" viewBox="0 0 256 256" aria-hidden="true"><path class="lo" d="M96 52L30 128L96 204M160 52L226 128L160 204" stroke-width="32" stroke-linecap="round" stroke-linejoin="round"/><circle class="la" cx="128" cy="128" r="34"/></svg>';  // logo (layar kosong); sumbernya tools/logo.py
-const ICONS = {"folder-simple": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M216,72H130.67L102.93,51.2a16.12,16.12,0,0,0-9.6-3.2H40A16,16,0,0,0,24,64V200a16,16,0,0,0,16,16H216.89A15.13,15.13,0,0,0,232,200.89V88A16,16,0,0,0,216,72Zm0,128H40V64H93.33L123.2,86.4A8,8,0,0,0,128,88h88Z\"/></svg>", "lock-simple": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M208,80H176V56a48,48,0,0,0-96,0V80H48A16,16,0,0,0,32,96V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V96A16,16,0,0,0,208,80ZM96,56a32,32,0,0,1,64,0V80H96ZM208,208H48V96H208V208Z\"/></svg>", "question": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M140,180a12,12,0,1,1-12-12A12,12,0,0,1,140,180ZM128,72c-22.06,0-40,16.15-40,36v4a8,8,0,0,0,16,0v-4c0-11,10.77-20,24-20s24,9,24,20-10.77,20-24,20a8,8,0,0,0-8,8v8a8,8,0,0,0,16,0v-.72c18.24-3.35,32-17.9,32-35.28C168,88.15,150.06,72,128,72Zm104,56A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z\"/></svg>", "list-checks": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M224,128a8,8,0,0,1-8,8H128a8,8,0,0,1,0-16h88A8,8,0,0,1,224,128ZM128,72h88a8,8,0,0,0,0-16H128a8,8,0,0,0,0,16Zm88,112H128a8,8,0,0,0,0,16h88a8,8,0,0,0,0-16ZM82.34,42.34,56,68.69,45.66,58.34A8,8,0,0,0,34.34,69.66l16,16a8,8,0,0,0,11.32,0l32-32A8,8,0,0,0,82.34,42.34Zm0,64L56,132.69,45.66,122.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32,0l32-32a8,8,0,0,0-11.32-11.32Zm0,64L56,196.69,45.66,186.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32,0l32-32a8,8,0,0,0-11.32-11.32Z\"/></svg>", "file-text": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M213.66,82.34l-56-56A8,8,0,0,0,152,24H56A16,16,0,0,0,40,40V216a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V88A8,8,0,0,0,213.66,82.34ZM160,51.31,188.69,80H160ZM200,216H56V40h88V88a8,8,0,0,0,8,8h48V216Zm-32-80a8,8,0,0,1-8,8H96a8,8,0,0,1,0-16h64A8,8,0,0,1,168,136Zm0,32a8,8,0,0,1-8,8H96a8,8,0,0,1,0-16h64A8,8,0,0,1,168,168Z\"/></svg>", "image": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40Zm0,16V158.75l-26.07-26.06a16,16,0,0,0-22.63,0l-20,20-44-44a16,16,0,0,0-22.62,0L40,149.37V56ZM40,172l52-52,80,80H40Zm176,28H194.63l-36-36,20-20L216,181.38V200ZM144,100a12,12,0,1,1,12,12A12,12,0,0,1,144,100Z\"/></svg>", "play": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M232.4,114.49,88.32,26.35a16,16,0,0,0-16.2-.3A15.86,15.86,0,0,0,64,39.87V216.13A15.94,15.94,0,0,0,80,232a16.07,16.07,0,0,0,8.36-2.35L232.4,141.51a15.81,15.81,0,0,0,0-27ZM80,215.94V40l143.83,88Z\"/></svg>", "check": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M229.66,77.66l-128,128a8,8,0,0,1-11.32,0l-56-56a8,8,0,0,1,11.32-11.32L96,188.69,218.34,66.34a8,8,0,0,1,11.32,11.32Z\"/></svg>", "git-pull-request": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M104,64A32,32,0,1,0,64,95v66a32,32,0,1,0,16,0V95A32.06,32.06,0,0,0,104,64ZM56,64A16,16,0,1,1,72,80,16,16,0,0,1,56,64ZM88,192a16,16,0,1,1-16-16A16,16,0,0,1,88,192Zm120-31V110.63a23.85,23.85,0,0,0-7-17L163.31,56H192a8,8,0,0,0,0-16H144a8,8,0,0,0-8,8V96a8,8,0,0,0,16,0V67.31L189.66,105a8,8,0,0,1,2.34,5.66V161a32,32,0,1,0,16,0Zm-8,47a16,16,0,1,1,16-16A16,16,0,0,1,200,208Z\"/></svg>", "magnifying-glass": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z\"/></svg>", "stop": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M200,40H56A16,16,0,0,0,40,56V200a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V56A16,16,0,0,0,200,40Zm0,160H56V56H200V200Z\"/></svg>", "target": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M221.87,83.16A104.1,104.1,0,1,1,195.67,49l22.67-22.68a8,8,0,0,1,11.32,11.32l-96,96a8,8,0,0,1-11.32-11.32l27.72-27.72a40,40,0,1,0,17.87,31.09,8,8,0,1,1,16-.9,56,56,0,1,1-22.38-41.65L184.3,60.39a87.88,87.88,0,1,0,23.13,29.67,8,8,0,0,1,14.44-6.9Z\"/></svg>", "arrow-counter-clockwise": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M224,128a96,96,0,0,1-94.71,96H128A95.38,95.38,0,0,1,62.1,197.8a8,8,0,0,1,11-11.63A80,80,0,1,0,71.43,71.39a3.07,3.07,0,0,1-.26.25L44.59,96H72a8,8,0,0,1,0,16H24a8,8,0,0,1-8-8V56a8,8,0,0,1,16,0V85.8L60.25,60A96,96,0,0,1,224,128Z\"/></svg>", "warning-circle": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm-8-80V80a8,8,0,0,1,16,0v56a8,8,0,0,1-16,0Zm20,36a12,12,0,1,1-12-12A12,12,0,0,1,140,172Z\"/></svg>", "check-circle": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z\"/></svg>", "paperclip": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M209.66,122.34a8,8,0,0,1,0,11.32l-82.05,82a56,56,0,0,1-79.2-79.21L147.67,35.73a40,40,0,1,1,56.61,56.55L105,193A24,24,0,1,1,71,159L154.3,74.38A8,8,0,1,1,165.7,85.6L82.39,170.31a8,8,0,1,0,11.27,11.36L192.93,81A24,24,0,1,0,159,47L59.76,147.68a40,40,0,1,0,56.53,56.62l82.06-82A8,8,0,0,1,209.66,122.34Z\"/></svg>", "map-pin": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M128,64a40,40,0,1,0,40,40A40,40,0,0,0,128,64Zm0,64a24,24,0,1,1,24-24A24,24,0,0,1,128,128Zm0-112a88.1,88.1,0,0,0-88,88c0,31.4,14.51,64.68,42,96.25a254.19,254.19,0,0,0,41.45,38.3,8,8,0,0,0,9.18,0A254.19,254.19,0,0,0,174,200.25c27.45-31.57,42-64.85,42-96.25A88.1,88.1,0,0,0,128,16Zm0,206c-16.53-13-72-60.75-72-118a72,72,0,0,1,144,0C200,161.23,144.53,209,128,222Z\"/></svg>", "git-diff": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M112,152a8,8,0,0,0-8,8v28.69L66.34,151A8,8,0,0,1,64,145.37V95a32,32,0,1,0-16,0v50.38a23.85,23.85,0,0,0,7,17L92.69,200H64a8,8,0,0,0,0,16h48a8,8,0,0,0,8-8V160A8,8,0,0,0,112,152ZM40,64A16,16,0,1,1,56,80,16,16,0,0,1,40,64Zm168,97V110.63a23.85,23.85,0,0,0-7-17L163.31,56H192a8,8,0,0,0,0-16H144a8,8,0,0,0-8,8V96a8,8,0,0,0,16,0V67.31L189.66,105a8,8,0,0,1,2.34,5.66V161a32,32,0,1,0,16,0Zm-8,47a16,16,0,1,1,16-16A16,16,0,0,1,200,208Z\"/></svg>", "info": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm16-40a8,8,0,0,1-8,8,16,16,0,0,1-16-16V128a8,8,0,0,1,0-16,16,16,0,0,1,16,16v40A8,8,0,0,1,144,176ZM112,84a12,12,0,1,1,12,12A12,12,0,0,1,112,84Z\"/></svg>", "x": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z\"/></svg>"};
+const ICONS = {"speaker-high": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M155.51,24.81a8,8,0,0,0-8.42.88L77.25,80H32A16,16,0,0,0,16,96v64a16,16,0,0,0,16,16H77.25l69.84,54.31A8,8,0,0,0,160,224V32A8,8,0,0,0,155.51,24.81ZM32,96H72v64H32ZM144,207.64,88,164.09V91.91l56-43.55Zm54-106.08a40,40,0,0,1,0,52.88,8,8,0,0,1-12-10.58,24,24,0,0,0,0-31.72,8,8,0,0,1,12-10.58ZM248,128a79.9,79.9,0,0,1-20.37,53.34,8,8,0,0,1-11.92-10.67,64,64,0,0,0,0-85.33,8,8,0,1,1,11.92-10.67A79.83,79.83,0,0,1,248,128Z\"/></svg>", "folder-simple": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M216,72H130.67L102.93,51.2a16.12,16.12,0,0,0-9.6-3.2H40A16,16,0,0,0,24,64V200a16,16,0,0,0,16,16H216.89A15.13,15.13,0,0,0,232,200.89V88A16,16,0,0,0,216,72Zm0,128H40V64H93.33L123.2,86.4A8,8,0,0,0,128,88h88Z\"/></svg>", "lock-simple": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M208,80H176V56a48,48,0,0,0-96,0V80H48A16,16,0,0,0,32,96V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V96A16,16,0,0,0,208,80ZM96,56a32,32,0,0,1,64,0V80H96ZM208,208H48V96H208V208Z\"/></svg>", "question": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M140,180a12,12,0,1,1-12-12A12,12,0,0,1,140,180ZM128,72c-22.06,0-40,16.15-40,36v4a8,8,0,0,0,16,0v-4c0-11,10.77-20,24-20s24,9,24,20-10.77,20-24,20a8,8,0,0,0-8,8v8a8,8,0,0,0,16,0v-.72c18.24-3.35,32-17.9,32-35.28C168,88.15,150.06,72,128,72Zm104,56A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z\"/></svg>", "list-checks": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M224,128a8,8,0,0,1-8,8H128a8,8,0,0,1,0-16h88A8,8,0,0,1,224,128ZM128,72h88a8,8,0,0,0,0-16H128a8,8,0,0,0,0,16Zm88,112H128a8,8,0,0,0,0,16h88a8,8,0,0,0,0-16ZM82.34,42.34,56,68.69,45.66,58.34A8,8,0,0,0,34.34,69.66l16,16a8,8,0,0,0,11.32,0l32-32A8,8,0,0,0,82.34,42.34Zm0,64L56,132.69,45.66,122.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32,0l32-32a8,8,0,0,0-11.32-11.32Zm0,64L56,196.69,45.66,186.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32,0l32-32a8,8,0,0,0-11.32-11.32Z\"/></svg>", "file-text": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M213.66,82.34l-56-56A8,8,0,0,0,152,24H56A16,16,0,0,0,40,40V216a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V88A8,8,0,0,0,213.66,82.34ZM160,51.31,188.69,80H160ZM200,216H56V40h88V88a8,8,0,0,0,8,8h48V216Zm-32-80a8,8,0,0,1-8,8H96a8,8,0,0,1,0-16h64A8,8,0,0,1,168,136Zm0,32a8,8,0,0,1-8,8H96a8,8,0,0,1,0-16h64A8,8,0,0,1,168,168Z\"/></svg>", "image": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40Zm0,16V158.75l-26.07-26.06a16,16,0,0,0-22.63,0l-20,20-44-44a16,16,0,0,0-22.62,0L40,149.37V56ZM40,172l52-52,80,80H40Zm176,28H194.63l-36-36,20-20L216,181.38V200ZM144,100a12,12,0,1,1,12,12A12,12,0,0,1,144,100Z\"/></svg>", "play": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M232.4,114.49,88.32,26.35a16,16,0,0,0-16.2-.3A15.86,15.86,0,0,0,64,39.87V216.13A15.94,15.94,0,0,0,80,232a16.07,16.07,0,0,0,8.36-2.35L232.4,141.51a15.81,15.81,0,0,0,0-27ZM80,215.94V40l143.83,88Z\"/></svg>", "check": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M229.66,77.66l-128,128a8,8,0,0,1-11.32,0l-56-56a8,8,0,0,1,11.32-11.32L96,188.69,218.34,66.34a8,8,0,0,1,11.32,11.32Z\"/></svg>", "git-pull-request": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M104,64A32,32,0,1,0,64,95v66a32,32,0,1,0,16,0V95A32.06,32.06,0,0,0,104,64ZM56,64A16,16,0,1,1,72,80,16,16,0,0,1,56,64ZM88,192a16,16,0,1,1-16-16A16,16,0,0,1,88,192Zm120-31V110.63a23.85,23.85,0,0,0-7-17L163.31,56H192a8,8,0,0,0,0-16H144a8,8,0,0,0-8,8V96a8,8,0,0,0,16,0V67.31L189.66,105a8,8,0,0,1,2.34,5.66V161a32,32,0,1,0,16,0Zm-8,47a16,16,0,1,1,16-16A16,16,0,0,1,200,208Z\"/></svg>", "magnifying-glass": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M229.66,218.34l-50.07-50.06a88.11,88.11,0,1,0-11.31,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z\"/></svg>", "stop": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M200,40H56A16,16,0,0,0,40,56V200a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V56A16,16,0,0,0,200,40Zm0,160H56V56H200V200Z\"/></svg>", "target": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M221.87,83.16A104.1,104.1,0,1,1,195.67,49l22.67-22.68a8,8,0,0,1,11.32,11.32l-96,96a8,8,0,0,1-11.32-11.32l27.72-27.72a40,40,0,1,0,17.87,31.09,8,8,0,1,1,16-.9,56,56,0,1,1-22.38-41.65L184.3,60.39a87.88,87.88,0,1,0,23.13,29.67,8,8,0,0,1,14.44-6.9Z\"/></svg>", "arrow-counter-clockwise": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M224,128a96,96,0,0,1-94.71,96H128A95.38,95.38,0,0,1,62.1,197.8a8,8,0,0,1,11-11.63A80,80,0,1,0,71.43,71.39a3.07,3.07,0,0,1-.26.25L44.59,96H72a8,8,0,0,1,0,16H24a8,8,0,0,1-8-8V56a8,8,0,0,1,16,0V85.8L60.25,60A96,96,0,0,1,224,128Z\"/></svg>", "warning-circle": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm-8-80V80a8,8,0,0,1,16,0v56a8,8,0,0,1-16,0Zm20,36a12,12,0,1,1-12-12A12,12,0,0,1,140,172Z\"/></svg>", "check-circle": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M173.66,98.34a8,8,0,0,1,0,11.32l-56,56a8,8,0,0,1-11.32,0l-24-24a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35A8,8,0,0,1,173.66,98.34ZM232,128A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z\"/></svg>", "paperclip": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M209.66,122.34a8,8,0,0,1,0,11.32l-82.05,82a56,56,0,0,1-79.2-79.21L147.67,35.73a40,40,0,1,1,56.61,56.55L105,193A24,24,0,1,1,71,159L154.3,74.38A8,8,0,1,1,165.7,85.6L82.39,170.31a8,8,0,1,0,11.27,11.36L192.93,81A24,24,0,1,0,159,47L59.76,147.68a40,40,0,1,0,56.53,56.62l82.06-82A8,8,0,0,1,209.66,122.34Z\"/></svg>", "map-pin": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M128,64a40,40,0,1,0,40,40A40,40,0,0,0,128,64Zm0,64a24,24,0,1,1,24-24A24,24,0,0,1,128,128Zm0-112a88.1,88.1,0,0,0-88,88c0,31.4,14.51,64.68,42,96.25a254.19,254.19,0,0,0,41.45,38.3,8,8,0,0,0,9.18,0A254.19,254.19,0,0,0,174,200.25c27.45-31.57,42-64.85,42-96.25A88.1,88.1,0,0,0,128,16Zm0,206c-16.53-13-72-60.75-72-118a72,72,0,0,1,144,0C200,161.23,144.53,209,128,222Z\"/></svg>", "git-diff": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M112,152a8,8,0,0,0-8,8v28.69L66.34,151A8,8,0,0,1,64,145.37V95a32,32,0,1,0-16,0v50.38a23.85,23.85,0,0,0,7,17L92.69,200H64a8,8,0,0,0,0,16h48a8,8,0,0,0,8-8V160A8,8,0,0,0,112,152ZM40,64A16,16,0,1,1,56,80,16,16,0,0,1,40,64Zm168,97V110.63a23.85,23.85,0,0,0-7-17L163.31,56H192a8,8,0,0,0,0-16H144a8,8,0,0,0-8,8V96a8,8,0,0,0,16,0V67.31L189.66,105a8,8,0,0,1,2.34,5.66V161a32,32,0,1,0,16,0Zm-8,47a16,16,0,1,1,16-16A16,16,0,0,1,200,208Z\"/></svg>", "info": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216Zm16-40a8,8,0,0,1-8,8,16,16,0,0,1-16-16V128a8,8,0,0,1,0-16,16,16,0,0,1,16,16v40A8,8,0,0,1,144,176ZM112,84a12,12,0,1,1,12,12A12,12,0,0,1,112,84Z\"/></svg>", "x": "<svg class=\"ic\" viewBox=\"0 0 256 256\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z\"/></svg>"};
 ICONS["pencil-simple"] = '<svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M227.31,73.37,182.63,28.68a16,16,0,0,0-22.63,0L36.69,152A15.86,15.86,0,0,0,32,163.31V208a16,16,0,0,0,16,16H92.69A15.86,15.86,0,0,0,104,219.31L227.31,96a16,16,0,0,0,0-22.63ZM92.69,208H48V163.31l88-88L180.69,120ZM192,108.68,147.31,64l24-24L216,84.68Z"/></svg>';
 ICONS["eye"] = '<svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M247.31,124.76c-.35-.79-8.82-19.58-27.65-38.41C194.57,61.26,162.88,48,128,48S61.43,61.26,36.34,86.35C17.51,105.18,9,124,8.69,124.76a8,8,0,0,0,0,6.5c.35.79,8.82,19.57,27.65,38.4C61.43,194.74,93.12,208,128,208s66.57-13.26,91.66-38.34c18.83-18.83,27.3-37.61,27.65-38.4A8,8,0,0,0,247.31,124.76ZM128,192c-30.78,0-57.67-11.19-79.93-33.25A133.47,133.47,0,0,1,25,128,133.33,133.33,0,0,1,48.07,97.25C70.33,75.19,97.22,64,128,64s57.67,11.19,79.93,33.25A133.46,133.46,0,0,1,231.05,128C223.84,141.46,192.43,192,128,192Zm0-112a48,48,0,1,0,48,48A48.05,48.05,0,0,0,128,80Zm0,80a32,32,0,1,1,32-32A32,32,0,0,1,128,160Z"/></svg>';
 const icon = (name) => ICONS[name] || "";
@@ -13649,6 +14052,101 @@ function retryBtn(text) {
   b.onclick = () => { b.remove(); sendCmd(text); };
   return b;
 }
+// ---------- formulas (KaTeX), Mermaid diagrams and HTML previews (ideas from jcode) ----------
+let katexLoad = null;
+function loadKatex() {  // one pinned file from the CDN, checked against its hash; loaded only when an answer has a formula
+  if (window.katex) return Promise.resolve(window.katex);
+  if (katexLoad) return katexLoad;
+  const k = st.katex;
+  if (!k) return Promise.reject(new Error("no katex"));
+  katexLoad = new Promise((ok, fail) => {
+    const css = document.createElement("link"); css.rel = "stylesheet"; css.href = k.css; css.integrity = k.css_sri; css.crossOrigin = "anonymous";
+    document.head.appendChild(css);
+    const s = document.createElement("script"); s.src = k.js; s.integrity = k.js_sri; s.crossOrigin = "anonymous";
+    s.onload = () => window.katex ? ok(window.katex) : fail(new Error("katex"));
+    s.onerror = () => { katexLoad = null; fail(new Error("katex")); };
+    document.head.appendChild(s);
+  });
+  return katexLoad;
+}
+function renderMath(root) {
+  const els = root.querySelectorAll(".math:not(.done)");
+  if (!els.length) return;
+  loadKatex().then(k => els.forEach(el => {
+    const tex = el.textContent;
+    try { k.render(tex, el, { displayMode: el.classList.contains("math-d"), throwOnError: false, output: "htmlAndMathml" }); el.classList.add("done"); el.title = tex; }
+    catch (e) { /* the TeX source stays visible */ }
+  })).catch(() => els.forEach(el => { el.title = t("Formula (the renderer couldn't be loaded; are you offline?)", "Rumus (penggambarnya tidak bisa dimuat; sedang offline?)"); }));
+}
+function isDark() {
+  const m = getComputedStyle(document.body).backgroundColor.match(/\d+/g);
+  return !m || (Number(m[0]) * 0.299 + Number(m[1]) * 0.587 + Number(m[2]) * 0.114) < 128;
+}
+function previewFrame(url, title, cls) {
+  const f = mk("iframe", "pv" + (cls ? " " + cls : ""));
+  f.setAttribute("sandbox", "allow-scripts"); f.setAttribute("referrerpolicy", "no-referrer");
+  f.title = title; f.loading = "lazy"; f.src = url;
+  return f;
+}
+window.addEventListener("message", (e) => {  // a preview frame says how tall it is (nothing else is read from it)
+  if (!e.data || e.data.ccmPreview !== 1 || typeof e.data.h !== "number") return;
+  const f = [...document.querySelectorAll("iframe.pv")].find(x => x.contentWindow === e.source);
+  // exactly the content's height: a page that is 100% tall then reports the same height again (no growth loop)
+  if (f) f.style.height = Math.min(Math.max(e.data.h, 32), f.classList.contains("html") ? 900 : 1600) + "px";
+});
+async function showPreview(kind, code, wrap, pre) {
+  const r = await post("preview", { kind, code, dark: isDark() });
+  if (!r.ok) { toast(r.error || t("Couldn't show it", "Tidak bisa ditampilkan"), "err"); return null; }
+  const f = previewFrame(r.url, kind === "html" ? t("Preview of the HTML", "Pratinjau HTML") : t("Diagram", "Diagram"), kind);
+  wrap.insertBefore(f, pre);
+  return f;
+}
+function codePreview(pre, wrap) {
+  const code = pre.querySelector("code"), lang = code ? (code.className.match(/language-(\w+)/) || [])[1] : "";
+  if (lang !== "mermaid" && lang !== "html") return;
+  const src = codeText(pre);
+  let frame = null, shown = lang === "mermaid";
+  const b = mk("button", "cpy pvbtn"); b.type = "button";
+  const paint = () => {
+    const label = lang === "mermaid" ? (shown ? t("Code", "Kode") : t("Diagram", "Diagram")) : (shown ? t("Hide preview", "Tutup pratinjau") : t("Preview", "Pratinjau"));
+    b.innerHTML = icon(shown && lang === "mermaid" ? "file-text" : "play"); b.appendChild(document.createTextNode(label));
+    b.dataset.tip = lang === "html" ? t("Runs in a sealed frame: no network, no access to this page", "Jalan di bingkai tertutup: tanpa jaringan, tanpa akses ke halaman ini") : label;
+    pre.hidden = lang === "mermaid" && shown && !!frame;
+  };
+  const show = async () => {
+    if (!frame) frame = await showPreview(lang, src, wrap, pre);
+    if (frame) frame.hidden = !shown;
+    paint();
+  };
+  b.onclick = (e) => { e.stopPropagation(); shown = !shown; show(); };
+  wrap.appendChild(b); paint();
+  if (shown) show();
+}
+
+// ---------- read answers aloud (the browser's own speech) ----------
+function speakable(text) {
+  return String(text || "").replace(/```[\s\S]*?```/g, " " + t("(code)", "(kode)") + " ").replace(/`([^`]*)`/g, "$1")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[#*_>|~]/g, " ").replace(/\s+/g, " ").trim();
+}
+function speak(text) {
+  const s = window.speechSynthesis;
+  if (!s) return;
+  s.cancel();
+  const u = new SpeechSynthesisUtterance(speakable(text).slice(0, 6000));
+  u.lang = LANG === "id" ? "id-ID" : "en-US";
+  const v = s.getVoices().find(x => x.lang && x.lang.toLowerCase().startsWith(u.lang.slice(0, 2)));
+  if (v) u.voice = v;
+  s.speak(u);
+}
+function speakBtn(text) {
+  const b = mk("button", "cpy wide"); b.type = "button";
+  const tip = t("Read this answer aloud (again to stop) · /speak on reads every answer", "Bacakan jawaban ini (klik lagi untuk berhenti) · /speak on membacakan semua jawaban");
+  b.dataset.tip = tip; b.setAttribute("aria-label", tip);
+  b.innerHTML = icon("speaker-high"); b.appendChild(document.createTextNode(t("Listen", "Dengar")));
+  b.onclick = (e) => { e.stopPropagation(); if (window.speechSynthesis.speaking) window.speechSynthesis.cancel(); else speak(text); };
+  return b;
+}
+
 function dropDraft() { const d = chat.querySelector(".reply.draft"); if (d) d.remove(); }
 function showUpdate(text) {
   if (!text) return;
@@ -13747,6 +14245,7 @@ const H = {
     attachEdit(b, ev.uuid);
   },
   prefill(ev) { input.value = ev.text || ""; autosize(); input.focus(); toast(t("Edit the message, then send it", "Ubah pesannya lalu kirim"), "pencil-simple"); },
+  speak(ev) { st.speak = !!ev.on; if (!ev.on && window.speechSynthesis) window.speechSynthesis.cancel(); },
   notice(ev) { if (!replaying) { toast(ev.text, "info"); notify(ev.text, st.name || "claude-code-mini"); announce(ev.text); } },
   models(ev) { st.models = ev.models || {}; st.modelInfo = ev.model_info || {}; selects(); },
   lang(ev) {  // the language was switched (from this tab or another): labels from the server + every text on the page
@@ -13777,12 +14276,16 @@ const H = {
       pre.replaceWith(wrap); wrap.appendChild(pre);
       const n = pre.dataset.copy;
       wrap.appendChild(copyBtn(n ? t("Copy code · /copy ", "Salin kode · /copy ") + n : t("Copy code", "Salin kode"), () => codeText(pre)));
+      codePreview(pre, wrap);
     });
+    renderMath(d);
     box.appendChild(d);
     if (ev.text) {
       answers.push(ev.text);
       const acts = mk("div", "acts");
       acts.appendChild(copyBtn(t("Copy answer · /copy", "Salin jawaban · /copy"), () => ev.text, t("Copy", "Salin")));
+      if (window.speechSynthesis) acts.appendChild(speakBtn(ev.text));
+      if (st.speak && !replaying) speak(ev.text);
       if (lastUserText && !lastUserText.startsWith("/")) acts.appendChild(retryBtn(lastUserText));
       box.appendChild(acts);
     }
@@ -13996,6 +14499,7 @@ function handle(ev) {
     st.modes = ev.modes || {}; st.cycle = ev.cycle || []; st.models = ev.models || {}; st.efforts = ev.efforts || {};
     st.modelInfo = ev.model_info || {};
     st.name = ev.name || "";
+    st.katex = ev.katex || null; st.speak = !!ev.speak;
     staticLabels();
     $("repo").innerHTML = icon("folder-simple"); $("repo").appendChild(document.createTextNode(ev.repo)); $("repo").title = ev.repo;
     showUpdate(ev.update);
@@ -14975,7 +15479,7 @@ function lineNav(box) {
 }
 
 // ---------- file viewer: a path in Claude's answer (or in the Changes panel) opens the file, with line numbers ----------
-const FILE_EXT = /\.(?:py|pyi|js|mjs|cjs|ts|tsx|jsx|json|md|mdx|html?|css|scss|ya?ml|toml|txt|sh|bash|ps1|go|rs|java|kt|c|h|cc|cpp|hpp|cs|rb|php|sql|swift|vue|svelte|ini|cfg|conf|xml|csv|gradle|tf|proto)$/i;
+const FILE_EXT = /\.(?:py|pyi|js|mjs|cjs|ts|tsx|jsx|json|md|mdx|html?|css|scss|ya?ml|toml|txt|sh|bash|ps1|go|rs|java|kt|c|h|cc|cpp|hpp|cs|rb|php|sql|swift|vue|svelte|ini|cfg|conf|xml|csv|gradle|tf|proto|pdf)$/i;
 function fileRef(text) {  // "src/app.py", "app.py:42", "docs/x.md:10-20" -> itself; anything else -> ""
   const s = String(text || "").trim();
   if (!s || s.length > 200 || /\s/.test(s) || /^[a-z][a-z0-9+.-]*:\/\//i.test(s)) return "";
@@ -14998,7 +15502,24 @@ async function openFile(ref) {
   const m = /:(\d+)(?:-\d+)?$/.exec(ref), line = m ? Number(m[1]) : 0;
   const r = await post("file", { path: m ? ref.slice(0, m.index) : ref });
   if (!r.ok) { toast(r.error || t("Couldn't open the file", "File tidak bisa dibuka"), "err"); return; }
+  if (r.pdf) {
+    const pb = sheet(r.path, true);
+    const f = mk("iframe", "pdfview"); f.title = r.path; f.src = r.pdf; f.setAttribute("referrerpolicy", "no-referrer");
+    pb.appendChild(f);
+    return;
+  }
   const body = sheet(r.path, true), lines = r.text.replace(/\n$/, "").split("\n");
+  let md = null;
+  if (r.html && !line) {  // Markdown: rendered first, the numbered source one click away
+    md = mk("div", "md mdfile"); md.innerHTML = r.html; links(md); renderMath(md);
+    md.querySelectorAll("pre").forEach(pre => { const w = mk("div", "codewrap"); pre.replaceWith(w); w.appendChild(pre); codePreview(pre, w); });
+    const sw = mk("button", "cpy wide mdswitch"); sw.type = "button";
+    const paint = () => { const src = md.hidden; sw.innerHTML = icon(src ? "file-text" : "list-checks");
+      sw.appendChild(document.createTextNode(src ? t("Rendered", "Tampilan") : t("Source with line numbers", "Sumber dengan nomor baris"))); };
+    sw.onclick = () => { md.hidden = !md.hidden; box.hidden = !md.hidden; paint(); };
+    body.appendChild(sw); body.appendChild(md);
+    setTimeout(paint);
+  }
   body.appendChild(mk("p", "empty-u", lines.length + t(lines.length === 1 ? " line" : " lines", " baris")
     + (r.truncated ? t(" (a large file: only the first part is shown)", " (file besar: hanya bagian awalnya yang ditampilkan)") : "")
     + t(" · click a line number to reference it in your message", " · klik nomor baris untuk merujuknya di pesan")));
@@ -15013,6 +15534,7 @@ async function openFile(ref) {
   });
   lineNav(box);
   body.appendChild(box);
+  if (md) box.hidden = true;
   const hit = line ? box.children[line - 1] : null;
   if (hit) { hit.classList.add("hit"); hit.scrollIntoView({ block: "center" }); }
 }
@@ -15612,7 +16134,10 @@ def md_html(text: str, copy_nums: list[int] | None = None) -> str:
         from markdown_it import MarkdownIt
 
         _MD = MarkdownIt("commonmark", {"html": False, "breaks": True}).enable(["table", "strikethrough"])
+    text, formulas, tag = math_protect(text)
     html = _MD.render(text)
+    if formulas:
+        html = math_restore(html, formulas, tag)
     if copy_nums:
         nums = iter(copy_nums)  # isi blok kode di-escape, jadi "<pre><code" hanya muncul sebagai tag blok kode
 
@@ -15767,9 +16292,14 @@ class WebPrompt:
             if self.queue and not self.ui.busy():  # antrean dari saat Claude bekerja
                 text = self.queue.popleft()
                 self.ui.show_user(text)
+                self.ui.awake_since = time.time()
                 return text
             item = await box.get()
             if item is DRAIN:
+                continue
+            if item is SLEEP:  # idle long enough (hibernate_watch): stop the Claude process unless something started
+                if hibernate_ready(self.ui, time.time(), hibernate_minutes() * 60):
+                    raise Hibernate()
                 continue
             if isinstance(item, BaseException):
                 raise item
@@ -15779,6 +16309,7 @@ class WebPrompt:
             if not getattr(self.ui, "slot_title", "") and not item.startswith(("/", "!", "#")):
                 self.ui.slot_title = clip(oneline(item), 80)  # judul percakapan di daftar "Sedang berjalan"
             self.ui.show_user(item)
+            self.ui.awake_since = time.time()
             return item
 
     def drain(self) -> None:
@@ -16130,6 +16661,7 @@ class WebUI(UI):
             "worktree": (self.worktree or {}).get("name", ""), "ci": self.ci_status,
             "limit": self.limit_label() if self.limit_at else "",
             "edits": edits_label(self),
+            "sleeping": bool(getattr(self, "sleeping", False)),
         }
 
     async def show_turn_changes(self, files: list[dict[str, Any]]) -> None:
@@ -16147,7 +16679,8 @@ class WebUI(UI):
     def hello(self) -> dict[str, Any]:
         return {"slot": getattr(self, "slot_id", ""), "repo": str(self.repo), "name": self.repo.name or str(self.repo), "modes": MODE_LABEL,
                 "cycle": MODE_CYCLE, **self.models_payload(), "efforts": EFFORT_LABEL, "windows": WINDOWS,
-                "update": update_notice() or "", "lang": LANG, "langs": LANGS}
+                "update": update_notice() or "", "lang": LANG, "langs": LANGS, "speak": bool(load_prefs().get("speak", False)),
+                "katex": {"js": KATEX_JS[0], "js_sri": KATEX_JS[1], "css": KATEX_CSS[0], "css_sri": KATEX_CSS[1]}}
 
     def completions(self, text: str) -> list[dict[str, str]]:
         """Saran untuk kolom chat: /perintah di awal baris, @path di mana saja."""
@@ -16277,8 +16810,9 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
             "X-Content-Type-Options": "nosniff", "Cross-Origin-Opener-Policy": "same-origin",
             "Cross-Origin-Resource-Policy": "same-origin",
             "Permissions-Policy": "camera=(), microphone=(self), geolocation=(), payment=(), usb=()",
-            "Content-Security-Policy": (f"default-src 'none'; {scripts}style-src 'unsafe-inline'; "
-                                        "img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; "
+            "Content-Security-Policy": (f"default-src 'none'; {scripts.replace('; ', ' ' + KATEX_JS[0] + '; ') if scripts else ''}"
+                                        f"style-src 'unsafe-inline' {KATEX_CSS[0]}; img-src 'self' data: blob:; "
+                                        f"font-src 'self' {KATEX_FONTS}; connect-src 'self'; frame-src 'self'; "
                                         "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"),
         }
 
@@ -16397,6 +16931,16 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
             "Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff",
             "Content-Security-Policy": "default-src 'none'", "Content-Disposition": "inline"})
 
+    async def preview(request: Any) -> Any:
+        """A diagram, HTML preview or PDF (84_gui_preview). No token: the long random id is the permission, so the
+        sandboxed frame never sees the token."""
+        if not host_ok(request):
+            return PlainTextResponse("forbidden", status_code=403)
+        out = preview_response(str(request.path_params.get("pid") or ""))
+        if out is None:
+            return PlainTextResponse("not found", status_code=404)
+        return Response(out[0], media_type=out[1], headers=out[2])
+
     async def font(request: Any) -> Any:
         """Huruf GUI (Geist). Tanpa token: isinya publik dan tidak mengandung data user."""
         if not host_ok(request):
@@ -16408,7 +16952,7 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
         return Response(base64.b64decode(data), media_type="font/woff2", headers={
             "Cache-Control": "public, max-age=604800, immutable", "X-Content-Type-Options": "nosniff"})
 
-    return Starlette(routes=[Route("/", page), Route("/events", events), Route("/upload", upload_file), Route("/font/{name}", font),
+    return Starlette(routes=[Route("/", page), Route("/events", events), Route("/upload", upload_file), Route("/font/{name}", font), Route("/preview/{pid}", preview),
                              Route("/api/{action}", api, methods=["POST"])])
 
 
@@ -16592,6 +17136,7 @@ class GuiApp:
         _CONSOLE_VAR.set(slot.console)  # semua output percakapan ini (dan task turunannya) ke tab-nya sendiri
         ui, hub = slot.ui, slot.hub
         ticker = asyncio.ensure_future(status_ticker(ui, hub))
+        sleeper = asyncio.ensure_future(hibernate_watch(ui))
         try:
             if cont and not rid:  # -c: lembar riwayat percakapan terakhir ikut ditampilkan
                 latest = await asyncio.to_thread(session_infos, self.repo, 1)
@@ -16600,9 +17145,12 @@ class GuiApp:
             if rid:
                 ui.new_view("resume", rid)
             while True:
+                ui.awake_since = time.time()
                 action = await session(ui, rid, cont)
                 cont = False
                 done, rid = after_session(ui, action, self.repo)
+                if isinstance(action, tuple) and action[0] == "sleep":
+                    await hibernate_wait(ui)
                 if done:  # /exit (tombol Keluar) dari percakapan mana pun menutup seluruh GUI
                     self.finish()
                     return
@@ -16616,6 +17164,7 @@ class GuiApp:
             self.finish(e)
         finally:
             ticker.cancel()
+            sleeper.cancel()
 
     def finish(self, err: BaseException | None = None) -> None:
         if err is not None and self.error is None:
@@ -16648,6 +17197,7 @@ class GuiApp:
                         "worktree": (ui.worktree or {}).get("name", ""),
                         "folder": "" if ui.repo == self.repo or ui.worktree else ui.repo.name,  # another project
                         "busy": bool(ui.busy() or ui.auto_running()), "asking": bool(ui.waiters),
+                        "sleeping": bool(getattr(ui, "sleeping", False)),
                         "tasks": len(ui.running_bg()), "cost": f"${ui.cost_total:.4f}"})
         return out
 
@@ -16930,6 +17480,10 @@ def after_session(ui: UI, action: Any, repo: Path) -> tuple[bool, str | None]:
                             "[dim]✻ Percakapan baru dimulai (konteks lama dibuang"
                             + (f' · goal "{goal}" ikut dibatalkan' if had_goal else "") + ")[/]"))
         return False, None
+    if isinstance(action, tuple) and action[0] == "branch":  # /fork
+        return after_branch(ui, action[1])
+    if isinstance(action, tuple) and action[0] == "sleep":  # GUI: idle, Claude process stopped; resumes on the next message
+        return False, action[1]
     if isinstance(action, tuple) and action[0] == "fork":  # /edit: cabang baru sampai sebelum pesan yang diedit
         cost = ui.cost_total
         fork = getattr(ui, "fork_at", None)
@@ -17040,6 +17594,8 @@ def view_file(repo: Path, raw: str) -> dict[str, Any]:
             data = f.read(VIEW_MAX_BYTES + 1)
     except OSError as e:
         return {"ok": False, "error": T(f"Can't read the file: {e}", f"File tidak bisa dibaca: {e}")}
+    if path.suffix.lower() == ".pdf" and data.startswith(b"%PDF"):
+        return pdf_view(path, rel.as_posix(), size)
     if b"\0" in data[:8000]:
         return {"ok": False, "error": T("This is a binary file; it can't be shown as text.",
                                         "Ini file biner; tidak bisa ditampilkan sebagai teks.")}
@@ -17047,7 +17603,10 @@ def view_file(repo: Path, raw: str) -> dict[str, Any]:
     text = data[:VIEW_MAX_BYTES].decode("utf-8", errors="replace").replace("\r\n", "\n")
     if cut:
         text = text.rsplit("\n", 1)[0]
-    return {"ok": True, "path": rel.as_posix(), "text": text, "truncated": cut, "size": size}
+    out = {"ok": True, "path": rel.as_posix(), "text": text, "truncated": cut, "size": size}
+    if path.suffix.lower() in (".md", ".markdown", ".mdx"):
+        out["html"] = md_html(text)  # shown rendered, with a switch to the numbered source
+    return out
 
 
 def patch_for(top: Path, a: str, b: str, path: str, hunk: int | None = None) -> bytes | None:
@@ -17192,7 +17751,135 @@ async def gui_extra_api(ui: Any, action: str, body: dict[str, Any]) -> dict[str,
                 "items": [{"number": i["number"], "title": clip(i["title"], 120)} for i in items or []]}
     if action == "mcp":
         return await mcp_panel(ui, body)
+    if action == "preview":  # a Mermaid diagram or an HTML code block, shown in a sandboxed frame
+        return preview_api(body)
     return None
+
+# ---------- GUI: diagrams, formulas, HTML previews, Markdown and PDF files (ideas from jcode) ----------
+# The main page keeps its strict policy (scripts only with the page's nonce). Anything that runs code of its own (a
+# Mermaid diagram, an HTML preview) is served from /preview/<id> with a sandbox policy: an opaque origin with no access
+# to the page, the token, the API or the network (only the pinned Mermaid script). KaTeX for formulas is loaded into the
+# page itself, from one pinned file with its integrity hash.
+CDN = "https://cdn.jsdelivr.net/npm/"
+KATEX_JS = (CDN + "katex@0.19.1/dist/katex.min.js", "sha384-a1WQdjRj162i159OYq041X6I4K8NenkrI09LlPmiHg0YOb7CR+wJOraXwK9abpnE")
+KATEX_CSS = (CDN + "katex@0.19.1/dist/katex.min.css", "sha384-WwGtaC6ywCHxA5cstpj/3+xIZvTez8dq2IcBQaXRkenHZ7FVVq1ZROtURwfbtTlG")
+KATEX_FONTS = CDN + "katex@0.19.1/dist/fonts/"
+MERMAID_JS = (CDN + "mermaid@13.0.0/dist/mermaid.min.js", "sha384-TxQHtmX41zT7+Usuq2Lc2q3Scx8O5jnvSSzQp9Gc4i6ikEsihcZ8gi3eLehP3b5F")
+PREVIEW_MAX = 80  # previews kept in memory (oldest dropped)
+PREVIEW_CODE_MAX = 262_144  # bytes of HTML / Mermaid code per preview (the limit jcode uses for inline HTML)
+PDF_MAX = 30 * 1024 * 1024
+PREVIEWS: dict[str, tuple[str, bytes, bool]] = {}  # id -> (kind, content, dark)
+
+
+def preview_put(kind: str, data: bytes, dark: bool = True) -> str:
+    pid = secrets.token_urlsafe(24)  # unguessable: the URL itself is the permission (no token in the frame)
+    PREVIEWS[pid] = (kind, data, dark)
+    while len(PREVIEWS) > PREVIEW_MAX:
+        PREVIEWS.pop(next(iter(PREVIEWS)))
+    return pid
+
+
+SIZE_SCRIPT = ("<script>(function(){var s=function(){parent.postMessage({ccmPreview:1,h:Math.ceil("
+               "document.documentElement.getBoundingClientRect().height)},'*')};addEventListener('load',s);"
+               "if(window.ResizeObserver)new ResizeObserver(s).observe(document.documentElement);setTimeout(s,50)})()</script>")
+
+
+def preview_response(pid: str) -> tuple[bytes, str, dict[str, str]] | None:
+    """(body, media type, headers) of /preview/<id>, or None when it doesn't exist (any more)."""
+    item = PREVIEWS.get(pid)
+    if item is None:
+        return None
+    kind, data, dark = item
+    base = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
+            "Cross-Origin-Resource-Policy": "same-origin"}
+    if kind == "pdf":
+        return data, "application/pdf", {**base, "Content-Disposition": "inline",
+                                         "Content-Security-Policy": "frame-ancestors 'self'"}  # more would break the browser's PDF viewer
+    sandbox = ("sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; "
+               "font-src data:; media-src data: blob:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; ")
+    if kind == "mermaid":
+        code = htmllib.escape(data.decode("utf-8", "replace"))
+        theme = "dark" if dark else "default"
+        fail = json.dumps(T("The diagram renderer couldn't be loaded (it comes from cdn.jsdelivr.net; are you offline?). "
+                            "The code is shown instead.",
+                            "Penggambar diagram tidak bisa dimuat (diambil dari cdn.jsdelivr.net; sedang offline?). "
+                            "Kodenya ditampilkan."))
+        page = (f"<!doctype html><html><head><meta charset='utf-8'>"
+                f"<meta name='color-scheme' content='{'dark' if dark else 'light'}'><style>html{{background:transparent}}body{{margin:8px;background:transparent;"
+                f"color:{'#e8eaf0' if dark else '#1a1a1a'};font:13px system-ui,sans-serif}}pre{{margin:0;white-space:pre-wrap;"
+                f"font:12px ui-monospace,monospace}}.err{{color:#e5484d;margin-bottom:6px}}svg{{max-width:100%;height:auto}}"
+                f"</style><script src='{MERMAID_JS[0]}' integrity='{MERMAID_JS[1]}' crossorigin='anonymous'></script></head>"
+                f"<body><pre class='mermaid' id='m'>{code}</pre><script>(async function(){{var m=document.getElementById('m');"
+                f"function bad(t){{var p=document.createElement('div');p.className='err';p.textContent=t;"
+                f"m.classList.remove('mermaid');document.body.insertBefore(p,m)}}"
+                f"if(typeof mermaid==='undefined'){{bad({fail});return}}"
+                f"try{{mermaid.initialize({{startOnLoad:false,securityLevel:'strict',theme:'{theme}'}});"
+                f"await mermaid.run({{nodes:[m]}})}}catch(e){{bad('Mermaid: '+(e&&e.message||e))}}}})()</script>"
+                f"{SIZE_SCRIPT}</body></html>")
+        csp = sandbox + f"script-src 'unsafe-inline' {MERMAID_JS[0]}"
+        return page.encode("utf-8"), "text/html", {**base, "Content-Security-Policy": csp}
+    # kind == "html": the code as its own page, no network at all
+    body = data.decode("utf-8", "replace")
+    if not re.match(r"\s*<!doctype", body, re.I):  # standards mode, so the page is as tall as its content
+        body = "<!doctype html>" + body
+    body += SIZE_SCRIPT
+    return body.encode("utf-8"), "text/html", {**base, "Content-Security-Policy": sandbox + "script-src 'unsafe-inline'"}
+
+
+def preview_api(body: dict[str, Any]) -> dict[str, Any]:
+    kind, code = str(body.get("kind") or ""), str(body.get("code") or "")
+    if kind not in ("mermaid", "html"):
+        return {"ok": False, "error": "unknown preview"}
+    data = code.encode("utf-8")
+    if not code.strip() or len(data) > PREVIEW_CODE_MAX:
+        return {"ok": False, "error": T("Too large to preview.", "Terlalu besar untuk ditampilkan.")}
+    return {"ok": True, "url": "/preview/" + preview_put(kind, data, bool(body.get("dark", True)))}
+
+
+def pdf_view(path: Path, rel: str, size: int) -> dict[str, Any]:
+    if size > PDF_MAX:
+        return {"ok": False, "error": T("This PDF is too large to show here (max 30 MB).",
+                                        "PDF ini terlalu besar untuk ditampilkan di sini (maks 30 MB).")}
+    try:
+        data = path.read_bytes()
+    except OSError as e:
+        return {"ok": False, "error": T(f"Can't read the file: {e}", f"File tidak bisa dibaca: {e}")}
+    return {"ok": True, "path": rel, "pdf": "/preview/" + preview_put("pdf", data), "size": size}
+
+
+# ---------- formulas: $…$, $$…$$, \(…\), \[…\] become elements the page renders with KaTeX ----------
+_CODE_SPANS = re.compile(r"(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`)")
+_MATH = re.compile(r"\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([^\n]+?)\\\)"
+                   r"|(?<![\\$\w])\$(?=\S)([^$\n]*?[^\s$])\$(?![\w$])")
+_TEXISH = re.compile(r"[\\^_{}=]|[a-zA-Z]")
+
+
+def math_protect(text: str) -> tuple[str, list[tuple[str, bool]], str]:
+    """Take the formulas out of Markdown (so * and _ in them aren't read as emphasis), leaving placeholders. Code
+    blocks and inline code are left alone; "$5 and $10" is not a formula."""
+    found: list[tuple[str, bool]] = []
+    tag = "ccmmath" + secrets.token_hex(4)
+
+    def repl(m: re.Match) -> str:
+        disp = m.group(1) or m.group(2)
+        tex = disp if disp is not None else (m.group(3) or m.group(4) or "")
+        if disp is None and m.group(4) is not None and (not _TEXISH.search(tex) or re.fullmatch(r"[\d.,\s]+", tex)):
+            return m.group(0)
+        found.append((tex.strip(), disp is not None))
+        return f"{tag}x{len(found) - 1}x"
+
+    parts = _CODE_SPANS.split(text)
+    out = "".join(p if i % 2 else _MATH.sub(repl, p) for i, p in enumerate(parts))
+    return (out, found, tag) if found else (text, [], tag)
+
+
+def math_restore(html: str, found: list[tuple[str, bool]], tag: str) -> str:
+    def el(i: int) -> str:
+        tex, disp = found[i]
+        cls = "math math-d" if disp else "math"
+        return f'<{"div" if disp else "span"} class="{cls}">{htmllib.escape(tex)}</{"div" if disp else "span"}>'
+    html = re.sub(rf"<p>{tag}x(\d+)x</p>", lambda m: el(int(m.group(1))) if found[int(m.group(1))][1] else m.group(0), html)
+    return re.sub(rf"{tag}x(\d+)x", lambda m: el(int(m.group(1))), html)
 STDIN_MAX = 1_000_000  # batas isi pipe yang ikut dikirim ke Claude di mode -p (karakter)
 
 

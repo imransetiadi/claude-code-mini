@@ -99,6 +99,7 @@ async def turn_job(client: ClaudeSDKClient, ui: UI, to_send: str, label: str) ->
         await goal_after_turn(client, ui)
         while await poke_after_turn(client, ui):  # Claude stopped with todos left: nudge it (at most POKE_MAX times)
             pass
+        await autoreview_after_turn(ui)  # /autoreview: a second model looks over the changes, in the background
     except asyncio.CancelledError:
         raise
     except Exception as e:  # WrongAuthSource / mesin Claude mati -> loop utama yang menangani (recover)

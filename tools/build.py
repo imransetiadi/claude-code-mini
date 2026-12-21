@@ -39,6 +39,7 @@ PARTS = [
     "57_commands_extra.py",  # /budget, /notify, /search, /prompts, /mcp add, /export .html
     "58_workflows.py",  # GitHub or GitLab, /issue, /pr review, /queue, /compare
     "59_jcode.py",  # from jcode: cache notice, /guard, /poke, /btw, edit & token stats, /catchup, conflict notices
+    "59_jcode_more.py",  # from jcode: /fork, /autoreview, /wrapped, /speak, idle hibernation in the GUI
     "60_session.py",
     "70_gui_head.py",
     "71_gui_fonts.py",
@@ -47,6 +48,7 @@ PARTS = [
     "81_gui_web.py",  # WebHub (SSE), WebPrompt, WebUI
     "82_gui_server.py",  # server HTTP, GuiApp (percakapan paralel), run_gui
     "83_gui_extra.py",  # GUI: file viewer, discard a change, projects, pins, MCP panel, QR
+    "84_gui_preview.py",  # GUI: Mermaid diagrams, formulas (KaTeX), HTML previews, Markdown and PDF files
     "90_main.py",
 ]
 GUI_OPEN, GUI_CLOSE = "GUI_HTML = r'''", "\n'''\n"

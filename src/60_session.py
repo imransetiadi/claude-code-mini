@@ -133,6 +133,9 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
                 continue
             except WrongAuthSource:
                 raise
+            except Hibernate:  # GUI: idle for a while; the process stops and the conversation resumes on the next message
+                LOG.info("percakapan menganggur: proses Claude dihentikan sampai pesan berikutnya")
+                return ("sleep", ui.session_id)
             except Exception as e:  # mesin Claude mati saat user di prompt (dilempar lewat prompt.abort)
                 console.print(T("\n[red]✗ Error:[/] ", "\n[red]✗ Terjadi error:[/] ") + f"{explain_error(e, ui.args.buffer_mb)}")
                 return "recover"

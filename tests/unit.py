@@ -1859,4 +1859,112 @@ check("J15 /btw tanpa pertanyaan: contoh pemakaian, tidak ada yang dijalankan", 
 
 print("\nFAILS (jcode ideas):", fails[nfails:] or "none")
 
+# ---------- jcode ideas, second batch: previews, formulas, /fork, /autoreview, /wrapped, e-mail, hibernation ----------
+nfails = len(fails)
+import types as _types, socketserver as _ss, threading as _th
+_h = ng.md_html("Energi $E=mc^2$ dan $$\\int_0^1 x\\,dx$$ harganya $5 dan $10, kode `$x$`")
+check("JB1 rumus: $…$ jadi span.math, $$…$$ jadi div.math-d; harga $5 dan kode `$x$` tetap teks",
+      '<span class="math">E=mc^2</span>' in _h and 'class="math math-d"' in _h and "$5 dan $10" in _h
+      and "<code>$x$</code>" in _h, _h)
+_h2 = ng.md_html("`a_b` dan **tebal** tanpa rumus")
+check("JB2 tanpa rumus: Markdown biasa tidak berubah", "<strong>tebal</strong>" in _h2 and "math" not in _h2, _h2)
+_r = ng.preview_api({"kind": "mermaid", "code": "graph TD; A-->B", "dark": True})
+_pid = _r.get("url", "").rsplit("/", 1)[-1]
+_resp = ng.preview_response(_pid)
+_csp = _resp[2]["Content-Security-Policy"] if _resp is not None else ""
+check("JB3 pratinjau Mermaid: alamat acak, halaman ber-CSP sandbox (tanpa allow-same-origin), skrip hanya dari mermaid",
+      _r["ok"] and len(_pid) >= 24 and "sandbox allow-scripts" in _csp and "allow-same-origin" not in _csp
+      and ng.MERMAID_JS[0] in _csp and b"graph TD" in _resp[0] and _resp[1] == "text/html", _csp)
+_rh = ng.preview_api({"kind": "html", "code": "<script>fetch('/api')</script><b>hi</b>"})
+_resp2 = ng.preview_response(_rh["url"].rsplit("/", 1)[-1])
+_csp2 = _resp2[2]["Content-Security-Policy"]
+check("JB4 pratinjau HTML: sandbox, tanpa akses jaringan (default-src 'none'), jenis lain / terlalu besar ditolak",
+      "sandbox allow-scripts;" in _csp2 and "default-src 'none'" in _csp2 and "http" not in _csp2 and not ng.preview_api({"kind": "js", "code": "x"})["ok"]
+      and not ng.preview_api({"kind": "html", "code": "x" * (ng.PREVIEW_CODE_MAX + 1)})["ok"]
+      and ng.preview_response("tidak-ada") is None, _csp2)
+_pdfdir = Path(_tf.mkdtemp())
+(_pdfdir / "a.pdf").write_bytes(b"%PDF-1.4\n%%EOF\n")
+_pv = ng.pdf_view(_pdfdir / "a.pdf", "a.pdf", 15)
+_resp3 = ng.preview_response(_pv["pdf"].rsplit("/", 1)[-1])
+check("JB5 PDF: disajikan sebagai application/pdf, hanya boleh dibingkai halaman ini",
+      _pv["ok"] and _resp3[1] == "application/pdf" and "frame-ancestors 'self'" in _resp3[2]["Content-Security-Policy"])
+check("JB6 notifikasi e-mail: email:alamat dikenali, labelnya disamarkan, alamat rusak ditolak",
+      ng.notify_parse("email:budi@contoh.com") == {"kind": "email", "url": "", "to": "budi@contoh.com"}
+      and ng.notify_label("email:budi@contoh.com") == "e-mail (bu…@contoh.com)"
+      and ng.notify_parse("email:bukan-alamat") is None and ng.notify_parse("email:a@b.com,c@d.com") is None)
+os.environ.pop("CCMINI_SMTP_URL", None)
+check("JB7 e-mail tanpa CCMINI_SMTP_URL: pesan salah yang menjelaskan cara mengatur", "CCMINI_SMTP_URL" in ng.email_send("a@b.com", "t", "x"))
+_got = []
+class _Smtp(_ss.StreamRequestHandler):
+    def handle(self):
+        w = lambda s: self.wfile.write((s + "\r\n").encode())
+        w("220 tes")
+        data = False
+        for raw in self.rfile:
+            line = raw.decode().rstrip("\r\n")
+            if data:
+                if line == ".":
+                    data = False; w("250 ok")
+                else:
+                    _got.append(line)
+                continue
+            cmd = line.split(" ")[0].upper()
+            if cmd in ("EHLO", "HELO"): w("250 tes")
+            elif cmd == "DATA": data = True; w("354 lanjut")
+            elif cmd == "QUIT": w("221 bye"); return
+            else: w("250 ok")
+_srv = _ss.ThreadingTCPServer(("127.0.0.1", 0), _Smtp); _srv.daemon_threads = True
+_th.Thread(target=_srv.serve_forever, daemon=True).start()
+os.environ["CCMINI_SMTP_URL"] = f"smtp://127.0.0.1:{_srv.server_address[1]}"
+os.environ["CCMINI_SMTP_FROM"] = "bot@contoh.com"
+_err = ng.notify_send("email:budi@contoh.com", "claude-code-mini · proyek", "Claude selesai")
+_srv.shutdown()
+os.environ.pop("CCMINI_SMTP_URL"); os.environ.pop("CCMINI_SMTP_FROM")
+check("JB8 e-mail terkirim lewat SMTP: subjek, pengirim, penerima dan isinya benar",
+      _err == "" and any(l.startswith("Subject:") and str(__import__("email.header").header.make_header(__import__("email.header").header.decode_header(l[8:].strip()))) == "claude-code-mini · proyek" for l in _got) and "To: budi@contoh.com" in _got
+      and "From: bot@contoh.com" in _got and "Claude selesai" in _got, repr((_err, _got[:8])))
+_t0 = ng.datetime(2026, 12, 1, 9, 30).timestamp()
+_rows = [{"t": _t0, "cost": 1.0, "model": "claude-opus-5-5", "repo": "a", "in": 100, "cr": 900, "out": 50},
+         {"t": _t0 + 86400, "cost": 2.5, "model": "claude-opus-5-5", "repo": "a"},
+         {"t": _t0 + 2 * 86400 + 3600, "cost": 0.5, "model": "claude-haiku-5-5", "repo": "b"},
+         {"t": _t0 + 5 * 86400, "cost": 0.1, "model": "claude-haiku-5-5", "repo": "a"}, {"rusak": 1}]
+_w = ng.wrapped_stats(_rows)
+check("JB9 /wrapped: giliran, biaya, hari beruntun, hari tersibuk, model & proyek teratas, persen cache",
+      _w["turns"] == 4 and abs(_w["cost"] - 4.1) < 1e-9 and _w["days"] == 4 and _w["streak"] == 3
+      and _w["busiest"] == ("2026-12-02", 2.5) and _w["repo"] == ("a", 3) and _w["hour"][0] == 9 and _w["cache_pct"] == 90, repr(_w))
+ng.COST_LOG.write_text("", encoding="utf-8")
+_out = capture(lambda: _aio.run(ng.cmd_wrapped(None, mkui(), "")))
+check("JB10 /wrapped tanpa catatan: pesan singkat, tidak error", "Belum ada giliran berbayar" in _out, _out)
+_u = mkui()
+_out = capture(lambda: _aio.run(ng.cmd_fork(None, _u, "")))
+_u.session_id = "sesi-asal"
+_act = _aio.run(ng.cmd_fork(None, _u, ""))
+check("JB11 /fork: tanpa percakapan diberi tahu; dengan percakapan -> cabang dari sesi itu",
+      "kirim pesan dulu" in _out and _act == ("branch", "sesi-asal"), repr(_act))
+_u.fork_next = True
+_o = ng.build_options(_u, "sesi-asal")
+check("JB12 /fork: proses berikutnya memakai fork_session (yang asli tidak diubah), sekali saja",
+      _o.resume == "sesi-asal" and _o.fork_session is True and _u.fork_next is False
+      and ng.build_options(_u, "sesi-asal").fork_session is False)
+_rp = ng.autoreview_prompt("perbaiki login", "+x = 1", True)
+os.environ["CCMINI_AUTOREVIEW"] = "on"; _on = ng.autoreview_enabled()
+os.environ["CCMINI_AUTOREVIEW"] = "off"; _off = ng.autoreview_enabled(); os.environ.pop("CCMINI_AUTOREVIEW")
+check("JB13 /autoreview: prompt memuat permintaan + diff + tanda dipotong; nyala/mati lewat env, bawaan mati",
+      "perbaiki login" in _rp and "+x = 1" in _rp and "dipotong" in _rp and _on and not _off and not ng.autoreview_enabled())
+_hu = _types.SimpleNamespace(sleeping=False, client=object(), busy=lambda: False, auto_running=lambda: False, waiters={},
+                             running_bg=lambda: [], btw_tasks=set(), goal=None, prompt=_types.SimpleNamespace(queue=[]),
+                             last_activity=1000.0, awake_since=900.0)
+_ready = ng.hibernate_ready(_hu, 1000.0 + 1800, 1800)
+_early = ng.hibernate_ready(_hu, 1000.0 + 600, 1800)
+_hu.busy = lambda: True; _busy = ng.hibernate_ready(_hu, 9999, 1800); _hu.busy = lambda: False
+_hu.waiters = {"x": 1}; _ask = ng.hibernate_ready(_hu, 9999, 1800); _hu.waiters = {}
+_hu.running_bg = lambda: ["t"]; _bg = ng.hibernate_ready(_hu, 9999, 1800)
+check("JB14 hibernasi: hanya saat benar-benar menganggur (tidak sibuk, tidak menunggu izin, tanpa tugas background)",
+      _ready and not _early and not _busy and not _ask and not _bg and not ng.hibernate_ready(_hu, 9999, 0))
+os.environ["CCMINI_HIBERNATE_MIN"] = "0"; _z = ng.hibernate_minutes()
+os.environ["CCMINI_HIBERNATE_MIN"] = "abc"; _d = ng.hibernate_minutes(); os.environ.pop("CCMINI_HIBERNATE_MIN")
+check("JB15 CCMINI_HIBERNATE_MIN: 0 mematikan, nilai rusak -> bawaan 30 menit", _z == 0 and _d == 30)
+
+print("\nFAILS (jcode ideas, batch 2):", fails[nfails:] or "none")
+
 sys.exit(1 if fails else 0)

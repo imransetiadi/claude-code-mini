@@ -614,6 +614,91 @@ def test_jcode():
             (REPO / "bersama.py").unlink()
 
 
+def test_jcode2():
+    """Dari jcode (batch 2): rumus, diagram, pratinjau HTML, Markdown & PDF di penampil, /fork, /speak, /autoreview,
+    hibernasi percakapan yang menganggur."""
+    g = Gui(CCMINI_HIBERNATE_MIN="0.05")  # 3 detik: cukup untuk tes
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", g.port, timeout=30)
+        conn.request("GET", "/?t=" + g.token)
+        r = conn.getresponse(); r.read()
+        csp = r.getheader("Content-Security-Policy") or ""
+        conn.close()
+        hello = next((e for e in g.replay(1.5) if e["type"] == "hello"), {})
+        check("GJB1 CSP halaman mengizinkan KaTeX yang dipin + bingkai dari server ini saja; hello membawa alamat & hash KaTeX",
+              "katex@" in csp and "frame-src 'self'" in csp and "unsafe-inline" not in csp.split("script-src", 1)[1].split(";")[0]
+              and hello.get("katex", {}).get("js_sri", "").startswith("sha384-"), csp)
+
+        pv = g.api("preview", {"kind": "mermaid", "code": "graph TD; A-->B", "dark": True})
+        conn = http.client.HTTPConnection("127.0.0.1", g.port, timeout=30)
+        conn.request("GET", pv.get("url", "/preview/x"))
+        r = conn.getresponse(); body = r.read().decode()
+        pcsp = r.getheader("Content-Security-Policy") or ""
+        conn.close()
+        st404, _ = g.request("GET", "/preview/tidak-ada")
+        st403, _ = g.request("GET", pv.get("url", "/preview/x"), headers={"Host": "evil.example:%d" % g.port})
+        check("GJB2 /preview: diagram di halaman sandbox (tanpa token), id tak dikenal 404, host asing 403",
+              pv.get("ok") and r.status == 200 and "sandbox allow-scripts" in pcsp and "graph TD" in body
+              and g.token not in body and st404 == 404 and st403 == 403, json.dumps([pv, pcsp, st404, st403])[:400])
+
+        (REPO / "catatan.md").write_text("# Judul\n\nRumus $a^2+b^2$\n", encoding="utf-8")
+        (REPO / "dok.pdf").write_bytes(b"%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF\n")
+        md = g.api("file", {"path": "catatan.md"})
+        pdf = g.api("file", {"path": "dok.pdf"})
+        st, data = g.request("GET", pdf.get("pdf", "/preview/x"))
+        check("GJB3 penampil file: Markdown ikut dalam bentuk HTML (dengan rumus), PDF dibuka sebagai PDF",
+              md.get("ok") and "<h1" in md.get("html", "") and 'class="math"' in md.get("html", "") and md.get("text", "").startswith("# Judul")
+              and pdf.get("ok") and st == 200 and data.startswith("%PDF"), json.dumps([md, pdf])[:500])
+
+        m = g.mark()
+        g.api("send", {"text": "/speak on"})
+        sp = g.wait(lambda e: e["type"] == "speak", 30, m)
+        g.api("send", {"text": "/speak off"})
+        check("GJB4 /speak on: browser diberi tahu untuk membacakan jawaban (tersimpan)", sp.get("on") is True)
+
+        m = g.mark()
+        g.api("send", {"text": "[[edit:catatan.md|# Judul|# Judul Baru]]"})
+        g.turn_done(m)
+        time.sleep(1.5)
+        m = g.mark()
+        g.api("send", {"text": "/autoreview now"})
+        g.wait(lambda e: e["type"] == "log" and "Review otomatis" in e.get("html", ""), 90, m)
+        check("GJB5 /autoreview now: diff giliran terakhir ditinjau model kedua di latar, hasilnya tampil", "Review otomatis" in g.logs(m))
+
+        first = next((e for e in reversed(g.events) if e["type"] == "status" and e.get("session")), {}).get("session", "")
+        m = g.mark()
+        g.api("send", {"text": "/fork"})
+        g.wait(lambda e: e["type"] == "log" and "Dicabangkan" in e.get("html", ""), 60, m)
+        m = g.mark()
+        g.api("send", {"text": "[[say:DI-CABANG]]"})
+        g.wait(lambda e: e["type"] == "assistant" and "DI-CABANG" in e.get("text", ""), 90, m)
+        g.turn_done(m)
+        with contextlib.suppress(TimeoutError):  # the status line follows the turn's end by up to a quarter second
+            g.wait(lambda e: e["type"] == "status" and e.get("session") not in ("", first), 10, m)
+        second = next((e for e in reversed(g.events) if e["type"] == "status" and e.get("session")), {}).get("session", "")
+        check("GJB6 /fork: percakapan lanjut di salinan (id baru), yang asli tidak berubah", first and second and first != second,
+              json.dumps([first, second]))
+
+        sleep = g.wait(lambda e: e["type"] == "status" and e.get("sleeping") is True, 30, m)
+        m = g.mark()
+        g.api("send", {"text": "[[say:BANGUN-LAGI]]"})
+        g.wait(lambda e: e["type"] == "assistant" and "BANGUN-LAGI" in e.get("text", ""), 90, m)
+        with contextlib.suppress(TimeoutError):
+            g.wait(lambda e: e["type"] == "status" and e.get("session") and e.get("sleeping") is False, 10, m)
+        after = next((e for e in reversed(g.events[m:]) if e["type"] == "status" and e.get("session")), {})
+        check("GJB7 hibernasi: percakapan menganggur menghentikan proses Claude; pesan berikutnya melanjutkan percakapan yang sama",
+              bool(sleep) and after.get("sleeping") is False and after.get("session") == second, json.dumps(after)[:300])
+    except Exception as e:
+        check("GJB (exception)", False, str(e)[-1500:])
+    finally:
+        (OUT / "gui-jcode2-events.json").write_text(json.dumps(g.events, ensure_ascii=False, indent=1), encoding="utf-8")
+        if g.proc.poll() is None:
+            g.proc.kill()
+        for f in ("catatan.md", "dok.pdf"):
+            with contextlib.suppress(OSError):
+                (REPO / f).unlink()
+
+
 def test_extras():
     """Palet perintah, penampil file, tolak perubahan, commit file pilihan, sematan, proyek lain, MCP, QR."""
     g = Gui()
@@ -837,6 +922,7 @@ def main():
                 g.proc.kill()
     try:
         test_jcode()
+        test_jcode2()
         test_extras()
         test_english()
         test_ctrl_c()

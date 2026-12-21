@@ -642,7 +642,10 @@ def build_options(ui: UI, resume_id: str | None = None, continue_last: bool = Fa
     if a.budget:
         kwargs["max_budget_usd"] = a.budget
     fork = getattr(ui, "fork_at", None)
-    if resume_id and fork:  # /edit: cabang baru dari titik sebelum pesan yang diedit (percakapan aslinya utuh)
+    if resume_id and getattr(ui, "fork_next", False):  # /fork: a copy of the conversation; the original stays as it is
+        kwargs["resume"], kwargs["fork_session"] = resume_id, True
+        ui.fork_next = False  # type: ignore[attr-defined]
+    elif resume_id and fork:  # /edit: cabang baru dari titik sebelum pesan yang diedit (percakapan aslinya utuh)
         kwargs["resume"], kwargs["fork_session"] = resume_id, True
         kwargs["resume_session_at"], kwargs["resume_drops_turn"] = fork
         ui.fork_at, ui.fork_used = None, True  # type: ignore[attr-defined]
