@@ -45,7 +45,7 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
                 raise
             except Exception as e:
                 ui.spin_stop()
-                console.print(T("\n[red]✗ Error:[/] ", "\n[red]✗ Terjadi error:[/] ") + f"{explain_error(e, ui.args.buffer_mb)}")
+                console.print(T("\n[red]✗ Error:[/] ", "\n[red]✗ Terjadi error:[/] ") + f"{rich_escape(explain_error(e, ui.args.buffer_mb))}")
                 return "recover"
 
         if ui.args.print:  # mode sekali jalan (-p)
@@ -95,7 +95,7 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
             elif main_result is not None and (main_result.is_error or main_result.subtype != "success"):
                 ui.exit_code = 1  # error / budget habis: jangan terlihat sukses di script & CI
             elif ui.pump_error is not None:  # mesin Claude mati saat menunggu tugas background
-                console.print(T("\n[red]✗ Error:[/] ", "\n[red]✗ Terjadi error:[/] ") + f"{explain_error(ui.pump_error, ui.args.buffer_mb)}")  # type: ignore[arg-type]
+                console.print(T("\n[red]✗ Error:[/] ", "\n[red]✗ Terjadi error:[/] ") + f"{rich_escape(explain_error(ui.pump_error, ui.args.buffer_mb))}")  # type: ignore[arg-type]
                 ui.exit_code = 1
             elif getattr(ui, "auto_failed", False) or getattr(ui, "bg_timed_out", False):
                 ui.exit_code = 1  # tanggapan otomatis gagal / tugas background tidak selesai: bukan sukses
@@ -137,13 +137,13 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
                 LOG.info("percakapan menganggur: proses Claude dihentikan sampai pesan berikutnya")
                 return ("sleep", ui.session_id)
             except Exception as e:  # mesin Claude mati saat user di prompt (dilempar lewat prompt.abort)
-                console.print(T("\n[red]✗ Error:[/] ", "\n[red]✗ Terjadi error:[/] ") + f"{explain_error(e, ui.args.buffer_mb)}")
+                console.print(T("\n[red]✗ Error:[/] ", "\n[red]✗ Terjadi error:[/] ") + f"{rich_escape(explain_error(e, ui.args.buffer_mb))}")
                 return "recover"
             prefill = ""
             if ui.pump_error is not None:
                 if isinstance(ui.pump_error, WrongAuthSource):
                     raise ui.pump_error
-                console.print(T("\n[red]✗ Error:[/] ", "\n[red]✗ Terjadi error:[/] ") + f"{explain_error(ui.pump_error, ui.args.buffer_mb)}")  # type: ignore[arg-type]
+                console.print(T("\n[red]✗ Error:[/] ", "\n[red]✗ Terjadi error:[/] ") + f"{rich_escape(explain_error(ui.pump_error, ui.args.buffer_mb))}")  # type: ignore[arg-type]
                 return "recover"
             if not prompt:
                 continue
@@ -168,7 +168,7 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
                     raise
                 except Exception as e:
                     ui.spin_stop()
-                    console.print(T("\n[red]✗ Error:[/] ", "\n[red]✗ Terjadi error:[/] ") + f"{explain_error(e, ui.args.buffer_mb)}")
+                    console.print(T("\n[red]✗ Error:[/] ", "\n[red]✗ Terjadi error:[/] ") + f"{rich_escape(explain_error(e, ui.args.buffer_mb))}")
                     return "recover"
             if prompt.startswith("/"):
                 if prompt.lower().split() in [["/goal", w] for w in GOAL_CLEAR_ALIASES]:
@@ -220,7 +220,7 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
                 raise
             except Exception as e:  # mesin Claude crash / koneksi putus -> sambung ulang
                 ui.spin_stop()
-                console.print(T("\n[red]✗ Error:[/] ", "\n[red]✗ Terjadi error:[/] ") + f"{explain_error(e, ui.args.buffer_mb)}")
+                console.print(T("\n[red]✗ Error:[/] ", "\n[red]✗ Terjadi error:[/] ") + f"{rich_escape(explain_error(e, ui.args.buffer_mb))}")
                 return "recover"
             prefill = ui.keys.take_typeahead()
     finally:

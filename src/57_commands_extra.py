@@ -150,7 +150,7 @@ def project_config(repo: Path) -> tuple[dict[str, Any], str]:
             f = root / fname
             if f.is_file():
                 with contextlib.suppress(OSError, ValueError):
-                    data = json.loads(f.read_text(encoding="utf-8"))
+                    data = json.loads(f.read_text(encoding="utf-8-sig"))
                     if isinstance(data, dict):
                         return data, fname
     return {}, ""
@@ -249,7 +249,7 @@ MCP_FILE = ".mcp.json"
 
 def mcp_read(repo: Path) -> dict[str, Any]:
     try:
-        data = json.loads((repo / MCP_FILE).read_text(encoding="utf-8"))
+        data = json.loads((repo / MCP_FILE).read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         return {"mcpServers": {}}
     if not isinstance(data, dict):

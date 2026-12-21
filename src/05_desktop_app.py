@@ -213,13 +213,19 @@ def install_linux_app(launcher: Path = LAUNCHER, entry: Path = LINUX_DESKTOP, ic
     return [entry]
 
 
-def _powershell(script: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+def _powershell(script: str, env: dict[str, str] | None = None,
+                timeout: float | None = 60) -> subprocess.CompletedProcess[str]:
+    """Jalankan script PowerShell. Terlalu lama = returncode 1 (bukan exception). timeout=None untuk jendela yang
+    menunggu user."""
     import base64
 
     enc = base64.b64encode(("[Console]::OutputEncoding = [Text.Encoding]::UTF8\n" + script).encode("utf-16-le"))
-    return subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                           "-EncodedCommand", enc.decode()], capture_output=True, text=True, encoding="utf-8",
-                          errors="replace", env={**os.environ, **(env or {})}, timeout=60)
+    cmd = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", enc.decode()]
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              env={**os.environ, **(env or {})}, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(cmd, 1, "", T("PowerShell took too long", "PowerShell terlalu lama"))
 
 
 def win_start_menu() -> Path:
@@ -370,7 +376,7 @@ def pick_folder_native(start: Path) -> Path | None:
                             "$d.Description = $env:CCM_TITLE; $d.SelectedPath = $env:CCM_START\n"
                             "$top = New-Object System.Windows.Forms.Form -Property @{TopMost = $true}\n"
                             "if ($d.ShowDialog($top) -eq 'OK') { $d.SelectedPath }",
-                            {"CCM_TITLE": title, "CCM_START": str(start)})
+                            {"CCM_TITLE": title, "CCM_START": str(start)}, timeout=None)  # memilih folder boleh lama
             if r.returncode != 0:
                 raise NotImplementedError from None
             return Path(r.stdout.strip()) if r.stdout.strip() else None

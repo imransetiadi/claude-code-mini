@@ -159,6 +159,7 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
             "Cache-Control": "public, max-age=604800, immutable", "X-Content-Type-Options": "nosniff"})
 
     return Starlette(routes=[Route("/", page), Route("/events", events), Route("/upload", upload_file), Route("/font/{name}", font), Route("/preview/{pid}", preview),
+                             Route("/preview/{pid}/{name}", preview),
                              Route("/api/{action}", api, methods=["POST"])])
 
 
@@ -424,6 +425,11 @@ class GuiApp:
         if action == "projects":
             slot = self.get(body.get("slot"))
             return {"ok": True, "items": await asyncio.to_thread(recent_projects, slot.ui.repo)}
+        if action == "spawn":  # berlaku untuk semua cara membuka percakapan: budget bersama harus masih tersisa
+            left = self.budget_left()
+            if left is not None and left <= 0:
+                return {"ok": False, "error": T(f"The ${self.args.budget} budget for all conversations is used up.",
+                                                f"Budget ${self.args.budget} untuk semua percakapan sudah habis.")}
         if action == "spawn" and body.get("project"):  # "Ganti proyek": percakapan baru di folder proyek lain
             try:
                 path = Path(str(body.get("project"))).expanduser().resolve()
@@ -440,24 +446,22 @@ class GuiApp:
         if action == "spawn":
             from_slot = self.get(body.get("slot"))
             sid = str(body.get("resume") or "")
-            left = self.budget_left()
-            if left is not None and left <= 0:
-                return {"ok": False, "error": T(f"The ${self.args.budget} budget for all conversations is used up.",
-                                                f"Budget ${self.args.budget} untuk semua percakapan sudah habis.")}
+            # worktree baru dibuat dari proyek percakapan yang sedang dilihat, bukan selalu dari folder awal GUI
+            base = Path(from_slot.ui.worktree["top"]) if (from_slot.ui.worktree or {}).get("top") else from_slot.ui.repo
             if body.get("worktree") and not sid:  # percakapan baru di worktree sendiri: tidak bentrok file
                 if len(self.slots) >= MAX_SLOTS:
                     return {"ok": False, "error": T(f"At most {MAX_SLOTS} parallel conversations. Close one first.",
                                                 f"Maksimal {MAX_SLOTS} percakapan paralel. Tutup salah satu dulu.")}
                 name = slugify(str(body.get("name") or "")) if body.get("name") else "paralel-" + time.strftime("%H%M%S")
                 setup = str(body.get("setup") or "")
-                acts, src = await asyncio.to_thread(worktree_setup_actions, self.repo)
-                if acts and not setup and not await asyncio.to_thread(setup_trusted, str(self.repo), acts):
+                acts, src = await asyncio.to_thread(worktree_setup_actions, base)
+                if acts and not setup and not await asyncio.to_thread(setup_trusted, str(base), acts):
                     # command dari file proyek: browser bertanya dulu, lalu mengirim ulang dengan pilihannya
                     return {"ok": False, "confirm_setup": True, "question": setup_question(acts, src),
                             "commands": [{"name": str(a["name"])[:80], "command": clip(str(a["command"]), 300)} for a in acts],
                             "options": [{"value": v, "label": lab, "note": note} for v, lab, note in setup_options()]}
                 try:
-                    path, info = await asyncio.to_thread(setup_worktree, self.repo, name)
+                    path, info = await asyncio.to_thread(setup_worktree, base, name)
                 except SystemExit as e:  # setup_worktree melapor kesalahan lewat SystemExit (dipakai juga oleh CLI)
                     return {"ok": False, "error": str(e).lstrip("✗ ").strip() or T("Could not create the worktree.", "Worktree gagal dibuat.")}
                 if info.get("created"):

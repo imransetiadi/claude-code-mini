@@ -502,8 +502,8 @@ claude-code-mini
 ```
 
 You can also run `claude-code-mini ~/projects/my-app` from anywhere (on Windows, for example,
-`claude-code-mini C:\projects\my-app`). Without `--model`, the model is Opus (`claude-opus-5-5`), the most capable
-one; the screenshots below use `--model sonnet`, which is cheaper.
+`claude-code-mini C:\projects\my-app`). Without `--model`, the model is Opus (`claude-opus-5-6`); the
+screenshots below use `--model sonnet`, which is cheaper.
 
 They come from a tiny Python project with a bug: `calculator.py` has a function `divide` that multiplies instead of
 dividing, and `test_calculator.py` tests it. Type what you want in plain words and press Enter. Any language works:
@@ -599,7 +599,7 @@ as an app window when Edge or Chrome is installed. The terminal stays open and s
 ```
 
 Everything works as in the terminal; only the presentation differs. The GUI has a "neon space" dark theme by default
-(a starry deep-navy background with glowing blue accents) and a flat light theme, both with the Geist typeface and
+(a starry deep-navy background with glowing blue accents) and six other themes, all with the Geist typeface and
 Phosphor icons. The screenshots below show the dark theme, or the light one when GitHub is in light mode.
 
 The sun/moon button in the top bar opens the **theme menu**, and your choice is remembered:
@@ -626,7 +626,7 @@ in test_calculator.py, then run the tests".
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/gui-permission-dark.png">
-  <img src="docs/images/gui-permission.png" width="100%" alt="The GUI asking for permission. The top bar shows the sidebar button, the folder /home/dev/projects/calculator, the git branch button 'main · 3 changed', the theme button and the ⋯ menu. On the left, the 'Chat history' sidebar with '+ New', a 'Search conversations…' box and the conversation 'Add a test for divide() in test_calculator.py, then run…' under 'Today'. In the conversation, the end of an edit adding test_divide ('Saved'), a Bash card with python3 -m unittest -v, and the permission card 'Claude needs your permission' with the buttons '1 Yes', '2 Yes, and don't ask again for Bash(python3 -m unittest -v)' with the note '(saved in .claude/settings.local.json)', and '3 No, and tell Claude what to do instead'. Above the message box, the status line 'Exploring… Bash (1s · ↓ 3 tokens)' with a 'Stop Esc' button; the box says 'Follow-up message (Claude reads it after the current step)…'. At the bottom, the settings chip 'Sonnet 5.5 · auto-accept edits', the cost, the notification bell and 'connected'.">
+  <img src="docs/images/gui-permission.png" width="100%" alt="The GUI asking for permission. The top bar shows the sidebar button, the folder /home/dev/projects/calculator, the git branch button 'main · 3 changed', the theme button and the ⋯ menu. On the left, the 'Chat history' sidebar with '+ New', a 'Search conversations…' box and the conversation 'Add a test for divide() in test_calculator.py, then run…' under 'Today'. In the conversation, the end of an edit adding test_divide ('Saved'), a Bash card with python3 -m unittest -v, and the permission card 'Claude needs your permission' with the buttons '1 Yes', '2 Yes, and don't ask again for Bash(python3 -m unittest -v)' with the note '(saved in .claude/settings.local.json)', and '3 No, and tell Claude what to do instead'. Above the message box, the status line 'Musing… Bash (1s · ↓ 3 tokens)' with a 'Stop Esc' button; the box says 'Follow-up message (Claude reads it after the current step)…'. At the bottom, the settings chip 'Sonnet 5.6 · auto-accept edits', the edited lines '+3 −0', the cost, the notification bell and 'connected'.">
 </picture>
 
 *The first request in the GUI: Claude added the test and asks before running the tests.*
@@ -655,7 +655,7 @@ in test_calculator.py, then run the tests".
 5. **Above the message box**: what Claude is doing, for how long and how many tokens so far, with a red heartbeat
    trace like the terminal's, and a **Stop** button (Esc does the same). While Claude works, the box itself says
    `Follow-up message (Claude reads it after the current step)…`.
-6. **Bottom bar**: one chip that sums up the model and permission mode (`Sonnet 5.5 · auto-accept edits`); click it
+6. **Bottom bar**: one chip that sums up the model and permission mode (`Sonnet 5.6 · auto-accept edits`); click it
    for the settings panel with the **Mode**, **Model** (with each model's price), **Effort** and **Language / Bahasa**
    selectors. Then the context usage (`context 2%`, after the first answer), the session cost (click it for the
    cost dashboard, see below), the 🔔 notification button, and the connection status (`connected`). A new
@@ -663,7 +663,7 @@ in test_calculator.py, then run the tests".
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/gui-typing-dark.png">
-  <img src="docs/images/gui-typing.png" width="100%" alt="The GUI while Claude works on the second request, with the history sidebar on the left: the answered permission card and '✓ Rule added: Bash(python3 -m unittest -v)'; Claude's Markdown answer 'I added test_divide to test_calculator.py, and all three tests pass' with a list of test_add, test_subtract and test_divide, a python3 -m unittest -v code block with a copy button, and a Copy button under the answer; the line '✓ Done · 1.7s · $0.14'; the card '1 file changed +3 −0 test_calculator.py' with 'View changes' and 'Commit' buttons; the next request 'Now handle division by zero in divide(), with a test for it' as a bubble; a Read card for calculator.py ('Read 14 lines'); and above the message box the status line 'Musing… (2s · ↓ 1 tokens)' with a Stop button, plus the waiting follow-up '⏳ Claude reads this after the current step: use assertRaises please'. The bottom bar shows context 2%, the cost and connected.">
+  <img src="docs/images/gui-typing.png" width="100%" alt="The GUI while Claude works on the second request, with the history sidebar on the left: the answered permission card and '✓ Rule added: Bash(python3 -m unittest -v)'; Claude's Markdown answer 'I added test_divide to test_calculator.py, and all three tests pass' with a list of test_add, test_subtract and test_divide, a python3 -m unittest -v code block with a copy button, and Copy and Listen buttons under the answer; the line '✓ Done · 1.6s · $0.14'; the card '1 file changed +3 −0 test_calculator.py' with 'View changes' and 'Commit' buttons; the next request 'Now handle division by zero in divide(), with a test for it' as a bubble; a Read card for calculator.py ('Read 14 lines'); and above the message box the status line 'Musing… (2s · ↓ 1 tokens)' with a Stop button, plus the waiting follow-up '⏳ Claude reads this after the current step: use assertRaises please'. The bottom bar shows '+3 −0', context 6%, the cost and connected.">
 </picture>
 
 *The first turn finished; Claude is working on the second request, and a follow-up is waiting.*
@@ -698,7 +698,7 @@ in test_calculator.py, then run the tests".
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/gui-session-dark.png">
-  <img src="docs/images/gui-session.png" width="100%" alt="The end of the GUI session, with the history sidebar on the left: Claude's first answer with '✓ Done · 1.7s · $0.14' and the '1 file changed' card; the request 'Now handle division by zero in divide(), with a test for it'; a collapsed step line '2 steps · Read · Update'; the follow-up 'use assertRaises please' as a bubble; a second collapsed step line '2 steps · Update · Bash'; Claude's answer 'divide() now raises ValueError when the divisor is zero, and the new test uses assertRaises as you asked. All four tests pass.' with Copy and Retry buttons; the line '✓ Done · 14.3s · $0.18'; and the card '2 files changed +6 −0 calculator.py, test_calculator.py' with 'View changes' and 'Commit'. The empty message box says 'Type a message…' with the keyboard hints under it, and the bottom bar shows context 2%, the session cost and connected.">
+  <img src="docs/images/gui-session.png" width="100%" alt="The end of the GUI session, with the history sidebar on the left: Claude's first answer with '✓ Done · 1.6s · $0.14' and the '1 file changed' card; the request 'Now handle division by zero in divide(), with a test for it'; a collapsed step line '2 steps · Read · Update'; the follow-up 'use assertRaises please' as a bubble; a second collapsed step line '2 steps · Update · Bash'; Claude's answer 'divide() now raises ValueError when the divisor is zero, and the new test uses assertRaises as you asked. All four tests pass.' with Copy, Listen and Retry buttons; the line '✓ Done · 14.4s · $0.18'; and the card '2 files changed +6 −0 calculator.py, test_calculator.py' with 'View changes' and 'Commit'. The empty message box says 'Type a message…' with the keyboard hints under it, and the bottom bar shows '+9 −0', context 6%, the session cost and connected.">
 </picture>
 
 *The end of the session: the follow-up appears where Claude read it, followed by Claude's answer and the totals. The
@@ -840,7 +840,7 @@ that is how the app opens Terminal.
 |---|---|
 | `claude-code-mini` | Start in the current folder |
 | `claude-code-mini ~/projects/my-app` | Start in another folder |
-| `claude-code-mini --model sonnet` | Pick a model: `opus` (the default), `sonnet`, `haiku`, `fable`, or a full model ID |
+| `claude-code-mini --model sonnet` | Pick a model: `opus` (the default), `sonnet`, `haiku`, `fable`, an older version (`opus-5.5`, `sonnet-5.5`), or a full model ID |
 | `claude-code-mini --budget 5` | Stop once the session has cost $5 |
 | `claude-code-mini --on-limit auto` | On an API limit, wait for the reset and continue automatically (`manual`; `ask` is the default) |
 | `claude-code-mini --effort high` | How hard Claude thinks: `low`, `medium`, `high`, `xhigh` or `max` (default: the model's own) |
@@ -1381,9 +1381,13 @@ python tools/build.py --check   # what CI runs: fails when claude-code-mini.py a
 | `24_ui_view.py`, `26_ui_goal.py`, `27_ui_perms.py`, `28_ui_input.py`, `30_ui.py` | the terminal UI: `class UI` in `30_ui.py` (rendering SDK messages, toolbar, typing while Claude works) built from mixins for tool views, `/goal`, permissions and questions, and input features |
 | `32_settings.py` | `--user-settings`, the memory files for `/memory`, the custom status line, vim mode |
 | `40_sessions.py`, `45_turns.py`, `60_session.py` | saved conversations, turns and costs, the session loop |
+| `46_extras.py` | spending limits, prompt cache savings, phone and e-mail notifications, the QR code for `--share` |
 | `50_git.py`, `55_commands.py`, `56_commands_more.py` | git, `/pr`, `/paralel`, `/edit`, worktrees, project actions; the slash command registry (one `@command` handler per command) and engine options; `/language`, `/memory`, `/statusline`, `/vim` |
+| `57_commands_extra.py`, `58_workflows.py` | `/budget`, `/notify`, `/search`, `/prompts`, `/mcp`, export to HTML; GitHub and GitLab, `/issue`, `/pr review`, `/queue`, `/compare` |
+| `59_guard.py`, `59_jcode.py`, `59_jcode_more.py` | what counts as a dangerous command; the guard itself, `/poke`, `/btw`, statistics, `/catchup`; `/fork`, `/autoreview`, `/wrapped`, `/speak`, idle GUI conversations |
 | `70_gui_head.py`, `71_gui_fonts.py`, `gui/` | the GUI's fonts, page, styles and script |
 | `80_gui_render.py`, `81_gui_web.py`, `82_gui_server.py` | the GUI in Python: HTML rendering, attachments and clipboard; `WebUI` and the event stream; the HTTP server, parallel conversations and `run_gui` |
+| `83_gui_extra.py`, `84_gui_preview.py` | the command palette, file viewer, discarding changes, pinned conversations, project switcher, MCP panel; formulas, Mermaid diagrams, HTML previews, Markdown and PDF files |
 | `90_main.py` | command-line options and `main()` |
 
 ### Releases

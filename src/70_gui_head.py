@@ -24,7 +24,7 @@ def _gui_shortcuts_text() -> None:
 [bold]Attachments:[/] the 📎 button, drag files onto the page, or paste an image ([cyan]Ctrl+V[/]); Claude reads them with Read
 [bold]Notifications:[/] the 🔔 button at the bottom: a sound + notification when Claude finishes or asks for permission while this tab is in the background
 [bold]Claude asks:[/] click an option (keys 1-9), type your own answer under Other, or Let Claude decide
-[bold]Theme:[/] the moon/sun button in the top bar: dark, light, or follow the system · images in messages can be clicked to enlarge
+[bold]Theme:[/] the moon/sun button in the top bar: seven themes, or follow the system · images in messages can be clicked to enlarge
 [bold]Effort:[/] the Effort setting in the bottom bar (or [cyan]/effort high[/]) · [cyan]/export[/] saves the conversation to a Markdown file
 [bold]Background tasks:[/] progress shows at the bottom · [cyan]/tasks[/] details & logs · [cyan]/stop 2[/] stop one
 [bold]Goal:[/] [cyan]/goal[/] [dim]condition[/] keeps working until it is met · [cyan]/goal[/] status · [cyan]/goal clear[/] cancel
@@ -44,18 +44,18 @@ def _gui_shortcuts_text() -> None:
   [cyan]/copy[/] (jawaban terakhir) / [cyan]/copy 2[/] (blok kode nomor 2)
 [bold]Riwayat:[/] daftar percakapan di folder ini ada di sidebar kiri; klik salah satunya untuk melanjutkan ·
   [cyan]+ Baru[/] = percakapan baru · kotak cari di atas daftar · ✎ ganti nama · 🗑 hapus (arahkan kursor ke item) ·
-  sembunyikan/tampilkan: tombol panel di kiri atas, Riwayat, atau [cyan]Ctrl+B[/] (⌘B di Mac)
+  sembunyikan/tampilkan: tombol panel di kiri atas, atau [cyan]Ctrl+B[/] (⌘B di Mac)
 [bold]Lampiran:[/] tombol 📎, seret file ke halaman, atau tempel gambar ([cyan]Ctrl+V[/]); Claude membacanya dengan Read
 [bold]Notifikasi:[/] tombol 🔔 di bawah: bunyi + notifikasi saat Claude selesai atau minta izin selagi tab ini tidak dilihat
 [bold]Claude bertanya:[/] klik pilihannya (tombol 1-9), ketik jawaban sendiri di Lainnya, atau Biarkan Claude memutuskan
-[bold]Tema:[/] tombol bulan/matahari di bar atas: gelap, terang, atau ikuti sistem · gambar di pesan bisa diklik untuk diperbesar
+[bold]Tema:[/] tombol bulan/matahari di bar atas: tujuh tema, atau ikuti sistem · gambar di pesan bisa diklik untuk diperbesar
 [bold]Effort:[/] pilihan Effort di bar bawah (atau [cyan]/effort high[/]) · [cyan]/export[/] simpan percakapan ke file Markdown
 [bold]Tugas background:[/] progres tampil di bawah · [cyan]/tasks[/] detail & log · [cyan]/stop 2[/] hentikan
 [bold]Goal:[/] [cyan]/goal[/] [dim]kondisi[/] kerja terus sampai terpenuhi · [cyan]/goal[/] status · [cyan]/goal clear[/] batal
 [bold]Perubahan (git):[/] tombol ⎇ branch di bar atas atau [cyan]Ctrl+Shift+G[/]: diff giliran terakhir / belum masuk commit / branch ·
   klik nomor baris untuk merujuknya di pesan · tombol Commit (pesan ditulis Claude) dan Buat PR · kartu "N file berubah" tiap giliran
 [bold]Percakapan paralel:[/] [cyan]+ Baru[/] atau klik riwayat saat Claude masih bekerja = percakapan baru di sebelahnya, yang
-  sedang jalan tidak dihentikan · pindah lewat daftar [cyan]Sedang berjalan[/] di sidebar (angka di tombol Riwayat) · ✕ = tutup
+  sedang jalan tidak dihentikan · pindah lewat daftar [cyan]Sedang berjalan[/] di sidebar (angka di tombol sidebar) · ✕ = tutup
 [bold]Aksi proyek:[/] tombol ▶ Aksi di bar bawah (script dari .claude-code-mini.json / t3.json) atau [cyan]/run[/]
 [bold]Tempelan panjang:[/] teks ≥ 32 KB otomatis jadi lampiran .txt · [cyan]Ctrl+Shift+V[/] = tempel langsung
 """)

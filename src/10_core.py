@@ -138,30 +138,76 @@ def on_cli_stderr(line: str) -> None:
         LOG.warning("stderr mesin: %s", clip(line, 500))
         console.print(Text(line, style="dim"))
 
-DEFAULT_MODEL = "claude-opus-5-5"
+DEFAULT_MODEL = "claude-opus-5-6"
 MODEL_ALIASES = {
-    "opus": "claude-opus-5-5",
-    "sonnet": "claude-sonnet-5-5",
+    "opus": "claude-opus-5-6",
+    "sonnet": "claude-sonnet-5-6",
     "haiku": "claude-haiku-5-5",
     "fable": "claude-fable-5-2",
+    # versi sebelumnya tetap bisa dipilih (Opus 5.6 butuh retensi data 30 hari; organisasi tanpa retensi memakai 5.5)
+    "opus-5.5": "claude-opus-5-5",
+    "sonnet-5.5": "claude-sonnet-5-5",
 }
 # Tabel di atas hanya cadangan: begitu tersambung, alias dan keterangan model diambil dari mesin Claude Code sendiri
-# (load_models), jadi alias selalu menunjuk model terbaru yang dikenal mesinnya.
+# (load_models), jadi alias selalu menunjuk model terbaru yang dikenal mesin itu atau tabel ini.
 MODEL_INFO: dict[str, dict[str, Any]] = {}  # id model -> {"alias", "desc", "efforts"}
 
 
 # Harga cadangan per Mtok (input/output), dipakai kalau keterangan dari mesin tidak memuat harga.
 MODEL_PRICES = {
     "claude-fable-5-2": "$8/$40 per Mtok",
+    "claude-fable-5-1": "$10/$50 per Mtok",
+    "claude-opus-5-6": "$4/$20 per Mtok",
     "claude-opus-5-5": "$4/$20 per Mtok",
+    "claude-opus-5": "$5/$25 per Mtok",
+    "claude-sonnet-5-6": "$2/$10 per Mtok",
     "claude-sonnet-5-5": "$2/$10 per Mtok",
+    "claude-sonnet-5": "$2/$10 per Mtok",
     "claude-haiku-5-5": "$0.10/$0.50 per Mtok",
+    "claude-haiku-4-5": "$1/$5 per Mtok",
 }
+MODEL_FAMILIES = ("opus", "sonnet", "haiku", "fable")
+# Harga membaca cache, sebagai bagian dari harga input: 10%, kecuali model yang lebih baru (keluarga -> sejak versi, bagian).
+CACHE_READ_SHARE = 0.10
+CACHE_READ_SHARES = {"opus": ((5, 5), 0.05), "sonnet": ((5, 5), 0.05), "fable": ((5, 1), 0.025)}
 
 
 def model_base(model: str) -> str:
     """Id model tanpa akhiran varian: 'claude-fable-5-2[1m]' -> 'claude-fable-5-2'."""
     return str(model or "").split("[")[0].strip().lower()
+
+
+def model_version(model: str) -> tuple[str, tuple[int, int]] | None:
+    """'claude-opus-5-6' -> ('opus', (5, 6)); None untuk id yang bentuknya lain."""
+    m = re.fullmatch(r"claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?(?:-\d{8})?", model_base(model))
+    return (m[1], (int(m[2]), int(m[3] or 0))) if m else None
+
+
+def newer_model(a: str, b: str) -> bool:
+    """True kalau model `a` versi yang lebih baru daripada `b` di keluarga yang sama."""
+    va, vb = model_version(a), model_version(b)
+    return bool(va and vb and va[0] == vb[0] and va[1] > vb[1])
+
+
+def resolve_model(text: str) -> tuple[str, str | None]:
+    """Model yang diketik user -> (id, alias). Alias ('opus', 'opus-5.5'), nama dengan versi ('Opus 5.5',
+    'sonnet-5-6'), atau id lengkap (dipakai apa adanya)."""
+    raw = " ".join(str(text or "").split())
+    low = raw.lower()
+    if low in MODEL_ALIASES:
+        return MODEL_ALIASES[low], low
+    m = re.fullmatch(rf"(?:claude[- ])?({'|'.join(MODEL_FAMILIES)})[- ]?(\d{{1,2}})(?:[.-](\d{{1,2}}))?", low)
+    if not m:
+        return raw, None
+    rid = f"claude-{m[1]}-{m[2]}" + (f"-{m[3]}" if m[3] else "")
+    return rid, next((a for a, v in MODEL_ALIASES.items() if v == rid and a not in MODEL_FAMILIES), None)
+
+
+def cache_read_share(model: str) -> float:
+    """Harga token yang dibaca dari prompt cache dibanding harga input model itu (0.05 = 5%)."""
+    v = model_version(model)
+    since, share = CACHE_READ_SHARES.get(v[0], ((99, 0), CACHE_READ_SHARE)) if v else ((99, 0), CACHE_READ_SHARE)
+    return share if v and v[1] >= since else CACHE_READ_SHARE
 
 
 def _model_desc(model: str) -> list[str]:
@@ -174,12 +220,12 @@ def _desc_price(parts: list[str]) -> str:
 
 
 def model_name(model: str) -> str:
-    """Nama model untuk manusia: dari keterangan mesin, atau dari id-nya ('claude-opus-5-5' -> 'Opus 5.5')."""
+    """Nama model untuk manusia: dari keterangan mesin, atau dari id-nya ('claude-opus-5-6' -> 'Opus 5.6')."""
     parts = _model_desc(model)
     if parts:
         return parts[0]
-    m = re.fullmatch(r"claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?", model_base(model))
-    return (f"{m[1].capitalize()} {m[2]}" + (f".{m[3]}" if m[3] else "")) if m else ""
+    v = model_version(model)
+    return f"{v[0].capitalize()} {v[1][0]}" + (f".{v[1][1]}" if v[1][1] else "") if v else ""
 
 
 def model_price(model: str) -> str:
@@ -196,7 +242,7 @@ def model_price(model: str) -> str:
 
 
 def model_label(model: str) -> str:
-    """Keterangan singkat sebuah model untuk daftar pilihan: 'Sonnet 5.5 · $2/$10 per Mtok'."""
+    """Keterangan singkat sebuah model untuk daftar pilihan: 'Sonnet 5.6 · $2/$10 per Mtok'."""
     name = model_name(model)
     if not name:
         return ""
@@ -216,7 +262,15 @@ def model_choices() -> list[tuple[str, str]]:
         else:
             best[key] = (alias if alias.isalpha() and not cur[0].isalpha() else cur[0],
                          rid if "[" in cur[1] and "[" not in rid else cur[1])
-    return list(best.values())
+    # versi sebelumnya di bawah model terbaru, urutan lainnya tetap
+    return sorted(best.values(), key=lambda c: older_model(c[1]))
+
+
+def older_model(model: str) -> bool:
+    """True kalau daftar pilihan memuat versi yang lebih baru dari keluarga yang sama."""
+    return any(newer_model(v, model) for v in MODEL_ALIASES.values())
+
+
 # Batas ukuran satu pesan dari mesin Claude ke script. Bawaan SDK cuma 1 MB, jadi output
 # tool yang besar (file panjang, log, gambar) bikin error "exceeded maximum buffer size".
 DEFAULT_BUFFER_MB = 64
@@ -334,8 +388,8 @@ def _texts_commands() -> None:
                   "server MCP dan statusnya ( /mcp add <nama> <url atau perintah> · remove · on · off · reconnect )"),
         "/memory": T("memory files (CLAUDE.md) Claude reads ( /memory edit = open in editor · /memory add <note> )",
                      "file memori (CLAUDE.md) yang dibaca Claude ( /memory edit = buka di editor · /memory add <catatan> )"),
-        "/model": T("switch model: opus, sonnet, haiku, fable, or a full id",
-                    "ganti model: opus, sonnet, haiku, fable, atau id lengkap"),
+        "/model": T("switch model: opus, sonnet, haiku, fable, an older version ( /model opus 5.5 ), or a full id",
+                    "ganti model: opus, sonnet, haiku, fable, versi lama ( /model opus 5.5 ), atau id lengkap"),
         "/effort": T("how hard Claude thinks: low, medium, high, xhigh, max ( /effort auto = model default )",
                      "seberapa keras Claude berpikir: low, medium, high, xhigh, max ( /effort auto = bawaan model )"),
         "/mode": T("switch permission mode (or press Shift+Tab)",
@@ -561,6 +615,13 @@ def check_for_update(force: bool = False) -> str | None:
 
 # ---------------------------------------------------------------- menyalin jawaban Claude (/copy, tombol Salin di GUI)
 _MD_PARSER: Any = None
+
+
+def fenced(text: str, lang: str = "") -> str:
+    """Teks sebagai blok kode Markdown. Pagarnya selalu lebih panjang daripada deretan ` di dalamnya, jadi isi yang
+    memuat ``` (diff sebuah README, log) tidak bisa menutup bloknya lebih awal."""
+    fence = "`" * max(3, 1 + max((len(m) for m in re.findall(r"`+", text)), default=0))
+    return f"{fence}{lang}\n{text}\n{fence}"
 
 
 def code_blocks(text: str) -> list[str]:
@@ -806,7 +867,7 @@ PREFS_FILE = CONFIG_DIR / "prefs.json"
 
 def load_prefs() -> dict[str, Any]:
     try:
-        data = json.loads(PREFS_FILE.read_text(encoding="utf-8"))
+        data = json.loads(PREFS_FILE.read_text(encoding="utf-8-sig"))
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}

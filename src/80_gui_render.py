@@ -289,6 +289,10 @@ class WebConsole(Console):
         self._emit = emit
 
     def print(self, *objects: Any, **kwargs: Any) -> None:
+        # teks biasa dilipat oleh browser menurut lebar jendelanya; dilipat rich dulu di GUI_WIDTH, lalu sekali lagi oleh
+        # jendela yang lebih sempit, membuat baris putus-putus. Tabel, panel, dan Markdown tetap memakai GUI_WIDTH.
+        if objects and all(isinstance(o, (str, Text)) for o in objects):
+            kwargs.setdefault("soft_wrap", True)
         super().print(*objects, **kwargs)
         with self._record_buffer_lock:
             segments = list(self._record_buffer)

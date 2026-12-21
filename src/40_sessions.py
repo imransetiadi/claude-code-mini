@@ -22,7 +22,8 @@ def session_list(repo: Path, exclude: str | None = None) -> list[tuple[str, str]
     try:
         sessions = [s for s in list_sessions(directory=str(repo), limit=20) if s.session_id != exclude]
     except Exception as e:
-        console.print(T(f"[red]Couldn't read the session list: {e}[/]", f"[red]Gagal membaca daftar sesi: {e}[/]"))
+        console.print(T(f"[red]Couldn't read the session list: {rich_escape(str(e))}[/]",
+                        f"[red]Gagal membaca daftar sesi: {rich_escape(str(e))}[/]"))
         return []
     if not sessions:
         console.print(T("[dim]No earlier conversations in this folder yet.[/]",
@@ -43,7 +44,7 @@ def pick_session(repo: Path, exclude: str | None = None) -> str | None:
     for i, (_, label) in enumerate(sessions, 1):
         when, _, rest = label.partition(" · ")
         lines.append(f"[bold]{i:>2}[/] [dim]{when:>14}[/]  {rich_escape(rest)}")
-    ans = choose_menu(lines, T("Choose [dim](↑↓ then Enter, or a number · Esc cancel)[/] › ",
+    ans = choose_menu(lines, T("Choose [dim](↑↓ then Enter, or a number · Esc to cancel)[/] › ",
                                "Pilih [dim](↑↓ lalu Enter, atau nomor · Esc batal)[/] › ")).strip()
     if ans.isdigit() and 1 <= int(ans) <= len(sessions):
         return sessions[int(ans) - 1][0]

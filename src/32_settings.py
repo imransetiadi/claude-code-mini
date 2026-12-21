@@ -78,7 +78,7 @@ def statusline_setting(args: Any) -> tuple[str, str] | None:
         return pref.strip(), "/statusline"
     if user_settings_enabled(args):
         try:
-            data = json.loads((USER_CLAUDE_DIR / "settings.json").read_text(encoding="utf-8"))
+            data = json.loads((USER_CLAUDE_DIR / "settings.json").read_text(encoding="utf-8-sig"))
         except (OSError, ValueError):
             data = {}
         sl = data.get("statusLine") if isinstance(data, dict) else None

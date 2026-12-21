@@ -1,5 +1,4 @@
 # ---------- more ideas from jcode: /fork, /autoreview, /wrapped, /speak, idle hibernation (GUI) ----------
-AUTOREVIEW_MODEL = "claude-haiku-5-5"  # quick and cheap: the review only reads a diff
 AUTOREVIEW_DIFF_MAX = 60_000  # bytes of diff sent for review
 HIBERNATE_DEFAULT_MIN = 30.0
 SLEEP = object()  # GUI prompt item: an idle conversation's Claude process should stop until the next message
@@ -43,6 +42,10 @@ def autoreview_enabled() -> bool:
     return bool(load_prefs().get("autoreview", False))
 
 
+def autoreview_model() -> str:
+    return MODEL_ALIASES["haiku"]  # quick and cheap: the review only reads a diff
+
+
 def autoreview_prompt(label: str, diff: str, cut: bool) -> str:
     return T("Review this change for real bugs only: wrong logic, crashes, security holes, data loss, missed edge "
              "cases. Skip style. Reply in at most 6 short bullet points, each naming the file. If nothing is wrong, reply "
@@ -50,7 +53,7 @@ def autoreview_prompt(label: str, diff: str, cut: bool) -> str:
              "Tinjau perubahan ini hanya untuk bug nyata: logika salah, crash, celah keamanan, data hilang, kasus tepi "
              "yang terlewat. Abaikan gaya. Jawab paling banyak 6 butir singkat, masing-masing menyebut filenya. Kalau "
              "tidak ada masalah, jawab persis: LGTM") + \
-        f"\n\n{T('The user asked', 'User meminta')}: {clip(oneline(label), 300)}\n\n```diff\n{diff}\n```" + \
+        f"\n\n{T('The user asked', 'User meminta')}: {clip(oneline(label), 300)}\n\n{fenced(diff, 'diff')}" + \
         (T("\n(the diff was truncated)", "\n(diff dipotong)") if cut else "")
 
 
@@ -60,7 +63,7 @@ async def autoreview_job(ui: Any, turn: tuple[str, str, str]) -> None:
         diff, cut = await asyncio.to_thread(git_diff_text, ui.repo, a, b, (), AUTOREVIEW_DIFF_MAX)
         if not diff.strip():
             return
-        answer, cost = await btw_ask(ui, autoreview_prompt(label, diff, cut), model=AUTOREVIEW_MODEL, fork=False, tools=False)
+        answer, cost = await btw_ask(ui, autoreview_prompt(label, diff, cut), model=autoreview_model(), fork=False, tools=False)
     except WrongAuthSource:
         await ui.say(T("[red]✗ Auto-review stopped: Claude Code wasn't using ANTHROPIC_API_KEY.[/]",
                        "[red]✗ Review otomatis dihentikan: Claude Code tidak memakai ANTHROPIC_API_KEY.[/]"))
@@ -71,33 +74,36 @@ async def autoreview_job(ui: Any, turn: tuple[str, str, str]) -> None:
         return
     if cost > 0:
         ui.cost_base += cost
-        log_cost(cost, AUTOREVIEW_MODEL, ui.repo)
-    clean = answer.strip().upper().startswith("LGTM")
-    if clean:
-        await ui.say(T(f"[green]🔎 Auto-review: no problems found[/] [dim]· {model_name(AUTOREVIEW_MODEL)} · ${cost:.4f}[/]",
-                       f"[green]🔎 Review otomatis: tidak ada masalah[/] [dim]· {model_name(AUTOREVIEW_MODEL)} · ${cost:.4f}[/]"))
+        log_cost(cost, autoreview_model(), ui.repo)
+    if re.fullmatch(r"\W*LGTM\W*", answer, re.I):  # only LGTM: "LGTM, except …" is a finding
+        await ui.say(T(f"[green]🔎 Auto-review: no problems found[/] [dim]· {model_name(autoreview_model())} · ${cost:.4f}[/]",
+                       f"[green]🔎 Review otomatis: tidak ada masalah[/] [dim]· {model_name(autoreview_model())} · ${cost:.4f}[/]"))
         return
     await ui.say(Panel(Markdown(answer or T("(no answer)", "(tidak ada jawaban)")),
                        title=T("🔎 Auto-review of the last changes", "🔎 Review otomatis perubahan terakhir"),
                        title_align="left", border_style="yellow",
-                       subtitle=f"{model_name(AUTOREVIEW_MODEL)} · ${cost:.4f}", subtitle_align="right"))
+                       subtitle=f"{model_name(autoreview_model())} · ${cost:.4f}", subtitle_align="right"))
 
 
-async def autoreview_after_turn(ui: Any) -> None:
-    """After a turn that changed files (in a git repository): start a review in the background."""
+def autoreview_after_turn(ui: Any) -> None:
+    """After a turn that changed files (in a git repository): review it in the background. The turn itself is over: the
+    prompt doesn't wait, not even for git to work out what changed."""
     if not autoreview_enabled() or ui.interrupted or budget_over():
         return
     task = getattr(ui, "turn_diff_task", None)
-    if task is not None:
-        with contextlib.suppress(Exception):
-            await asyncio.shield(task)
-    turn = ui.last_turn
-    if not turn or turn == getattr(ui, "reviewed_turn", None):
-        return
-    ui.reviewed_turn = turn
-    job = asyncio.ensure_future(autoreview_job(ui, turn))
-    ui.btw_tasks.add(job)
-    job.add_done_callback(ui.btw_tasks.discard)
+
+    async def job() -> None:
+        if task is not None:
+            with contextlib.suppress(Exception):
+                await asyncio.shield(task)
+        turn = ui.last_turn
+        if turn and turn != getattr(ui, "reviewed_turn", None):
+            ui.reviewed_turn = turn
+            await autoreview_job(ui, turn)
+
+    running = asyncio.ensure_future(job())
+    ui.btw_tasks.add(running)
+    running.add_done_callback(ui.btw_tasks.discard)
 
 
 @command("/autoreview")
@@ -117,26 +123,17 @@ async def cmd_autoreview(client: Any, ui: UI, arg: str) -> Any:
         return None
     on = autoreview_enabled()
     console.print(T(f"🔎 Auto-review after each turn that changes files: [bold]{'on' if on else 'off'}[/] [dim]· "
-                    f"{model_name(AUTOREVIEW_MODEL)} reads the diff in the background (costs a little) · /autoreview on|off "
+                    f"{model_name(autoreview_model())} reads the diff in the background (costs a little) · /autoreview on|off "
                     "(saved) · /autoreview now[/]",
                     f"🔎 Review otomatis setelah giliran yang mengubah file: [bold]{'nyala' if on else 'mati'}[/] [dim]· "
-                    f"{model_name(AUTOREVIEW_MODEL)} membaca diff-nya di latar (sedikit berbiaya) · /autoreview on|off "
+                    f"{model_name(autoreview_model())} membaca diff-nya di latar (sedikit berbiaya) · /autoreview on|off "
                     "(tersimpan) · /autoreview now[/]"))
     return None
 
 
 # ---------- /wrapped: a summary of your usage ----------
 def usage_rows(since: float = 0.0) -> list[dict[str, Any]]:
-    rows = []
-    with contextlib.suppress(OSError):
-        for line in COST_LOG.read_text(encoding="utf-8").splitlines():
-            try:
-                r = json.loads(line)
-                if isinstance(r, dict) and float(r.get("t", 0)) >= since:
-                    rows.append(r)
-            except (ValueError, TypeError):
-                continue
-    return rows
+    return [r for r in cost_rows() if r["t"] >= since]
 
 
 def wrapped_stats(rows: list[dict[str, Any]], now: float | None = None) -> dict[str, Any]:
@@ -157,7 +154,7 @@ def wrapped_stats(rows: list[dict[str, Any]], now: float | None = None) -> dict[
         key = d.strftime("%Y-%m-%d")
         days[key] = days.get(key, 0.0) + c
         hours[d.hour] = hours.get(d.hour, 0) + 1
-        m = model_name(str(r.get("model") or "?"))
+        m = cost_model(r)
         models[m] = models.get(m, 0) + 1
         repo = str(r.get("repo") or "?")
         repos[repo] = repos.get(repo, 0) + 1
@@ -176,7 +173,7 @@ def wrapped_stats(rows: list[dict[str, Any]], now: float | None = None) -> dict[
     return {"turns": sum(hours.values()), "cost": cost, "days": len(days), "streak": best,
             "busiest": top(days), "model": top(models), "repo": top(repos), "repos": len(repos),
             "hour": top(hours), "tokens_in": total_in, "tokens_out": tok["out"],
-            "cache_pct": tok["cr"] * 100 // total_in if total_in else 0}
+            "cache_pct": tok["cr"] * 100 // total_in if total_in else 0, "saved": cache_saving(rows)}
 
 
 def wrapped_text(s: dict[str, Any], label: str) -> list[tuple[str, str]]:
@@ -184,7 +181,8 @@ def wrapped_text(s: dict[str, Any], label: str) -> list[tuple[str, str]]:
         return []
     rows = [(T("Paid turns", "Giliran berbayar"), f"{s['turns']:,}"),
             (T("Spent", "Biaya"), f"${s['cost']:.2f}"),
-            (T("Active days", "Hari aktif"), f"{s['days']} · " + T(f"longest streak {s['streak']} days", f"beruntun terpanjang {s['streak']} hari"))]
+            (T("Active days", "Hari aktif"), f"{s['days']} · " + T(f"longest streak {s['streak']} day{'' if s['streak'] == 1 else 's'}",
+                                                                 f"beruntun terpanjang {s['streak']} hari"))]
     if s["busiest"]:
         day, c = s["busiest"]
         rows.append((T("Busiest day", "Hari tersibuk"), f"{day} · ${c:.2f}"))
@@ -198,7 +196,8 @@ def wrapped_text(s: dict[str, Any], label: str) -> list[tuple[str, str]]:
                      + T(f"(of {s['repos']})", f"(dari {s['repos']})")))
     if s["tokens_in"]:
         rows.append((T("Tokens", "Token"), f"↑ {fmt_tokens(s['tokens_in'])} · ↓ {fmt_tokens(s['tokens_out'])} · "
-                     + T(f"{s['cache_pct']}% read from cache (≈90% cheaper)", f"{s['cache_pct']}% dibaca dari cache (≈90% lebih murah)")))
+                     + T(f"{s['cache_pct']}% read from cache", f"{s['cache_pct']}% dibaca dari cache")
+                     + (T(f" (saved about ${s['saved']:.2f})", f" (hemat sekitar ${s['saved']:.2f})") if s.get("saved", 0) >= 0.005 else "")))
     return rows
 
 
@@ -234,7 +233,7 @@ async def cmd_wrapped(client: Any, ui: UI, arg: str) -> Any:
             out.write_text("\n".join(md) + "\n", encoding="utf-8")
             console.print(T(f"[green]✓ Saved to[/] {rich_escape(str(out))}", f"[green]✓ Disimpan ke[/] {rich_escape(str(out))}"))
         except OSError as e:
-            console.print(T(f"[red]✗ Couldn't save it: {e}[/]", f"[red]✗ Tidak bisa disimpan: {e}[/]"))
+            console.print(T(f"[red]✗ Couldn't save it: {rich_escape(str(e))}[/]", f"[red]✗ Tidak bisa disimpan: {rich_escape(str(e))}[/]"))
     return None
 
 
@@ -291,13 +290,14 @@ async def hibernate_wait(ui: Any) -> None:
     box = ui.prompt._box()
     try:
         while True:
-            item = await box.get()
-            if item is SLEEP or item is DRAIN or isinstance(item, BaseException):
-                continue
-            box.put_nowait(item)
-            return
+            waiting = [await box.get()]
+            while not box.empty():
+                waiting.append(box.get_nowait())
+            messages = [x for x in waiting if not (x is SLEEP or x is DRAIN or isinstance(x, BaseException))]
+            for item in messages:  # back in the queue, in the order they were typed
+                box.put_nowait(item)
+            if messages:
+                return
     finally:
         ui.sleeping = False
         ui.awake_since = time.time()
-    
-

@@ -230,14 +230,16 @@ async def record_turn_changes(ui: UI, before: str, label: str) -> None:
 
 
 def diff_lines(text: str) -> list[Text]:
-    out = []
+    out, in_hunk = [], False  # kepala file hanya ada sebelum @@ pertama: "--- x" di dalam hunk = baris "-- x" yang dihapus
     for line in text.splitlines():
         if line.startswith("diff --git"):
+            in_hunk = False
             out.append(Text(line, style="bold"))
-        elif line.startswith(("+++", "---", "index ", "new file", "deleted file", "similarity", "old mode", "new mode")):
-            out.append(Text(line, style="dim"))
         elif line.startswith("@@"):
+            in_hunk = True
             out.append(Text(line, style="cyan"))
+        elif not in_hunk:
+            out.append(Text(line, style="dim"))
         elif line.startswith("+"):
             out.append(Text(line, style="green"))
         elif line.startswith("-"):
@@ -309,7 +311,7 @@ async def quick_text(ui: UI, prompt: str, system: str) -> str | None:
     """Satu jawaban teks singkat dari model kecil (Haiku), tanpa tool, di luar percakapan utama: untuk pesan commit
     dan deskripsi PR. Biayanya dicatat ke /cost dan total sesi."""
     from claude_agent_sdk import query
-    model = MODEL_ALIASES.get("haiku", "claude-haiku-5-5")
+    model = MODEL_ALIASES["haiku"]
     opts = ClaudeAgentOptions(cwd=str(ui.repo), model=model, system_prompt=system, max_turns=1, tools=[],
                               setting_sources=[], permission_mode="default", stderr=on_cli_stderr)
     text, cost = "", 0.0
@@ -467,8 +469,8 @@ async def pr_command(ui: UI, arg: str) -> None:
             return
     log = await asyncio.to_thread(git_out, repo, "log", "--format=%s%n%b", f"{base}..HEAD") or ""
     if not log.strip():
-        console.print(T(f"[dim]No new commits compared to {base}; nothing to open a PR for.[/]",
-                        f"[dim]Tidak ada commit baru dibanding {base}; tidak ada yang bisa dijadikan PR.[/]"))
+        console.print(T(f"[dim]No new commits compared to {rich_escape(base)}; nothing to open a PR for.[/]",
+                        f"[dim]Tidak ada commit baru dibanding {rich_escape(base)}; tidak ada yang bisa dijadikan PR.[/]"))
         return
     stat = await asyncio.to_thread(git_out, repo, "diff", "--stat", f"{base}...HEAD") or ""
     diff = await asyncio.to_thread(git_out, repo, "diff", "--no-color", f"{base}...HEAD") or ""
@@ -656,10 +658,10 @@ async def pr_watch_loop(ui: UI, target: str) -> None:
             ui.prompt.queue.append(T(
                 f"CI on pull request #{num} ({pr.get('url')}) failed on commit {sha[:8]}: {names}.\n"
                 "Find the cause from the log below, fix it, run the relevant tests locally, then commit and push to "
-                "the same branch (git push). Don't open a new PR.\n\n```\n" + (logs or "(couldn't fetch the log)") + "\n```",
+                "the same branch (git push). Don't open a new PR.\n\n" + fenced(logs or "(couldn't fetch the log)"),
                 f"CI di pull request #{num} ({pr.get('url')}) gagal di commit {sha[:8]}: {names}.\n"
                 "Cari penyebabnya dari log di bawah, perbaiki, jalankan tes yang relevan di lokal, lalu commit dan push ke "
-                "branch yang sama (git push). Jangan membuat PR baru.\n\n```\n" + (logs or "(log tidak bisa diambil)") + "\n```"))
+                "branch yang sama (git push). Jangan membuat PR baru.\n\n" + fenced(logs or "(log tidak bisa diambil)")))
             ui.prompt.drain()
             await asyncio.sleep(PR_WATCH_POLL)
         await ui.say(T(f"[yellow]⚠ Stopped watching CI: no final result within {PR_WATCH_MAX_MIN} minutes.[/]",
@@ -770,6 +772,10 @@ async def start_parallel(ui: UI, task: str, worktree: bool = False, model: str |
     """Mulai satu tugas sebagai proses `claude-code-mini -p` di latar (dipakai /paralel, /queue dan /compare).
     model: model lain dari sesi ini; wt_name: nama worktree (bawaan paralel-<jam>). None kalau tidak jadi dimulai."""
     repo, wt_label = ui.repo, ""
+    left = ui.args.budget - ui.cost_total if ui.args.budget else None
+    if left is not None and left <= 0:  # diperiksa dulu: jangan meninggalkan worktree kosong
+        console.print(T("[red]This session's budget is used up.[/]", "[red]Budget sesi ini sudah habis.[/]"))
+        return None
     if worktree:
         if ui.git_root() is None:
             console.print(T("[yellow]--worktree requires a git repo.[/]", "[yellow]--worktree butuh repo git.[/]"))
@@ -794,11 +800,7 @@ async def start_parallel(ui: UI, task: str, worktree: bool = False, model: str |
         cmd += ["--effort", ui.args.effort]
     if getattr(ui.args, "user_settings", False):
         cmd.append("--user-settings")
-    if ui.args.budget:
-        left = ui.args.budget - ui.cost_total
-        if left <= 0:
-            console.print(T("[red]This session's budget is used up.[/]", "[red]Budget sesi ini sudah habis.[/]"))
-            return None
+    if left is not None:
         cmd += ["--budget", f"{left:.4f}"]
     env = {**os.environ, "CCMINI_SESSION_FILE": str(sid_file), "CCMINI_NO_UPDATE_CHECK": "1", "COLUMNS": "120",
            "CCMINI_NO_BELL": "1", "CCMINI_LANG": LANG}  # same language as this session (also after --lang / /language)
@@ -857,7 +859,7 @@ async def edit_command(client: Any, ui: UI, arg: str) -> Any:
         else:
             console.print(T("[bold]Edit which message?[/]", "[bold]Edit pesan yang mana?[/]"))
             ans = choose_menu([f"[bold]{i}[/] {rich_escape(lab)}" for i, lab in enumerate(labels, 1)],
-                              T("[yellow]Choose[/] [dim]\\[number, Enter=1 · Esc cancel][/] › ",
+                              T("[yellow]Choose[/] [dim]\\[number, Enter=1 · Esc to cancel][/] › ",
                                 "[yellow]Pilih[/] [dim]\\[nomor, Enter=1 · Esc batal][/] › ")).strip()
             pick = int(ans) - 1 if ans.isdigit() and 1 <= int(ans) <= len(labels) else (0 if ans == "" else None)
         if pick is None:
@@ -882,7 +884,7 @@ async def edit_command(client: Any, ui: UI, arg: str) -> Any:
         console.print(Panel(Text(clip(text, 400)), title=T("Edit from here", "Edit dari sini"), title_align="left",
                             border_style="cyan"))
         ans = choose_menu([f"[bold]{i}[/] {o[1]}" + (f" [dim]({o[2]})[/]" if len(o) > 2 else "") for i, o in enumerate(options, 1)],
-                          T("[yellow]Choose[/] [dim]\\[Enter=1 · Esc cancel][/] › ",
+                          T("[yellow]Choose[/] [dim]\\[Enter=1 · Esc to cancel][/] › ",
                             "[yellow]Pilih[/] [dim]\\[Enter=1 · Esc batal][/] › ")).strip()
         value = options[int(ans) - 1][0] if ans.isdigit() and 1 <= int(ans) <= len(options) else (options[0][0] if ans == "" else None)
     if value not in ("files", "keep"):
@@ -930,10 +932,11 @@ def setup_worktree(repo: Path, name: str) -> tuple[Path, dict[str, str]]:
                            f"--worktree butuh repo git: {repo} bukan repo git."))
     name = slugify(name) if name else time.strftime("%Y%m%d-%H%M%S")
     path, branch = worktree_path(top, name), f"ccm/{name}"
+    sub = path / repo.resolve().relative_to(top) if repo.resolve() != top else path  # mulai di subfolder yang sama
     base = (git_out(top, "branch", "--show-current") or "").strip() or "HEAD"
     if path.is_dir() and git_toplevel(path):
         cur = (git_out(path, "branch", "--show-current") or "").strip() or branch
-        return path, {"name": name, "branch": cur, "base": base, "created": "", "top": str(top)}
+        return (sub if sub.is_dir() else path), {"name": name, "branch": cur, "base": base, "created": "", "top": str(top)}
     if not git_head(top):
         raise SystemExit(T("--worktree requires at least one commit in this repo.",
                            "--worktree butuh minimal satu commit di repo ini."))
@@ -944,7 +947,6 @@ def setup_worktree(repo: Path, name: str) -> tuple[Path, dict[str, str]]:
     if r.returncode:
         raise SystemExit(T(f"✗ Couldn't create the worktree: {(r.stderr or r.stdout).strip()}",
                            f"✗ Worktree gagal dibuat: {(r.stderr or r.stdout).strip()}"))
-    sub = path / repo.resolve().relative_to(top) if repo.resolve() != top else path  # mulai di subfolder yang sama
     return (sub if sub.is_dir() else path), {"name": name, "branch": branch, "base": base, "created": "1", "top": str(top)}
 
 
@@ -1082,7 +1084,7 @@ def load_actions(repo: Path) -> tuple[list[dict[str, Any]], str]:
             if not f.is_file():
                 continue
             try:
-                data = json.loads(f.read_text(encoding="utf-8"))
+                data = json.loads(f.read_text(encoding="utf-8-sig"))
             except (OSError, ValueError) as e:
                 console.print(T(f"[yellow]⚠ Couldn't read {rich_escape(fname)}: {rich_escape(clip(str(e), 120))}[/]",
                                 f"[yellow]⚠ {rich_escape(fname)} tidak bisa dibaca: {rich_escape(clip(str(e), 120))}[/]"))

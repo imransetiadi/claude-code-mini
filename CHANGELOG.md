@@ -9,6 +9,59 @@ To release: bump `VERSION` in `src/00_bootstrap.py`, add a section here, run `py
 tag `vX.Y.Z` on `main`. The release workflow checks that the tag matches `VERSION` and publishes the release with this
 section as its notes.
 
+## [1.4.0] - 2026-12-21
+
+Claude Opus 5.6 and Claude Sonnet 5.6, and the fixes from a full audit of the terminal, the GUI and the texts.
+
+### New
+
+- **Opus 5.6 and Sonnet 5.6**: `opus` (the default) and `sonnet` now mean the 5.6 models, at the same prices as 5.5.
+  Opus 5.5 and Sonnet 5.5 stay in every model list under "Previous versions". Opus 5.6 needs 30-day data retention:
+  organizations with zero data retention get an error, with a hint to use `/model opus 5.5`.
+- **Type a model the way you say it**: `/model opus 5.5`, `--model sonnet-5.5` and `/compare opus-5.5 sonnet` work next
+  to the aliases and full ids. An older Claude Code engine no longer moves `opus` back to an older model.
+- **PDF files** in the GUI viewer show and download under their own name.
+
+### Changed
+
+- **A guard that understands shell commands**: it reads a command the way a shell does. It now also catches
+  `git -C dir reset --hard`, `git push origin +main`, `bash -c "rm -rf ~"`, `sudo -u root rm -rf /etc`, deleting the
+  project folder or its `.git`, and more; and it no longer asks about text that only mentions such a command, like
+  `git commit -m "fix rm -rf ~"`.
+- **Long conversations are faster in the GUI**: a conversation of 400 messages opens in about a second, at the newest
+  message, and scrolls smoothly. Diagrams are drawn when they come near the screen, and long answers stream without
+  slowing the page down.
+- A turn ends right after "Done": the context count is refreshed in the background (it could take seconds).
+- `/status` is aligned and shows the model's name; `/cost` and the usage dashboard group costs by model name.
+- Cache savings use each model's own cache price and subtract the cost of writing to the cache, in `/cost`, the
+  dashboard, `/wrapped` and the cold-cache notice.
+- In the GUI, Esc closes the Changes panel or the open sidebar first, instead of stopping Claude.
+
+### Fixed
+
+- **Diffs**: deleted lines that start with `--` (SQL and Lua comments) were hidden in the GUI's Changes panel and drawn
+  as a file header in the terminal.
+- **Menus longer than the terminal** scroll instead of drawing over themselves; a typed number highlights its choice.
+- The Changes panel keeps its scroll position and open files when it refreshes, and ignores answers that arrive late.
+- File names with spaces: `@` suggestions keep working after the space, and the command palette opens such files.
+- The "N files changed" card stays under its own turn when your next message is already sent.
+- Read aloud reads long answers to the end and can be stopped.
+- Diagrams follow the theme when you switch it; copy buttons and formulas also work in plans and Markdown files.
+- Line counts of edits are exact, also for "replace all". File names with square brackets (`app/[id]/page.tsx`) and
+  error messages with brackets are shown whole.
+- Diffs and logs that contain ` ``` ` no longer break the prompts of `/pr review`, `/pr watch` and `/autoreview`.
+- `/autoreview` reports findings that begin with "LGTM, except …", and no longer holds up the next message.
+- `/poke` stops when the budget is used up. Messages that wake a sleeping conversation keep their order.
+- `/paralel --worktree` with no budget left doesn't leave an empty worktree behind; a reused worktree opens in the same
+  subfolder; a new worktree in the GUI belongs to the project you are looking at.
+- The shared GUI budget also covers conversations opened through "Switch project".
+- Settings files saved by Windows Notepad (with a byte order mark) are read; a `--queue` file that isn't text gives a
+  clear message. The Windows folder dialog no longer times out after a minute.
+- PDF and diagram previews no longer use unlimited memory.
+- Accessibility: the usage chart is one Tab stop with arrow keys, code blocks scroll with the keyboard, buttons are
+  larger on touch screens, and controls in the Changes panel are announced correctly.
+- The help, README and tutorials match the current menus, themes and models.
+
 ## [1.3.0] - 2026-12-21
 
 The other nine ideas from [jcode](https://github.com/1jehuang/jcode).
