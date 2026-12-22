@@ -381,10 +381,13 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
 
   // ---- a phone-sized window
   await check("B20 nothing sticks out sideways on a phone", async () => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await reload();
-    const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-    same(wide, 0, "pixels too wide");
+    for (const width of [390, 360, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await reload();
+      const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      same(wide, 0, "pixels too wide at " + width);
+      same(await page.evaluate(() => { const top = (id) => document.getElementById(id).getBoundingClientRect(); return Math.abs(top("setbtn").bottom - top("cost").bottom) < 12; }), true, "one row under the message box at " + width);
+    }
     await page.setViewportSize({ width: 1280, height: 800 });
   });
   // ---- a phone: touch, on-screen keyboard, screen off, dictation

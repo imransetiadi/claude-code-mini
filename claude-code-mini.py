@@ -14861,12 +14861,12 @@ footer .fstat { display: inline-flex; align-items: center; gap: 8px; flex-wrap: 
 }
 @media (max-width: 640px) {  /* ponsel: tanpa scroll horizontal; Riwayat = tombol panel di kiri, logo menggantikan nama */
   .brand .name { display: none; }
-  #gitbtn .gitcount { display: none; } #setbtn { max-width: 100%; }
+  #gitbtn .gitcount { display: none; }
   .hintkeys { display: none; }  /* layar sentuh: tanpa pintasan keyboard */
   header .actions button { padding: 4px; min-width: 32px; min-height: 32px; justify-content: center; }
   #changes .chg-foot button span { display: inline; }
-  footer { gap: 8px; flex-wrap: nowrap; } footer .fstat { flex-wrap: nowrap; min-width: 0; }  /* one row: what does not fit is in the menu and the tooltips */
-  #setbtn { flex: 0 1 auto; min-width: 0; } #edits, #ctx .lbl, #cost .all { display: none; } #cost { white-space: nowrap; } #conn:not(.lost) { font-size: 0; gap: 0; }
+  footer { gap: 8px; } footer .fstat { flex: 0 1 auto; max-width: 100%; }  /* one row: the model button gives way down to 120px, then the rest takes a second row */
+  #setbtn { flex: 1 1 120px; min-width: 0; max-width: max-content; } #edits, #ctx .lbl, #cost .all { display: none; } #cost { white-space: nowrap; } #conn:not(.lost) { font-size: 0; gap: 0; }
   #limit, #goal, #ci { max-width: 30vw; overflow: hidden; }
 }
 @media (max-width: 460px) { .brand .name { display: none; } }
