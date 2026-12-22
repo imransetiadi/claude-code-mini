@@ -329,7 +329,11 @@ def test_interactive():
         t.type("/cost")
         t.key("Enter")
         t.wait(r"Total biaya sesi ini", timeout=30)
-        check("I6 /cost langsung dijalankan saat Claude bekerja", t.has(r"esc untuk berhenti"), t.screen_text()[-400:])
+        try:  # seperti I5a: toolbar digambar ulang sesaat setelah hasil /cost dicetak di atasnya
+            t.wait_screen(r"esc untuk berhenti", timeout=5)
+            check("I6 /cost langsung dijalankan saat Claude bekerja", True)
+        except TimeoutError as e:
+            check("I6 /cost langsung dijalankan saat Claude bekerja", False, str(e)[-400:])
         t.key("Escape")
         t.wait(r"Menghentikan Claude", timeout=30)
         t.wait(r"Dihentikan oleh user", after=nd, timeout=60)
