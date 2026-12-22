@@ -61,8 +61,8 @@ were redone after using them for whole tasks on a computer and on a phone-sized 
 ## [1.7.0] - 2026-12-22
 
 Safer updates, an update button, backups that also move you to another computer, and formulas and diagrams without internet.
-Plus the fixes from a test on phones and on a Mac: Chrome on an Android emulator with its own on-screen keyboard, Safari in
-the iPhone Simulator, and Safari and Terminal on macOS.
+Plus the fixes from a test on phones and on a Mac: Chrome on an Android emulator with its own on-screen keyboard, Safari and
+Terminal on macOS, and how the page looks in Safari in the iPhone Simulator.
 
 ### Added
 
