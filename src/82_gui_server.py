@@ -1,5 +1,5 @@
 PING_EVERY = 10  # seconds between signs of life on a quiet event stream. A phone that slept, or changed networks, keeps a
-#                 dead connection that never reports an error: the page notices the silence and connects again (app.js)
+#                 dead connection that never reports an error: the page notices the silence and connects again (gui/app/09_events.js)
 
 
 def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | None = None,

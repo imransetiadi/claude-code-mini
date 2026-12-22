@@ -1008,7 +1008,7 @@ footer { padding: 8px 0 0; } .hintkeys { padding: 8px 0 0; } .rows { padding: 0 
   #sidetoggle, header .actions #gitbtn { width: 40px; height: 40px; }
 }
 @media (hover: none) { #stop kbd, .chg-hint, .setpanel .menu-note { display: none; } }  /* keyboard hints without a keyboard */
-/* the on-screen keyboard is open (app.js, fitKeyboard): the page is as high as what is visible above it, and the settings
+/* the on-screen keyboard is open (11_message_box.js, fitKeyboard): the page is as high as what is visible above it, and the settings
    line makes room for the conversation */
 html.kb, html.kb body { height: var(--visible); overflow: hidden; }
 html.kb footer { display: none; }

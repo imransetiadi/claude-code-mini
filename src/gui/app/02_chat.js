@@ -1,0 +1,93 @@
+// Follow the newest message: `stuck` = the reader is at the bottom. It is worked out when they scroll, not at every new
+// message (measuring a long page each time is what made long conversations slow to open); when the page then grows, for
+// a message or for a diagram or picture that arrives later, the observer below brings the bottom back into view.
+let stuck = true, readerActs = -Infinity, readerScrolls = -Infinity, grew = 0, lastTop = 0;
+const atBottom = () => main.scrollHeight - main.scrollTop - main.clientHeight < 160;
+function nearBottom() { return stuck; }
+function jump() { const sb = main.style.scrollBehavior; main.style.scrollBehavior = "auto"; main.scrollTop = main.scrollHeight; main.style.scrollBehavior = sb; }
+function toBottom(stick) { if (!stick) { $("tobottom").hidden = false; $("tobottom").classList.add("new"); } }
+if (window.ResizeObserver) {
+  const ro = new ResizeObserver(() => {
+    grew = performance.now();
+    if (performance.now() - readerActs < 400) { stuck = atBottom(); return; }  // the reader opened something: leave the view where it is
+    if (stuck && !chat.querySelector(":scope > .empty")) jump();
+  });
+  ro.observe(chat); ro.observe(main);
+  chat.addEventListener("click", ev => {  // answering a card is not opening something: what comes next must be followed
+    if (!ev.target.closest(".ask")) readerActs = performance.now();
+  }, true);
+}
+const KEEP = 40;  // the newest elements always have their real height, so "to the bottom" lands exactly
+function place(node) {  // append to the chat; elements far above are skipped by the browser until they come near (.far in the CSS)
+  chat.appendChild(node);
+  const old = chat.children[chat.children.length - KEEP - 1];
+  if (old) old.classList.add("far");
+}
+function add(node, isLog) {
+  const stick = nearBottom();
+  sealSteps();
+  const empty = chat.querySelector(".empty");
+  if (empty) empty.remove();
+  place(node);
+  lastLog = isLog ? node : null;
+  toBottom(stick);
+  return node;
+}
+const scrollsUp = {  // the reader's own ways to go up: wheel, touch, keys, the scroll bar
+  wheel: ev => ev.deltaY < 0, touchmove: () => true, pointerdown: ev => ev.target === main,
+  keydown: ev => ev.key === "PageUp" || (["ArrowUp", "Home", " "].includes(ev.key) && ev.target !== input),
+};
+for (const type of Object.keys(scrollsUp)) {
+  addEventListener(type, ev => { if (scrollsUp[type](ev)) readerScrolls = performance.now(); }, { capture: true, passive: true });
+}
+main.addEventListener("scroll", () => {  // tombol "ke pesan terbaru" muncul saat layar digulir ke atas
+  const near = atBottom(), b = $("tobottom");
+  if (near) stuck = true;
+  // Only going up lets go: the page may have grown since the last jump. While the page is changing it must be the reader
+  // who goes up: the browser itself moves up for a moment too (a group of steps folds, then the answer appears).
+  else if (main.scrollTop < lastTop - 1 && (performance.now() - readerScrolls < 1000 || performance.now() - grew > 300)) stuck = false;
+  lastTop = main.scrollTop;
+  b.hidden = near || stuck;
+  if (near) b.classList.remove("new");
+}, { passive: true });
+$("tobottom").onclick = () => { main.scrollTop = main.scrollHeight; backToBox(); };
+const IDEAS = () => [
+  [t("Explain this project", "Jelaskan proyek ini"), t("Folder structure, tech stack, and how to run it", "Struktur folder, teknologi, dan cara menjalankannya"),
+   t("Explain this project's structure: the technologies it uses, the important folders, and how to run it.",
+     "Jelaskan struktur proyek ini: teknologi yang dipakai, folder penting, dan cara menjalankannya.")],
+  [t("Find bugs", "Cari bug"), t("Review the code and point out the riskiest problems", "Periksa kode dan tunjukkan masalah yang paling berisiko"),
+   t("Review the code in this project and point out bugs or problems, the riskiest first.",
+     "Periksa kode di proyek ini dan tunjukkan bug atau masalah yang paling berisiko, urut dari yang terpenting.")],
+  [t("Write tests", "Tulis test"), t("Add tests for the untested parts", "Tambahkan test untuk bagian yang belum teruji"),
+   t("Find the parts of the code that have no tests yet, then write tests for them and run them.",
+     "Cari bagian kode yang belum punya test, lalu tulis test untuknya dan jalankan.")],
+  [t("Summarize changes", "Ringkas perubahan"), t("Sum up the latest git changes in a few points", "Rangkum perubahan git terakhir dalam beberapa poin"),
+   t("Summarize the latest changes in this repo (git log and diff) in a few bullet points.",
+     "Ringkas perubahan terakhir di repo ini (git log dan diff) dalam beberapa poin.")],
+];
+function emptyState() {
+  const d = mk("div", "empty");
+  const big = mk("div", "big"); big.innerHTML = LOGO; d.appendChild(big);
+  d.appendChild(mk("h2", null, t("What should we work on?", "Apa yang mau dikerjakan?")));
+  d.appendChild(mk("p", null, t("Claude works right in your project folder: reading, editing, and running commands.",
+    "Claude bekerja langsung di folder proyekmu: membaca, mengedit, dan menjalankan command.")));
+  const ideas = mk("div", "ideas");
+  const mine = (st.prompts || []).slice(0, 4).map(p => [p.name, p.description || clipText(p.prompt, 70), p.prompt, icon("file-text")]);  // /prompts save, or "prompts" in .claude-code-mini.json
+  const builtin = [icon("folder-simple"), ICON_BUG, icon("check-circle"), icon("git-diff")];  // one icon per built-in idea, in order
+  mine.concat(IDEAS().map((it, i) => it.concat(builtin[i]))).forEach(([head, sub, prompt, ic]) => {
+    const b = mk("button"); b.type = "button"; b.title = sub;
+    const tile = mk("span", "ico"); tile.setAttribute("aria-hidden", "true"); tile.innerHTML = ic || icon("file-text"); b.appendChild(tile);
+    b.appendChild(mk("b", null, head)); b.appendChild(mk("span", null, sub));
+    b.onclick = () => { input.value = prompt; autosize(); input.focus(); input.setSelectionRange(prompt.length, prompt.length); };
+    ideas.appendChild(b);
+  });
+  d.appendChild(ideas);
+  const tips = mk("small");
+  // the keys for sending, commands and files are under the message box; here only what that line does not say
+  [[PAL_KEY, t(" every action and conversation · ", " semua aksi dan percakapan · ")],
+   ["Ctrl+V", t(" paste an image, or drag files here", " tempel gambar, atau seret file ke sini")]]
+    .forEach(([k, t]) => { tips.appendChild(mk("kbd", null, k)); tips.appendChild(document.createTextNode(t)); });
+  d.appendChild(tips);
+  return d;
+}
+

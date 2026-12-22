@@ -30,8 +30,8 @@ because a new minor version of a 0.x library may change its interface: raise the
 ## The source
 
 `claude-code-mini.py` is one file, the one that the installer and `--update` download, but it is **built** from `src/`:
-numbered Python parts that are joined in order, and the GUI as plain `src/gui/page.html`, `style.css` and `app.js` that
-are inlined into the page. Edit the files in `src/`, then rebuild and commit both:
+numbered Python parts that are joined in order, and the GUI as plain `src/gui/page.html`, `style.css` and the numbered
+JavaScript parts in `src/gui/app/`, which are inlined into the page. Edit the files in `src/`, then rebuild and commit both:
 
 ```bash
 python tools/build.py           # writes claude-code-mini.py from src/
@@ -56,6 +56,7 @@ All parts share one namespace: a function in any part can use names from the oth
 | `59_guard.py`, `59_guard_cloud.py` | what counts as a dangerous command: on this computer and in git; in the cloud, clusters and databases, plus the project's own list |
 | `59_jcode.py`, `59_jcode_more.py` | the guard's question, `/poke`, `/btw`, statistics, `/catchup`; `/fork`, `/autoreview`, `/wrapped`, `/speak`, sleeping GUI conversations |
 | `70_gui_head.py`, `71_gui_fonts.py`, `gui/` | the GUI's fonts, page, styles and script |
+| `gui/app/` | the page's script. The parts are joined inside one function, so they share names just like the Python parts: `01_base.js` (language, requests to the server), `02_chat.js`, `03_themes.js`, `04_copy.js`, `05_sidebar.js` (history, icons), `06_attachments.js`, `07_answers.js` (streaming, formulas, diagrams, reading aloud), `08_steps.js`, `09_events.js` (everything the server sends), `10_questions.js`, `11_message_box.js`, `12_changes.js`, `13_costs.js`, `14_conversations.js` (several at once), `15_menus.js`, `16_sheets.js` (file viewer, phone, MCP), `17_voice.js`, `18_palette.js`, `19_start.js` (runs last) |
 | `80_gui_render.py`, `81_gui_web.py`, `82_gui_server.py` | the GUI in Python: HTML rendering, attachments and clipboard; `WebUI` and the event stream; the HTTP server, parallel conversations and `run_gui` |
 | `83_gui_extra.py`, `84_gui_preview.py` | the command palette, file viewer, discarding changes, pinned conversations, project switcher, MCP panel; formulas, Mermaid diagrams, HTML previews, Markdown and PDF files |
 | `90_main.py` | command-line options and `main()` |
@@ -101,7 +102,8 @@ NODE_PATH=$(npm root -g) .venv/bin/python tests/browser.py
 ```
 
 Two linters look for mistakes, not for style: `pipx run ruff check` ([`ruff.toml`](../ruff.toml)) and
-`npx eslint src/gui/app.js tests/browser.js` ([`eslint.config.mjs`](../eslint.config.mjs)).
+`python tools/lint_js.py` (eslint with [`eslint.config.mjs`](../eslint.config.mjs), over the joined parts of the page's
+script and the browser tests; it needs Node.js).
 
 - The tests give the app its own home folder inside `test-out/`, so your history and conversations are left alone. To run
   several at once, give each its own folder with `CCMINI_OUT`.

@@ -14790,7 +14790,7 @@ footer { padding: 8px 0 0; } .hintkeys { padding: 8px 0 0; } .rows { padding: 0 
   #sidetoggle, header .actions #gitbtn { width: 40px; height: 40px; }
 }
 @media (hover: none) { #stop kbd, .chg-hint, .setpanel .menu-note { display: none; } }  /* keyboard hints without a keyboard */
-/* the on-screen keyboard is open (app.js, fitKeyboard): the page is as high as what is visible above it, and the settings
+/* the on-screen keyboard is open (11_message_box.js, fitKeyboard): the page is as high as what is visible above it, and the settings
    line makes room for the conversation */
 html.kb, html.kb body { height: var(--visible); overflow: hidden; }
 html.kb footer { display: none; }
@@ -18565,7 +18565,7 @@ class WebUI(UI):
 
 
 PING_EVERY = 10  # seconds between signs of life on a quiet event stream. A phone that slept, or changed networks, keeps a
-#                 dead connection that never reports an error: the page notices the silence and connects again (app.js)
+#                 dead connection that never reports an error: the page notices the silence and connects again (gui/app/09_events.js)
 
 
 def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | None = None,
