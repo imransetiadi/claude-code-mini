@@ -550,7 +550,8 @@ function goConversation(cmd, item) {
   const resume = cmd.startsWith("/resume ") ? cmd.slice(8).trim() : "";
   const there = resume && st.slots.find(x => x.session === resume && x.id !== st.slot);  // (this one's entry can be a second old)
   if (there) { switchSlot(there.id); if (!sideWide()) setSide(false, false); return; }  // sudah terbuka di percakapan lain
-  if (st.busy || st.asking || st.tasks.length) {  // Claude sedang bekerja: buka percakapan paralel, jangan hentikan
+  // An open question counts too: its card can be on the page before the next status says that Claude is busy.
+  if (st.busy || st.asking || asks.size || st.tasks.length) {  // Claude sedang bekerja: buka percakapan paralel, jangan hentikan
     if (!sideWide()) setSide(false, false);
     spawnConversation(resume);
     return;

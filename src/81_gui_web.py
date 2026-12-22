@@ -449,9 +449,7 @@ class WebUI(UI):
         if self.fg_active:
             working = self.status_text().plain
         elif auto:
-            dur = fmt_dur(time.monotonic() - self.auto_start)
-            working = T(f"✻ Claude is responding to a background task… ({dur} · esc to interrupt)",
-                        f"✻ Claude menanggapi tugas background… ({dur} · esc untuk berhenti)")
+            working = self.auto_text()
         elif self.shell_proc is not None:
             working = T("! command running… (esc to interrupt)", "! command sedang berjalan… (esc untuk berhenti)")
         else:

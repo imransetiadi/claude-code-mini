@@ -353,6 +353,15 @@ def _pause_if_failed() -> None:
             input(T("\nPress Enter to close this window…", "\nTekan Enter untuk menutup jendela ini…"))
 
 
+def sharp_windows() -> None:
+    """Windows at 125%, 150%, … scaling: without this, windows of this process are drawn small and then enlarged like a
+    picture, so they look blurry. Only has an effect before the first window."""
+    import ctypes
+
+    with contextlib.suppress(AttributeError, OSError):
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)  # type: ignore[attr-defined]
+
+
 def pick_folder_native(start: Path) -> Path | None:
     """Jendela pilih folder bawaan OS. None = dibatalkan; NotImplementedError = tidak ada jendela yang bisa dipakai."""
     title = T("Pick the project folder for Claude Code Mini", "Pilih folder proyek untuk Claude Code Mini")
@@ -380,6 +389,7 @@ def pick_folder_native(start: Path) -> Path | None:
             if r.returncode != 0:
                 raise NotImplementedError from None
             return Path(r.stdout.strip()) if r.stdout.strip() else None
+        sharp_windows()
         root = tkinter.Tk()
         root.withdraw()
         root.attributes("-topmost", True)

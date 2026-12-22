@@ -761,8 +761,6 @@ def install_deps() -> bool:
         except (OSError, subprocess.SubprocessError):
             ok = False
         if not ok:
-            import shutil
-
             print(T("→ The old virtualenv is unusable (Python too old / broken), recreating it …",
                     "→ Virtualenv lama tidak bisa dipakai (Python terlalu lama / rusak), dibuat ulang …"), flush=True)
             shutil.rmtree(VENV_DIR, ignore_errors=True)
@@ -771,13 +769,9 @@ def install_deps() -> bool:
         try:
             r = subprocess.run([sys.executable, "-m", "venv", str(VENV_DIR)], capture_output=True, text=True)
         except KeyboardInterrupt:  # venv setengah jadi (tanpa pip) jangan ditinggal
-            import shutil
-
             shutil.rmtree(VENV_DIR, ignore_errors=True)
             raise
         if r.returncode != 0 or not VENV_PY.exists():
-            import shutil
-
             shutil.rmtree(VENV_DIR, ignore_errors=True)
             detail = (r.stdout + r.stderr).strip()
             if detail:
@@ -793,6 +787,9 @@ def install_deps() -> bool:
                         "✗ Gagal membuat virtualenv. Di Ubuntu/Debian pasang dulu paket venv:\n"
                         "    sudo apt install -y python3-venv\nlalu jalankan script ini lagi."))
             return False
+    if WINDOWS:  # an earlier update with a window open: pip couldn't delete the engine that was running (about 300 MB)
+        for left in (VENV_DIR / "Lib" / "site-packages").glob("~*"):
+            shutil.rmtree(left, ignore_errors=True)
     print(T(f"→ Installing {', '.join(REQUIREMENTS)} …", f"→ Memasang {', '.join(REQUIREMENTS)} …"), flush=True)
     r = subprocess.run([str(VENV_PY), "-m", "pip", "install", "-q", "--disable-pip-version-check", "-U",
                         *REQUIREMENTS])
@@ -840,6 +837,9 @@ def build_windows_launcher(script: Path) -> Path:
                        f"SCRIPT = {str(script)!r}\n\n\n"
                        "def main():\n"
                        "    os.environ['CCMINI_LAUNCHER'] = '1'\n"
+                       # Python has the .exe (a zip with a script in it) on sys.path, and importlib.metadata keeps every zip
+                       # there open: then --update can't replace the file for as long as the app runs (WinError 32).
+                       "    sys.path[:] = [p for p in sys.path if not p.lower().endswith('.exe')]\n"
                        "    sys.argv[0] = SCRIPT\n"
                        "    runpy.run_path(SCRIPT, run_name='__main__')\n"),
         f"{info}/METADATA": f"Metadata-Version: 2.1\nName: ccmini-launch\nVersion: {ver}\n"
@@ -865,6 +865,28 @@ def build_windows_launcher(script: Path) -> Path:
     if r.returncode != 0 or not exe.is_file():
         raise OSError((r.stdout + r.stderr).strip()[-500:] or T(f"{exe} was not created", f"{exe} tidak terbentuk"))
     return exe
+
+
+def launcher_parts(exe: Path) -> tuple[bytes, dict[str, bytes]]:
+    """What a launcher .exe made by pip consists of: the program with the path of the Python it starts, and the small
+    script in the zip after it. Two that do the same thing are never equal byte for byte: the zip has the time in it."""
+    import io
+    import zipfile
+
+    data = exe.read_bytes()
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        return data[:min(i.header_offset for i in z.infolist())], {i.filename: z.read(i) for i in z.infolist()}
+
+
+def install_windows_launcher(new: Path, dst: Path) -> None:
+    """Put the claude-code-mini.exe that pip made in ~/.local/bin, unless the one there already does the same. Up to 1.6.0
+    the app keeps that file open while it runs, so replacing it fails as long as a window is open; and it rarely changes."""
+    import zipfile
+
+    with contextlib.suppress(OSError, ValueError, zipfile.BadZipFile):
+        if launcher_parts(new) == launcher_parts(dst):
+            return
+    replace_file(new, dst)
 
 
 def replace_file(src: Path, dst: Path) -> None:
@@ -931,14 +953,14 @@ def setup() -> None:
     Sengaja cuma memakai library bawaan Python dan dijalankan sebelum rich/claude-agent-sdk di-import: di Windows,
     file library yang sedang dipakai proses ini tidak bisa ditimpa pip."""
     setup_windows_console()
-    stage_previous()
+    src, dst = Path(__file__).resolve(), DATA_DIR / "claude-code-mini.py"
+    # Folder data bisa dicapai lewat symlink/junction ($HOME dipindah, /tmp di macOS): bandingkan file-nya, bukan teksnya.
+    same = dst.exists() and os.path.samefile(src, dst)
+    stage_previous(replaced=same)
     if not install_deps():
         rollback_hint()
         sys.exit(1)
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    src, dst = Path(__file__).resolve(), DATA_DIR / "claude-code-mini.py"
-    # Folder data bisa dicapai lewat symlink/junction ($HOME dipindah, /tmp di macOS): bandingkan file-nya, bukan teksnya.
-    same = dst.exists() and os.path.samefile(src, dst)
     if not same:
         tmp = dst.with_name(".claude-code-mini.py.copy")
         shutil.copy2(src, tmp)
@@ -946,7 +968,7 @@ def setup() -> None:
     BIN_DIR.mkdir(parents=True, exist_ok=True)
     try:
         if WINDOWS:
-            replace_file(build_windows_launcher(dst), LAUNCHER)
+            install_windows_launcher(build_windows_launcher(dst), LAUNCHER)
         else:  # ditulis ke file sementara lalu diganti: symlink lama di tempat itu tidak ikut tertimpa isinya
             tmp = LAUNCHER.with_name(".claude-code-mini.new")
             broken = T(f'claude-code-mini: its virtualenv is broken or missing. '
@@ -961,6 +983,9 @@ def setup() -> None:
     except OSError as e:
         _say("✗", T(f"Couldn't create the claude-code-mini command: {e}",
                     f"Gagal membuat perintah claude-code-mini: {e}"), "red")
+        if WINDOWS and isinstance(e, PermissionError):
+            print(T("  Close every claude-code-mini window that is still open, then try again.",
+                    "  Tutup dulu semua jendela claude-code-mini yang masih terbuka, lalu ulangi."))
         print(T(f"  You can still run it with: {quote_arg(str(VENV_PY))} {quote_arg(str(dst))} <repo-folder>",
                 f"  Tetap bisa dijalankan dengan: {quote_arg(str(VENV_PY))} {quote_arg(str(dst))} <folder-repo>"))
         sys.exit(1)
@@ -971,6 +996,8 @@ def setup() -> None:
     if kept:
         _say("✓", T(f"The version you had is kept ({kept}). Go back to it with: claude-code-mini --rollback",
                     f"Versi yang tadi terpasang disimpan ({kept}). Kembali ke sana dengan: claude-code-mini --rollback"), "green")
+        print(T("  Windows that are still open keep using the old version: close and reopen them.",
+                "  Jendela yang masih terbuka tetap memakai versi lama: tutup lalu buka lagi."))
     setup_desktop_app()  # ikon aplikasi (05_desktop_app.py)
     if WINDOWS:
         windows_engine_notes()
@@ -1009,7 +1036,7 @@ def setup() -> None:
 
 # Versi rilis (GitHub Releases, tag vX.Y.Z, CHANGELOG.md). Dinaikkan saat rilis; workflow release memastikan tag dan
 # angka ini sama. --update tetap membandingkan isi file (sha), jadi perbaikan di main juga sampai ke user.
-VERSION = "1.6.0"
+VERSION = "1.6.1"
 GITHUB_REPO = "imransetiadi/claude-code-mini"
 UPDATE_FILE = DATA_DIR / "update-check.json"
 
@@ -1138,8 +1165,11 @@ def update_self() -> None:
 # previous/       the app file and library versions from before the last update that changed something
 # previous-next/  the same, taken when an update starts; becomes previous/ when that update is done. When an update fails
 #                 halfway it stays, so --rollback goes back to what worked, not to something half new.
+# rolled-back/    the version that --rollback installed. 1.5.0 and older don't keep what their --update replaces, so the
+#                 --setup of the newer version takes it from here.
 PREVIOUS_DIR = DATA_DIR / "previous"
 PREVIOUS_NEXT = DATA_DIR / "previous-next"
+ROLLED_BACK = DATA_DIR / "rolled-back"
 REPLACED_FILE = DATA_DIR / ".claude-code-mini.py.old"  # left by the installers, which replace the app before --setup runs
 LIBRARIES = {"sdk": "claude-agent-sdk", "rich": "rich", "prompt_toolkit": "prompt_toolkit"}
 
@@ -1179,15 +1209,19 @@ def read_state(folder: Path) -> tuple[bytes, dict[str, str]]:
     return (data, {str(k): str(v) for k, v in info.items()}) if isinstance(info, dict) and info.get("sha") == blob_sha(data) else (b"", {})
 
 
-def stage_previous() -> None:
+def stage_previous(replaced: bool = False) -> None:
     """Before an update or --setup changes anything. One that was left by a failed update stays: it is the last state
-    that worked."""
+    that worked. replaced: the installed app file may be the new one already (--setup as the last step of --update)."""
     with contextlib.suppress(OSError):
         if not read_state(PREVIOUS_NEXT)[0]:
             data, info = installed_state()
             if REPLACED_FILE.is_file():
                 data = REPLACED_FILE.read_bytes()
                 info.update(version=app_version(data), sha=blob_sha(data))
+            elif replaced:
+                old, old_info = read_state(ROLLED_BACK)
+                if old and old_info["sha"] != info.get("sha"):
+                    data, info = old, old_info
             if data and info.get("sdk"):
                 write_state(PREVIOUS_NEXT, data, info)
         REPLACED_FILE.unlink(missing_ok=True)
@@ -1196,6 +1230,7 @@ def stage_previous() -> None:
 def commit_previous() -> str:
     """After a successful update: what was there before becomes the version --rollback goes back to. Returns what was
     kept, or "" when nothing changed (then the older one stays)."""
+    shutil.rmtree(ROLLED_BACK, ignore_errors=True)
     data, info = read_state(PREVIOUS_NEXT)
     if not data:
         return ""
@@ -1208,6 +1243,16 @@ def commit_previous() -> str:
     except OSError:
         return ""
     return describe_version(info) if info else ""
+
+
+def kept_state(now: dict[str, str]) -> tuple[bytes, dict[str, str]]:
+    """What --rollback goes back to: the version from before an update that failed halfway, otherwise the one from before
+    the last update. Never what is installed now (`now`): going back to that would change nothing."""
+    for folder in (PREVIOUS_NEXT, PREVIOUS_DIR):
+        data, info = read_state(folder)
+        if data and info != now:
+            return data, info
+    return b"", {}
 
 
 def rollback_hint() -> None:
@@ -1252,14 +1297,17 @@ def rollback(version: str = "") -> None:
             print(T(f"  All versions: https://github.com/{repo}/releases", f"  Semua versi: https://github.com/{repo}/releases"))
             sys.exit(1)
         info = {"version": app_version(data), "sha": blob_sha(data)}  # its libraries aren't known: they stay as they are
+        if info["sha"] == now_info["sha"]:
+            _say("✓", T(f"Version {info['version']} is already installed; nothing was changed.",
+                        f"Versi {info['version']} memang sudah terpasang; tidak ada yang diubah."), "green")
+            sys.exit(0)
     else:
-        data, info = read_state(PREVIOUS_NEXT)
-        if not data or info == now_info:
-            data, info = read_state(PREVIOUS_DIR)
+        data, info = kept_state(now_info)
         if not data:
-            _say("!", T("No earlier version is kept yet: that happens at the next update. To get one release: "
-                        "claude-code-mini --rollback 1.5.0",
-                        "Belum ada versi lama yang tersimpan: baru disimpan saat update berikutnya. Untuk mengambil satu rilis: "
+            _say("!", T(f"No version other than the installed one ({now_info['version']}) is kept, so nothing was changed: an "
+                        "earlier version is kept at the next update. To get one release: claude-code-mini --rollback 1.5.0",
+                        f"Tidak ada versi lain yang tersimpan selain yang terpasang ({now_info['version']}), jadi tidak ada yang "
+                        "diubah: versi lama baru disimpan saat update berikutnya. Untuk mengambil satu rilis: "
                         "claude-code-mini --rollback 1.5.0"), "yellow")
             sys.exit(1)
     if not pip_exact(info):
@@ -1272,6 +1320,8 @@ def rollback(version: str = "") -> None:
     if blob_sha(now) != info["sha"] or any(info.get(k) and info[k] != now_info.get(k) for k in LIBRARIES):
         write_state(PREVIOUS_DIR, now, now_info)  # the way back again
     shutil.rmtree(PREVIOUS_NEXT, ignore_errors=True)
+    with contextlib.suppress(OSError):
+        write_state(ROLLED_BACK, *installed_state())  # so the next update can be undone, whichever version runs it
     f = install_facts()
     _say("✓", T(f"claude-code-mini is back at version {info['version']} (claude-agent-sdk {f['sdk']}). Close and reopen windows that "
                 "are still running.",
@@ -1381,7 +1431,7 @@ def doctor() -> None:
     else:
         row("✗", T("Libraries", "Library"), T("incomplete in ", "belum lengkap di ") + tilde(VENV_DIR),
             f"{PY_CMD} {quote_arg(os.path.abspath(__file__))} --setup")
-    old = read_state(PREVIOUS_DIR)[1]
+    old = kept_state(installed_state()[1])[1]
     if old:
         row("✓", T("Previous", "Sebelumnya"), T(f"{describe_version(old)} is kept (claude-code-mini --rollback goes back to it)",
                                                 f"{describe_version(old)} masih disimpan (kembali ke sana: claude-code-mini --rollback)"))
@@ -2391,6 +2441,15 @@ def _pause_if_failed() -> None:
             input(T("\nPress Enter to close this window…", "\nTekan Enter untuk menutup jendela ini…"))
 
 
+def sharp_windows() -> None:
+    """Windows at 125%, 150%, … scaling: without this, windows of this process are drawn small and then enlarged like a
+    picture, so they look blurry. Only has an effect before the first window."""
+    import ctypes
+
+    with contextlib.suppress(AttributeError, OSError):
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)  # type: ignore[attr-defined]
+
+
 def pick_folder_native(start: Path) -> Path | None:
     """Jendela pilih folder bawaan OS. None = dibatalkan; NotImplementedError = tidak ada jendela yang bisa dipakai."""
     title = T("Pick the project folder for Claude Code Mini", "Pilih folder proyek untuk Claude Code Mini")
@@ -2418,6 +2477,7 @@ def pick_folder_native(start: Path) -> Path | None:
             if r.returncode != 0:
                 raise NotImplementedError from None
             return Path(r.stdout.strip()) if r.stdout.strip() else None
+        sharp_windows()
         root = tkinter.Tk()
         root.withdraw()
         root.attributes("-topmost", True)
@@ -2824,6 +2884,8 @@ def _texts_spinner() -> None:
                   "AskUserQuestion": T("Question", "Pertanyaan")}
 
 
+RETRY_NOTE_FROM = 3  # attempt to reach the API again from which a line is printed (about 4 seconds; earlier = a blip)
+RETRY_CALL = 10.0  # seconds a new attempt may take before the status line stops calling it an attempt
 MAX_TASK_LINES = 4  # baris tugas background yang tampil live di bawah prompt / spinner
 TERMINAL_STATUSES = {"completed", "failed", "stopped", "killed"}
 PROMPT_TEXT = "\x1b[1;36m› \x1b[0m"
@@ -5902,6 +5964,8 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         self.goal_note = ""  # teks spinner sementara, mis. "pemeriksa menilai goal…"
         self.last_result: ResultMessage | None = None
         self.api_error: tuple[str, str] | None = None  # (jenis, teks) error API terakhir di giliran ini
+        self.retrying: tuple[int, int, float, str] | None = None  # the engine waits to call the API again (on_api_retry)
+        self.retry_noted = False  # this turn's "trying again" line has been printed
         self.limit_event: tuple[float, str] | None = None  # rate_limit_event "rejected": (jam reset, jenis)
         self.limit_hit: tuple[float, str] | None = None  # giliran ini berhenti karena limit: (jam reset, jenis)
         # (goal.paused sengaja TIDAK di-reset di sini: giliran "/goal" (status) harus tetap melihatnya;
@@ -5921,9 +5985,12 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             t.append(T(f"Waiting for {n} background task(s) to finish…", f"Menunggu {n} tugas background selesai…") if n
                      else T("Waiting for Claude to respond…", "Menunggu Claude menanggapi…"), style="cyan")
         else:
-            t.append(f"{self.verb}…", style="cyan")
+            retry = self.retry_text()
+            t.append(retry or f"{self.verb}…", style="yellow" if retry else "cyan")
             agent = self.active_fg_agent()
-            if agent:  # sub-agent foreground sedang bekerja -> tampilkan progresnya
+            if retry:
+                pass  # what Claude was doing matters less than why nothing happens
+            elif agent:  # sub-agent foreground sedang bekerja -> tampilkan progresnya
                 t.append(f" Agent: {clip(agent.desc, 40)}", style="bold")
                 prog = [T(f"{agent.tool_uses} tool uses", f"{agent.tool_uses} tool")] if agent.tool_uses else []
                 if agent.tokens:
@@ -6105,11 +6172,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
                 self.spinner.update(text=self.status_text())
                 lines.append(self.spinner.render(time.monotonic()))  # type: ignore[arg-type]
             elif self.auto_running():
-                dur = fmt_dur(time.monotonic() - self.auto_start)
-                lines.append(Text(T(f"  ✻ Claude is responding to a background task… ({dur}"
-                                    " · esc to interrupt)",
-                                    f"  ✻ Claude menanggapi tugas background… ({dur}"
-                                    " · esc untuk berhenti)"), style="cyan"))
+                lines.append(Text(f"  {self.auto_text()}", style="cyan"))
             lines += self.queue_rows()
             lines += self.task_rows(width)
             for line in lines:
@@ -6117,6 +6180,12 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             return ANSI(to_ansi(Text("\n").join(lines), width + 1))
         except Exception:
             return ""
+
+    def auto_text(self) -> str:
+        """The status line while Claude works on its own (a background task finished, a goal goes on)."""
+        dur = fmt_dur(time.monotonic() - self.auto_start)
+        what = self.retry_text() or T("✻ Claude is responding to a background task…", "✻ Claude menanggapi tugas background…")
+        return f"{what} ({dur} · {T('esc to interrupt', 'esc untuk berhenti')})"
 
     def cycle_mode(self) -> None:
         """Shift+Tab: default -> acceptEdits -> plan (dari mode lain balik ke default)."""
@@ -6327,6 +6396,8 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
 
     # ---------- pesan dari SDK ----------
     def render(self, msg: Any) -> None:
+        if isinstance(msg, (StreamEvent, AssistantMessage, UserMessage, ResultMessage)):
+            self.retrying = None  # an answer (or the final error) came through
         if isinstance(msg, StreamEvent):
             self.on_stream(msg)
             return
@@ -6351,6 +6422,8 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
                 console.print(T("[dim]✻ Conversation compacted[/]", "[dim]✻ Konteks percakapan dipadatkan (compact)[/]"))
             elif msg.subtype == "notification":
                 self.on_notification(msg.data)
+            elif msg.subtype == "api_retry":
+                self.on_api_retry(msg.data)
             return
 
         parent_id = getattr(msg, "parent_tool_use_id", None)
@@ -6433,6 +6506,48 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
                     self.checkpoint_label = None
         elif isinstance(msg, ResultMessage):
             self.on_result(msg)
+
+    # ---------- the API can't be reached or is overloaded: the engine tries again by itself ----------
+    def on_api_retry(self, data: dict[str, Any]) -> None:
+        """A call to the API failed and the engine tries again after a pause. All attempts together take minutes, so the
+        status line says what is going on, and from the third attempt on a line stays in the conversation."""
+        def num(key: str) -> int:
+            try:
+                return max(int(data.get(key) or 0), 0)
+            except (TypeError, ValueError):
+                return 0
+
+        n, most, status = num("attempt"), num("max_retries"), num("error_status")
+        kind = str(data.get("error") or "")
+        if status == 429 or kind == "rate_limit":
+            why = T("The Claude API is limiting requests", "API Claude sedang membatasi permintaan")
+        elif status == 529:
+            why = T("The Claude API is overloaded", "API Claude sedang penuh")
+        elif status:
+            why = T(f"The Claude API reports an error ({status})", f"API Claude melaporkan error ({status})")
+        else:
+            why = T("Can't reach the Claude API", "API Claude tidak bisa dihubungi")
+        LOG.warning("API: percobaan ulang %s/%s · status %s · %s", n, most, status or "-", kind)
+        self.retrying = (n, most, time.monotonic() + num("retry_delay_ms") / 1000, why)
+        if n >= RETRY_NOTE_FROM and not self.retry_noted:
+            self.retry_noted = True
+            self.spin_stop()
+            console.print(T(f"[yellow]⚠ {why}.[/] [dim]Claude keeps trying for a few minutes"
+                            + ("" if status else "; check your internet connection or proxy") + ".[/]",
+                            f"[yellow]⚠ {why}.[/] [dim]Claude terus mencoba selama beberapa menit"
+                            + ("" if status else "; cek koneksi internet atau proxy-mu") + ".[/]"))
+            self.spin_start(self.current_tool)
+
+    def retry_text(self) -> str:
+        """For the status line while the engine waits to call the API again; "" when it isn't."""
+        if self.retrying is None:
+            return ""
+        n, most, at, why = self.retrying
+        left = at - time.monotonic()
+        if left < -RETRY_CALL:  # the call has been running for a while: it got through, Claude is just thinking
+            return ""
+        when = T(f"in {fmt_dur(left)}", f"dalam {fmt_dur(left)}") if left >= 1 else T("now", "sekarang")
+        return T(f"⚠ {why} · trying again {when} ({n} of {most})", f"⚠ {why} · dicoba lagi {when} ({n} dari {most})")
 
     # ---------- limit API ----------
     def on_rate_limit(self, info: Any) -> None:
@@ -15223,7 +15338,8 @@ function goConversation(cmd, item) {
   const resume = cmd.startsWith("/resume ") ? cmd.slice(8).trim() : "";
   const there = resume && st.slots.find(x => x.session === resume && x.id !== st.slot);  // (this one's entry can be a second old)
   if (there) { switchSlot(there.id); if (!sideWide()) setSide(false, false); return; }  // sudah terbuka di percakapan lain
-  if (st.busy || st.asking || st.tasks.length) {  // Claude sedang bekerja: buka percakapan paralel, jangan hentikan
+  // An open question counts too: its card can be on the page before the next status says that Claude is busy.
+  if (st.busy || st.asking || asks.size || st.tasks.length) {  // Claude sedang bekerja: buka percakapan paralel, jangan hentikan
     if (!sideWide()) setSide(false, false);
     spawnConversation(resume);
     return;
@@ -18103,9 +18219,7 @@ class WebUI(UI):
         if self.fg_active:
             working = self.status_text().plain
         elif auto:
-            dur = fmt_dur(time.monotonic() - self.auto_start)
-            working = T(f"✻ Claude is responding to a background task… ({dur} · esc to interrupt)",
-                        f"✻ Claude menanggapi tugas background… ({dur} · esc untuk berhenti)")
+            working = self.auto_text()
         elif self.shell_proc is not None:
             working = T("! command running… (esc to interrupt)", "! command sedang berjalan… (esc untuk berhenti)")
         else:

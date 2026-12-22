@@ -595,6 +595,7 @@ Claude); Esc di NORMAL, atau Ctrl+C, menghentikan Claude seperti biasa.
 | `✗ Berhenti: batas budget $5 tercapai.` | batas `--budget` tercapai |
 | `✗ Berhenti: Batas $5 untuk hari ini sudah habis …` | batas `/budget` tercapai di tengah giliran (bagian 22) |
 | `✗ Berhenti (…)` | giliran berakhir karena error; untuk error API, baris berikutnya (setelah `→`) menyebut yang perlu dilakukan |
+| `⚠ API Claude tidak bisa dihubungi · dicoba lagi dalam 12s (6 dari 10)` | koneksi internet putus (atau API-nya sedang penuh, membatasi permintaan, atau error): Claude mencoba lagi sendiri selama beberapa menit; Esc untuk berhenti |
 | `🔄 Menyambung ulang (1/3)…` | mesin Claude crash atau koneksi putus, sedang dipulihkan otomatis |
 
 ## 6. Izin dan mode izin
@@ -1373,7 +1374,8 @@ claude-code-mini --update
 ```
 
 Perintah ini mengunduh `claude-code-mini.py` terbaru dari GitHub ke folder instalasi, lalu memperbarui library
-(termasuk mesin Claude Code) seperti `--setup`. Di Windows, tutup dulu jendela claude-code-mini yang lain.
+(termasuk mesin Claude Code) seperti `--setup`. Jendela claude-code-mini yang masih terbuka boleh dibiarkan, tapi tetap
+memakai versi lama sampai kamu menutup dan membukanya lagi.
 
 **Kembali ke versi sebelumnya.** Setiap update menyimpan versi yang digantikannya, lengkap dengan versi library yang persis
 sama. Kalau versi barunya bermasalah:
@@ -1384,7 +1386,8 @@ claude-code-mini --rollback 1.5.0    # atau satu rilis tertentu
 ```
 
 Menjalankan `--rollback` sekali lagi mengembalikan versi yang lebih baru. Percakapan, setelan, dan API key-mu tidak
-disentuh. `claude-code-mini --doctor` menunjukkan versi yang disimpan.
+disentuh. `claude-code-mini --doctor` menunjukkan versi yang disimpan. Kalau tidak ada versi lain yang tersimpan,
+`--rollback` mengatakannya dan tidak mengubah apa pun; sebutkan versinya, seperti pada baris kedua.
 
 Tidak perlu rajin mengecek sendiri: kira-kira dua kali sehari claude-code-mini melihat GitHub di background. Kalau
 ada versi baru, saat mulai muncul `⬆ Versi baru claude-code-mini tersedia. Update dengan:  claude-code-mini --update`,

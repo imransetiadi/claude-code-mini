@@ -19,6 +19,7 @@ Mesin Claude Code yang asli diarahkan ke sini lewat ANTHROPIC_BASE_URL. Skenario
                      "regain access on ...") sampai DETIK detik sejak permintaan pertama dengan penanda ini;
                      sesudahnya (mis. setelah "lanjutkan") dijawab "LANJUT OK"
   [[err:KODE]]       ditolak dengan error API: 401 (key salah), 403 (tanpa izin), 404 (model tidak ada), 402 (saldo habis)
+  [[drop:N]]         koneksi diputus tanpa jawaban untuk N permintaan pertama dengan penanda ini, lalu jawab "TERSAMBUNG LAGI"
   (tanpa penanda)    jawab "OK"
 
 Mode skrip (untuk demo/screenshot, lihat tests/screenshots.py): FAKEAPI_SCRIPT=<file.json> berisi daftar
@@ -36,7 +37,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-MARK = re.compile(r"\[\[(say|sh|ps|sleep|read|grep|fetch|readatt|edit|plan|ask|limit|err):(.*?)\]\]", re.S)
+MARK = re.compile(r"\[\[(say|sh|ps|sleep|read|grep|fetch|readatt|edit|plan|ask|limit|err|drop):(.*?)\]\]", re.S)
 ERRORS = {  # [[err:KODE]] -> status HTTP, jenis, pesan (seperti dari API yang asli)
     "401": (401, "authentication_error", "invalid x-api-key"),
     "402": (400, "invalid_request_error", "Your credit balance is too low to access the Anthropic API. Please go to "
@@ -46,6 +47,7 @@ ERRORS = {  # [[err:KODE]] -> status HTTP, jenis, pesan (seperti dari API yang a
 }
 LOG_LOCK = threading.Lock()
 SEQ = [0]
+DROPPED: dict = {}  # penanda [[drop:N]] -> berapa kali koneksinya sudah diputus
 LIMITED: dict = {}  # penanda [[limit:...]] -> waktu reset (ditolak sampai waktu itu lewat)
 RUN = os.urandom(3).hex()  # ID unik per proses: restart server tiruan tidak membuat ID tool bentrok di percakapan lama
 
@@ -170,6 +172,9 @@ def decide(body):
         return ("limit", int(code or 429), reset)
     if kind == "err":
         return ("err", arg)
+    if kind == "drop":
+        DROPPED[arg] = DROPPED.get(arg, 0) + 1
+        return ("drop",) if DROPPED[arg] <= int(arg.split(":")[0]) else ("text", "TERSAMBUNG LAGI")
     if kind == "say":
         return ("text", arg.replace("\\n", "\n"))  # \n = baris baru (mis. untuk blok kode)
     if kind in ("sh", "ps"):
@@ -310,6 +315,9 @@ class Handler(BaseHTTPRequestHandler):
             "key_tail": (self.headers.get("x-api-key") or "")[-6:],  # tes --set-key: key mana yang dipakai
             "effort": (body.get("output_config") or {}).get("effort"),  # tes pilihan effort
         })
+        if decision[0] == "drop":  # seperti internet yang putus: koneksi ditutup tanpa satu byte pun
+            self.close_connection = True
+            return self.connection.close()
         if decision[0] == "limit":
             return self._limit(decision[1], decision[2])
         if decision[0] == "err":

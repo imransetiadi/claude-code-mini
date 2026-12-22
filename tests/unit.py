@@ -2404,6 +2404,7 @@ check("GC4 guard: a list that can't be used is reported, not skipped in silence"
 # 10. the version before the last update (--rollback)
 _pd = Path(_tf.mkdtemp()); _old10 = (ng.DATA_DIR, ng.PREVIOUS_DIR, ng.PREVIOUS_NEXT, ng.REPLACED_FILE, ng.install_facts)
 ng.DATA_DIR, ng.PREVIOUS_DIR, ng.PREVIOUS_NEXT, ng.REPLACED_FILE = _pd, _pd / "previous", _pd / "previous-next", _pd / "replaced.py"
+_old10b, ng.ROLLED_BACK = ng.ROLLED_BACK, _pd / "rolled-back"
 _libs = {"sdk": "0.2.189", "rich": "15.0.0", "prompt_toolkit": "3.0.53", "script": "x", "engine": "y"}
 ng.install_facts = lambda: dict(_libs)
 _ver = lambda v: f'VERSION = "{v}"\ndef bootstrap(): pass\n'.encode()
@@ -2421,7 +2422,38 @@ check("RB6 an installer replaces the app before --setup: the version it replaced
       ng.read_state(ng.PREVIOUS_DIR)[1].get("version") == "0.9.0" and not ng.REPLACED_FILE.exists(), repr(ng.read_state(ng.PREVIOUS_DIR)[1]))
 (ng.PREVIOUS_DIR / "claude-code-mini.py").write_bytes(b"half")
 check("RB4 a damaged copy is never installed", ng.read_state(ng.PREVIOUS_DIR) == (b"", {}))
-ng.DATA_DIR, ng.PREVIOUS_DIR, ng.PREVIOUS_NEXT, ng.REPLACED_FILE, ng.install_facts = _old10
+
+def _rollback(version="", served=b""):
+    """--rollback as the command runs it: (exit code, what it printed). `served`: what GitHub has for that release."""
+    buf, http, pip = io.StringIO(), ng.http_open, ng.pip_exact
+    ng.http_open = lambda *a, **k: contextlib.nullcontext(io.BytesIO(served))
+    ng.pip_exact = lambda info: (_libs.update({k: info[k] for k in ng.LIBRARIES if info.get(k)}), True)[1]
+    try:
+        with contextlib.redirect_stdout(buf): ng.rollback(version)
+    except SystemExit as e:
+        return e.code, buf.getvalue()
+    finally:
+        ng.http_open, ng.pip_exact = http, pip
+_app10 = _pd / "claude-code-mini.py"
+for _d in (ng.PREVIOUS_DIR, ng.PREVIOUS_NEXT): ng.shutil.rmtree(_d, ignore_errors=True)
+_app10.write_bytes(_ver("1.6.0")); _libs["sdk"] = "0.2.201"
+_r7 = _rollback("1.5.0", _ver("1.5.0")); _at7 = _app10.read_bytes()
+_app10.write_bytes(_ver("1.6.0")); ng.stage_previous(replaced=True); _said = ng.commit_previous()  # --update as 1.5.0 does it: it keeps nothing itself
+_r7b = _rollback()
+check("RB7 --rollback 1.5.0, --update, --rollback: really back at 1.5.0", _r7[0] == 0 and _at7 == _ver("1.5.0") and "1.5.0" in _said
+      and _r7b[0] == 0 and "kembali ke versi 1.5.0" in _r7b[1] and _app10.read_bytes() == _ver("1.5.0"), repr((_r7, _said, _r7b)))
+_r7c = _rollback()
+check("RB8 --rollback again: back to the newer version", _r7c[0] == 0 and "kembali ke versi 1.6.0" in _r7c[1] and _app10.read_bytes() == _ver("1.6.0"), repr(_r7c))
+_app10.write_bytes(_ver("1.6.0") + b"# mine"); ng.stage_previous(); _app10.write_bytes(_ver("1.6.1"))  # --update as 1.6.0 and newer do it
+ng.stage_previous(replaced=True); ng.commit_previous()
+check("RB10 a file that was changed after --rollback: the update keeps that one, and forgets what --rollback installed",
+      ng.read_state(ng.PREVIOUS_DIR)[0] == _ver("1.6.0") + b"# mine" and not ng.ROLLED_BACK.exists())
+_app10.write_bytes(_ver("1.6.0")); ng.write_state(ng.PREVIOUS_DIR, *ng.installed_state())  # what 1.6.0 could leave behind
+_r9, _r9b = _rollback(), _rollback("1.6.0", _ver("1.6.0"))
+check("RB9 the only kept version is the installed one: --rollback says that nothing changed instead of claiming it went back",
+      _r9[0] == 1 and "tidak ada yang diubah" in _r9[1] and "kembali ke versi" not in _r9[1] and ng.kept_state(ng.installed_state()[1]) == (b"", {})
+      and _r9b[0] == 0 and "memang sudah terpasang" in _r9b[1], repr((_r9, _r9b)))
+ng.DATA_DIR, ng.PREVIOUS_DIR, ng.PREVIOUS_NEXT, ng.REPLACED_FILE, ng.install_facts = _old10; ng.ROLLED_BACK = _old10b
 check("RB5 the SDK stays within the tested series", any(r.startswith("claude-agent-sdk") and "<0.3" in r for r in ng.REQUIREMENTS))
 
 # found by the browser tests: a mode picked while the engine is still starting
@@ -2468,5 +2500,56 @@ _nums = [_re.findall(r"^#{2,3} (\d+(?:\.\d+)?|[A-E])\.? ", _prose(t), _re.M) for
 check("DOC6 both languages have the same sections", _nums[0] == _nums[1] and len(_nums[0]) > 50, repr(set(_nums[0]) ^ set(_nums[1])))
 
 print("\nFAILS (findings 6-13):", fails[nfails:] or "none")
+
+# ---------------------------------------------------------------- found in the test of 1.6.0 on a real Windows computer
+nfails = len(fails)
+
+# --update while a window is open: the launcher .exe is in use, and stays when the new one does the same
+import zipfile as _zf
+def _exe(name, main, year, python=b"C:\\venv\\python.exe"):
+    buf = io.BytesIO()
+    with _zf.ZipFile(buf, "w") as z: z.writestr(_zf.ZipInfo("__main__.py", (year, 1, 1, 0, 0, 0)), main)
+    p = Path(_ld) / name; p.write_bytes(b"MZ program #!" + python + b"\r\n" + buf.getvalue()); return p
+_ld = _tf.mkdtemp()
+_have, _new = _exe("have.exe", "import a", 2025), _exe("new.exe", "import a", 2026)
+_before = _have.read_bytes(); ng.install_windows_launcher(_new, _have)
+check("UP1 the same launcher made at another time: the one in use is left alone", _new.read_bytes() != _before and _have.read_bytes() == _before)
+_got = []
+for _o in (_exe("o1.exe", "import b", 2026), _exe("o2.exe", "import a", 2026, b"D:\\other\\python.exe")):
+    ng.install_windows_launcher(_o, _have); _got.append(_have.read_bytes() == _o.read_bytes())
+(Path(_ld) / "bad.exe").write_bytes(b"half"); ng.install_windows_launcher(_new, Path(_ld) / "bad.exe")
+ng.install_windows_launcher(_new, Path(_ld) / "none.exe")
+check("UP2 another script, another Python, a damaged one or none at all: replaced", _got == [True, True]
+      and all((Path(_ld) / n).read_bytes() == _new.read_bytes() for n in ("bad.exe", "none.exe")), repr(_got))
+
+# no connection: the engine tries again for minutes, and the screen says so
+def _retry(n, status=None, error="unknown", delay=12500, most=10):
+    return parse_message({"type": "system", "subtype": "api_retry", "attempt": n, "max_retries": most, "retry_delay_ms": delay,
+                          "error_status": status, "error": error, "session_id": S, "uuid": "r"})
+_ru = mkui(); _ru.begin_turn("x"); _ru.fg_active = _ru.tui_turn = True
+_o1 = capture(lambda: (_ru.render(_retry(1)), _ru.render(_retry(2)))); _s1 = _ru.status_text().plain
+check("RT1 the status line names the problem, the wait and the attempt; a short blip prints nothing",
+      _o1 == "" and "API Claude tidak bisa dihubungi · dicoba lagi dalam 12s (2 dari 10)" in _s1 and "esc untuk berhenti" in _s1, repr((_o1, _s1)))
+_o2 = capture(lambda: [_ru.render(_retry(n)) for n in (3, 4, 5)])
+check("RT2 from the third attempt on, one line stays in the conversation", _o2.count("API Claude tidak bisa dihubungi.") == 1 and "cek koneksi internet" in _o2, _o2)
+capture(lambda: _ru.render(asst("halo"))); _s2 = _ru.status_text().plain
+check("RT3 an answer ends it", "dicoba lagi" not in _s2 and _ru.verb in _s2, _s2)
+_why = []
+for _r in (_retry(1, 429, "rate_limit"), _retry(1, 529, "server_error"), _retry(1, 500, "server_error")):
+    capture(lambda _r=_r: _ru.render(_r)); _why.append(_ru.status_text().plain)
+check("RT4 limited, overloaded and a server error are told apart", "membatasi" in _why[0] and "penuh" in _why[1] and "(500)" in _why[2], repr(_why))
+_ru.retrying = (3, 10, time.monotonic() - ng.RETRY_CALL - 1, "x"); _s3 = _ru.status_text().plain
+capture(lambda: _ru.render(_retry(None, "?", None, "soon", None))); _s4 = _ru.status_text().plain
+check("RT5 a call that has been running for a while isn't an attempt any more; odd data doesn't break the line",
+      "dicoba lagi" not in _s3 and "dicoba lagi sekarang (0 dari 0)" in _s4, repr((_s3, _s4)))
+_ru.fg_active = False; _ru.turn_future = None; _ru.cli_busy = True; _ru.auto_start = time.monotonic()
+check("RT6 also while Claude works on its own", "dicoba lagi" in _ru.auto_text() and "esc untuk berhenti" in _ru.auto_text(), _ru.auto_text())
+
+if ng.WINDOWS:  # the folder dialog at 125%, 150%, … scaling
+    import ctypes as _ct
+    ng.sharp_windows(); _aw = _ct.c_int(-1); _ct.windll.shcore.GetProcessDpiAwareness(None, _ct.byref(_aw))
+    check("DPI1 windows of the app are drawn at the screen's own scaling", _aw.value >= 1, str(_aw.value))
+
+print("\nFAILS (real Windows test of 1.6.0):", fails[nfails:] or "none")
 
 sys.exit(1 if fails else 0)

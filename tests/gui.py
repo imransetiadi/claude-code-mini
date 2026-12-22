@@ -578,6 +578,20 @@ def test_jcode():
               json.dumps(ask, ensure_ascii=False)[:500])
 
         m = g.mark()
+        g.api("send", {"text": "[[drop:4:gui]]"})
+        g.turn_done(m, 90)
+        end = time.time() + 15
+        while True:  # the status after the answer is sent a moment later than the answer itself
+            works = [e.get("working", "") for e in g.events[m:] if e["type"] == "status"]
+            if time.time() > end or (works and "tidak bisa dihubungi" not in works[-1]):
+                break
+            time.sleep(0.2)
+        check("GJ1b koneksi putus: baris status menyebutnya dan menghitung percobaannya, lalu kembali normal",
+              any(re.search(r"API Claude tidak bisa dihubungi · dicoba lagi (dalam \d+s|sekarang) \(3 dari \d+\)", w) for w in works)
+              and g.logs(m).count("API Claude tidak bisa dihubungi") == 1 and "tidak bisa dihubungi" not in works[-1],
+              repr(works[-12:]) + g.logs(m)[-400:])
+
+        m = g.mark()
         g.api("send", {"text": "/btw [[say:JAWABAN-SAMPING]]"})
         g.wait(lambda e: e["type"] == "log" and "JAWABAN-SAMPING" in e.get("html", ""), 90, m)
         check("GJ2 /btw: jawaban sampingan tampil di panel tanpa memulai giliran baru",
