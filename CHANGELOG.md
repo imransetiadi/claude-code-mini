@@ -11,7 +11,7 @@ section as its notes.
 
 ## [1.6.1] - 2026-12-22
 
-Four problems found by using 1.6.0 on a real Windows computer.
+Four problems found by using 1.6.0 on a real Windows computer, and one found by the browser tests.
 
 ### Fixed
 
@@ -25,6 +25,8 @@ Four problems found by using 1.6.0 on a real Windows computer.
   kept version was the installed one. It now goes back to 1.5.0 in that case, and says so when there is no other version
   to go back to. `--doctor` only lists a version that `--rollback` can go back to.
 - **Windows: the folder dialog is sharp** on screens scaled to 125%, 150% and more.
+- **"+ New" right after a question from Claude appears** opens the new conversation next to the waiting one. In the first
+  quarter of a second the click ended up in the queue instead, and cleared the conversation after your answer.
 
 ## [1.6.0] - 2026-12-22
 
