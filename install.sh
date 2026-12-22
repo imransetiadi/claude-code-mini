@@ -6,8 +6,8 @@
 # What it does:
 #   1. Looks for a Python 3.10+ that can create a virtualenv. If there is none, installs one after asking:
 #      via Homebrew (macOS), apt-get (Ubuntu/Debian, needs sudo), or uv (no sudo, into ~/.local).
-#   2. Downloads claude-code-mini.py to ~/.local/share/claude-code-mini/ and runs --setup:
-#      virtualenv, libraries, and the command ~/.local/bin/claude-code-mini.
+#   2. Downloads the claude-code-mini.py of the newest release to ~/.local/share/claude-code-mini/, checks that it is the
+#      published file (SHA-256) and runs --setup: virtualenv, libraries, and the command ~/.local/bin/claude-code-mini.
 #   3. Adds a small block to your shell startup file (~/.zshrc, ~/.bashrc or ~/.bash_profile) that puts
 #      ~/.local/bin on PATH and loads the API key.
 #   4. Asks for your API key (hidden while typing), checks it with Anthropic (GET /v1/models, free), then
@@ -19,7 +19,8 @@
 #                     in ~/.config/claude-code-mini/config.json
 #   CCMINI_NEW_KEY=1  ask for a new API key even if one is already saved
 #   CCMINI_PYTHON     the Python to use (full path), instead of searching for one
-#   CCMINI_REF        branch/tag/commit to download (default: main); CCMINI_REPO (default: imransetiadi/claude-code-mini)
+#   CCMINI_REF        a release to install instead of the newest one (v1.7.0), or a branch/commit (not a release: no checksum)
+#   CCMINI_REPO       the GitHub repository (default: imransetiadi/claude-code-mini), for a fork
 #   CCMINI_SOURCE     a local claude-code-mini.py; used automatically when the installer runs from a repo clone
 # Without a terminal (CI, Docker) the installer asks nothing: what is needed gets installed, the API key is skipped.
 #
@@ -220,6 +221,34 @@ ensure_python() {
 }
 
 # ---------------------------------------------------------------- claude-code-mini
+# The newest release (or the one in CCMINI_REF=v1.7.0): REL_URL = where its files are, REL_SHA = SHA-256 of its
+# claude-code-mini.py. From GitHub's API, or from the release's SHA256SUMS when the API can't be asked (it answers 60
+# questions an hour per address). The checksum finds a damaged or cut off download; it isn't a signature.
+find_release() {
+    local api="${CCMINI_GITHUB:+$CCMINI_GITHUB/api}" web="${CCMINI_GITHUB:-https://github.com}/$REPO_SLUG/releases" out=""
+    api="${api:-https://api.github.com}/repos/$REPO_SLUG/releases"
+    if [ -n "$REF" ]; then api="$api/tags/$REF"; else api="$api/latest"; fi
+    REL_TAG="$REF"
+    REL_SHA=""
+    if download "$api" "$TMP/release.json"; then
+        out="$("$PY" -c '
+import json, re, sys
+r = json.load(open(sys.argv[1], encoding="utf-8"))
+sha = [a.get("digest") or "" for a in r["assets"] if a["name"] == "claude-code-mini.py"][0]
+if re.fullmatch(r"v[0-9]+[.][0-9]+[.][0-9]+", r["tag_name"]) and re.fullmatch("sha256:[0-9a-f]{64}", sha):
+    print(r["tag_name"], sha[7:])' "$TMP/release.json" 2>/dev/null)" || out=""
+    fi
+    if [ -n "$out" ]; then
+        REL_TAG="${out%% *}"
+        REL_SHA="${out##* }"
+    fi
+    if [ -n "$REL_TAG" ]; then REL_URL="$web/download/$REL_TAG"; else REL_URL="$web/latest/download"; fi
+    if [ -z "$REL_SHA" ] && download "$REL_URL/SHA256SUMS" "$TMP/SHA256SUMS"; then
+        REL_SHA="$(sed -n 's/^\([0-9a-f]\{64\}\) [ *]claude-code-mini\.py$/\1/p' "$TMP/SHA256SUMS" | head -n 1)"
+    fi
+    [ -n "$REL_SHA" ]
+}
+
 fetch_script() {
     local src="${CCMINI_SOURCE:-}" new="$DATA_DIR/.claude-code-mini.py.new" here url
     if [ -z "$src" ] && [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
@@ -230,10 +259,24 @@ fetch_script() {
     if [ -n "$src" ]; then
         step "$(t "Using $src" "Memakai $src")"
         cp "$src" "$new" || fail "$(t "Could not copy $src" "Gagal menyalin $src")"
-    else
+    elif [ -n "$REF" ] && ! [[ $REF =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
         url="https://raw.githubusercontent.com/$REPO_SLUG/$REF/claude-code-mini.py"
-        step "$(t "Downloading claude-code-mini.py ($REF) …" "Mengunduh claude-code-mini.py ($REF) …")"
+        step "$(t "Downloading claude-code-mini.py from $REF (not a release, so there is no checksum) …" \
+            "Mengunduh claude-code-mini.py dari $REF (bukan rilis, jadi tidak ada checksum) …")"
         download "$url" "$new" || fail "$(t "Could not download $url" "Gagal mengunduh $url")"
+    else
+        step "$(t "Looking for the ${REF:-newest} release …" "Mencari rilis ${REF:-terbaru} …")"
+        find_release || fail "$(t "Could not find the ${REF:-newest} release of $REPO_SLUG on GitHub. Check the internet connection, then run this installer again." \
+            "Rilis ${REF:-terbaru} dari $REPO_SLUG tidak ditemukan di GitHub. Cek koneksi internet, lalu jalankan installer ini lagi.")"
+        step "$(t "Downloading claude-code-mini.py ${REL_TAG:-} …" "Mengunduh claude-code-mini.py ${REL_TAG:-} …")"
+        url="$REL_URL/claude-code-mini.py"
+        download "$url" "$new" || fail "$(t "Could not download $url" "Gagal mengunduh $url")"
+        if [ "$("$PY" -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$new")" != "$REL_SHA" ]; then
+            rm -f "$new"
+            fail "$(t "The download is not the file that was published (its SHA-256 is different): it was damaged on the way. Run this installer again." \
+                "Hasil unduhannya bukan file yang dirilis (SHA-256-nya berbeda): file itu rusak di jalan. Jalankan installer ini lagi.")"
+        fi
+        ok "$(t "Checked: this is the published file (SHA-256)" "Diperiksa: ini file yang dirilis (SHA-256)")"
     fi
     # unduhan yang terpotong atau halaman error tidak boleh menggantikan versi yang sudah terpasang
     if ! "$PY" -c 'import ast, sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$new" 2>/dev/null ||
@@ -538,15 +581,15 @@ main() {
     HAVE_TTY=0
     if (exec </dev/tty) 2>/dev/null; then HAVE_TTY=1; fi
     REPO_SLUG="${CCMINI_REPO:-imransetiadi/claude-code-mini}"
-    REF="${CCMINI_REF:-main}"
+    REF="${CCMINI_REF:-}"
     case "$(uname -s)" in
         Darwin) OS=macos ;;
         Linux) OS=linux ;; # termasuk WSL: memasang versi Linux di dalam WSL
         MINGW* | MSYS* | CYGWIN*) windows_bash ;;
         *)
             [ "${OS:-}" != Windows_NT ] || windows_bash # variabel OS dari Windows sendiri
-            fail "$(t "This installer is for macOS and Linux. On Windows (PowerShell): irm https://raw.githubusercontent.com/$REPO_SLUG/$REF/install.ps1 | iex" \
-                "Installer ini untuk macOS dan Linux. Di Windows (PowerShell): irm https://raw.githubusercontent.com/$REPO_SLUG/$REF/install.ps1 | iex")"
+            fail "$(t "This installer is for macOS and Linux. On Windows (PowerShell): irm https://raw.githubusercontent.com/$REPO_SLUG/main/install.ps1 | iex" \
+                "Installer ini untuk macOS dan Linux. Di Windows (PowerShell): irm https://raw.githubusercontent.com/$REPO_SLUG/main/install.ps1 | iex")"
             ;;
     esac
     DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/claude-code-mini"

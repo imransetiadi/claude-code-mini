@@ -69,6 +69,8 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
   page.on("pageerror", (e) => errors.push(String(e)));
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
   page.on("dialog", (d) => d.accept());
+  const foreign = [];
+  page.on("request", (r) => { if (/^(https?|wss?):/.test(r.url()) && new URL(r.url()).host !== new URL(url).host) foreign.push(r.url()); });
 
   await openPage();
   await check("B1 the page connects and shows the start page", async () => {
@@ -225,6 +227,86 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
     await page.locator(".ask:not(.done)").waitFor({ timeout: 30000 });
     await page.keyboard.press("1");
     await answered("SELESAI");
+  });
+
+  // ---- the update bar (the update itself runs in tests/install.py; here the server's answers are made up)
+  await check("B18 the update bar: from the menu to the restart, then the page comes back with the draft", async () => {
+    const answers = { check: { state: "available", url: "https://github.com/x/y/releases/tag/v99.0.0" }, start: { state: "ready" }, restart: { state: "restarting" }, status: { state: "" } };
+    const asked = [];
+    await page.route("**/api/update", (route) => {
+      const op = route.request().postDataJSON().op;
+      asked.push(op);
+      route.fulfill({ json: { ok: true, version: "99.0.0", current: "1.0.0", can: true, line: "", log: "", waiting: [], run: "another process", ...answers[op] } });
+    });
+    await page.locator("#morebtn").click();
+    await page.locator("#moremenu button", { hasText: "Check for updates" }).click();
+    await page.locator("#noticeText", { hasText: "Version 99.0.0 is available (you have 1.0.0)" }).waitFor();
+    same(await page.locator("#noticeCopy a").getAttribute("rel"), "noopener noreferrer", "link to the release");
+    await page.locator("#noticeCopy button", { hasText: "Update now" }).click();
+    await page.locator("#noticeText", { hasText: "Version 99.0.0 is installed" }).waitFor();
+    await box().fill("typed before the restart");
+    const back = page.waitForEvent("load", { timeout: 30000 });
+    await page.locator("#noticeCopy button", { hasText: "Restart now" }).click();
+    await page.locator("#restart", { hasText: "Restarting with version 99.0.0" }).waitFor();
+    await back;
+    await page.unroute("**/api/update");
+    await page.locator("#conn", { hasText: "connected" }).waitFor({ timeout: 30000 });
+    await page.waitForTimeout(300);
+    same(await box().inputValue(), "typed before the restart", "message box");
+    same(await page.locator("#notice").isHidden(), true, "bar closed");
+    same(asked, ["check", "start", "restart", "status"], "questions to the server");
+    await box().fill("");
+  });
+
+  // ---- back up and restore
+  await check("B19 the backup is a download, and its own conversations aren't restored twice", async () => {
+    await page.locator("#morebtn").click();
+    await page.locator("#moremenu button", { hasText: "Back up and restore" }).click();
+    await page.locator("#sheet .bk-list .bk-check").first().waitFor();
+    if (!(await page.locator("#sheet .bk-out").first().innerText()).includes("API key")) throw new Error("doesn't say what is left out");
+    const download = page.waitForEvent("download");
+    await page.locator("#sheet button", { hasText: "Download the backup" }).click();
+    const file = path.join(out, "from-browser.zip");
+    await (await download).saveAs(file);
+    await page.setInputFiles("#backupfile", file);
+    await page.locator("#sheet button.primary", { hasText: "Restore" }).click();
+    await page.locator("#sheet .bk-out.ok", { hasText: "0 conversations restored" }).waitFor();
+    if (!/(\d+) conversations were here already/.test(await page.locator("#sheet .bk-out.ok").innerText())) throw new Error("doesn't say they are here");
+    await page.locator("#sheet button.primary", { hasText: "Done" }).click();
+    same(await page.locator("#sheet").isVisible(), false, "dialog open");
+  });
+  await check("B26 a file from another computer: folder to choose, risky settings one by one, and its names are only text", async () => {
+    await page.locator("#morebtn").click();
+    await page.locator("#moremenu button", { hasText: "Back up and restore" }).click();
+    await page.locator("#sheet button", { hasText: "Choose a backup file" }).waitFor();
+    await page.setInputFiles("#backupfile", facts.file);
+    await page.locator("#sheet .empty-u", { hasText: "can't be restored" }).waitFor();
+    await page.locator("#sheet button", { hasText: "Back" }).click();
+    await page.locator("#sheet button", { hasText: "Choose a backup file" }).waitFor();
+    await page.setInputFiles("#backupfile", facts.backup);
+    const folder = page.locator("#sheet .bk-to input");
+    await folder.waitFor();
+    same(await folder.inputValue(), path.join(facts.home, "shop"), "proposed folder");
+    await folder.fill(path.join(facts.home, "shop two"));
+    const risky = page.locator("#sheet .bk-check", { hasText: "Makes Claude ask less" });
+    same(await risky.count(), 2, "risky settings");
+    same(await risky.locator("input").evaluateAll((l) => l.map((x) => x.checked)), [false, false], "ticked by themselves");
+    await risky.filter({ hasText: "/guard" }).locator("input").check();
+    await page.locator("#sheet button.primary", { hasText: "Restore" }).click();
+    await page.locator("#sheet .bk-out.ok", { hasText: "1 conversations restored" }).waitFor();
+    same(await page.locator("#sheet img").count(), 0, "pictures from a name");
+    await page.locator("#sheet button.primary", { hasText: "Done" }).click();
+  });
+
+  // ---- formulas and diagrams come from the app: the browser asks no other site for anything
+  await check("B27 a formula and a diagram are drawn without internet", async () => {
+    await say("[[say:The area is $\\pi r^2$.\\n\\n```mermaid\\ngraph TD; Alpha-->Beta\\n```\\n]]");
+    await page.locator("#chat .math.done .katex-html").last().waitFor({ timeout: 60000 });
+    const frame = page.frameLocator("iframe.pv.mermaid").last();
+    await frame.locator("svg .node", { hasText: "Alpha" }).waitFor({ timeout: 60000 });
+    await idle();
+    await page.waitForFunction(() => [...document.fonts].some((f) => f.family.includes("KaTeX_Main") && f.status === "loaded"));
+    same(foreign, [], "requests to other sites");
   });
 
   // ---- a phone-sized window

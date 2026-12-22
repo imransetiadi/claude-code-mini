@@ -5,8 +5,9 @@
 # What it does:
 #   1. Looks for Python 3.10+ (py / python). If there is none, installs it with winget (Python.Python.3.13).
 #   2. Offers Git for Windows via winget if it is missing: Claude Code runs commands through Git Bash.
-#   3. Downloads claude-code-mini.py to %USERPROFILE%\.local\share\claude-code-mini\ and runs --setup:
-#      virtualenv, libraries, and the command %USERPROFILE%\.local\bin\claude-code-mini.exe.
+#   3. Downloads the claude-code-mini.py of the newest release to %USERPROFILE%\.local\share\claude-code-mini\, checks
+#      that it is the published file (SHA-256) and runs --setup: virtualenv, libraries, and the command
+#      %USERPROFILE%\.local\bin\claude-code-mini.exe.
 #   4. Adds %USERPROFILE%\.local\bin to the user PATH.
 #   5. Asks for your API key (hidden while typing), checks it with Anthropic (GET /v1/models, free), then
 #      saves it as the user environment variable ANTHROPIC_API_KEY.
@@ -15,9 +16,10 @@
 #
 # Optional variables: $env:CCMINI_LANG = "id" (Indonesian messages, default English; also remembered for
 # claude-code-mini itself in %USERPROFILE%\.config\claude-code-mini\config.json), $env:CCMINI_NEW_KEY = "1"
-# (ask for a new API key), $env:CCMINI_PYTHON (python.exe to use), $env:CCMINI_REF (branch/tag/commit, default
-# main), $env:CCMINI_REPO (default imransetiadi/claude-code-mini), $env:CCMINI_SOURCE (a local claude-code-mini.py;
-# used automatically when the installer runs from a repo clone).
+# (ask for a new API key), $env:CCMINI_PYTHON (python.exe to use), $env:CCMINI_REF (a release to install instead of the
+# newest one, such as v1.7.0, or a branch/commit: not a release, so without a checksum), $env:CCMINI_REPO (default
+# imransetiadi/claude-code-mini), $env:CCMINI_SOURCE (a local claude-code-mini.py; used automatically when the installer
+# runs from a repo clone).
 # Without a console (redirected input, e.g. CI) the installer asks nothing: Python is installed if needed, Git and
 # the API key are skipped.
 #
@@ -31,7 +33,7 @@
     } catch { }
 
     $Repo = if ($env:CCMINI_REPO) { $env:CCMINI_REPO } else { 'imransetiadi/claude-code-mini' }
-    $Ref = if ($env:CCMINI_REF) { $env:CCMINI_REF } else { 'main' }
+    $Ref = [string]$env:CCMINI_REF
     $UserHome = $env:USERPROFILE
     $DataDir = if ($env:XDG_DATA_HOME) { Join-Path $env:XDG_DATA_HOME 'claude-code-mini' } else { Join-Path $UserHome '.local\share\claude-code-mini' }
     $BinDir = Join-Path $UserHome '.local\bin'
@@ -215,6 +217,38 @@
         } catch { }
     }
 
+    # The newest release (or the one in CCMINI_REF=v1.7.0): where its files are and the SHA-256 of its claude-code-mini.py.
+    # From GitHub's API, or from the release's SHA256SUMS when the API can't be asked (it answers 60 questions an hour per
+    # address). The checksum finds a damaged or cut off download; it isn't a signature. $null = not found.
+    function Find-Release {
+        $api = if ($env:CCMINI_GITHUB) { "$env:CCMINI_GITHUB/api" } else { 'https://api.github.com' }
+        $web = if ($env:CCMINI_GITHUB) { $env:CCMINI_GITHUB } else { 'https://github.com' }
+        $what = if ($Ref) { "tags/$Ref" } else { 'latest' }
+        $tag = $Ref
+        $sha = ''
+        try {
+            $rel = Invoke-RestMethod -UseBasicParsing -Uri "$api/repos/$Repo/releases/$what" -Headers @{ 'User-Agent' = 'claude-code-mini' } -ErrorAction Stop
+            $asset = @($rel.assets | Where-Object { $_.name -eq 'claude-code-mini.py' })[0]
+            if ($rel.tag_name -match '^v\d+\.\d+\.\d+$' -and [string]$asset.digest -match '^sha256:([0-9a-f]{64})$') {
+                $sha = $Matches[1]
+                $tag = [string]$rel.tag_name
+            }
+        } catch { }
+        $url = if ($tag) { "$web/$Repo/releases/download/$tag" } else { "$web/$Repo/releases/latest/download" }
+        if (-not $sha) {
+            $sums = Join-Path $DataDir '.SHA256SUMS'
+            try {
+                Invoke-WebRequest -UseBasicParsing -Uri "$url/SHA256SUMS" -OutFile $sums -ErrorAction Stop
+                foreach ($line in @(Get-Content -LiteralPath $sums)) {
+                    if ($line -match '^([0-9a-f]{64}) [ *]claude-code-mini\.py\s*$') { $sha = $Matches[1] }
+                }
+            } catch { }
+            Remove-Item -LiteralPath $sums -Force -ErrorAction SilentlyContinue
+        }
+        if (-not $sha) { return $null }
+        return @{ Tag = $tag; Url = $url; Sha = $sha }
+    }
+
     try {
         Write-Host "$([char]0x273B) claude-code-mini $([char]0x00B7) installer (Windows)"
 
@@ -256,10 +290,27 @@
             Say-Step (T "Using $src" "Memakai $src")
             Copy-Item -LiteralPath $src -Destination $new -Force -ErrorAction Stop
         } else {
-            $url = "https://raw.githubusercontent.com/$Repo/$Ref/claude-code-mini.py"
-            Say-Step (T "Downloading claude-code-mini.py ($Ref) $Dots" "Mengunduh claude-code-mini.py ($Ref) $Dots")
+            $release = $null
+            if ($Ref -and $Ref -notmatch '^v\d+\.\d+\.\d+$') {
+                $url = "https://raw.githubusercontent.com/$Repo/$Ref/claude-code-mini.py"
+                Say-Step (T "Downloading claude-code-mini.py from $Ref (not a release, so there is no checksum) $Dots" "Mengunduh claude-code-mini.py dari $Ref (bukan rilis, jadi tidak ada checksum) $Dots")
+            } else {
+                $which = if ($Ref) { $Ref } else { T 'newest' 'terbaru' }
+                Say-Step (T "Looking for the $which release $Dots" "Mencari rilis $which $Dots")
+                $release = Find-Release
+                if (-not $release) { Stop-Install (T "Could not find the $which release of $Repo on GitHub. Check the internet connection, then run this installer again." "Rilis $which dari $Repo tidak ditemukan di GitHub. Cek koneksi internet, lalu jalankan installer ini lagi.") }
+                $url = "$($release.Url)/claude-code-mini.py"
+                Say-Step (T "Downloading claude-code-mini.py $($release.Tag) $Dots" "Mengunduh claude-code-mini.py $($release.Tag) $Dots")
+            }
             try { Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $new -ErrorAction Stop }
             catch { Stop-Install (T "Could not download ${url}: $($_.Exception.Message)" "Gagal mengunduh ${url}: $($_.Exception.Message)") }
+            if ($release) {
+                if ((Get-FileHash -LiteralPath $new -Algorithm SHA256).Hash -ne $release.Sha) {
+                    Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue
+                    Stop-Install (T 'The download is not the file that was published (its SHA-256 is different): it was damaged on the way. Run this installer again.' 'Hasil unduhannya bukan file yang dirilis (SHA-256-nya berbeda): file itu rusak di jalan. Jalankan installer ini lagi.')
+                }
+                Say-Ok (T 'Checked: this is the published file (SHA-256)' 'Diperiksa: ini file yang dirilis (SHA-256)')
+            }
         }
         # unduhan yang terpotong atau halaman error tidak boleh menggantikan versi yang sudah terpasang
         & $py -c 'import ast, sys; ast.parse(open(sys.argv[1], encoding=''utf-8'').read())' $new 2>$null | Out-Null

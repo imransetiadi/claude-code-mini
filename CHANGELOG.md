@@ -2,8 +2,8 @@
 
 All notable changes to claude-code-mini. Versions follow [Semantic Versioning](https://semver.org/); each version is a
 [GitHub release](https://github.com/imransetiadi/claude-code-mini/releases) with `claude-code-mini.py` and both
-installers attached. `claude-code-mini --update` always takes the newest `main`, so fixes reach you between releases
-too; `claude-code-mini --version` shows the release number and the exact file (`1.0.0 (abc1234)`).
+installers attached. `claude-code-mini --update` installs the newest release (up to version 1.6.2 it took the newest
+`main`); `claude-code-mini --version` shows the release number and the exact file (`1.0.0 (abc1234)`).
 
 To release: bump `VERSION` in `src/00_bootstrap.py`, add a section here, run `python tools/build.py`, merge, then press
 **Run workflow** at [Actions > release](https://github.com/imransetiadi/claude-code-mini/actions/workflows/release.yml).
@@ -11,8 +11,38 @@ It checks that everything is in place and publishes the release with this sectio
 
 ## [Unreleased]
 
-Checked on phones and on a Mac: Chrome on an Android emulator with its own on-screen keyboard, Safari in the iPhone
-Simulator, and Safari and Terminal on macOS.
+### Fixed
+
+- **On a phone, what you type into a question or permission card stays in view** when the keyboard opens. An own answer to the
+  first of several questions was pushed off the screen.
+- **No empty boxes in the list of permission modes on Android**, whose fonts don't have the ⏵⏵ sign.
+
+## [1.7.0] - 2026-12-22
+
+Safer updates, an update button, backups that also move you to another computer, and formulas and diagrams without internet.
+Plus the fixes from a test on phones and on a Mac: Chrome on an Android emulator with its own on-screen keyboard, Safari in
+the iPhone Simulator, and Safari and Terminal on macOS.
+
+### Added
+
+- **Update from the GUI.** The strip that says there is a new version has an **Update now** button, and **⋯ > Check for
+  updates** looks for one. You keep working while it installs. Then the app restarts on the same address, right away or when
+  Claude is done, and your open conversations and unsent text come back. A new version that doesn't start is not switched to.
+- **Back up and restore** (`--backup`, `--restore FILE`, or **⋯ > Back up and restore**): settings, saved prompts, cost record
+  and conversations in one file, also for another computer, between Windows, macOS and Linux. Your API key, the notification
+  address and MCP servers are not in it, and keys or tokens of a known form inside conversations are taken out. Restoring
+  shows what is in the file first and never deletes or replaces what is there.
+- **Formulas and diagrams work without internet.** KaTeX and Mermaid are downloaded once, during the update or installation.
+  The GUI's page no longer loads anything from another site.
+
+### Changed
+
+- **`--update` and the installers install the newest release**, not the newest `main`, and compare the file with its SHA-256
+  checksum before anything is replaced. That catches a damaged or changed download; it can't protect against someone who can
+  publish releases here. `CCMINI_REF=main` still installs the development version.
+- A second update while one is still running says so and stops, instead of installing into the same files.
+- The microphone button is hidden where the browser never allows it (`http://` with an IP address, as on a phone). The
+  microphone of the phone's keyboard works everywhere.
 
 ### Fixed
 
@@ -30,10 +60,12 @@ Simulator, and Safari and Terminal on macOS.
 - **iPhone: the page no longer zooms in** when you tap the search box, a reason field or a setting.
 - **A message sent while the phone has no connection** comes back to the message box after 15 seconds at most, with the reason.
 
-### Changed
+### For contributors
 
-- The microphone button is hidden where the browser never allows it (`http://` with an IP address, as on a phone). The
-  microphone of the phone's keyboard works everywhere.
+- The page's script is about twenty numbered files in `src/gui/app/` instead of one of 2,600 lines; `python tools/lint_js.py` checks them.
+- A release also has `SHA256SUMS`. Version 1.6.2 and older still update from `main`, so `main` has to stay in a state that
+  could be released.
+- `tests/fakegithub.py` stands in for GitHub's releases.
 
 ## [1.6.2] - 2026-12-22
 

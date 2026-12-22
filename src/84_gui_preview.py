@@ -2,13 +2,8 @@
 # ---------- GUI: diagrams, formulas, HTML previews, Markdown and PDF files (ideas from jcode) ----------
 # The main page keeps its strict policy (scripts only with the page's nonce). Anything that runs code of its own (a
 # Mermaid diagram, an HTML preview) is served from /preview/<id> with a sandbox policy: an opaque origin with no access
-# to the page, the token, the API or the network (only the pinned Mermaid script). KaTeX for formulas is loaded into the
-# page itself, from one pinned file with its integrity hash.
-CDN = "https://cdn.jsdelivr.net/npm/"
-KATEX_JS = (CDN + "katex@0.19.1/dist/katex.min.js", "sha384-a1WQdjRj162i159OYq041X6I4K8NenkrI09LlPmiHg0YOb7CR+wJOraXwK9abpnE")
-KATEX_CSS = (CDN + "katex@0.19.1/dist/katex.min.css", "sha384-WwGtaC6ywCHxA5cstpj/3+xIZvTez8dq2IcBQaXRkenHZ7FVVq1ZROtURwfbtTlG")
-KATEX_FONTS = CDN + "katex@0.19.1/dist/fonts/"
-MERMAID_JS = (CDN + "mermaid@13.0.0/dist/mermaid.min.js", "sha384-TxQHtmX41zT7+Usuq2Lc2q3Scx8O5jnvSSzQp9Gc4i6ikEsihcZ8gi3eLehP3b5F")
+# to the page, the token, the API or the network (only the Mermaid script, from this app, under the same random id). KaTeX
+# for formulas is loaded into the page itself, also from this app. Neither needs the internet (03_page_libs.py).
 PREVIEW_MAX, PREVIEW_BYTES_MAX = 80, 96 * 1024 * 1024  # previews kept in memory: how many, and how large together
 PREVIEW_CODE_MAX = 262_144  # bytes of HTML / Mermaid code per preview (the limit jcode uses for inline HTML)
 PDF_MAX = 30 * 1024 * 1024
@@ -28,8 +23,9 @@ SIZE_SCRIPT = ("<script>(function(){var s=function(){parent.postMessage({ccmPrev
                "if(window.ResizeObserver)new ResizeObserver(s).observe(document.documentElement);setTimeout(s,50)})()</script>")
 
 
-def preview_response(pid: str) -> tuple[bytes, str, dict[str, str]] | None:
-    """(body, media type, headers) of /preview/<id>, or None when it doesn't exist (any more)."""
+def preview_response(pid: str, name: str = "", host: str = "") -> tuple[bytes, str, dict[str, str]] | None:
+    """(body, media type, headers) of /preview/<id>, or None when it doesn't exist (any more). A diagram's page gets its
+    script from /preview/<id>/mermaid.min.js; host: this server's name, as the browser wrote it."""
     item = PREVIEWS.get(pid)
     if item is None:
         return None
@@ -41,18 +37,21 @@ def preview_response(pid: str) -> tuple[bytes, str, dict[str, str]] | None:
                                          "Content-Security-Policy": "frame-ancestors 'self'"}  # more would break the browser's PDF viewer
     sandbox = ("sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; "
                "font-src data:; media-src data: blob:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; ")
+    if kind == "mermaid" and name:
+        script = page_lib(MERMAID, name)
+        return None if script is None else (script, "text/javascript", {**base, "Cross-Origin-Resource-Policy": "cross-origin"})  # the frame has no origin
     if kind == "mermaid":
         code = htmllib.escape(data.decode("utf-8", "replace"))
         theme = "dark" if dark else "default"
-        fail = json.dumps(T("The diagram renderer couldn't be loaded (it comes from cdn.jsdelivr.net; are you offline?). "
+        fail = json.dumps(T("The diagram renderer isn't on this computer yet, and it couldn't be downloaded (are you offline?). "
                             "The code is shown instead.",
-                            "Penggambar diagram tidak bisa dimuat (diambil dari cdn.jsdelivr.net; sedang offline?). "
+                            "Penggambar diagram belum ada di komputer ini dan tidak bisa diunduh (sedang offline?). "
                             "Kodenya ditampilkan."))
         page = (f"<!doctype html><html><head><meta charset='utf-8'>"
                 f"<meta name='color-scheme' content='{'dark' if dark else 'light'}'><style>html{{background:transparent}}body{{margin:8px;background:transparent;"
                 f"color:{'#e8eaf0' if dark else '#1a1a1a'};font:13px system-ui,sans-serif}}pre{{margin:0;white-space:pre-wrap;"
                 f"font:12px ui-monospace,monospace}}.err{{color:#e5484d;margin-bottom:6px}}svg{{max-width:100%;height:auto}}"
-                f"</style><script src='{MERMAID_JS[0]}' integrity='{MERMAID_JS[1]}' crossorigin='anonymous'></script></head>"
+                f"</style><script src='/preview/{pid}/mermaid.min.js'></script></head>"
                 f"<body><pre class='mermaid' id='m'>{code}</pre><script>(async function(){{var m=document.getElementById('m');"
                 f"function bad(t){{var p=document.createElement('div');p.className='err';p.textContent=t;"
                 f"m.classList.remove('mermaid');document.body.insertBefore(p,m)}}"
@@ -60,7 +59,7 @@ def preview_response(pid: str) -> tuple[bytes, str, dict[str, str]] | None:
                 f"try{{mermaid.initialize({{startOnLoad:false,securityLevel:'strict',theme:'{theme}'}});"
                 f"await mermaid.run({{nodes:[m]}})}}catch(e){{bad('Mermaid: '+(e&&e.message||e))}}}})()</script>"
                 f"{SIZE_SCRIPT}</body></html>")
-        csp = sandbox + f"script-src 'unsafe-inline' {MERMAID_JS[0]}"
+        csp = sandbox + f"script-src 'unsafe-inline' 'self' http://{host}/preview/{pid}/mermaid.min.js"  # 'self' alone: not in every browser
         return page.encode("utf-8"), "text/html", {**base, "Content-Security-Policy": csp}
     # kind == "html": the code as its own page, no network at all
     body = data.decode("utf-8", "replace")

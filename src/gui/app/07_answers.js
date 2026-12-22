@@ -28,17 +28,18 @@ function retryBtn(text) {
 }
 // ---------- formulas (KaTeX), Mermaid diagrams and HTML previews (ideas from jcode) ----------
 let katexLoad = null;
-function loadKatex() {  // one pinned file from the CDN, checked against its hash; loaded only when an answer has a formula
+const NONCE = document.currentScript ? document.currentScript.nonce : "";  // only scripts with this page's nonce may run
+function loadKatex() {  // from the app itself (03_page_libs.py), and only when an answer has a formula
   if (window.katex) return Promise.resolve(window.katex);
   if (katexLoad) return katexLoad;
   const k = st.katex;
   if (!k) return Promise.reject(new Error("no katex"));
   katexLoad = new Promise((ok, fail) => {
-    const css = document.createElement("link"); css.rel = "stylesheet"; css.href = k.css; css.integrity = k.css_sri; css.crossOrigin = "anonymous";
+    const css = document.createElement("link"); css.rel = "stylesheet"; css.href = k + "katex.min.css";
     document.head.appendChild(css);
-    const s = document.createElement("script"); s.src = k.js; s.integrity = k.js_sri; s.crossOrigin = "anonymous";
+    const s = document.createElement("script"); s.src = k + "katex.min.js"; s.nonce = NONCE;
     s.onload = () => window.katex ? ok(window.katex) : fail(new Error("katex"));
-    s.onerror = () => { katexLoad = null; fail(new Error("katex")); };
+    s.onerror = () => { katexLoad = null; css.remove(); s.remove(); fail(new Error("katex")); };
     document.head.appendChild(s);
   });
   return katexLoad;
@@ -50,7 +51,7 @@ function renderMath(root) {
     const tex = el.textContent;
     try { k.render(tex, el, { displayMode: el.classList.contains("math-d"), throwOnError: false, output: "htmlAndMathml" }); el.classList.add("done"); el.title = tex; }
     catch (e) { /* the TeX source stays visible */ }
-  })).catch(() => els.forEach(el => { el.title = t("Formula (the renderer couldn't be loaded; are you offline?)", "Rumus (penggambarnya tidak bisa dimuat; sedang offline?)"); }));
+  })).catch(() => els.forEach(el => { el.title = t("Formula (its renderer isn't on this computer yet and couldn't be downloaded; are you offline?)", "Rumus (penggambarnya belum ada di komputer ini dan tidak bisa diunduh; sedang offline?)"); }));
 }
 const isDark = () => (window.CCM_THEMES[document.documentElement.dataset.theme] || ["dark"])[0] === "dark";
 let diagramsDark = null;  // the colours the diagrams on the page were drawn in
@@ -178,11 +179,4 @@ function speakBtn(text) {
 }
 
 function dropDraft() { const d = chat.querySelector(".reply.draft"); if (d) d.remove(); }
-function showUpdate(text) {
-  if (!text) return;
-  $("noticeText").textContent = "⬆ " + text;
-  const c = $("noticeCopy"); c.textContent = "";
-  c.appendChild(copyBtn(t("Copy command", "Salin perintah"), () => "claude-code-mini --update"));
-  $("notice").hidden = false;
-}
 

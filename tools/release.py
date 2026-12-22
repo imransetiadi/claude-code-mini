@@ -7,10 +7,12 @@ It stops before changing anything when the version is already released, claude-c
 changelog has no section for it, or the tests of this commit didn't pass. The tag and the release are made in one step at
 the end, so a run that stops leaves nothing behind.
 """
+import hashlib
 import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -80,11 +82,20 @@ def wait_for_tests(repo: str, sha: str) -> None:
         time.sleep(POLL)
 
 
+def checksums() -> str:
+    """SHA256SUMS, in the format of `sha256sum -c`: --update and the installers compare their download with it when GitHub's
+    API, which knows the checksums too, can't be asked."""
+    return "".join(f"{hashlib.sha256((ROOT / f).read_bytes()).hexdigest()}  {f}\n" for f in FILES)
+
+
 def publish(repo: str, tag: str, sha: str, tagged: bool) -> str:
     # without a tag, GitHub makes it on this commit when the release goes public, after the files are uploaded
     where = ["--verify-tag"] if tagged else ["--target", sha]
-    return gh("release", "create", tag, *(str(ROOT / f) for f in FILES), "--repo", repo, *where, "--latest",
-              "--title", f"claude-code-mini {tag}", "--notes-file", "-", stdin=release_notes.notes(tag)).strip()
+    with tempfile.TemporaryDirectory() as tmp:
+        sums = Path(tmp) / "SHA256SUMS"
+        sums.write_text(checksums(), encoding="utf-8", newline="\n")
+        return gh("release", "create", tag, *(str(ROOT / f) for f in FILES), str(sums), "--repo", repo, *where, "--latest",
+                  "--title", f"claude-code-mini {tag}", "--notes-file", "-", stdin=release_notes.notes(tag)).strip()
 
 
 def release() -> str:
