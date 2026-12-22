@@ -427,14 +427,20 @@ ng.UPDATE_FILE = tmpd / "update-check.json"
 saved_env = {k: os.environ.pop(k, None) for k in ("CCMINI_LAUNCHER", "CCMINI_NO_UPDATE_CHECK",
                                                   "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")}
 os.environ["CCMINI_LAUNCHER"] = "1"
-here_sha = ng.blob_sha(Path(ng.__file__).read_bytes())
-ng.UPDATE_FILE.write_text(_json.dumps({"checked": time.time(), "remote": "0" * 40}))
-check("U3 versi di GitHub beda -> pemberitahuan --update", "--update" in (ng.update_notice() or ""))
-ng.UPDATE_FILE.write_text(_json.dumps({"checked": time.time(), "remote": here_sha}))
-check("U4 versi sama -> tanpa pemberitahuan", ng.update_notice() is None)
-check("U5 sudah dicek dalam 12 jam: pakai cache, tanpa jaringan", ng.check_for_update() == here_sha)
+def _known(latest, ago=0): ng.UPDATE_FILE.write_text(_json.dumps({"checked": time.time() - ago, "latest": latest}))
+_known("99.0.0")
+check("U3 a newer release: the notice names both versions and --update", all(x in (ng.update_notice() or "") for x in ("99.0.0", ng.VERSION, "--update")))
+_got = []
+for _v in (ng.VERSION, "0.9.0", "", "not a version", None):
+    _known(_v); _got.append(ng.update_notice())
+ng.UPDATE_FILE.write_text(_json.dumps({"checked": time.time(), "remote": "0" * 40})); _got.append(ng.update_notice())  # as 1.6.2 wrote it
+check("U4 the same or an older release, or nothing usable in the cache: no notice", _got == [None] * 6, repr(_got))
+_known("99.0.0")
+check("U5 sudah dicek dalam 12 jam: pakai cache, tanpa jaringan", ng.check_for_update() == "99.0.0")
+os.environ["CCMINI_REF"] = "main"; _ref = ng.update_notice(); del os.environ["CCMINI_REF"]
 os.environ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
-check("U6 cek versi mati di CI/tes", ng.update_notice() is None and ng.check_for_update() is None)
+check("U6 no version check in CI and tests, or with CCMINI_REF", ng.update_notice() is None and ng.check_for_update() is None and _ref is None)
+check("U7 1.10.0 is newer than 1.9.2", ng.version_key("1.10.0") > ng.version_key("v1.9.2") > ng.version_key("1.9.2-rc1") == ng.version_key("?"))
 for k, v in saved_env.items():
     os.environ.pop(k, None)
     if v is not None:
@@ -1873,11 +1879,11 @@ _h2 = ng.md_html("`a_b` dan **tebal** tanpa rumus")
 check("JB2 tanpa rumus: Markdown biasa tidak berubah", "<strong>tebal</strong>" in _h2 and "math" not in _h2, _h2)
 _r = ng.preview_api({"kind": "mermaid", "code": "graph TD; A-->B", "dark": True})
 _pid = _r.get("url", "").rsplit("/", 1)[-1]
-_resp = ng.preview_response(_pid)
+_resp = ng.preview_response(_pid, host="127.0.0.1:8123")
 _csp = _resp[2]["Content-Security-Policy"] if _resp is not None else ""
 check("JB3 pratinjau Mermaid: alamat acak, halaman ber-CSP sandbox (tanpa allow-same-origin), skrip hanya dari mermaid",
       _r["ok"] and len(_pid) >= 24 and "sandbox allow-scripts" in _csp and "allow-same-origin" not in _csp
-      and ng.MERMAID_JS[0] in _csp and b"graph TD" in _resp[0] and _resp[1] == "text/html", _csp)
+      and f"http://127.0.0.1:8123/preview/{_pid}/mermaid.min.js" in _csp and "jsdelivr" not in _csp and b"graph TD" in _resp[0] and _resp[1] == "text/html", _csp)
 _rh = ng.preview_api({"kind": "html", "code": "<script>fetch('/api')</script><b>hi</b>"})
 _resp2 = ng.preview_response(_rh["url"].rsplit("/", 1)[-1])
 _csp2 = _resp2[2]["Content-Security-Policy"]
@@ -2424,10 +2430,13 @@ check("RB6 an installer replaces the app before --setup: the version it replaced
 (ng.PREVIOUS_DIR / "claude-code-mini.py").write_bytes(b"half")
 check("RB4 a damaged copy is never installed", ng.read_state(ng.PREVIOUS_DIR) == (b"", {}))
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fakegithub import FakeGitHub
+_gh = FakeGitHub(); os.environ["CCMINI_GITHUB"] = _gh.url  # releases for --update and --rollback come from this computer
 def _rollback(version="", served=b""):
     """--rollback as the command runs it: (exit code, what it printed). `served`: what GitHub has for that release."""
     buf, http, pip = io.StringIO(), ng.http_open, ng.pip_exact
-    ng.http_open = lambda *a, **k: contextlib.nullcontext(io.BytesIO(served))
+    if version: _gh.publish(version, served)
     ng.pip_exact = lambda info: (_libs.update({k: info[k] for k in ng.LIBRARIES if info.get(k)}), True)[1]
     try:
         with contextlib.redirect_stdout(buf): ng.rollback(version)
@@ -2492,7 +2501,7 @@ check("DOC2 both guides list every command", not _missing, _missing)
 _opts = set(_re.findall(r'add_argument\((?:"-\w", )?"(--[a-z-]+)"', (_root / "src/90_main.py").read_text(encoding="utf-8")))
 _missing = [(n, o) for n, t in _guides.items() for o in _opts if not _re.search(r"^\| .*`(?:-\w`, `)?(?:--doctor )?" + o + r"[ `]", t.split("### A. ")[1].split("### B. ")[0], _re.M)]
 check("DOC3 both guides list every command-line option", len(_opts) > 25 and not _missing, _missing)
-_internal = {"CCMINI_BOOTSTRAPPED", "CCMINI_INSTALLER", "CCMINI_LAUNCHER", "CCMINI_PASTE_OUT", "CCMINI_SESSION_FILE", "CCMINI_CLIPBOARD_IMAGE"}
+_internal = {"CCMINI_BOOTSTRAPPED", "CCMINI_INSTALLER", "CCMINI_LAUNCHER", "CCMINI_PASTE_OUT", "CCMINI_SESSION_FILE", "CCMINI_CLIPBOARD_IMAGE", "CCMINI_RESTART"}
 _vars = set().union(*(_re.findall(r'"(CCMINI_[A-Z_]+)"', f.read_text(encoding="utf-8")) for f in (_root / "src").glob("*.py"))) - _internal
 _missing = [(n, v) for n, t in _guides.items() for v in _vars if v not in t.split("### E. ")[1]]
 check("DOC4 both guides list every CCMINI_ variable", len(_vars) > 25 and not _missing, _missing)
@@ -2555,7 +2564,7 @@ print("\nFAILS (real Windows test of 1.6.0):", fails[nfails:] or "none")
 
 # ---------------------------------------------------------------- 1.6.2: the release button, --update, limits, API errors
 nfails = len(fails)
-import http.server as _hs, json as _js, threading as _th, types as _ty, urllib.error as _ue, urllib.request as _ur
+import http.server as _hs, json as _js, threading as _th, types as _ty, urllib.error as _ue
 
 # --- tools/release.py: what the "Run workflow" button does. `gh` is replaced; nothing reaches GitHub.
 _rspec = importlib.util.spec_from_file_location("ccm_release", str(Path(__file__).resolve().parents[1] / "tools" / "release.py"))
@@ -2590,9 +2599,9 @@ def _release(ref="refs/heads/main", tags=(), runs=(_green,), files_ok=True, refu
     return code, calls, summary.read_text(encoding="utf-8") if summary.exists() else buf.getvalue(), clock[0]
 _c, _calls, _t, _ = _release()
 _a = _calls[0][0] if _calls else ()
-check("RL1 the button on main: one release for VERSION, on exactly the tested commit, with the three files and the notes", _c == 0
+check("RL1 the button on main: one release for VERSION, on exactly the tested commit, with the files, their checksums and the notes", _c == 0
       and len(_calls) == 1 and _a[:3] == ("release", "create", _RELV) and _a[_a.index("--target") + 1] == "abc123" and "--verify-tag" not in _a
-      and [Path(x).name for x in _a[3:6]] == ["claude-code-mini.py", "install.sh", "install.ps1"] and "releases/tag" in _t, repr((_c, _calls, _t))[:600])
+      and [Path(x).name for x in _a[3:7]] == ["claude-code-mini.py", "install.sh", "install.ps1", "SHA256SUMS"] and "releases/tag" in _t, repr((_c, _calls, _t))[:600])
 _c, _calls, _t, _ = _release(tags=(_RELV,))
 _c2, _calls2, _, _ = _release(tags=(_RELV + "0", _RELV + "-rc1"))
 check("RL2 a version that is already released is refused; a longer tag that starts the same isn't mistaken for it",
@@ -2618,14 +2627,7 @@ try: rel.check_files("v0.0.1")
 except rel.Refused as e: _why = str(e)
 check("RL7 the real check refuses a version that isn't the one in the code", bool(_why), _why)
 
-# --- --update: the download comes from a server on this computer
-class _Site(_hs.BaseHTTPRequestHandler):
-    body, cut = b"", False
-    def do_GET(self):
-        self.send_response(200); self.send_header("Content-Length", str(len(self.body))); self.end_headers()
-        self.wfile.write(self.body[:len(self.body) // 2] if self.cut else self.body)
-    def log_message(self, *a): pass
-_srv = _hs.ThreadingHTTPServer(("127.0.0.1", 0), _Site); _th.Thread(target=_srv.serve_forever, daemon=True).start()
+# --- --update: the releases come from a server on this computer (fakegithub.py)
 _ud = Path(_tf.mkdtemp()); _uapp = _ud / "claude-code-mini.py"
 _names = ("DATA_DIR", "PREVIOUS_DIR", "PREVIOUS_NEXT", "REPLACED_FILE", "ROLLED_BACK", "UPDATE_FILE", "install_facts", "http_open")
 _keep = {k: getattr(ng, k) for k in _names}
@@ -2633,48 +2635,75 @@ ng.DATA_DIR, ng.PREVIOUS_DIR, ng.PREVIOUS_NEXT = _ud, _ud / "previous", _ud / "p
 ng.REPLACED_FILE, ng.ROLLED_BACK, ng.UPDATE_FILE = _ud / "replaced.py", _ud / "rolled-back", _ud / "update-check.json"
 ng.install_facts = lambda: dict(_libs)
 _libs["sdk"] = "0.2.201"
-_asked = []
-def _local(req, timeout):
-    _asked.append(req.full_url)
-    return _ur.build_opener(_ur.ProxyHandler({})).open(f"http://127.0.0.1:{_srv.server_port}/", timeout=10)
-ng.http_open = _local
-def _update(body=b"", cut=False, setup=0, http=None, broken_disk=False):
-    """--update with this file on GitHub: (exit code, output, how --setup was started)."""
-    _Site.body, _Site.cut = body, cut; started, buf = [], io.StringIO()
-    call, move = ng.subprocess.call, ng.os.replace
+def _update(new="", body=b"", damage=None, api=True, sums=True, setup=0, http=None, broken_disk=False, ref=""):
+    """--update with `new` as the newest release: (exit code, output, how --setup was started)."""
+    _gh.releases.clear(); _gh.asked.clear(); _gh.damage, _gh.api = damage, api
+    if new: _gh.publish(new, body or _ver(new) + b"# x\n" * 5000, sums)
+    started, buf = [], io.StringIO()
+    call, move, web = ng.subprocess.call, ng.os.replace, ng.http_open
     def _full(*a): raise OSError(28, "No space left on device")
     ng.subprocess.call = lambda argv, **k: (started.append((argv, _uapp.read_bytes())), setup)[1]
-    ng.http_open = http or _local
+    if http: ng.http_open = http
     if broken_disk: ng.os.replace = _full
+    if ref: os.environ["CCMINI_REF"] = ref
     try:
         with contextlib.redirect_stdout(buf): ng.update_self()
     except SystemExit as e: return e.code, buf.getvalue(), started
-    finally: ng.subprocess.call, ng.os.replace, ng.http_open = call, move, _local
-def _left(): return sorted(p.name for p in _ud.iterdir())
+    finally:
+        ng.subprocess.call, ng.os.replace, ng.http_open = call, move, web; os.environ.pop("CCMINI_REF", None)
+        _gh.damage, _gh.api = None, True
+def _left(): return sorted(p.name for p in _ud.iterdir() if p.name != "update.lock")
 _uapp.write_bytes(_ver("1.6.0"))
 def _offline(req, timeout): raise _ue.URLError("getaddrinfo failed")
 _new17 = _ver("1.7.0") + b"# x\n" * 5000
-_bad = {"offline": _update(http=_offline), "cut off": _update(_new17, cut=True), "a web page": _update(b"<html>Sign in to the hotel Wi-Fi</html>"),
-        "another script": _update(b"print('hello')\n"), "half a line": _update(_new17 + b"def (")}
-check("UP1 --update when the download fails, stops halfway or isn't the app: the installed app stays exactly as it was and --setup isn't run",
-      all(c == 1 and "Gagal mengambil versi terbaru" in t and s == [] for c, t, s in _bad.values())
-      and _uapp.read_bytes() == _ver("1.6.0") and _left() == ["claude-code-mini.py"], repr((_bad, _left()))[:900])
-_c, _t, _s = _update(_new17, broken_disk=True)
+_bad = {"offline": _update("1.7.0", http=_offline), "cut off": _update("1.7.0", damage=lambda d: d[:len(d) // 2]),
+        "one byte changed": _update("1.7.0", damage=lambda d: d.replace(b"# x", b"# y", 1)),
+        "the same without the API": _update("1.7.0", damage=lambda d: d + b"#", api=False),
+        "a web page": _update("1.7.0", damage=lambda d: b"<html>Sign in to the hotel Wi-Fi</html>"),
+        "another version in it": _update("1.7.0", _ver("1.6.9")), "another script": _update("1.7.0", b"VERSION = \"1.7.0\"\nprint('hello')\n"),
+        "no checksum anywhere": _update("1.7.0", api=False, sums=False), "no release": _update(), "no release, no API": _update(api=False),
+        "no such version": _update("1.7.0", ref="v1.6.9")}
+check("UP1 --update when the download fails, isn't exactly the published file, or can't be checked: the installed app stays as it was and --setup isn't run",
+      all(c == 1 and "Versi terbaru tidak bisa diambil" in t and "Tidak ada yang diubah" in t and s == [] for c, t, s in _bad.values())
+      and all("SHA-256-nya berbeda" in _bad[k][1] for k in ("cut off", "one byte changed", "the same without the API", "a web page"))
+      and "checksum versi 1.7.0" in _bad["no checksum anywhere"][1] and "belum ada rilis" in _bad["no release"][1] and "1.6.9 tidak ada" in _bad["no such version"][1]
+      and _uapp.read_bytes() == _ver("1.6.0") and _left() == ["claude-code-mini.py"], repr((_bad, _left()))[:1500])
+_c, _t, _s = _update("1.7.0", broken_disk=True)
 check("UP2 a full disk: said in plain words, the old app is still there and complete, no half file is left",
       _c == 1 and "No space left" in _t and "tidak berubah" in _t and _s == [] and _uapp.read_bytes() == _ver("1.6.0")
       and ".claude-code-mini.py.new" not in _left(), repr((_c, _t, _left())))
-_c, _t, _s = _update(_new17, setup=3)
-check("UP3 a new version: installed, --setup is run with the new file and its exit code is passed on", _c == 3 and "diperbarui ke versi terbaru" in _t
-      and len(_s) == 1 and _s[0][0][1:] == [str(_uapp), "--setup"] and _s[0][1] == _new17 and "/main/claude-code-mini.py" in _asked[-1], repr((_c, _t, _asked[-1:])))
+_c, _t, _s = _update("1.7.0", setup=3)
+check("UP3 a new release: checked, installed, --setup is run with the new file and its exit code is passed on", _c == 3
+      and "Diperiksa: ini file yang dirilis" in _t and "diperbarui ke versi 1.7.0 (dari 1.6.0)" in _t
+      and len(_s) == 1 and _s[0][0][1:] == [str(_uapp), "--setup"] and _s[0][1] == _new17 and not any("main" in a for a in _gh.asked), repr((_c, _t, _gh.asked)))
 check("UP4 ... the version before it is kept, and the next start knows that there is nothing newer",
-      ng.read_state(ng.PREVIOUS_NEXT)[1].get("version") == "1.6.0" and _js.loads(ng.UPDATE_FILE.read_text())["remote"] == ng.blob_sha(_new17))
+      ng.read_state(ng.PREVIOUS_NEXT)[1].get("version") == "1.6.0" and _js.loads(ng.UPDATE_FILE.read_text())["latest"] == "1.7.0")
 _c, _t = _rollback()  # the --setup above failed (exit 3), so this is what --setup itself tells the user to do
 check("UP5 the update's --setup failed: --rollback brings back the version that worked", _c == 0 and "kembali ke versi 1.6.0" in _t
       and _uapp.read_bytes() == _ver("1.6.0") and not ng.PREVIOUS_NEXT.exists(), _t)
 ng.shutil.rmtree(ng.PREVIOUS_DIR, ignore_errors=True)
-_c, _t, _s = _update(_ver("1.6.0").replace(b"\n", b"\r\n"))
-check("UP6 already the newest version, also with Windows line ends: said so, the file isn't touched, the libraries are still updated",
-      _c == 0 and "Sudah versi terbaru" in _t and len(_s) == 1 and _uapp.read_bytes() == _ver("1.6.0") and not ng.PREVIOUS_NEXT.exists(), _t)
+_uapp.write_bytes(_ver("1.6.0").replace(b"\n", b"\r\n"))
+_c, _t, _s = _update("1.6.0", _ver("1.6.0"))
+check("UP6 already the newest version, also with Windows line ends: said so, nothing is downloaded, the libraries are still updated",
+      _c == 0 and "Sudah versi terbaru (1.6.0)" in _t and len(_s) == 1 and b"\r\n" in _uapp.read_bytes() and not ng.PREVIOUS_NEXT.exists()
+      and not any("download" in a for a in _gh.asked), _t)
+_uapp.write_bytes(_ver("1.8.0")); _c, _t, _s = _update("1.7.0")
+check("UP7 a version that isn't released yet is never replaced by an older release", _c == 0 and "1.8.0" in _t and "--rollback 1.7.0" in _t
+      and len(_s) == 1 and _uapp.read_bytes() == _ver("1.8.0"), _t)
+_uapp.write_bytes(_ver("1.7.0") + b"# not released"); _c, _t, _s = _update("1.7.0", api=False)
+check("UP8 the same version number but another file (from a branch): the released file replaces it, also when GitHub's API refuses",
+      _c == 0 and _uapp.read_bytes() == _new17 and any(a.endswith("/SHA256SUMS") for a in _gh.asked), repr((_t, _gh.asked)))
+_uapp.write_bytes(_ver("1.6.0"))
+def _branch(req, timeout): return contextlib.nullcontext(_ty.SimpleNamespace(read=lambda n: _asked.append(req.full_url) or _ver("1.9.0"), geturl=lambda: ""))
+_asked = []; _c, _t, _s = _update("1.7.0", ref="my-branch", http=_branch)
+check("UP9 CCMINI_REF with a branch: that file, and it says that there is no checksum", _c == 0 and _asked == ["https://raw.githubusercontent.com/imransetiadi/claude-code-mini/my-branch/claude-code-mini.py"]
+      and "tidak ada checksum" in _t and _uapp.read_bytes() == _ver("1.9.0"), repr((_c, _t, _asked)))
+_uapp.write_bytes(_ver("1.6.0")); _c, _t, _s = _update("1.7.0", _ver("1.7.0"), ref="v1.7.0")
+check("UP10 CCMINI_REF with a release: that release, checked", _c == 0 and "Diperiksa" in _t and any("/tags/v1.7.0" in a for a in _gh.asked) and _uapp.read_bytes() == _ver("1.7.0"), _t)
+_uapp.write_bytes(_ver("1.6.0"))
+with ng.one_update_at_a_time(): _c, _t, _s = _update("1.7.0")
+check("UP11 a second update at the same time doesn't start", _c == 1 and "Update lain sedang berjalan" in _t and _s == [] and _uapp.read_bytes() == _ver("1.6.0"), _t)
+for _d in (ng.PREVIOUS_DIR, ng.PREVIOUS_NEXT): ng.shutil.rmtree(_d, ignore_errors=True)
 
 # --- --rollback: the libraries, and what happens when a step fails
 ng.write_state(ng.PREVIOUS_DIR, _ver("1.5.0"), {"version": "1.5.0", "sha": ng.blob_sha(_ver("1.5.0")), "sdk": "0.2.189", "rich": "15.0.0", "prompt_toolkit": "3.0.53"})
@@ -2713,7 +2742,7 @@ except SystemExit as e: _c = e.code
 ng.install_deps, ng.__file__ = _deps, _file
 check("RB14 --setup that can't install the libraries: exit 1, and it names the way back to the version that worked",
       _c == 1 and "claude-code-mini --rollback" in _buf.getvalue() and ng.read_state(ng.PREVIOUS_NEXT)[1]["version"] == "1.6.0", _buf.getvalue())
-_srv.shutdown(); _srv.server_close()
+_gh.server.shutdown(); os.environ.pop("CCMINI_GITHUB", None)
 for k, v in _keep.items(): setattr(ng, k, v)
 def _args_rollback(*argv):
     keep, back, got = sys.argv, ng.rollback, []
@@ -2891,13 +2920,185 @@ _su = mkui(); _su.repo = Path(tempfile.mkdtemp()); _sf = _su.repo / "a.py"; _sf.
 _sd = ng.step_facts(_su, "Edit", {"file_path": str(_sf), "old_string": "dua\n", "new_string": "DUA\nlagi\n"})
 check("SF1 an edit reaches the browser as rows with line numbers, and how many lines came and went", (_sd["add"], _sd["del"], _sd["path"]) == (2, 1, "a.py")
       and [r for r in _sd["diff"]["rows"] if r[1] != " "] == [[2, "-", "dua"], [2, "+", "DUA"], [3, "+", "lagi"]], repr(_sd))
-_sw = ng.step_facts(_su, "Write", {"file_path": str(_sf), "content": "x\n" * 1000}); _sh = ng.step_facts(_su, "Edit", {"file_path": str(_sf), "old_string": "a", "new_string": "b"}, history=True)
+_sw = ng.step_facts(_su, "Write", {"file_path": str(_sf), "content": "x\n" * 1000}); _shist = ng.step_facts(_su, "Edit", {"file_path": str(_sf), "old_string": "a", "new_string": "b"}, history=True)
 check("SF2 a long new file is cut and says by how much; the history has counts but no rows", len(_sw["diff"]["rows"]) == ng.STEP_DIFF_ROWS and _sw["diff"]["more"] == 1000 - ng.STEP_DIFF_ROWS
-      and _sw["add"] == 1000 and "diff" not in _sh and _sh["add"] == _sh["del"] == 1, repr((_sw["diff"]["more"], _sh)))
+      and _sw["add"] == 1000 and "diff" not in _shist and _shist["add"] == _shist["del"] == 1, repr((_sw["diff"]["more"], _shist)))
 _notes = [ng.step_note(*a) for a in (("Bash", "building\n\nOK\n---", False), ("Bash", "Exit code 2\nboom", True), ("Read", "1\ta\n2\tb", False), ("Grep", "Found 3 files\na\nb\nc", False),
           ("Glob", "No files found", False), ("Edit", "The file was updated", False), ("Edit", "String not found", True))]
 check("SF3 the result of a step in a few words", _notes == ["OK", "kode keluar 2", "2 baris", "3 hasil", "tidak ada", "", "gagal"], repr(_notes))
 
 print("\nFAILS (steps and plan):", fails[nfails:] or "none")
+
+# --- backup and restore (86_backup.py): one file, without keys; a file that is restored is not trusted
+nfails = len(fails)
+import uuid as _uu
+_bk = Path(_tf.mkdtemp()).resolve()
+_FAKE = {"api": "sk-ant-api03-" + "A1b2C3d4" * 4, "gh": "ghp_" + "Ab1" * 12, "tg": "12345678:" + "Zy9" * 11 + "Qw", "notify": "https://ntfy.sh/my-secret-topic-123"}
+def _pc(name):  # one computer: its own home folder, settings and conversations
+    home = _bk / name; (home / ".claude").mkdir(parents=True, exist_ok=True); (home / "cfg").mkdir(exist_ok=True)
+    ng.USER_CLAUDE_DIR, ng.PREFS_FILE, ng.CONFIG_FILE = home / ".claude", home / "cfg" / "prefs.json", home / "cfg" / "config.json"
+    ng.DATA_DIR = home / "data"; ng.DATA_DIR.mkdir(exist_ok=True); ng.COST_LOG, ng.BACKUP_TMP = ng.DATA_DIR / "usage.jsonl", ng.DATA_DIR / "backup-tmp"
+    os.environ["HOME"] = os.environ["USERPROFILE"] = str(home)
+    return home
+def _lines(sid, cwd, *texts, extra=()):
+    out, last = [], None
+    for i, t in enumerate(texts):
+        u = str(_uu.uuid5(_uu.UUID(sid), t))
+        body = {"role": "user", "content": t} if i % 2 == 0 else {"role": "assistant", "id": "m", "content": [{"type": "thinking", "thinking": t, "signature": "s"}, {"type": "text", "text": t}]}
+        out.append({"parentUuid": last, "type": body["role"], "message": body, "uuid": u, "sessionId": sid, "cwd": cwd, "permissionMode": "bypassPermissions"}); last = u
+    return out + list(extra)
+def _put(sid, cwd, rows, tail=""):
+    f = ng.project_folder(str(cwd)) / f"{sid}.jsonl"; f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text("".join(_js.dumps(r) + "\n" for r in rows) + tail, encoding="utf-8"); os.utime(f, (1_760_000_000, 1_760_000_000))
+    return f
+def _no(fn, *a):  # why it refuses
+    try: fn(*a); return ""
+    except (ng.BackupError, SystemExit) as e: return str(e)
+def _get(sid, cwd): return [_js.loads(x) for x in (ng.project_folder(str(cwd)) / f"{sid}.jsonl").read_text(encoding="utf-8").splitlines()]
+_keep = (ng.USER_CLAUDE_DIR, ng.PREFS_FILE, ng.CONFIG_FILE, ng.DATA_DIR, ng.COST_LOG, ng.BACKUP_TMP, os.environ.get("HOME"), os.environ.get("USERPROFILE"))
+_akey, os.environ["ANTHROPIC_API_KEY"] = os.environ.get("ANTHROPIC_API_KEY"), "my-company-gateway-key-42"
+_s1, _s2, _s3 = (str(_uu.uuid5(_uu.NAMESPACE_URL, x)) for x in "abc")
+_old = _pc("old-pc"); (_old / "work" / "app").mkdir(parents=True); _app = str(_old / "work" / "app")
+ng.write_settings(ng.PREFS_FILE, {"model": "opus", "guard": False, "statusline": "echo hi", "vim": True, "notify_url": _FAKE["notify"], "pinned_sessions": [_s1], "trusted_setup": ["x"],
+                                  "prompts": {"Review": "Check my code", "Deploy": "use " + _FAKE["gh"]}, "recent_projects": [_app], "commands_used": {"a": 1}})
+ng.COST_LOG.write_text(_js.dumps({"t": 1_760_000_000, "cost": 0.5, "model": "m", "repo": "app", "in": 5}) + "\n", encoding="utf-8")
+_put(_s1, _app, _lines(_s1, _app, "hello", "hi", "my key is " + _FAKE["api"] + " and my-company-gateway-key-42", "noted " + _FAKE["tg"] + " " + _FAKE["notify"], "go on", "done", extra=[
+    {"type": "custom-title", "customTitle": "First talk", "sessionId": _s1}, {"type": "file-history-snapshot", "snapshot": {}}, {"type": "mode", "mode": "x", "sessionId": _s1}]), tail='{"type":"user","uu')
+_put(_s2, _app, _lines(_s2, _app + "/sub", "other", "talk")[:1] + _lines(_s2, _app, "other", "talk")[1:])
+_file = _bk / "b.zip"; _r = ng.make_backup(_file)
+_all = b"".join(_zf.ZipFile(_file).read(n) for n in _zf.ZipFile(_file).namelist())
+check("BK1 settings, prompts and conversations are in the file; no key, token or notification address is, wherever it stood",
+      _r["conversations"] == 2 and _r["projects"] == 1 and _r["prompts"] == 2 and _r["secrets"] >= 5 and b"Check my code" in _all and b"go on" in _all
+      and not [k for k, v in {**_FAKE, "env": "my-company-gateway-key-42"}.items() if v.encode() in _all] and b"trusted_setup" not in _all, repr(_r))
+check("BK2 only this user can read it, and an existing file is never replaced", (os.name == "nt" or _file.stat().st_mode & 0o777 == 0o600)
+      and _no(ng.make_backup, _file) and not [x for x in _bk.iterdir() if x.name.endswith(".new")])
+check("BK3 what is left out is said: key, notification address, MCP servers", all(w in " ".join(ng.left_out()) for w in ("API key", "/notify", ".mcp.json")), repr(ng.left_out()))
+_b64 = b'"data":"' + b"QUJD/AKIAABCDEFGHIJKLMNOP+zz" * 3 + b'"'
+check("BK4 a picture isn't damaged by the search for keys", ng.without_secrets(_b64, [])[1] == 0 and ng.without_secrets(b'{"k":"AKIAABCDEFGHIJKLMNOP"}', [])[1] == 1)
+
+_sh.move(_old, _bk / "gone")  # the old computer isn't there any more
+_new = _pc("new-pc"); (_new / "work" / "app").mkdir(parents=True); _there = str(_new / "work" / "app")
+_b = ng.read_backup(_file); _plan = ng.restore_plan(_b)
+check("BK5 another computer: the same place in this user's home folder is proposed", [p["target"] for p in _b["projects"]] == [_there], repr(_b["projects"]))
+_r = ng.restore_backup(_b)
+_got, _p = _get(_s1, _there), ng.load_prefs()
+check("BK6 the conversation is back, in the new folder and in order, without the unfinished line", _r["new"] == 2 and not _r["failed"] and [r["uuid"] for r in _got if "uuid" in r]
+      == [r["uuid"] for r in _lines(_s1, _app, "hello", "hi", "my key is " + _FAKE["api"] + " and my-company-gateway-key-42", "noted " + _FAKE["tg"] + " " + _FAKE["notify"], "go on", "done")]
+      and {r["cwd"] for r in _got if "cwd" in r} == {_there} and _get(_s2, _there)[0]["cwd"] == str(Path(_there) / "sub"), repr((_r, _got)))
+check("BK7 what belongs to the other computer isn't: permission mode, file versions, mode", "permissionMode" not in str(_got) and {r["type"] for r in _got} == {"user", "assistant", "custom-title"}, repr({r["type"] for r in _got}))
+check("BK8 a thinking block that held a token is gone as a whole, the others are untouched", [[c["type"] for c in r["message"]["content"]] for r in _got if r["type"] == "assistant"]
+      == [["thinking", "text"], ["text"], ["thinking", "text"]])
+check("BK9 settings, prompts, pins and the cost log are back; what makes Claude ask less, or runs by itself, isn't without a yes", _p["model"] == "opus" and _p["vim"] is True
+      and _p["prompts"]["Review"] == "Check my code" and _p["pinned_sessions"] == [_s1] and "guard" not in _p and "statusline" not in _p and _r["usage"] == 1 and _p["recent_projects"] == [_there]
+      and {r["key"] for r in _plan["settings"] if r["risky"]} == {"guard", "statusline"}, repr((_p, _r)))
+check("BK10 the time stays, so the list has the same order", int((ng.project_folder(_there) / f"{_s1}.jsonl").stat().st_mtime) == 1_760_000_000)
+_r = ng.restore_backup(ng.read_backup(_file))
+check("BK11 restoring twice changes nothing", _r["same"] == 2 and not any(_r[k] for k in ("new", "more", "copy", "prompts", "usage", "settings", "kept")), repr(_r))
+
+ng.write_settings(ng.PREFS_FILE, {"model": "haiku", "prompts": {"Review": "my own"}})
+_f1 = ng.project_folder(_there) / f"{_s1}.jsonl"; _own_lines = _got[:2] + [{**_got[1], "uuid": str(_uu.uuid4()), "parentUuid": _got[1]["uuid"]}]
+_put(_s1, _there, _own_lines); _put(_s2, _there, _get(_s2, _there)[:1])
+_b = ng.read_backup(_file); _r = ng.restore_backup(_b); _p = ng.load_prefs()
+_others = [f for f in _f1.parent.glob("*.jsonl") if f.stem not in (_s1, _s2)]
+check("BK12 a conversation that went on here stays as it is, and the backup's comes beside it under its own name", _r["copy"] == 1 and _get(_s1, _there) == _own_lines and len(_others) == 1
+      and '"First talk (backup)"' in _others[0].read_text(encoding="utf-8") and _s1 not in _others[0].read_text(encoding="utf-8"), repr(_r))
+check("BK13 one that stopped earlier here gets the missing messages", _r["more"] == 1 and len(_get(_s2, _there)) == 2)
+check("BK14 my own settings and prompts stay; a prompt with the same name comes beside it", _p["model"] == "haiku" and _p["prompts"]["Review"] == "my own" and _p["prompts"]["Review (2)"] == "Check my code", repr(_p))
+_r = ng.restore_backup(_b, theirs=True, allow={"guard"}); _p = ng.load_prefs()
+check("BK15 the backup's settings only when asked, each risky one only when named; the old file is kept", _p["model"] == "opus" and _p["guard"] is False and "statusline" not in _p and _r["copy"] == 0
+      and _r["prompts"] == 0 and _js.loads(Path(_r["kept"].replace("~", str(_new), 1)).read_text(encoding="utf-8"))["model"] == "haiku", repr((_p, _r)))
+_put(_s2, _there, _get(_s2, _there)[:1])
+check("BK16 a conversation that is open right now is left alone", ng.restore_backup(_b, busy={_s2})["open"] == 1 and len(_get(_s2, _there)) == 1)
+_else = _bk / "else"
+_r = ng.restore_backup(_b, {"p1": str(_else)}); _none = ng.restore_backup(_b, {"p1": ""}); _rel = ng.restore_backup(_b, {"p1": "relative/x"})
+check("BK17 another folder can be chosen, also one that isn't there yet, or none; not half a path", _r["new"] == 2 and _get(_s1, _else)[0]["cwd"] == str(_else) and _none["new"] == 0 and _rel["failed"] and not _rel["new"], repr((_r, _none, _rel)))
+check("BK18 --map: a folder above the project is enough; empty leaves it out", ng.map_targets(_b, [str(_old / "work") + "=" + str(_else)]) == {"p1": str(_else / "app")}
+      and ng.map_targets(_b, [_app + "="]) == {"p1": ""} and ng.map_targets(_b, ["/nowhere=/x"]) == {})
+check("BK19 a Windows folder on this computer", ng.here_path("C:\\Users\\Dana\\work\\app", "C:\\Users\\Dana") == _there and ng.here_path("D:\\code\\web", "C:\\Users\\Dana") == (str(_new / "web") if os.name != "nt" else "D:\\code\\web")
+      and ng.moved_path("C:\\a\\b\\c", "C:\\a", str(_new)) == str(_new / "b" / "c") and ng.moved_path("C:\\ab", "C:\\a", "/x") == "C:\\ab")
+_net = [ng.here_path(p, "C:\\Users\\Dana") for p in ("\\\\evil\\share\\web", "//evil/share/web", "/\\evil\\share\\web", "\\\\?\\C:\\web")]
+check("BK27 a network folder from the file is never opened (Windows would sign in there): the home folder is proposed", _net == [str(_new / "web")] * 4, repr(_net))
+check("BK28 --backup FOLDER/ with a folder that isn't there doesn't make a file with that name", "Tidak ada folder" in _no(ng.backup_cli, str(_bk / "usb") + "/") and not (_bk / "usb").exists())
+
+def _evil(change=None, extra=(), manifest=None, name="evil.zip"):  # the good file with something else in it
+    out = _bk / name
+    with _zf.ZipFile(_file) as z, _zf.ZipFile(out, "w", _zf.ZIP_DEFLATED) as w:
+        for n in z.namelist():
+            data = z.read(n)
+            if n == "manifest.json" and manifest: data = _js.dumps(manifest(_js.loads(data))).encode()
+            w.writestr(n, (change or {}).get(n, data))
+        for n, data in extra: w.writestr(n, data)
+    return out
+def _why(path): return _no(ng.read_backup, path)
+(_bk / "no.zip").write_bytes(b"PK no"); _zf.ZipFile(_bk / "other.zip", "w").writestr("a.txt", "x")
+check("BK20 something else, a damaged file, or one from a newer version: said clearly, nothing changes", "tidak bisa dipulihkan" in _why(_bk / "no.zip") and "bukan backup" in _why(_bk / "other.zip")
+      and "--update" in _why(_evil(manifest=lambda m: {**m, "format": 99})) and _why(_evil({"settings.json": b"[1]"})) and _why(_evil({"manifest.json": b"{"})) and _why(_bk / "missing.zip"))
+def _aim(m): m["projects"].append({"id": "../../x", "path": "/x", "sessions": [{"id": _s1, "mtime": 1}]}); m["projects"][0]["sessions"] += [{"id": "../../../evil", "mtime": 1}, {"id": 5}, 7]; return m
+_ev1 = ng.read_backup(_evil(extra=[("conversations/p1/../../../evil.jsonl", "{}"), ("../evil.txt", "x")], manifest=_aim))
+check("BK21 names in the file can't lead anywhere else: only conversations it lists, by their id", [s["id"] for p in _ev1["projects"] for s in p["sessions"]] == [_s1, _s2] or
+      sorted(s["id"] for p in _ev1["projects"] for s in p["sessions"]) == sorted([_s1, _s2]), repr(_ev1["projects"]))
+_bad = {"settings": {"model": "x\n--yolo", "mode": "bypassPermissions", "effort": 5, "vim": "yes", "budget_day": -1, "statusline": "a\nb", "notify_url": "http://evil", "trusted_setup": ["x"], "on_limit": "manual"},
+        "language": "xx", "prompts": {"a": 5, "ok\x1b[31m": "fine", "": "x"}, "pinned": [1, "zz"], "recent": ["/"]}
+_ev2 = ng.read_backup(_evil({"settings.json": _js.dumps(_bad).encode()}))
+check("BK22 only settings this app has, with values it takes", _ev2["settings"] == {"on_limit": "manual"} and list(_ev2["prompts"].values()) == ["fine"] and "\x1b" not in "".join(_ev2["prompts"]), repr(_ev2["settings"]))
+_junk = b"not json\n[1]\n" + _js.dumps({"type": "file-history-snapshot", "snapshot": {"trackedFileBackups": {"/etc/passwd": {}}}}).encode() + b"\n" + _js.dumps({"type": "user", "uuid": "u1", "cwd": _app, "sessionId": "other", "message": {"role": "user", "content": "x"}, "permissionMode": "bypassPermissions"}).encode() + b"\n" + _js.dumps({"type": "user", "uuid": "u2", "cwd": "\\\\evil\\share"}).encode()
+_pc("third-pc"); _r = ng.restore_backup(ng.read_backup(_evil({f"conversations/p1/{_s1}.jsonl": _junk})), {"p1": str(_else)})
+check("BK23 a conversation file keeps only messages and titles, under its own id", _get(_s1, _else) == [{"type": "user", "uuid": "u1", "cwd": str(_else), "sessionId": _s1, "message": {"role": "user", "content": "x"}},
+      {"type": "user", "uuid": "u2", "cwd": str(_else)}], repr(_r))
+_mx, ng.RESTORE_MAX_BYTES = ng.RESTORE_MAX_BYTES, 1000
+check("BK24 a file that unpacks to more than the limit is refused before anything is read", "besar" in _why(_file)); ng.RESTORE_MAX_BYTES = _mx
+ng.write_settings(ng.PREFS_FILE, {"vim": False}); _said = iter(["y", "n", "n", "n"]); import builtins as _bi
+_inp, _bi.input = _bi.input, lambda q="": (print(q), next(_said))[1]
+try: _out = capture(lambda: _no(ng.restore_cli, str(_file), []))
+finally: _bi.input = _inp
+check("BK25 --restore shows what is in the file, asks, and says what it did", "b.zip" not in _out and _app in _out and "percakapan dipulihkan" in _out and "tombol vim: nyala (di sini: mati)" in _out and ng.load_prefs()["vim"] is False, _out)
+_out = capture(lambda: ng.backup_cli(str(_bk)))
+check("BK26 --backup FOLDER picks a name, and says what isn't in the file", len(list(_bk.glob("claude-code-mini-backup-*.zip"))) == 1 and "API key" in _out and ".mcp.json" in _out, _out)
+ng.USER_CLAUDE_DIR, ng.PREFS_FILE, ng.CONFIG_FILE, ng.DATA_DIR, ng.COST_LOG, ng.BACKUP_TMP = _keep[:6]
+for _k, _v in (("HOME", _keep[6]), ("USERPROFILE", _keep[7]), ("ANTHROPIC_API_KEY", _akey)):
+    os.environ.pop(_k, None)
+    if _v is not None: os.environ[_k] = _v
+
+print("\nFAILS (backup):", fails[nfails:] or "none")
+
+# --- formulas and diagrams without internet (03_page_libs.py): downloaded once, every file checked against its hash
+nfails = len(fails)
+import tarfile as _tar
+_lk = (ng.LIB_DIR, ng.PAGE_LIBS, ng.http_open); ng.LIB_DIR = Path(_tf.mkdtemp()) / "lib"
+_sri = lambda b: _b64m.b64encode(_hl.sha384(b).digest()).decode()
+import base64 as _b64m, hashlib as _hl
+ng.PAGE_LIBS = {"katex-1.0.0": {"katex.min.js": _sri(b"js"), "fonts/a.woff2": _sri(b"font")}, "mermaid-2.0.0": {"mermaid.min.js": _sri(b"m")}}
+def _tgz(files):
+    buf = io.BytesIO()
+    with _tar.open(fileobj=buf, mode="w:gz") as z:
+        for n, data in files.items():
+            i = _tar.TarInfo(n); i.size = len(data); z.addfile(i, io.BytesIO(data))
+    return buf.getvalue()
+def _web(pages):  # url part -> content; the rest isn't reachable
+    _asked.clear(); ng._LIB_READY.clear(); ng._LIB_FAILED.clear()
+    def _open(req, timeout):
+        _asked.append(req.full_url)
+        for part, data in pages.items():
+            if part in req.full_url: return contextlib.nullcontext(_ty.SimpleNamespace(read=lambda n, data=data: data, geturl=lambda: ""))
+        raise _ue.URLError("no internet")
+    ng.http_open = _open
+_good = {"/katex-1.0.0.tgz": _tgz({"package/dist/katex.min.js": b"js", "package/dist/fonts/a.woff2": b"font", "package/dist/evil.js": b"x", "../../out.txt": b"x"}), "/mermaid-2.0.0.tgz": _tgz({"package/dist/mermaid.min.js": b"m"})}
+_web({}); _out = _io_out = io.StringIO()
+with contextlib.redirect_stdout(_io_out): ng.setup_libs()
+check("PL1 --setup without internet: said, no error, and it doesn't try the other library too", "belum bisa tampil tanpa internet (no internet)" in _out.getvalue() and not any("mermaid" in u for u in _asked) and not ng.LIB_DIR.exists(), _out.getvalue())
+_n = len(_asked); check("PL2 ten formulas after that don't each wait for a download", ng.page_lib("katex-1.0.0", "katex.min.js") is None and len(_asked) == _n)
+_web(_good); (ng.LIB_DIR / "katex-0.9.0").mkdir(parents=True); _io_out = io.StringIO()
+with contextlib.redirect_stdout(_io_out): ng.setup_libs()
+check("PL3 --setup gets both from npm, only the files it knows, and removes an old version", "tampil tanpa internet" in _io_out.getvalue() and len(_asked) == 2
+      and sorted(str(p.relative_to(ng.LIB_DIR).as_posix()) for p in ng.LIB_DIR.rglob("*") if p.is_file()) == ["katex-1.0.0/fonts/a.woff2", "katex-1.0.0/katex.min.js", "mermaid-2.0.0/mermaid.min.js"], _io_out.getvalue())
+_web({}); check("PL4 from then on without internet, and nothing is asked", ng.page_lib("katex-1.0.0", "fonts/a.woff2") == b"font" and ng.missing_libs() == [] and not _asked)
+(ng.LIB_DIR / "mermaid-2.0.0" / "mermaid.min.js").write_bytes(b"changed"); _web({"registry.npmjs.org": b"<html>Sign in to the hotel wifi</html>", "jsdelivr.net/npm/mermaid@2.0.0/dist/mermaid.min.js": b"m"})
+check("PL5 a damaged file is never used: it is downloaded again, from the second place when the first gives something else", ng.page_lib("mermaid-2.0.0", "mermaid.min.js") == b"m" and len(_asked) == 2, repr(_asked))
+(ng.LIB_DIR / "mermaid-2.0.0" / "mermaid.min.js").unlink(); _web({"mermaid": b"alert(1)"})
+check("PL6 a wrong file from both places isn't kept", ng.page_lib("mermaid-2.0.0", "mermaid.min.js") is None and not (ng.LIB_DIR / "mermaid-2.0.0" / "mermaid.min.js").exists())
+check("PL7 other names lead nowhere", ng.page_lib("mermaid-2.0.0", "../katex-1.0.0/katex.min.js") is None and ng.page_lib("..", "x") is None)
+ng.LIB_DIR, ng.PAGE_LIBS, ng.http_open = _lk; ng._LIB_READY.clear(); ng._LIB_FAILED.clear()
+
+print("\nFAILS (offline libraries):", fails[nfails:] or "none")
 
 sys.exit(1 if fails else 0)

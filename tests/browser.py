@@ -8,10 +8,12 @@ Playwright when it isn't installed in this folder."""
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
 import uuid
+import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -65,6 +67,19 @@ def plan_script() -> list[dict]:
     ]}]
 
 
+def other_backup() -> Path:
+    """A backup from another (Windows) computer, with settings that make Claude ask less and with odd names in it."""
+    sid, ask = str(uuid.uuid4()), str(uuid.uuid4())
+    line = {"parentUuid": None, "type": "user", "uuid": ask, "sessionId": sid, "cwd": "C:\\Users\\Dana\\shop", "message": {"role": "user", "content": "From the other computer"}}
+    out = OUT / "other.zip"
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("manifest.json", json.dumps({"format": 1, "app": "1.7.0", "created": 1_760_000_000, "home": "C:\\Users\\Dana", "system": "win32",
+                                                "projects": [{"id": "p1", "path": "C:\\Users\\Dana\\shop", "sessions": [{"id": sid, "mtime": 1_760_000_000}]}]}))
+        z.writestr("settings.json", json.dumps({"settings": {"guard": False, "vim": True, "statusline": "echo <b>x</b>"}, "prompts": {"<img src=x>": "Look at this"}}))
+        z.writestr(f"conversations/p1/{sid}.jsonl", json.dumps(line) + "\n")
+    return out
+
+
 def main() -> None:
     make_repo()
     (REPO / "total.py").write_text(CODE, encoding="utf-8")
@@ -75,12 +90,16 @@ def main() -> None:
     subprocess.run([*git, "add", "-A"], cwd=REPO, capture_output=True)
     subprocess.run([*git, "commit", "-qm", "start"], cwd=REPO, capture_output=True)
     old = old_conversations()
+    lib = Path.home() / ".local" / "share" / "claude-code-mini" / "lib"  # what --setup downloaded: this test needs no internet
+    if lib.is_dir():
+        shutil.copytree(lib, APP_HOME / ".local" / "share" / "claude-code-mini" / "lib", dirs_exist_ok=True)
     fake, g = start_fake(), None
     try:
         g = Gui(CCMINI_LANG="en", CCMINI_NO_UPDATE_CHECK="1")
         g.api("mode", {"mode": "default"})  # every change asks first
         g.api("pin", {"id": old[-2][0], "on": True})
-        facts = {"old": OLD, "pinnedTitle": old[-2][1], "oldestTitle": old[-1][1], "file": str(REPO / "halo.py")}
+        facts = {"old": OLD, "pinnedTitle": old[-2][1], "oldestTitle": old[-1][1], "file": str(REPO / "halo.py"),
+                 "backup": str(other_backup()), "home": str(APP_HOME)}
         r = subprocess.run(["node", str(HERE / "browser.js"), f"http://127.0.0.1:{g.port}/?t={g.token}", str(OUT), json.dumps(facts)],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
         text = r.stdout.decode("utf-8", "replace")
@@ -88,6 +107,14 @@ def main() -> None:
         e2e.results += [line for line in text.splitlines() if line.startswith(("ok ", "FAIL "))]
         e2e.fails += [line[5:] for line in text.splitlines() if line.startswith("FAIL ")]
         check("B22 the browser script ran to its end", r.returncode == 0 or "FAIL " in text, text[-600:])
+        prefs = json.loads((APP_HOME / ".config" / "claude-code-mini" / "prefs.json").read_text(encoding="utf-8"))
+        made = zipfile.ZipFile(OUT / "from-browser.zip")
+        check("B24 the backup from the page has every conversation, and the restored settings are only the ones that were ticked",
+              len([n for n in made.namelist() if n.startswith("conversations/")]) > OLD and b"sk-ant-" not in b"".join(map(made.read, made.namelist()))
+              and prefs.get("vim") is True and prefs.get("guard") is False and "statusline" not in prefs
+              and prefs.get("prompts") == {"<img src=x>": "Look at this"}, json.dumps(prefs)[:600])
+        check("B25 the other computer's conversation is under the folder that was typed in",
+              len(list((APP_HOME / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str((APP_HOME / "shop two").resolve()))).glob("*.jsonl"))) == 1)
         check("B23 the allowed command ran, the refused one didn't",
               (REPO / "from-browser.txt").exists() and not (REPO / "refused.txt").exists())
     except Exception as e:

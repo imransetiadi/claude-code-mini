@@ -20,6 +20,8 @@ OUT = ROOT / "claude-code-mini.py"
 # style.css dan gabungan app/*.js). "ICONS" = ikon aplikasi dari src/app/icon-*.png sebagai string base64.
 PARTS = [
     "00_bootstrap.py",
+    "02_update.py",  # releases with their checksum: --update, --rollback
+    "03_page_libs.py",  # KaTeX and Mermaid, downloaded once by --setup
     "ICONS",  # APP_ICON_256 / APP_ICON_512: PNG dari src/app/ sebagai base64 (dibuat ulang: python tools/app_icon.py)
     "05_desktop_app.py",  # ikon aplikasi (--setup) + --app; di akhirnya bootstrap() dipanggil
     "10_core.py",
@@ -54,6 +56,8 @@ PARTS = [
     "82_gui_server.py",  # server HTTP, GuiApp (percakapan paralel), run_gui
     "83_gui_extra.py",  # GUI: file viewer, discard a change, projects, pins, MCP panel, QR
     "84_gui_preview.py",  # GUI: Mermaid diagrams, formulas (KaTeX), HTML previews, Markdown and PDF files
+    "85_gui_update.py",  # GUI: update button, restart that brings the conversations back
+    "86_backup.py",  # --backup / --restore and the same in the GUI
     "90_main.py",
 ]
 GUI_OPEN, GUI_CLOSE = "GUI_HTML = r'''", "\n'''\n"

@@ -2,8 +2,9 @@
 //   node browser.js <url> <output folder> <facts as JSON>
 // Prints "ok   name" / "FAIL name" lines, like the other suites. A failed check also leaves a screenshot.
 "use strict";
+const net = require("net");
 const path = require("path");
-const { chromium } = require("playwright");
+const { chromium, devices } = require("playwright");
 
 const [url, out, factsJson] = process.argv.slice(2);
 const facts = JSON.parse(factsJson);  // what browser.py prepared: {old: number of older conversations, pinned: id, ...}
@@ -40,6 +41,23 @@ async function reload() {
   await page.locator("#conn", { hasText: "connected" }).waitFor({ timeout: 30000 });
   await page.waitForTimeout(300);  // the replay of the conversation
 }
+// A connection to the app that can go silent the way it does for a phone whose screen is off: nothing arrives any more, and
+// nobody is told (no FIN, no RST). wake() lets new connections through; the old ones stay dead.
+function sleepyConnection(port) {
+  let asleep = false;
+  const pairs = new Set();
+  const server = net.createServer((phone) => {
+    const app = net.connect(port, "127.0.0.1"), pair = { dead: false };
+    pairs.add(pair);
+    phone.on("data", (d) => { if (!pair.dead && !asleep) app.write(d); });
+    app.on("data", (d) => { if (!pair.dead && !asleep) phone.write(d); });
+    phone.on("close", () => app.destroy());
+    app.on("close", () => { if (!pair.dead) phone.destroy(); });
+    for (const s of [phone, app]) s.on("error", () => { /* closed by the other side */ });
+  });
+  return new Promise((done) => server.listen(0, "127.0.0.1", () => done({
+    port: server.address().port, sleep() { asleep = true; for (const p of pairs) p.dead = true; }, wake() { asleep = false; }, close() { server.close(); } })));
+}
 const rows = () => page.locator("#sessions .sess").count();
 const row = (title) => page.locator("#sessions .sess .open", { hasText: title }).first();
 
@@ -51,6 +69,8 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
   page.on("pageerror", (e) => errors.push(String(e)));
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
   page.on("dialog", (d) => d.accept());
+  const foreign = [];
+  page.on("request", (r) => { if (/^(https?|wss?):/.test(r.url()) && new URL(r.url()).host !== new URL(url).host) foreign.push(r.url()); });
 
   await openPage();
   await check("B1 the page connects and shows the start page", async () => {
@@ -211,7 +231,7 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
   });
 
   // ---- what Claude does: its plan, its steps, the colours; the start page; jumping between questions
-  await check("B24 the plan is in view while Claude works, and lists its items", async () => {
+  await check("B40 the plan is in view while Claude works, and lists its items", async () => {
     await page.locator("#sidenew").click();
     await page.locator("#chat .empty").waitFor({ timeout: 60000 });
     await say("Work through the plan");
@@ -219,7 +239,7 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
     await page.locator("#plan .plan-line").click();
     same(await page.locator("#plan li.completed .txt").allInnerTexts(), ["Read the code"], "finished items");
   });
-  await check("B25 a permission stands under its step and shows the change, with the changed words marked", async () => {
+  await check("B41 a permission stands under its step and shows the change, with the changed words marked", async () => {
     const card = page.locator(".steps .tool[data-kind='edit'] + .ask:not(.done)");
     await card.waitFor({ timeout: 60000 });
     same(await card.locator(".dl .r .c").innerText(), "    result = sum(prices)  # no tax yet", "removed line");
@@ -227,7 +247,7 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
     await page.waitForFunction(() => { const m = document.getElementById("main"); return m.scrollHeight - m.scrollTop - m.clientHeight < 4; }, null, { timeout: 5000 });  // the whole card is in view
     await card.locator('.opts button[data-value="yes"]').click();
   });
-  await check("B26 finished steps fold into one sentence; a failed one stays in sight", async () => {
+  await check("B42 finished steps fold into one sentence; a failed one stays in sight", async () => {
     await answered("The tax is in");
     const groups = page.locator(".steps");
     same(await groups.nth(0).locator(".steps-sum").innerText(), "Read 1 file, edited 1 file", "first group");
@@ -237,18 +257,18 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
     await groups.nth(0).locator(".steps-head").click();
     same(await groups.nth(0).locator(".tool:visible .verb").allInnerTexts(), ["Thought", "Read", "Edited"], "lines after a click");
   });
-  await check("B27 a click on a read step opens the file, in colour", async () => {
+  await check("B43 a click on a read step opens the file, in colour", async () => {
     await page.locator('.tool[data-kind="read"] .line').first().click();
     await page.locator("#sheet .fv .xk", { hasText: "def" }).waitFor({ timeout: 30000 });
     same(await page.locator("#sheet .fv .c").first().innerText(), "def total(prices):", "first line");
     await page.keyboard.press("Escape");
   });
-  await check("B28 code in an answer has colours and keeps its exact text", async () => {
+  await check("B44 code in an answer has colours and keeps its exact text", async () => {
     const pre = page.locator(".reply .md pre").last();
     same(await pre.innerText(), "def total(prices):  # with tax\n    return sum(prices) * 1.11", "code");
     same([await pre.locator(".xk").count(), await pre.locator(".xc").innerText()], [2, "# with tax"], "keywords and comment");
   });
-  await check("B29 a finished plan goes away with the next message; Alt+arrows jump between questions", async () => {
+  await check("B45 a finished plan goes away with the next message; Alt+arrows jump between questions", async () => {
     await page.locator("#plan", { hasText: "Plan finished" }).waitFor();
     await page.setViewportSize({ width: 1280, height: 420 });
     await say("[[say:Second answer]]"); await answered("Second answer");
@@ -267,16 +287,96 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
     await inView("Work through the plan");
     await box().fill(""); await page.setViewportSize({ width: 1280, height: 800 });
   });
-  await check("B30 the start page offers the last conversations and what is not committed", async () => {
+  await check("B46 the start page offers the last conversations and what is not committed", async () => {
     await page.locator("#sidenew").click();
     await page.locator("#chat .startbox", { hasText: "Not committed yet" }).filter({ hasText: "total.py" }).waitFor({ timeout: 60000 });
     await page.locator("#chat .startbox .again", { hasText: "Second answer" }).click();  // the history names a conversation after its latest message
     await page.locator("#chat .steps-sum", { hasText: "Read 1 file, edited 1 file" }).waitFor({ timeout: 60000 });  // told again from the history
     same(await page.locator("#plan").isHidden(), true, "the finished plan");
   });
-  await check("B31 a conversation takes one line in the history", async () => {
+  await check("B47 a conversation takes one line in the history", async () => {
     const tall = await page.evaluate(() => Math.max(...[...document.querySelectorAll("#sessions .sess")].slice(0, 12).map(x => x.offsetHeight)));
     if (tall > 40) throw new Error("a row is " + tall + " px high");
+  });
+
+  // ---- the update bar (the update itself runs in tests/install.py; here the server's answers are made up)
+  await check("B18 the update bar: from the menu to the restart, then the page comes back with the draft", async () => {
+    const answers = { check: { state: "available", url: "https://github.com/x/y/releases/tag/v99.0.0" }, start: { state: "ready" }, restart: { state: "restarting" }, status: { state: "" } };
+    const asked = [];
+    await page.route("**/api/update", (route) => {
+      const op = route.request().postDataJSON().op;
+      asked.push(op);
+      route.fulfill({ json: { ok: true, version: "99.0.0", current: "1.0.0", can: true, line: "", log: "", waiting: [], run: "another process", ...answers[op] } });
+    });
+    await page.locator("#morebtn").click();
+    await page.locator("#moremenu button", { hasText: "Check for updates" }).click();
+    await page.locator("#noticeText", { hasText: "Version 99.0.0 is available (you have 1.0.0)" }).waitFor();
+    same(await page.locator("#noticeCopy a").getAttribute("rel"), "noopener noreferrer", "link to the release");
+    await page.locator("#noticeCopy button", { hasText: "Update now" }).click();
+    await page.locator("#noticeText", { hasText: "Version 99.0.0 is installed" }).waitFor();
+    await box().fill("typed before the restart");
+    const back = page.waitForEvent("load", { timeout: 30000 });
+    await page.locator("#noticeCopy button", { hasText: "Restart now" }).click();
+    await page.locator("#restart", { hasText: "Restarting with version 99.0.0" }).waitFor();
+    await back;
+    await page.unroute("**/api/update");
+    await page.locator("#conn", { hasText: "connected" }).waitFor({ timeout: 30000 });
+    await page.waitForTimeout(300);
+    same(await box().inputValue(), "typed before the restart", "message box");
+    same(await page.locator("#notice").isHidden(), true, "bar closed");
+    same(asked, ["check", "start", "restart", "status"], "questions to the server");
+    await box().fill("");
+  });
+
+  // ---- back up and restore
+  await check("B19 the backup is a download, and its own conversations aren't restored twice", async () => {
+    await page.locator("#morebtn").click();
+    await page.locator("#moremenu button", { hasText: "Back up and restore" }).click();
+    await page.locator("#sheet .bk-list .bk-check").first().waitFor();
+    if (!(await page.locator("#sheet .bk-out").first().innerText()).includes("API key")) throw new Error("doesn't say what is left out");
+    const download = page.waitForEvent("download");
+    await page.locator("#sheet button", { hasText: "Download the backup" }).click();
+    const file = path.join(out, "from-browser.zip");
+    await (await download).saveAs(file);
+    await page.setInputFiles("#backupfile", file);
+    await page.locator("#sheet button.primary", { hasText: "Restore" }).click();
+    await page.locator("#sheet .bk-out.ok", { hasText: "0 conversations restored" }).waitFor();
+    if (!/(\d+) conversations were here already/.test(await page.locator("#sheet .bk-out.ok").innerText())) throw new Error("doesn't say they are here");
+    await page.locator("#sheet button.primary", { hasText: "Done" }).click();
+    same(await page.locator("#sheet").isVisible(), false, "dialog open");
+  });
+  await check("B26 a file from another computer: folder to choose, risky settings one by one, and its names are only text", async () => {
+    await page.locator("#morebtn").click();
+    await page.locator("#moremenu button", { hasText: "Back up and restore" }).click();
+    await page.locator("#sheet button", { hasText: "Choose a backup file" }).waitFor();
+    await page.setInputFiles("#backupfile", facts.file);
+    await page.locator("#sheet .empty-u", { hasText: "can't be restored" }).waitFor();
+    await page.locator("#sheet button", { hasText: "Back" }).click();
+    await page.locator("#sheet button", { hasText: "Choose a backup file" }).waitFor();
+    await page.setInputFiles("#backupfile", facts.backup);
+    const folder = page.locator("#sheet .bk-to input");
+    await folder.waitFor();
+    same(await folder.inputValue(), path.join(facts.home, "shop"), "proposed folder");
+    await folder.fill(path.join(facts.home, "shop two"));
+    const risky = page.locator("#sheet .bk-check", { hasText: "Makes Claude ask less" });
+    same(await risky.count(), 2, "risky settings");
+    same(await risky.locator("input").evaluateAll((l) => l.map((x) => x.checked)), [false, false], "ticked by themselves");
+    await risky.filter({ hasText: "/guard" }).locator("input").check();
+    await page.locator("#sheet button.primary", { hasText: "Restore" }).click();
+    await page.locator("#sheet .bk-out.ok", { hasText: "1 conversations restored" }).waitFor();
+    same(await page.locator("#sheet img").count(), 0, "pictures from a name");
+    await page.locator("#sheet button.primary", { hasText: "Done" }).click();
+  });
+
+  // ---- formulas and diagrams come from the app: the browser asks no other site for anything
+  await check("B27 a formula and a diagram are drawn without internet", async () => {
+    await say("[[say:The area is $\\pi r^2$.\\n\\n```mermaid\\ngraph TD; Alpha-->Beta\\n```\\n]]");
+    await page.locator("#chat .math.done .katex-html").last().waitFor({ timeout: 60000 });
+    const frame = page.frameLocator("iframe.pv.mermaid").last();
+    await frame.locator("svg .node", { hasText: "Alpha" }).waitFor({ timeout: 60000 });
+    await idle();
+    await page.waitForFunction(() => [...document.fonts].some((f) => f.family.includes("KaTeX_Main") && f.status === "loaded"));
+    same(foreign, [], "requests to other sites");
   });
 
   // ---- a phone-sized window
@@ -287,6 +387,85 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
     same(wide, 0, "pixels too wide");
     await page.setViewportSize({ width: 1280, height: 800 });
   });
+  // ---- a phone: touch, on-screen keyboard, screen off, dictation
+  const app = new URL(url), line = await sleepyConnection(Number(app.port)), desktop = page;
+  const phone = await browser.newContext({ ...devices["Pixel 7"], locale: "en-US" });
+  await phone.addInitScript(() => {  // dictation as Chrome on Android reports it: every guess is final and repeats the one before
+    window.SpeechRecognition = class {
+      start() {
+        const say = (...all) => this.onresult({ resultIndex: 0, results: all.map(([transcript, confidence]) => Object.assign([{ transcript, confidence }], { isFinal: true })) });
+        setTimeout(() => { say(["open", 0]); say(["open", 0], ["open the", 0]); say(["open", 0], ["open the", 0], ["open the file", 0.9]); this.onend(); }, 50);
+      }
+      stop() { /* it ends by itself */ }
+    };
+  });
+  page = await phone.newPage();
+  page.on("pageerror", (e) => errors.push("phone: " + e));
+  app.port = String(line.port);
+  await page.goto(app.href);
+  await page.locator("#conn", { hasText: "connected" }).waitFor({ timeout: 30000 });
+  const focused = () => page.evaluate(() => document.activeElement.id || document.activeElement.tagName);
+  await check("B24 phone: answering a permission doesn't bring up the keyboard", async () => {
+    await box().fill("[[sh:echo four > from-phone.txt]]");
+    await page.locator("#send").tap();
+    await page.locator(".ask:not(.done) .opts button").first().tap({ timeout: 60000 });
+    await answered("SELESAI");
+    if (await focused() === "input") throw new Error("the message box has the focus");
+  });
+  await check("B25 phone: with the on-screen keyboard open the message box is in view, and Enter starts a new line", async () => {
+    const full = page.viewportSize();
+    await box().tap();
+    await page.setViewportSize({ width: full.width, height: full.height - 300 });
+    await page.locator("html.kb").waitFor({ timeout: 5000 });
+    await box().pressSequentially("one");
+    await box().press("Enter");
+    await box().pressSequentially("two");
+    same(await box().inputValue(), "one\ntwo", "message box");
+    const low = await page.evaluate(() => document.querySelector(".composer").getBoundingClientRect().bottom - innerHeight);
+    if (low > 0) throw new Error("the message box ends " + low + "px below the visible part");
+    await page.setViewportSize(full);
+    await page.locator("html:not(.kb)").waitFor({ timeout: 5000 });
+  });
+  await check("B25b phone: a reason for No can be typed and sent above the keyboard, without the message box in between", async () => {
+    const full = page.viewportSize();
+    await box().fill("[[sh:echo five > refused-on-phone.txt]]");
+    await page.locator("#send").tap();
+    await page.locator('.ask:not(.done) .opts button[data-value="no"]').tap({ timeout: 60000 });
+    await page.setViewportSize({ width: full.width, height: 260 });  // a phone on its side has even less
+    await page.locator("html.kb").waitFor({ timeout: 5000 });
+    const reason = page.locator(".ask:not(.done) .reason input");
+    await reason.fill("not on the phone");
+    same(await page.locator(".composer").isVisible(), false, "message box shown");
+    const at = await reason.evaluate((e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; });
+    same(at, true, "reason field in view");
+    await page.locator(".ask:not(.done) .reason button").tap();
+    await page.locator(".ask.done .answer", { hasText: "not on the phone" }).waitFor({ timeout: 30000 });
+    await page.setViewportSize(full);
+    await idle();
+    await box().fill("one\ntwo");
+  });
+  await check("B26 phone: fields are large enough that iPhones don't zoom in", async () => {
+    const small = await page.evaluate(() => [...document.querySelectorAll("input:not([type=file]), select, textarea")].filter(x => parseFloat(getComputedStyle(x).fontSize) < 16).map(x => x.id));
+    same(small, [], "fields with small letters");
+  });
+  await check("B27 phone: after the screen was off, what Claude wrote in the meantime appears, and unsent text stays", async () => {
+    line.sleep();
+    const r = await fetch("http://127.0.0.1:" + new URL(url).port + "/api/send", { method: "POST", body: JSON.stringify({ text: "[[say:written while asleep]]" }),
+      headers: { "Content-Type": "application/json", "X-CCMini-Token": new URL(url).searchParams.get("t") } });
+    same(r.status, 200, "sent from somewhere else");
+    await page.waitForTimeout(1500);
+    line.wake();
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await page.locator("#chat .reply .md", { hasText: "written while asleep" }).waitFor({ timeout: 15000 });
+    same(await box().inputValue(), "one\ntwo", "message box");
+  });
+  await check("B28 phone: dictation on Android doesn't repeat words", async () => {
+    await box().fill("");
+    await page.locator("#mic").tap();
+    await page.waitForFunction(() => document.getElementById("input").value.includes("file"));
+    same(await box().inputValue(), "open the file", "message box");
+  });
+  line.close(); page = desktop;
   await check("B21 no script errors or blocked resources along the way", async () => { same(errors, [], "errors"); });
   await browser.close();
   process.exit(failed ? 1 : 0);

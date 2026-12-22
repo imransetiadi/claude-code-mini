@@ -50,7 +50,7 @@ main.addEventListener("scroll", () => {  // tombol "ke pesan terbaru" muncul saa
   b.hidden = near || stuck;
   if (near) b.classList.remove("new");
 }, { passive: true });
-$("tobottom").onclick = () => { main.scrollTop = main.scrollHeight; input.focus({ preventScroll: true }); };
+$("tobottom").onclick = () => { main.scrollTop = main.scrollHeight; backToBox(); };
 const IDEAS = () => [
   [t("Explain this project", "Jelaskan proyek ini"), t("Folder structure, tech stack, and how to run it", "Struktur folder, teknologi, dan cara menjalankannya"),
    t("Explain this project's structure: the technologies it uses, the important folders, and how to run it.",

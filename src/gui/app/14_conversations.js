@@ -14,7 +14,7 @@ function switchSlot(id) {
   input.value = drafts[id] || ""; autosize();
   connect(); renderRunning(); loadSessions(); loadPrompts(); loadActions();
   chg.git = ""; chg.hasTurn = false; if (chgOpen()) loadChanges();
-  input.focus({ preventScroll: true });
+  backToBox();
 }
 function slotState(x) {
   const wt = x.worktree ? " · worktree " + x.worktree : x.folder ? " · " + x.folder : "";
@@ -74,7 +74,10 @@ async function loadSlots() {
     slotPrev[x.id] = x;
   });
   const sig = JSON.stringify(r.items);
-  if (sig !== st.slotsSig) { st.slotsSig = sig; st.slots = r.items; renderRunning(); if (sideOpen()) renderSessions(); }
+  if (sig !== st.slotsSig) {
+    st.slotsSig = sig; st.slots = r.items; renderRunning(); if (sideOpen()) renderSessions();
+    if (st.update && st.update.state === "ready") showUpdate(st.update);  // "Restart when Claude is done" only while it works
+  }
 }
 setInterval(loadSlots, 1500);
 $("runcount").onclick = (e) => { e.stopPropagation(); setSide(true, true); };
