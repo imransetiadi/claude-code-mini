@@ -36,14 +36,18 @@ const H = {
     d.firstChild.innerHTML = ev.html; links(d.firstChild);
     toBottom(stick);
   },
-  update(ev) { showUpdate(ev.text); },
+  update(ev) { showUpdate(ev); },
   checkpoint(ev) {  // uuid prompt yang baru tercatat -> gelembung terakhir yang cocok dapat tombol Edit
     const bubbles = [...chat.querySelectorAll(".user:not([data-uuid])")];
     const b = bubbles.reverse().find(x => (x.textContent || "").startsWith((ev.text || "").slice(0, 40))) || bubbles[0];
     attachEdit(b, ev.uuid);
   },
   prefill(ev) {  // /edit: the text of the message to change (an unsent one comes back from the drafts, not from the replay)
-    if (replaying) return;
+    if (replaying && !ev.again) return;
+    if (ev.again) {  // after the restart for an update: messages Claude didn't get yet, in front of what is being typed
+      if (input.value.includes(ev.text)) return;
+      input.value = ev.text + (input.value.trim() ? "\n\n" + input.value : ""); autosize(); saveDraft(); return;
+    }
     input.value = ev.text || ""; autosize(); input.focus(); toast(t("Edit the message, then send it", "Ubah pesannya lalu kirim"), "pencil-simple");
   },
   speak(ev) { st.speak = !!ev.on; if (!ev.on) stopSpeaking(); },
@@ -281,6 +285,7 @@ const H = {
   fatal(ev) { banner(ev.text, "err"); },
   bye(ev) {
     if (ev && ev.closed) { const other = st.slots.find(x => x.id !== st.slot); if (other) { switchSlot(other.id); return; } }
+    if (ev && ev.restart) { restarting((st.update || {}).version || ""); return; }
     closed = true;
     if (es) es.close();
     banner(t("claude-code-mini has stopped. Run it again from the terminal to continue the conversation.",
@@ -306,6 +311,10 @@ function handle(ev) {
     st.katex = ev.katex || null; st.speak = !!ev.speak;
     staticLabels();
     $("repo").innerHTML = icon("folder-simple"); $("repo").appendChild(document.createTextNode(ev.repo)); $("repo").title = ev.repo;
+    if (ev.update && ev.update.run) {
+      if (upd.run && upd.run !== ev.update.run) { location.reload(); return; }  // the app restarted while this page wasn't connected (a sleeping phone)
+      upd.run = ev.update.run;
+    }
     showUpdate(ev.update);
     title();
     return;

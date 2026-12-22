@@ -209,6 +209,35 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
     await answered("SELESAI");
   });
 
+  // ---- the update bar (the update itself runs in tests/install.py; here the server's answers are made up)
+  await check("B18 the update bar: from the menu to the restart, then the page comes back with the draft", async () => {
+    const answers = { check: { state: "available", url: "https://github.com/x/y/releases/tag/v99.0.0" }, start: { state: "ready" }, restart: { state: "restarting" }, status: { state: "" } };
+    const asked = [];
+    await page.route("**/api/update", (route) => {
+      const op = route.request().postDataJSON().op;
+      asked.push(op);
+      route.fulfill({ json: { ok: true, version: "99.0.0", current: "1.0.0", can: true, line: "", log: "", waiting: [], run: "another process", ...answers[op] } });
+    });
+    await page.locator("#morebtn").click();
+    await page.locator("#moremenu button", { hasText: "Check for updates" }).click();
+    await page.locator("#noticeText", { hasText: "Version 99.0.0 is available (you have 1.0.0)" }).waitFor();
+    same(await page.locator("#noticeCopy a").getAttribute("rel"), "noopener noreferrer", "link to the release");
+    await page.locator("#noticeCopy button", { hasText: "Update now" }).click();
+    await page.locator("#noticeText", { hasText: "Version 99.0.0 is installed" }).waitFor();
+    await box().fill("typed before the restart");
+    const back = page.waitForEvent("load", { timeout: 30000 });
+    await page.locator("#noticeCopy button", { hasText: "Restart now" }).click();
+    await page.locator("#restart", { hasText: "Restarting with version 99.0.0" }).waitFor();
+    await back;
+    await page.unroute("**/api/update");
+    await page.locator("#conn", { hasText: "connected" }).waitFor({ timeout: 30000 });
+    await page.waitForTimeout(300);
+    same(await box().inputValue(), "typed before the restart", "message box");
+    same(await page.locator("#notice").isHidden(), true, "bar closed");
+    same(asked, ["check", "start", "restart", "status"], "questions to the server");
+    await box().fill("");
+  });
+
   // ---- a phone-sized window
   await check("B20 nothing sticks out sideways on a phone", async () => {
     await page.setViewportSize({ width: 390, height: 844 });

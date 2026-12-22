@@ -178,11 +178,4 @@ function speakBtn(text) {
 }
 
 function dropDraft() { const d = chat.querySelector(".reply.draft"); if (d) d.remove(); }
-function showUpdate(text) {
-  if (!text) return;
-  $("noticeText").textContent = "⬆ " + text;
-  const c = $("noticeCopy"); c.textContent = "";
-  c.appendChild(copyBtn(t("Copy command", "Salin perintah"), () => "claude-code-mini --update"));
-  $("notice").hidden = false;
-}
 

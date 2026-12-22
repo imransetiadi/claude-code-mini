@@ -489,7 +489,7 @@ class WebUI(UI):
     def hello(self) -> dict[str, Any]:
         return {"slot": getattr(self, "slot_id", ""), "repo": str(self.repo), "name": self.repo.name or str(self.repo), "modes": MODE_LABEL,
                 "cycle": MODE_CYCLE, **self.models_payload(), "efforts": EFFORT_LABEL, "windows": WINDOWS,
-                "update": update_notice() or "", "lang": LANG, "langs": LANGS, "speak": bool(load_prefs().get("speak", False)),
+                "update": self.app.update.snapshot() if getattr(self, "app", None) else {}, "lang": LANG, "langs": LANGS, "speak": bool(load_prefs().get("speak", False)),
                 "katex": {"js": KATEX_JS[0], "js_sri": KATEX_JS[1], "css": KATEX_CSS[0], "css_sri": KATEX_CSS[1]}}
 
     def completions(self, text: str) -> list[dict[str, str]]:

@@ -280,7 +280,6 @@ $("notifybtn").onclick = () => {
 };
 notifyUI();
 document.addEventListener("pointerdown", unlockAudio, { once: true });
-$("noticeClose").onclick = () => { $("notice").hidden = true; };
 $("attach").onclick = () => $("fileinput").click();
 $("fileinput").onchange = (e) => { addFiles(e.target.files); e.target.value = ""; input.focus(); };
 document.addEventListener("paste", (e) => {

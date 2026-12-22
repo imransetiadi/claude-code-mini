@@ -163,9 +163,10 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
                              Route("/api/{action}", api, methods=["POST"])])
 
 
-async def start_web_server(make_app: Any, port: int, host: str = "127.0.0.1") -> tuple[Any, asyncio.Task, int]:
+async def start_web_server(make_app: Any, port: int, host: str = "127.0.0.1", patience: float = 0) -> tuple[Any, asyncio.Task, int]:
     """Jalankan uvicorn di event loop ini, di host (bawaan 127.0.0.1). Kalau port terpakai, coba port berikutnya.
-    make_app(port) membuat aplikasinya setelah port-nya pasti."""
+    make_app(port) membuat aplikasinya setelah port-nya pasti. patience: seconds to wait for `port` itself first (after a
+    restart the old process may still hold it, and the open page only knows that address)."""
     import socket
 
     import uvicorn
@@ -178,8 +179,7 @@ async def start_web_server(make_app: Any, port: int, host: str = "127.0.0.1") ->
         def capture_signals(self) -> Any:
             yield
 
-    sock = None
-    for cand in [port, *range(port + 1, min(port + 20, 65536)), 0] if port else [0]:  # ports stop at 65535
+    def bound(cand: int) -> Any:
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         if not WINDOWS:  # di Windows SO_REUSEADDR malah membolehkan dua proses memakai port yang sama
             s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -187,9 +187,16 @@ async def start_web_server(make_app: Any, port: int, host: str = "127.0.0.1") ->
             s.bind((host, cand))
         except OSError:
             s.close()
-            continue
-        sock = s
-        break
+            return None
+        return s
+
+    until, sock = time.monotonic() + patience, None
+    while patience and (sock := bound(port)) is None and time.monotonic() < until:
+        await asyncio.sleep(0.25)
+    for cand in [port, *range(port + 1, min(port + 20, 65536)), 0] if port else [0]:  # ports stop at 65535
+        sock = sock or bound(cand)
+        if sock is not None:
+            break
     if sock is None:
         raise OSError(T("no free port for the GUI", "tidak ada port kosong untuk GUI"))
     config = uvicorn.Config(make_app(sock.getsockname()[1]), log_level="warning", access_log=False, lifespan="off", timeout_graceful_shutdown=1,
@@ -285,6 +292,13 @@ class GuiApp:
         self.closed_cost = 0.0  # biaya percakapan yang sudah ditutup (tetap dihitung untuk --budget)
         self.share_urls: list[str] = []  # token URLs for other devices (--host); the GUI shows the first as a QR code
         self.budget_hit = False
+        self.update = GuiUpdate(self)
+        self.handoff: dict[str, Any] | None = None  # set: the GUI closes to restart with the version just installed (state())
+
+    def state(self) -> dict[str, Any]:
+        """The conversations of this run, for the process that takes over after an update (restart_program)."""
+        return {"slots": [handoff_row(sl) for sl in self.slots.values()], "seq": self.seq, "closed_cost": self.closed_cost,
+                "repo": str(self.repo), "worktree": getattr(self.args, "worktree_info", None), "from": VERSION}
 
     def total_cost(self) -> float:
         """Biaya semua percakapan GUI di run ini (yang terbuka + yang sudah ditutup)."""
@@ -340,7 +354,7 @@ class GuiApp:
         slot.task = asyncio.ensure_future(self.run_slot(slot, resume_id, cont))
         return slot
 
-    async def run_slot(self, slot: GuiSlot, rid: str | None, cont: bool) -> None:
+    async def run_slot(self, slot: GuiSlot, rid: str | None, cont: bool, again: dict[str, Any] | None = None) -> None:
         _CONSOLE_VAR.set(slot.console)  # semua output percakapan ini (dan task turunannya) ke tab-nya sendiri
         ui, hub = slot.ui, slot.hub
         ticker = asyncio.ensure_future(status_ticker(ui, hub))
@@ -352,6 +366,8 @@ class GuiApp:
                     ui.new_view("resume", latest[0].session_id)
             if rid:
                 ui.new_view("resume", rid)
+            if again:  # this conversation was open before the restart after an update
+                after_restart(slot, again)
             while True:
                 try:
                     ui.awake_since = time.time()
@@ -476,6 +492,8 @@ class GuiApp:
         """Aksi tingkat aplikasi (daftar/buka/tutup percakapan); selebihnya diteruskan ke percakapan `body.slot`."""
         if action == "slots":
             return {"ok": True, "items": self.summary()}
+        if action == "update":  # the bar at the top: look for a new version, install it, restart
+            return await self.update.api(str(body.get("op") or ""), body)
         if action == "lang":  # one language for the whole app: every conversation tab switches together
             code = lang_code(body.get("lang"))
             if code is None:
@@ -616,13 +634,14 @@ def gui_bind(args: argparse.Namespace) -> tuple[str, set[str], bool, list[str]]:
     return host, extra, False, [host]
 
 
-def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continue_last: bool) -> WebUI:
+def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continue_last: bool, again: dict[str, Any] | None = None) -> WebUI:
     """Mode --gui: server web lokal + percakapan Claude (bisa beberapa sekaligus) di event loop yang sama, sampai
-    /exit atau Ctrl+C di terminal."""
+    /exit atau Ctrl+C di terminal. again: this process takes over from the version before an update (take_handoff)."""
     global console
     term = console
-    token = secrets.token_urlsafe(24)
+    token = str(again["token"]) if again else secrets.token_urlsafe(24)
     result: list[WebUI] = []
+    handoff: list[dict[str, Any]] = []
 
     async def main_coro() -> None:
         global console
@@ -630,20 +649,27 @@ def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continu
         server = task = None
         try:
             console = _SlotConsole(term)  # tiap percakapan menulis ke tab-nya sendiri (lihat GuiApp.run_slot)
-            first = app.spawn(resume_id, continue_last)
+            back = restore_slots(app, again) if again else []
+            first = back[0] if back else app.spawn(resume_id, continue_last)
             result.append(first.ui)
             # cookie per port: dua GUI di port berbeda tidak saling menimpa
             launch = [secrets.token_urlsafe(18)]
             bind, extra, any_ip, lan_ips = gui_bind(args)
             server, task, port = await start_web_server(
-                lambda p: build_web_app(app, token, f"ccmini_{p}", launch, extra, any_ip), args.port, bind)
+                lambda p: build_web_app(app, token, f"ccmini_{p}", launch, extra, any_ip), args.port, bind,
+                RESTART_PORT_WAIT if again else 0)
             url = f"http://127.0.0.1:{port}/?t={token}"
             # Browser dibuka dengan kode sekali pakai: baris perintah proses browser bisa dilihat proses lain (ps),
             # token permanennya tidak ikut di sana. URL ber-token hanya dicetak di terminal ini.
-            opened = not args.no_browser and open_browser(f"http://127.0.0.1:{port}/?c={launch[0]}")
+            # After a restart the page that is still open finds this process by itself, unless the port had to change.
+            wanted = bool(again.get("browser")) and port != args.port if again else not args.no_browser
+            opened = wanted and open_browser(f"http://127.0.0.1:{port}/?c={launch[0]}")
+            if again:
+                term.print(T(f"[green]✓ Restarted with version {VERSION}[/] [dim](was {rich_escape(str(again.get('from')))})[/]",
+                             f"[green]✓ Dimulai ulang dengan versi {VERSION}[/] [dim](tadinya {rich_escape(str(again.get('from')))})[/]"))
             term.print(f"[bold cyan]⚛ claude-code-mini GUI[/] · 📂 {rich_escape(str(repo))}")
             term.print(f"  {url}", soft_wrap=True, highlight=False)
-            term.print("[dim]  " + (T("The browser is open. ", "Browser sudah dibuka. ") if opened
+            term.print("[dim]  " + (T("The browser is open. ", "Browser sudah dibuka. ") if opened or again
                                     else T("Open the URL above in a browser. ", "Buka URL di atas di browser. "))
                        + T("Keep this terminal open; Ctrl+C (or /exit in the GUI) to stop.[/]",
                            "Biarkan terminal ini terbuka; Ctrl+C (atau /exit di GUI) untuk berhenti.[/]"))
@@ -696,16 +722,12 @@ def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continu
             release = on_ctrl_c(asyncio.get_running_loop(), request_stop)
             await asyncio.to_thread(clean_uploads)
 
-            async def update_watch() -> None:  # versi baru terdeteksi saat GUI jalan -> beri tahu browser
-                note = update_notice(await asyncio.to_thread(check_for_update))
-                if note:
-                    for sl in list(app.slots.values()):
-                        sl.hub.emit("update", {"text": note})
-
-            asyncio.ensure_future(update_watch())
-            guard = asyncio.ensure_future(app.budget_guard())
+            helpers = [asyncio.ensure_future(app.update.watch()), asyncio.ensure_future(app.budget_guard())]
             await app.done.wait()
-            guard.cancel()
+            for h in helpers:
+                h.cancel()
+            if app.handoff is not None and app.error is None:
+                handoff.append({**app.handoff, "token": token, "port": port, "browser": bool(again.get("browser") if again else not args.no_browser)})
         finally:
             slots = list(app.slots.values())
             for sl in slots:  # percakapan lain yang masih jalan ikut ditutup (prosesnya dihentikan dengan rapi)
@@ -714,7 +736,7 @@ def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continu
             await asyncio.gather(*(sl.task for sl in slots if sl.task is not None), return_exceptions=True)
             console = term
             for sl in slots:
-                sl.hub.emit("bye", {})
+                sl.hub.emit("bye", {"restart": True} if handoff else {})
             await asyncio.sleep(0.3)
             for sl in slots:
                 sl.hub.close()
@@ -724,7 +746,7 @@ def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continu
                     await asyncio.wait_for(task, 5)
             if slots and result and all(sl.ui is not result[0] for sl in slots):
                 result[0] = slots[0].ui  # percakapan pertama sudah ditutup: main() melaporkan yang masih terbuka
-            for sl in slots:  # percakapan lain yang masih terbuka: cara melanjutkannya (yang utama dicetak main())
+            for sl in slots if not handoff else []:  # percakapan lain yang masih terbuka: cara melanjutkannya (yang utama dicetak main())
                 if result and sl.ui is not result[0] and sl.ui.session_id:
                     other = rich_escape(clip(sl.ui.slot_title or sl.id, 50))
                     term.print(T(f"[dim]Other conversation ({other}):[/]  ", f"[dim]Percakapan lain ({other}):[/]  ")
@@ -738,6 +760,9 @@ def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continu
     except KeyboardInterrupt:
         console = term
         term.print(T("\n[dim]GUI stopped.[/]", "\n[dim]GUI dihentikan.[/]"))
+        handoff.clear()
+    if handoff:
+        restart_program(args, handoff[0])
     return result[0] if result else WebUI(repo, args, WebHub())
 
 

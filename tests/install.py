@@ -9,6 +9,8 @@
    versi rilis (dari tiruan GitHub, fakegithub.py) yang checksum-nya diperiksa. Dengan --download, run kedua memakai
    perintah dari README (`curl … | bash` / `irm … | iex`) dengan installer dari GitHub pada commit GITHUB_SHA.
 3. --update dan --rollback pada perintah yang terpasang, dengan rilis dari tiruan GitHub yang sama.
+4. Update dari GUI: dipasang selagi percakapan jalan, lalu GUI memulai ulang dirinya sendiri di alamat yang sama dan
+   semua percakapannya kembali.
 
     python tests/install.py [--download]
 Butuh pyte + ptyprocess (Linux/macOS) atau pyte + pywinpty (Windows). Di Windows installer menulis PATH dan
@@ -31,6 +33,7 @@ sys.path.insert(0, str(HERE))
 import e2e  # noqa: E402
 from e2e import OUT, PORT, WIN, check, fails, start_fake  # noqa: E402
 from fakegithub import FakeGitHub  # noqa: E402
+from gui import Gui  # noqa: E402
 from term import Term  # noqa: E402
 
 if WIN:
@@ -303,6 +306,92 @@ def test_again(download):
           and not installed.read_bytes().endswith(b"# diubah tes\n"), f"terbuka={still} {out[-1200:]}")
 
 
+def test_gui_update():
+    """The update button: installs while Claude works, waits for it, and restarts with every conversation still there."""
+    app = (HOMEDIR / ".local" / "share" / "claude-code-mini" / "claude-code-mini.py").read_bytes()
+    version = re.search(rb'^VERSION = "([^"]+)"', app, re.M)[1]
+    newer = {v: app.replace(b'VERSION = "' + version + b'"', b'VERSION = "' + v + b'"', 1) for v in (b"99.0.0", b"99.1.0")}
+    site = FakeGitHub()
+    site.publish("99.0.0", newer[b"99.0.0"])
+    e2e.make_repo()
+    g = Gui([str(LAUNCHER)], inst_env(CCMINI_GITHUB=site.url, CCMINI_LANG="en", ANTHROPIC_API_KEY=KEY_OK))
+
+    def update(op="status", **body):
+        try:
+            return g.api("update", {"op": op, **body})
+        except OSError:  # between the old process and the new one
+            return {}
+
+    def until(pred, seconds):
+        end, u = time.time() + seconds, {}
+        while time.time() < end and not pred(u := update()):
+            time.sleep(0.4)
+        return u
+
+    try:
+        found = update("check")
+        check("N20 'Check for updates' in the GUI finds the newest release", found.get("state") == "available" and found.get("version") == "99.0.0"
+              and found.get("can") and found.get("url", "").endswith("/releases/tag/v99.0.0"), str(found))
+        g.api("send", {"text": "[[say:before the update]]"})
+        g.turn_done(0)
+        other = g.api("spawn", {})["slot"]
+        old_run, sid = found["run"], g.api("slots")["items"][0]["session"]
+        started = update("start")
+        g.api("send", {"text": "[[say:while it installs]]"})
+        ready = until(lambda u: u.get("state") in ("ready", "failed"), 600)
+        said = [e.get("text", "") for e in g.events if e["type"] == "assistant"]
+        check("N21 the update installs in the background while the conversation goes on",
+              started.get("state") == "running" and ready.get("state") == "ready" and ready["current"].encode() == version
+              and any("while it installs" in x for x in said), f"{started} {ready} {said}")
+        g.api("send", {"slot": other, "text": "[[sleep:8:1]] a long one"})
+        time.sleep(2)
+        waiting = update("restart")
+        after = until(lambda u: u.get("run") not in (None, old_run), 90)
+        items = g.api("slots")["items"]
+        first, second = g.replay(3), g.replay(3, other)
+        check("N22 the restart waits until Claude is done, then the new version answers on the same address",
+              waiting.get("state") == "waiting" and len(waiting.get("waiting", [])) == 1 and after.get("current") == "99.0.0"
+              and any(e["type"] == "assistant" and "SELESAI" in e.get("text", "") for e in second), f"{waiting} {after} {''.join(g.out)[-600:]}")
+        check("N23 both conversations are back, with their tab, history and cost",
+              [x["id"] for x in items] == ["s1", other] and items[0]["session"] == sid and items[0]["cost"] != "$0.0000"
+              and any(e["type"] == "assistant" and "before the update" in e.get("text", "") for e in first), f"{items} {str(first)[-600:]}")
+        g.events.clear()
+        g.listen()
+        g.api("send", {"text": "[[say:after the restart]]"})
+        g.wait(lambda e: e["type"] == "assistant" and "after the restart" in e.get("text", ""), 60)
+        again = g.api("slots")["items"][0]["session"]
+        check("N24 the conversation goes on in the same session", again == sid, f"{sid} -> {again}")
+        g.api("send", {"slot": other, "text": "[[sleep:60:1]] interrupted"})
+        site.publish("99.1.0", newer[b"99.1.0"].replace(b"\nimport ", b"\nimport sys\nif '--version' in sys.argv: sys.exit('this one is broken')\nimport ", 1))
+        update("check")
+        update("start")
+        broken = until(lambda u: u.get("state") in ("ready", "failed"), 600)
+        check("N25 a new version that doesn't start: said with its error and the way back, and nothing restarts",
+              broken.get("state") == "failed" and "this one is broken" in broken.get("log", "") and "--rollback" in broken["log"]
+              and broken["current"] == "99.0.0", str(broken))
+        site.publish("99.2.0", newer[b"99.1.0"].replace(b"99.1.0", b"99.2.0", 1))
+        update("check")
+        run = update("start")["run"]
+        until(lambda u: u.get("state") in ("ready", "failed"), 600)
+        g.api("send", {"slot": other, "text": "a message for later"})
+        update("restart", now=True)
+        after = until(lambda u: u.get("run") not in (None, run), 90)
+        second = g.replay(4, other)
+        logs = "".join(e.get("html", "") for e in second if e["type"] == "log")
+        check("N26 'Restart now' while Claude works: it says that Claude was interrupted, and the unread message comes back",
+              after.get("current") == "99.2.0" and "The restart after the update stopped Claude here" in logs
+              and any(e["type"] == "prefill" and "a message for later" in e["text"] for e in second), f"{after} {str(second)[-900:]}")
+        left = [p.name for p in (HOMEDIR / ".local" / "share" / "claude-code-mini").glob(".restart-*")]
+        check("N27 the file for the restart (it has the page's token) is gone", not left, str(left))
+    except Exception as e:
+        check("GUI UPDATE (exception)", False, f"{type(e).__name__}: {e} {''.join(g.out)[-1200:]}")
+    finally:
+        if WIN:  # launcher -> python -> python -> claude.exe
+            subprocess.run(["taskkill", "/PID", str(g.proc.pid), "/T", "/F"], capture_output=True)
+        g.proc.kill()
+        site.server.shutdown()
+
+
 def stored_key():
     if WIN:
         return (reg_get("ANTHROPIC_API_KEY") or ("", 0))[0]
@@ -362,6 +451,7 @@ def main():
     try:
         test_interactive()
         test_again("--download" in sys.argv)
+        test_gui_update()
         test_set_key()
         if WIN:
             test_bash_on_windows()

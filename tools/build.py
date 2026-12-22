@@ -53,6 +53,7 @@ PARTS = [
     "82_gui_server.py",  # server HTTP, GuiApp (percakapan paralel), run_gui
     "83_gui_extra.py",  # GUI: file viewer, discard a change, projects, pins, MCP panel, QR
     "84_gui_preview.py",  # GUI: Mermaid diagrams, formulas (KaTeX), HTML previews, Markdown and PDF files
+    "85_gui_update.py",  # GUI: update button, restart that brings the conversations back
     "90_main.py",
 ]
 GUI_OPEN, GUI_CLOSE = "GUI_HTML = r'''", "\n'''\n"

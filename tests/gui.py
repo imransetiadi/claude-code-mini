@@ -28,10 +28,10 @@ URL_RE = re.compile(r"http://127\.0\.0\.1:(\d+)/\?t=([\w-]+)")
 class Gui:
     """claude-code-mini --gui sebagai proses anak + klien SSE yang mencatat semua event."""
 
-    def __init__(self, **extra_env):
-        self.proc = subprocess.Popen(APP + [str(REPO), "--model", "haiku", "--gui", "--no-browser", "--port", "0"],
-                                     env=env(CCMINI_LIMIT_WAIT="4", CCMINI_ON_LIMIT=None, **extra_env), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                     stderr=subprocess.STDOUT)
+    def __init__(self, app=None, environ=None, **extra_env):  # app, environ: another installation (tests/install.py)
+        self.proc = subprocess.Popen((app or APP) + [str(REPO), "--model", "haiku", "--gui", "--no-browser", "--port", "0"],
+                                     env=environ or env(CCMINI_LIMIT_WAIT="4", CCMINI_ON_LIMIT=None, **extra_env), stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.out: list[str] = []
         self.events: list[dict] = []
         threading.Thread(target=self._pump, daemon=True).start()
@@ -43,6 +43,9 @@ class Gui:
         if not m:
             raise RuntimeError("GUI tidak memberi URL:\n" + "".join(self.out)[-1500:])
         self.port, self.token = int(m.group(1)), m.group(2)
+        self.listen()
+
+    def listen(self):
         threading.Thread(target=self._sse, daemon=True).start()
         self.wait(lambda e: e["type"] == "status", 30)
 

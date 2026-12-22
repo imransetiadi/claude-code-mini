@@ -14449,7 +14449,19 @@ body.dragging #drop { display: flex; }
 .notice { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 4px 16px; font: 500 14px/20px var(--sans);
   background: var(--raised); border-bottom: 1px solid var(--border2); }
 .notice[hidden] { display: none; }
-.notice .cpy { width: 24px; height: 24px; }
+.notice.err { color: var(--err); border-bottom-color: var(--err); }
+#noticeText .ic, #noticeText .spin { width: 16px; height: 16px; vertical-align: -3px; margin-right: 4px; }
+#noticeCopy { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+#noticeCopy button { padding: 4px 12px; }
+#noticeCopy a { color: var(--link); padding: 4px; }
+#noticeCopy .cpy.wide { width: auto; height: auto; gap: 4px; }
+.spin { display: inline-block; border: 2px solid var(--border2); border-top-color: var(--accent); border-radius: 9999px; animation: turn 900ms linear infinite; }
+@keyframes turn { to { transform: rotate(360deg); } }
+.updlog { white-space: pre-wrap; overflow-wrap: anywhere; font: 400 12px/20px var(--mono); }
+.restart { position: fixed; inset: 0; z-index: 90; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+  padding: 24px; text-align: center; background: var(--bg); color: var(--text); outline: none; }
+.restart .spin { width: 32px; height: 32px; } .restart h2 { font: 600 20px/28px var(--sans); margin: 0; }
+.restart p { max-width: 560px; margin: 0; color: var(--muted); font: 400 14px/20px var(--sans); }
 #notifybtn, #themebtn { width: 32px; height: 32px; } #notifybtn svg, #themebtn svg { width: 16px; height: 16px; }
 #notifybtn.off { color: var(--faint); }
 textarea { flex: 1; resize: none; font: 400 16px/24px var(--sans); padding: 8px; border: 0; background: none; color: var(--text);
@@ -15876,13 +15888,6 @@ function speakBtn(text) {
 }
 
 function dropDraft() { const d = chat.querySelector(".reply.draft"); if (d) d.remove(); }
-function showUpdate(text) {
-  if (!text) return;
-  $("noticeText").textContent = "⬆ " + text;
-  const c = $("noticeCopy"); c.textContent = "";
-  c.appendChild(copyBtn(t("Copy command", "Salin perintah"), () => "claude-code-mini --update"));
-  $("notice").hidden = false;
-}
 
 // ---------- kelompok langkah: kartu tool berturut-turut; yang sudah sukses diciutkan jadi satu baris ----------
 let steps = null;  // kelompok yang masih menerima kartu (selama belum ada elemen lain sesudahnya)
@@ -15966,14 +15971,18 @@ const H = {
     d.firstChild.innerHTML = ev.html; links(d.firstChild);
     toBottom(stick);
   },
-  update(ev) { showUpdate(ev.text); },
+  update(ev) { showUpdate(ev); },
   checkpoint(ev) {  // uuid prompt yang baru tercatat -> gelembung terakhir yang cocok dapat tombol Edit
     const bubbles = [...chat.querySelectorAll(".user:not([data-uuid])")];
     const b = bubbles.reverse().find(x => (x.textContent || "").startsWith((ev.text || "").slice(0, 40))) || bubbles[0];
     attachEdit(b, ev.uuid);
   },
   prefill(ev) {  // /edit: the text of the message to change (an unsent one comes back from the drafts, not from the replay)
-    if (replaying) return;
+    if (replaying && !ev.again) return;
+    if (ev.again) {  // after the restart for an update: messages Claude didn't get yet, in front of what is being typed
+      if (input.value.includes(ev.text)) return;
+      input.value = ev.text + (input.value.trim() ? "\n\n" + input.value : ""); autosize(); saveDraft(); return;
+    }
     input.value = ev.text || ""; autosize(); input.focus(); toast(t("Edit the message, then send it", "Ubah pesannya lalu kirim"), "pencil-simple");
   },
   speak(ev) { st.speak = !!ev.on; if (!ev.on) stopSpeaking(); },
@@ -16211,6 +16220,7 @@ const H = {
   fatal(ev) { banner(ev.text, "err"); },
   bye(ev) {
     if (ev && ev.closed) { const other = st.slots.find(x => x.id !== st.slot); if (other) { switchSlot(other.id); return; } }
+    if (ev && ev.restart) { restarting((st.update || {}).version || ""); return; }
     closed = true;
     if (es) es.close();
     banner(t("claude-code-mini has stopped. Run it again from the terminal to continue the conversation.",
@@ -16236,6 +16246,10 @@ function handle(ev) {
     st.katex = ev.katex || null; st.speak = !!ev.speak;
     staticLabels();
     $("repo").innerHTML = icon("folder-simple"); $("repo").appendChild(document.createTextNode(ev.repo)); $("repo").title = ev.repo;
+    if (ev.update && ev.update.run) {
+      if (upd.run && upd.run !== ev.update.run) { location.reload(); return; }  // the app restarted while this page wasn't connected (a sleeping phone)
+      upd.run = ev.update.run;
+    }
     showUpdate(ev.update);
     title();
     return;
@@ -16683,7 +16697,6 @@ $("notifybtn").onclick = () => {
 };
 notifyUI();
 document.addEventListener("pointerdown", unlockAudio, { once: true });
-$("noticeClose").onclick = () => { $("notice").hidden = true; };
 $("attach").onclick = () => $("fileinput").click();
 $("fileinput").onchange = (e) => { addFiles(e.target.files); e.target.value = ""; input.focus(); };
 document.addEventListener("paste", (e) => {
@@ -17079,7 +17092,10 @@ async function loadSlots() {
     slotPrev[x.id] = x;
   });
   const sig = JSON.stringify(r.items);
-  if (sig !== st.slotsSig) { st.slotsSig = sig; st.slots = r.items; renderRunning(); if (sideOpen()) renderSessions(); }
+  if (sig !== st.slotsSig) {
+    st.slotsSig = sig; st.slots = r.items; renderRunning(); if (sideOpen()) renderSessions();
+    if (st.update && st.update.state === "ready") showUpdate(st.update);  // "Restart when Claude is done" only while it works
+  }
 }
 setInterval(loadSlots, 1500);
 $("runcount").onclick = (e) => { e.stopPropagation(); setSide(true, true); };
@@ -17191,6 +17207,7 @@ const MORE = () => [
   [() => openPalette("file"), icon("file-text"), t("Open a file", "Buka file"), t("View a project file with line numbers", "Lihat file proyek dengan nomor baris")],
   [openMcp, ICON_PLUG, t("MCP servers", "Server MCP"), t("See, add, switch off, or remove", "Lihat, tambah, matikan, atau hapus")],
   [openShare, ICON_PHONE, t("Open on your phone", "Buka di ponsel"), t("QR code of this window's address", "Kode QR alamat jendela ini")],
+  [checkUpdate, icon("download-simple"), t("Check for updates", "Cek versi baru"), t("Install a new version from here", "Pasang versi baru dari sini")],
   ["/help", icon("question"), t("Help", "Bantuan"), t("Commands and shortcuts", "Perintah dan pintasan")],
   null,
   ["/exit", ICON_EXIT, t("Quit", "Keluar"), t("Close claude-code-mini; conversations stay saved", "Tutup claude-code-mini; percakapan tetap tersimpan")],
@@ -17242,6 +17259,7 @@ function relabel() {  // bahasa berganti tanpa reload: teks statis + bagian yang
   const empty = chat.querySelector(".empty");
   if (empty) empty.replaceWith(emptyState());
   loadSessions(); renderRunning(); renderChips(); keyHint();
+  showUpdate(st.update);
   if (st.lastStatus) { chg.git = null; H.status(st.lastStatus); }  // placeholder, footer, tombol Perubahan
   title();
 }
@@ -17556,6 +17574,7 @@ function palRoot() {
   out.push(E(t("Cost dashboard", "Dashboard biaya"), "/cost", openUsage, "cost budget biaya usage"));
   out.push(E(t("MCP servers", "Server MCP"), "/mcp", openMcp, "mcp tools"));
   out.push(E(t("Open on your phone (QR code)", "Buka di ponsel (kode QR)"), "--host", openShare, "qr phone ponsel hp share"));
+  out.push(E(t("Check for updates", "Cek versi baru"), "--update", checkUpdate, "update version versi baru"));
   out.push(E(t("Show or hide chat history", "Tampilkan atau sembunyikan riwayat obrolan"), SIDE_KEY, () => setSide(!sideOpen(), true), "sidebar history riwayat"));
   if (st.busy) out.push(E(t("Stop Claude", "Hentikan Claude"), "Esc", () => post("stop"), "stop cancel batal"));
   Object.keys(THEMES).forEach(id => out.push(E(t("Theme: ", "Tema: ") + THEMES[id][0](), "", () => setTheme(id), "theme tema " + id)));
@@ -17670,6 +17689,112 @@ document.addEventListener("keydown", (e) => {
 }, true);
 H.open_file = (ev) => { if (!replaying && ev.path) openFile(ev.path); };
 
+// ---------- the update from the GUI: the bar at the top, and the restart that brings the conversations back ----------
+ICONS["download-simple"] = '<svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M224,144v64a8,8,0,0,1-8,8H40a8,8,0,0,1-8-8V144a8,8,0,0,1,16,0v56H208V144a8,8,0,0,1,16,0Zm-101.66,5.66a8,8,0,0,0,11.32,0l40-40a8,8,0,0,0-11.32-11.32L136,124.69V32a8,8,0,0,0-16,0v92.69L93.66,98.34a8,8,0,0,0-11.32,11.32Z"/></svg>';
+const upd = { run: "", closed: "", timer: null, said: "" };  // run: the app process this page belongs to; closed: the state whose bar was closed
+function updateNow(op, body) {
+  return post("update", Object.assign({ op }, body || {})).then(r => {
+    if (r.state !== undefined) showUpdate(r);
+    if (r.ok === false) toast(r.error || t("That didn't work", "Tidak berhasil"), "err");
+    return r;
+  });
+}
+async function checkUpdate() {
+  toast(t("Looking for a new version…", "Mencari versi baru…"), "magnifying-glass");
+  upd.closed = "";
+  const r = await updateNow("check");
+  if (r.ok && !r.state) toast(t("You have the newest version (", "Kamu sudah memakai versi terbaru (") + r.current + ")", "ok");
+}
+function busyConversations() { return st.slots.filter(x => x.busy || x.asking || x.tasks).length || (st.busy || st.asking || st.tasks.length ? 1 : 0); }
+function restartNow() {
+  if (busyConversations() && !confirm(t("Claude is still working. Restart now and interrupt it? The conversation comes back, and you can tell Claude to continue.",
+    "Claude masih bekerja. Mulai ulang sekarang dan hentikan? Percakapannya kembali, dan kamu bisa menyuruh Claude melanjutkan."))) return;
+  saveDraft();
+  updateNow("restart", { now: true });
+}
+function showUpdate(u) {  // u: GuiUpdate.snapshot() (85_gui_update.py)
+  if (!u) return;
+  st.update = u;
+  const bar = $("notice"), acts = $("noticeCopy"), key = u.state + " " + u.version;
+  const had = acts.contains(document.activeElement) ? document.activeElement.dataset.act : "";
+  if (u.state === "restarting") { restarting(u.version); return; }
+  if (!u.state) upd.closed = "";
+  bar.hidden = !u.state || upd.closed === key;
+  if (bar.hidden) return;
+  const btn = (act, label, run, main) => {
+    const b = mk("button", main ? "primary" : "", label); b.type = "button"; b.dataset.act = act;
+    b.onclick = () => { b.disabled = true; Promise.resolve(run()).then(() => { b.disabled = false; }); };
+    acts.appendChild(b);
+  };
+  const v = u.version, busy = busyConversations();
+  let text = "", mark = icon("download-simple");
+  acts.textContent = "";
+  bar.classList.toggle("err", u.state === "failed");
+  if (u.state === "available") {
+    text = t("Version " + v + " is available (you have " + u.current + ").", "Versi " + v + " tersedia (versimu " + u.current + ").");
+    if (u.can) btn("start", t("Update now", "Update sekarang"), () => updateNow("start"), true);
+    else acts.appendChild(copyBtn(t("Copy command", "Salin perintah"), () => "claude-code-mini --update", "claude-code-mini --update"));
+    if (u.url) {
+      const a = mk("a", "", t("What's new", "Apa yang baru")); a.href = u.url; a.target = "_blank"; a.rel = "noopener noreferrer";
+      acts.appendChild(a);
+    }
+  } else if (u.state === "running") {
+    mark = '<span class="spin" aria-hidden="true"></span>';
+    text = t("Updating", "Memperbarui") + (v ? t(" to version ", " ke versi ") + v : "") + t(". You can keep working. ", ". Kamu bisa terus bekerja. ") + (u.line || "");
+  } else if (u.state === "ready") {
+    mark = icon("check-circle");
+    text = t("Version " + v + " is installed. Restart to use it: your conversations and their address stay the same.",
+      "Versi " + v + " sudah terpasang. Mulai ulang untuk memakainya: percakapan dan alamatnya tetap sama.");
+    if (busy) btn("wait", t("Restart when Claude is done", "Mulai ulang setelah Claude selesai"), () => updateNow("restart"), true);
+    btn("now", t("Restart now", "Mulai ulang sekarang"), restartNow, !busy);
+  } else if (u.state === "waiting") {
+    mark = '<span class="spin" aria-hidden="true"></span>';
+    text = t("Restarts with version " + v + " as soon as this is done: ", "Dimulai ulang dengan versi " + v + " begitu ini selesai: ") + (u.waiting || []).map(x => clipText(x, 40)).join(", ");
+    btn("now", t("Restart now", "Mulai ulang sekarang"), restartNow);
+    btn("cancel", t("Not now", "Nanti saja"), () => updateNow("cancel"));
+  } else if (u.state === "failed") {
+    mark = icon("warning-circle");
+    text = t("The update didn't work: ", "Update tidak berhasil: ") + (u.line || "");
+    btn("log", t("Details", "Rincian"), () => { const b = sheet(t("Update", "Update"), true); b.appendChild(mk("pre", "updlog", u.log || u.line)); });
+    btn("start", t("Try again", "Coba lagi"), () => updateNow("start"), true);
+  }
+  $("noticeText").innerHTML = mark; $("noticeText").appendChild(document.createTextNode(" " + text));
+  $("noticeClose").hidden = u.state === "waiting";
+  const again = had && acts.querySelector('[data-act="' + had + '"]');
+  if (again) again.focus({ preventScroll: true });
+  if (upd.said !== key) { upd.said = key; if (!replaying || u.state !== "available") announce(text); }  // once per state, not for every line of output
+}
+$("noticeClose").onclick = () => { $("notice").hidden = true; if (st.update) upd.closed = st.update.state + " " + st.update.version; };
+
+// The app closes and the new version starts on the same address: wait until it answers, then load the page again. Every
+// open tab and phone does this by itself; the conversation, its place in the list and unsent text are still there.
+function restarting(version) {
+  if (upd.timer) return;
+  closed = true; saveDraft();
+  if (es) es.close();
+  $("notice").hidden = true; banner("");
+  const box = mk("div", "restart"); box.id = "restart"; box.setAttribute("role", "alertdialog"); box.setAttribute("aria-modal", "true"); box.tabIndex = -1;
+  const h = mk("h2", null, t("Restarting with version ", "Memulai ulang dengan versi ") + version + "…"), hint = mk("p", null, t("Your conversations come back by themselves.", "Percakapanmu kembali sendiri."));
+  h.id = "restarttitle"; box.setAttribute("aria-labelledby", "restarttitle");
+  const spin = mk("span", "spin"); spin.setAttribute("aria-hidden", "true");
+  box.append(spin, h, hint);
+  document.querySelectorAll("dialog[open]").forEach(d => d.close());
+  document.body.appendChild(box); box.focus();
+  const since = Date.now(), old = upd.run;
+  const look = async () => {
+    const r = await post("update", { op: "status" });
+    if (r.run && r.run !== old) { location.reload(); return; }
+    if (Date.now() - since > 40000 && !box.dataset.late) {
+      box.dataset.late = "1"; spin.remove();
+      h.textContent = t("The new version hasn't answered yet", "Versi baru belum menjawab");
+      hint.textContent = t("Look at the terminal window where claude-code-mini runs: it says what is wrong, or prints a new address. This page keeps trying. To go back to the version you had: ",
+        "Lihat jendela terminal tempat claude-code-mini jalan: di sana tertulis masalahnya, atau alamat yang baru. Halaman ini terus mencoba. Untuk kembali ke versi tadi: ");
+      hint.appendChild(mk("code", null, "claude-code-mini --rollback"));
+    }
+    upd.timer = setTimeout(look, box.dataset.late ? 3000 : 700);
+  };
+  upd.timer = setTimeout(look, 700);
+}
 buildThemes();
 applyTheme();
 langSelect();
@@ -18496,7 +18621,7 @@ class WebUI(UI):
     def hello(self) -> dict[str, Any]:
         return {"slot": getattr(self, "slot_id", ""), "repo": str(self.repo), "name": self.repo.name or str(self.repo), "modes": MODE_LABEL,
                 "cycle": MODE_CYCLE, **self.models_payload(), "efforts": EFFORT_LABEL, "windows": WINDOWS,
-                "update": update_notice() or "", "lang": LANG, "langs": LANGS, "speak": bool(load_prefs().get("speak", False)),
+                "update": self.app.update.snapshot() if getattr(self, "app", None) else {}, "lang": LANG, "langs": LANGS, "speak": bool(load_prefs().get("speak", False)),
                 "katex": {"js": KATEX_JS[0], "js_sri": KATEX_JS[1], "css": KATEX_CSS[0], "css_sri": KATEX_CSS[1]}}
 
     def completions(self, text: str) -> list[dict[str, str]]:
@@ -18776,9 +18901,10 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
                              Route("/api/{action}", api, methods=["POST"])])
 
 
-async def start_web_server(make_app: Any, port: int, host: str = "127.0.0.1") -> tuple[Any, asyncio.Task, int]:
+async def start_web_server(make_app: Any, port: int, host: str = "127.0.0.1", patience: float = 0) -> tuple[Any, asyncio.Task, int]:
     """Jalankan uvicorn di event loop ini, di host (bawaan 127.0.0.1). Kalau port terpakai, coba port berikutnya.
-    make_app(port) membuat aplikasinya setelah port-nya pasti."""
+    make_app(port) membuat aplikasinya setelah port-nya pasti. patience: seconds to wait for `port` itself first (after a
+    restart the old process may still hold it, and the open page only knows that address)."""
     import socket
 
     import uvicorn
@@ -18791,8 +18917,7 @@ async def start_web_server(make_app: Any, port: int, host: str = "127.0.0.1") ->
         def capture_signals(self) -> Any:
             yield
 
-    sock = None
-    for cand in [port, *range(port + 1, min(port + 20, 65536)), 0] if port else [0]:  # ports stop at 65535
+    def bound(cand: int) -> Any:
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         if not WINDOWS:  # di Windows SO_REUSEADDR malah membolehkan dua proses memakai port yang sama
             s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -18800,9 +18925,16 @@ async def start_web_server(make_app: Any, port: int, host: str = "127.0.0.1") ->
             s.bind((host, cand))
         except OSError:
             s.close()
-            continue
-        sock = s
-        break
+            return None
+        return s
+
+    until, sock = time.monotonic() + patience, None
+    while patience and (sock := bound(port)) is None and time.monotonic() < until:
+        await asyncio.sleep(0.25)
+    for cand in [port, *range(port + 1, min(port + 20, 65536)), 0] if port else [0]:  # ports stop at 65535
+        sock = sock or bound(cand)
+        if sock is not None:
+            break
     if sock is None:
         raise OSError(T("no free port for the GUI", "tidak ada port kosong untuk GUI"))
     config = uvicorn.Config(make_app(sock.getsockname()[1]), log_level="warning", access_log=False, lifespan="off", timeout_graceful_shutdown=1,
@@ -18898,6 +19030,13 @@ class GuiApp:
         self.closed_cost = 0.0  # biaya percakapan yang sudah ditutup (tetap dihitung untuk --budget)
         self.share_urls: list[str] = []  # token URLs for other devices (--host); the GUI shows the first as a QR code
         self.budget_hit = False
+        self.update = GuiUpdate(self)
+        self.handoff: dict[str, Any] | None = None  # set: the GUI closes to restart with the version just installed (state())
+
+    def state(self) -> dict[str, Any]:
+        """The conversations of this run, for the process that takes over after an update (restart_program)."""
+        return {"slots": [handoff_row(sl) for sl in self.slots.values()], "seq": self.seq, "closed_cost": self.closed_cost,
+                "repo": str(self.repo), "worktree": getattr(self.args, "worktree_info", None), "from": VERSION}
 
     def total_cost(self) -> float:
         """Biaya semua percakapan GUI di run ini (yang terbuka + yang sudah ditutup)."""
@@ -18953,7 +19092,7 @@ class GuiApp:
         slot.task = asyncio.ensure_future(self.run_slot(slot, resume_id, cont))
         return slot
 
-    async def run_slot(self, slot: GuiSlot, rid: str | None, cont: bool) -> None:
+    async def run_slot(self, slot: GuiSlot, rid: str | None, cont: bool, again: dict[str, Any] | None = None) -> None:
         _CONSOLE_VAR.set(slot.console)  # semua output percakapan ini (dan task turunannya) ke tab-nya sendiri
         ui, hub = slot.ui, slot.hub
         ticker = asyncio.ensure_future(status_ticker(ui, hub))
@@ -18965,6 +19104,8 @@ class GuiApp:
                     ui.new_view("resume", latest[0].session_id)
             if rid:
                 ui.new_view("resume", rid)
+            if again:  # this conversation was open before the restart after an update
+                after_restart(slot, again)
             while True:
                 try:
                     ui.awake_since = time.time()
@@ -19089,6 +19230,8 @@ class GuiApp:
         """Aksi tingkat aplikasi (daftar/buka/tutup percakapan); selebihnya diteruskan ke percakapan `body.slot`."""
         if action == "slots":
             return {"ok": True, "items": self.summary()}
+        if action == "update":  # the bar at the top: look for a new version, install it, restart
+            return await self.update.api(str(body.get("op") or ""), body)
         if action == "lang":  # one language for the whole app: every conversation tab switches together
             code = lang_code(body.get("lang"))
             if code is None:
@@ -19229,13 +19372,14 @@ def gui_bind(args: argparse.Namespace) -> tuple[str, set[str], bool, list[str]]:
     return host, extra, False, [host]
 
 
-def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continue_last: bool) -> WebUI:
+def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continue_last: bool, again: dict[str, Any] | None = None) -> WebUI:
     """Mode --gui: server web lokal + percakapan Claude (bisa beberapa sekaligus) di event loop yang sama, sampai
-    /exit atau Ctrl+C di terminal."""
+    /exit atau Ctrl+C di terminal. again: this process takes over from the version before an update (take_handoff)."""
     global console
     term = console
-    token = secrets.token_urlsafe(24)
+    token = str(again["token"]) if again else secrets.token_urlsafe(24)
     result: list[WebUI] = []
+    handoff: list[dict[str, Any]] = []
 
     async def main_coro() -> None:
         global console
@@ -19243,20 +19387,27 @@ def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continu
         server = task = None
         try:
             console = _SlotConsole(term)  # tiap percakapan menulis ke tab-nya sendiri (lihat GuiApp.run_slot)
-            first = app.spawn(resume_id, continue_last)
+            back = restore_slots(app, again) if again else []
+            first = back[0] if back else app.spawn(resume_id, continue_last)
             result.append(first.ui)
             # cookie per port: dua GUI di port berbeda tidak saling menimpa
             launch = [secrets.token_urlsafe(18)]
             bind, extra, any_ip, lan_ips = gui_bind(args)
             server, task, port = await start_web_server(
-                lambda p: build_web_app(app, token, f"ccmini_{p}", launch, extra, any_ip), args.port, bind)
+                lambda p: build_web_app(app, token, f"ccmini_{p}", launch, extra, any_ip), args.port, bind,
+                RESTART_PORT_WAIT if again else 0)
             url = f"http://127.0.0.1:{port}/?t={token}"
             # Browser dibuka dengan kode sekali pakai: baris perintah proses browser bisa dilihat proses lain (ps),
             # token permanennya tidak ikut di sana. URL ber-token hanya dicetak di terminal ini.
-            opened = not args.no_browser and open_browser(f"http://127.0.0.1:{port}/?c={launch[0]}")
+            # After a restart the page that is still open finds this process by itself, unless the port had to change.
+            wanted = bool(again.get("browser")) and port != args.port if again else not args.no_browser
+            opened = wanted and open_browser(f"http://127.0.0.1:{port}/?c={launch[0]}")
+            if again:
+                term.print(T(f"[green]✓ Restarted with version {VERSION}[/] [dim](was {rich_escape(str(again.get('from')))})[/]",
+                             f"[green]✓ Dimulai ulang dengan versi {VERSION}[/] [dim](tadinya {rich_escape(str(again.get('from')))})[/]"))
             term.print(f"[bold cyan]⚛ claude-code-mini GUI[/] · 📂 {rich_escape(str(repo))}")
             term.print(f"  {url}", soft_wrap=True, highlight=False)
-            term.print("[dim]  " + (T("The browser is open. ", "Browser sudah dibuka. ") if opened
+            term.print("[dim]  " + (T("The browser is open. ", "Browser sudah dibuka. ") if opened or again
                                     else T("Open the URL above in a browser. ", "Buka URL di atas di browser. "))
                        + T("Keep this terminal open; Ctrl+C (or /exit in the GUI) to stop.[/]",
                            "Biarkan terminal ini terbuka; Ctrl+C (atau /exit di GUI) untuk berhenti.[/]"))
@@ -19309,16 +19460,12 @@ def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continu
             release = on_ctrl_c(asyncio.get_running_loop(), request_stop)
             await asyncio.to_thread(clean_uploads)
 
-            async def update_watch() -> None:  # versi baru terdeteksi saat GUI jalan -> beri tahu browser
-                note = update_notice(await asyncio.to_thread(check_for_update))
-                if note:
-                    for sl in list(app.slots.values()):
-                        sl.hub.emit("update", {"text": note})
-
-            asyncio.ensure_future(update_watch())
-            guard = asyncio.ensure_future(app.budget_guard())
+            helpers = [asyncio.ensure_future(app.update.watch()), asyncio.ensure_future(app.budget_guard())]
             await app.done.wait()
-            guard.cancel()
+            for h in helpers:
+                h.cancel()
+            if app.handoff is not None and app.error is None:
+                handoff.append({**app.handoff, "token": token, "port": port, "browser": bool(again.get("browser") if again else not args.no_browser)})
         finally:
             slots = list(app.slots.values())
             for sl in slots:  # percakapan lain yang masih jalan ikut ditutup (prosesnya dihentikan dengan rapi)
@@ -19327,7 +19474,7 @@ def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continu
             await asyncio.gather(*(sl.task for sl in slots if sl.task is not None), return_exceptions=True)
             console = term
             for sl in slots:
-                sl.hub.emit("bye", {})
+                sl.hub.emit("bye", {"restart": True} if handoff else {})
             await asyncio.sleep(0.3)
             for sl in slots:
                 sl.hub.close()
@@ -19337,7 +19484,7 @@ def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continu
                     await asyncio.wait_for(task, 5)
             if slots and result and all(sl.ui is not result[0] for sl in slots):
                 result[0] = slots[0].ui  # percakapan pertama sudah ditutup: main() melaporkan yang masih terbuka
-            for sl in slots:  # percakapan lain yang masih terbuka: cara melanjutkannya (yang utama dicetak main())
+            for sl in slots if not handoff else []:  # percakapan lain yang masih terbuka: cara melanjutkannya (yang utama dicetak main())
                 if result and sl.ui is not result[0] and sl.ui.session_id:
                     other = rich_escape(clip(sl.ui.slot_title or sl.id, 50))
                     term.print(T(f"[dim]Other conversation ({other}):[/]  ", f"[dim]Percakapan lain ({other}):[/]  ")
@@ -19351,6 +19498,9 @@ def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continu
     except KeyboardInterrupt:
         console = term
         term.print(T("\n[dim]GUI stopped.[/]", "\n[dim]GUI dihentikan.[/]"))
+        handoff.clear()
+    if handoff:
+        restart_program(args, handoff[0])
     return result[0] if result else WebUI(repo, args, WebHub())
 
 
@@ -19775,6 +19925,326 @@ def math_restore(html: str, found: list[tuple[str, bool]], tag: str) -> str:
         return f'<{"div" if disp else "span"} class="{cls}">{htmllib.escape(tex)}</{"div" if disp else "span"}>'
     html = re.sub(rf"<p>{tag}x(\d+)x</p>", lambda m: el(int(m.group(1))) if found[int(m.group(1))][1] else m.group(0), html)
     return re.sub(rf"{tag}x(\d+)x", lambda m: el(int(m.group(1))), html)
+# ---------- the update from the GUI: --update in the background, then a restart that brings every conversation back ----------
+RELEASE_PAGE = "https://github.com/{repo}/releases/tag/v{version}"
+UPDATE_LOG = DATA_DIR / "update.log"
+RESTART_REST = 3.0  # seconds without any work before a restart that waits for Claude: with a /goal the next turn starts by itself
+RESTART_PORT_WAIT = 15.0  # the new process waits this long for the old one's port (the open page only knows that address)
+
+
+def resting(ui: Any) -> bool:
+    """Nothing in this conversation would be cut off by a restart: no turn, question, command, message on its way,
+    background task or wait for the API limit."""
+    return not (ui.working() or ui.busy() or ui.waiters or ui.running_bg() or ui.sent_pending or ui.prompt.queue
+                or ui.btw_tasks or ui.limit_at)
+
+
+class GuiUpdate:
+    """The state of the update that the GUI shows in its bar: "" (nothing to say), "available", "running" (--update runs
+    as its own process, so the conversations go on and closing the GUI doesn't stop it halfway), "ready" (installed;
+    this process still is the old version), "waiting" (restarts when Claude is done), "restarting" or "failed"."""
+
+    def __init__(self, app: "GuiApp"):
+        self.app, self.state, self.version, self.line, self.log = app, "", "", "", ""
+        self.run = secrets.token_urlsafe(9)  # this process: a page that still shows another one reloads itself
+        self.task: asyncio.Task | None = None
+        self.waiter: asyncio.Task | None = None
+        self.mine = self.installed()[1]
+        self.broken: set[str] = set()  # installed files that didn't start here (their sha): never offered for a restart
+
+    @staticmethod
+    def allowed() -> bool:
+        """Only when the installed command runs: a checkout of the repository isn't what --update replaces."""
+        with contextlib.suppress(OSError):
+            return bool(os.environ.get("CCMINI_LAUNCHER")) and os.path.samefile(__file__, DATA_DIR / APP_FILE)
+        return False
+
+    @staticmethod
+    def installed() -> tuple[str, str]:
+        try:
+            data = (DATA_DIR / APP_FILE).read_bytes()
+        except OSError:
+            return "", ""
+        return app_version(data), blob_sha(data)
+
+    def snapshot(self) -> dict[str, Any]:
+        state, version = self.state, self.version
+        if not state and newer_version():
+            state, version = "available", newer_version()
+        return {"state": state, "version": version, "current": VERSION, "line": self.line, "run": self.run, "can": self.allowed(),
+                "log": self.log if state == "failed" else "",
+                "url": RELEASE_PAGE.format(repo=app_repo(), version=version) if RELEASE_RE.fullmatch(version) else "",
+                "waiting": self.busy_titles() if state == "waiting" else []}
+
+    def tell(self) -> None:
+        snap = self.snapshot()
+        for sl in list(self.app.slots.values()):
+            sl.hub.emit("update", snap)
+
+    def set(self, state: str, **facts: Any) -> None:
+        self.state = state
+        for k, v in facts.items():
+            setattr(self, k, v)
+        self.tell()
+
+    # --- looking for a new version ---
+    def look_on_disk(self) -> bool:
+        """--update may also have run in a terminal: then only the restart is left."""
+        if self.state in ("", "available", "failed") and self.allowed():
+            version, sha = self.installed()
+            if sha and sha != self.mine and version_key(version) >= version_key(VERSION) and not self.try_new(sha):
+                self.state, self.version = "ready", version
+                return True
+        return False
+
+    async def watch(self) -> None:
+        """At the start and then every hour: a GUI often stays open for days. GitHub is asked at most twice a day."""
+        while True:
+            before = self.snapshot()
+            await asyncio.to_thread(check_for_update)
+            await asyncio.to_thread(self.look_on_disk)
+            if self.snapshot() != before:
+                self.tell()
+            await asyncio.sleep(3600)
+
+    async def check(self) -> dict[str, Any]:
+        """"Check for updates" in the menu: also when the automatic check is switched off (CCMINI_NO_UPDATE_CHECK)."""
+        if self.state in ("running", "waiting", "restarting") or await asyncio.to_thread(self.look_on_disk):
+            return {"ok": True, **self.snapshot()}
+        try:
+            latest = (await asyncio.to_thread(release_info, "", 15, False))["version"]
+        except Exception as e:
+            return {"ok": False, "error": T(f"Couldn't look for a new version: {e}", f"Versi baru tidak bisa dicek: {e}")}
+        await asyncio.to_thread(remember_latest, latest)
+        if version_key(latest) > version_key(VERSION):
+            self.set("available", version=latest)
+        elif self.state in ("available", "failed"):
+            self.set("")
+        return {"ok": True, **self.snapshot(), "newest": latest}
+
+    # --- installing it ---
+    def start(self) -> str:
+        if self.state in ("running", "ready", "waiting", "restarting"):
+            return ""
+        if not self.allowed():
+            return T("Only the installed claude-code-mini command can be updated from here.",
+                     "Dari sini hanya perintah claude-code-mini yang terpasang yang bisa diperbarui.")
+        env = {**os.environ, "CCMINI_LANG": LANG, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
+        # its own process group and output file: Ctrl+C here, or a closed window, doesn't leave a half-installed version
+        own: dict[str, Any] = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}  # type: ignore[attr-defined]
+                               if WINDOWS else {"start_new_session": True})
+        try:
+            with open(os.open(UPDATE_LOG, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as out:
+                proc = subprocess.Popen([sys.executable, str(DATA_DIR / APP_FILE), "--update"], stdin=subprocess.DEVNULL, stdout=out,
+                                        stderr=subprocess.STDOUT, cwd=DATA_DIR, env=env, **own)
+        except OSError as e:
+            return T(f"The update couldn't start: {e}", f"Update tidak bisa dimulai: {e}")
+        LOG.info("update dari GUI dimulai")
+        self.set("running", version=self.version or newer_version(), line="", log="")
+        self.task = asyncio.ensure_future(self.follow(proc))
+        return ""
+
+    @staticmethod
+    def output() -> list[str]:
+        try:
+            text = UPDATE_LOG.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return []
+        return [ln.rstrip() for ln in re.sub(r"\x1b\[[0-9;]*m", "", text).splitlines() if ln.strip()]
+
+    async def follow(self, proc: Any) -> None:
+        while proc.poll() is None:
+            await asyncio.sleep(0.4)
+            line = clip(next((ln for ln in reversed(self.output()) if ln[:1] in "→✓"), "").lstrip("→✓ "), 160)
+            line = re.sub(r"[<>=~!]+[\d.]+(?:,[<>=~!]+[\d.]+)*", "", line)  # "rich>=13,<16" -> "rich"
+            if line != self.line:
+                self.set("running", line=line)
+        lines = self.output()
+        version, sha = await asyncio.to_thread(self.installed)
+        if proc.returncode == 0 and sha != self.mine:
+            self.set("running", version=version, line=T("Trying the new version …", "Mencoba versi baru …"))
+            broken = await asyncio.to_thread(self.try_new, sha)
+            if broken:
+                lines += [T(f"✗ Version {version} is installed, but it doesn't start on this computer:",
+                            f"✗ Versi {version} terpasang, tapi tidak bisa jalan di komputer ini:"), broken,
+                          T("Nothing was restarted, so you can keep working. Go back to the version you had with: claude-code-mini --rollback",
+                            "Belum ada yang dimulai ulang, jadi kamu bisa lanjut bekerja. Kembali ke versi tadi dengan: claude-code-mini --rollback")]
+        else:
+            broken = "" if proc.returncode == 0 else "?"
+        LOG.info("update dari GUI selesai: kode %s, terpasang %s", proc.returncode, version)
+        if broken:
+            why = next((ln for ln in reversed(lines) if ln.startswith("✗")), lines[-1] if lines else "?")
+            self.set("failed", line=clip(why.lstrip("✗ "), 300), log="\n".join(lines[-40:]))
+        elif sha != self.mine:
+            self.set("ready", line="")
+        else:  # nothing newer than this version; the libraries were checked
+            self.set("", version="", line="")
+
+    def try_new(self, sha: str) -> str:
+        """"" when the installed version starts (all its libraries import), otherwise its error."""
+        if sha in self.broken:
+            return "?"
+        try:
+            r = subprocess.run([sys.executable, str(DATA_DIR / APP_FILE), "--version"], capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=120, stdin=subprocess.DEVNULL, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+        except (OSError, subprocess.SubprocessError) as e:
+            return str(e)  # perhaps only this once (a slow computer): not remembered
+        if r.returncode == 0:
+            return ""
+        self.broken.add(sha)
+        return (r.stderr or r.stdout).strip()[-1500:] or f"exit {r.returncode}"
+
+    # --- the restart ---
+    def busy_titles(self) -> list[str]:
+        out = [sl.ui.slot_title or T("New conversation", "Percakapan baru") for sl in self.app.slots.values() if not resting(sl.ui)]
+        return out + [T(f"parallel task #{r.num}", f"tugas paralel #{r.num}") for r in PARALLEL_RUNS if r.proc.poll() is None]
+
+    def restart(self, now: bool) -> str:
+        if self.state not in ("ready", "waiting"):
+            return T("There is no new version to restart with.", "Tidak ada versi baru untuk dimulai ulang.")
+        if now or not self.busy_titles():
+            self.go()
+        elif self.waiter is None:
+            self.set("waiting")
+            self.waiter = asyncio.ensure_future(self.wait())
+        return ""
+
+    def cancel(self) -> None:
+        if self.waiter is not None:
+            self.waiter.cancel()
+            self.waiter = None
+        if self.state == "waiting":
+            self.set("ready")
+
+    async def wait(self) -> None:
+        rest, told = 0.0, self.busy_titles()
+        while rest < RESTART_REST:
+            busy = self.busy_titles()
+            rest = 0.0 if busy else rest + 0.5
+            if busy and busy != told:
+                told = busy
+                self.set("waiting")
+            await asyncio.sleep(0.5)
+        self.waiter = None
+        self.go()
+
+    def go(self) -> None:
+        self.app.handoff = self.app.state()
+        self.set("restarting")
+        self.app.finish()
+
+    async def api(self, op: str, body: dict[str, Any]) -> dict[str, Any]:
+        err = ""
+        if op == "check":
+            return await self.check()
+        if op == "start":
+            err = self.start()
+        elif op == "restart":
+            err = self.restart(bool(body.get("now")))
+        elif op == "cancel":
+            self.cancel()
+        return {"ok": not err, "error": err, **self.snapshot()}
+
+
+def handoff_row(slot: "GuiSlot") -> dict[str, Any]:
+    """What a conversation needs to go on after the restart. Messages that Claude didn't get yet go back to the message
+    box; permissions given "until claude-code-mini closes" are asked again."""
+    ui = slot.ui
+    unsent = [*(label for _, label in ui.sent_pending), *ui.prompt.queue]
+    return {"id": slot.id, "session": ui.session_id or "", "repo": str(ui.repo), "worktree": ui.worktree, "title": ui.slot_title,
+            "model": ui.args.model, "alias": ui.args.model_alias, "mode": ui.args.mode, "effort": ui.args.effort, "cost": ui.cost_total + ui.cost_live,
+            "context": list(ui.pending_context), "dirs": list(ui.extra_dirs), "unsent": unsent, "cut": ui.working()}
+
+
+def restart_args(args: argparse.Namespace, state: dict[str, Any]) -> list[str]:
+    """The command line of the new process: what this run was started with, but in this folder and on this port."""
+    argv = [str(state["repo"]), "--gui", "--no-browser", "--port", str(state["port"]), "--lang", LANG, "--mode", args.mode,
+            "--model", args.model_alias or args.model, "--effort", args.effort or "auto", "--buffer-mb", str(args.buffer_mb)]
+    for name in ("budget", "on_limit", "host"):
+        if getattr(args, name, None):
+            argv += ["--" + name.replace("_", "-"), str(getattr(args, name))]
+    for name in getattr(args, "allow_host", None) or []:
+        argv += ["--allow-host", name]
+    return argv + ["--" + name.replace("_", "-") for name in ("no_guard", "user_settings", "app") if getattr(args, name, False)]
+
+
+def restart_program(args: argparse.Namespace, state: dict[str, Any]) -> None:
+    """The GUI has closed: the installed version takes over in this terminal, with the same address and conversations."""
+    import atexit
+    import tempfile
+
+    fd, name = tempfile.mkstemp(prefix=".restart-", suffix=".json", dir=DATA_DIR)  # only this user can read it: it has the token
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(state, f)
+    argv = [sys.executable, str(DATA_DIR / APP_FILE), *restart_args(args, state)]
+    env = {**{k: v for k, v in os.environ.items() if k != "CCMINI_BOOTSTRAPPED"}, "CCMINI_RESTART": name}
+    LOG.info("mulai ulang sesudah update")
+    atexit._run_exitfuncs()  # exec skips them: parallel tasks stop here, not when the new version closes
+    sys.stdout.flush()
+    sys.stderr.flush()
+    if WINDOWS:  # as in _reexec_in_venv: this process stays, so the terminal keeps waiting
+        signal.signal(signal.SIGINT, lambda *_: None)
+        sys.exit(subprocess.call(argv, env=env))
+    os.execve(argv[0], argv, env)
+
+
+def take_handoff() -> dict[str, Any]:
+    """What the version before the restart left for this one ({} on a normal start). Read once, then gone."""
+    name = os.environ.pop("CCMINI_RESTART", "")
+    for old in DATA_DIR.glob(".restart-*.json"):  # a restart that never got this far
+        with contextlib.suppress(OSError):
+            if str(old) != name and time.time() - old.stat().st_mtime > 600:
+                old.unlink()
+    if not name:
+        return {}
+    path = Path(name)
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+        path.unlink()
+    except (OSError, ValueError) as e:
+        LOG.error("data mulai ulang tidak terbaca: %s", e)
+        return {}
+    return state if isinstance(state, dict) and isinstance(state.get("slots"), list) and state.get("token") else {}
+
+
+def restore_slots(app: "GuiApp", again: dict[str, Any]) -> list["GuiSlot"]:
+    """The conversations from before the restart, with the same tab ids, so every open page finds its own again."""
+    app.closed_cost = float(again.get("closed_cost") or 0)
+    rows = [r for r in again["slots"] if isinstance(r, dict) and Path(str(r.get("repo"))).is_dir()]
+    made = []
+    for row in rows:
+        args = copy.copy(app.args)
+        args.resume, args.cont, args.worktree_info = None, False, row.get("worktree")
+        args.model, args.model_alias, args.mode, args.effort = row["model"], row.get("alias"), row["mode"], row.get("effort")
+        slot = GuiSlot(app, int(str(row["id"])[1:]), args, Path(row["repo"]))
+        ui = slot.ui
+        ui.cost_base, ui.pending_context, ui.extra_dirs = float(row.get("cost") or 0), list(row.get("context") or []), list(row.get("dirs") or [])
+        ui.was_connected = True  # an error now stops this conversation, not the whole GUI (stops_everything)
+        app.slots[slot.id] = slot
+        app.seq = max(app.seq, int(str(row["id"])[1:]))
+        made.append((slot, row))
+    app.seq = max(app.seq, int(again.get("seq") or 0))
+    left = app.budget_left()
+    for slot, row in made:
+        if left is not None:
+            slot.ui.args.budget = round(max(left, 0.01), 4)
+        sid = str(row.get("session") or "")
+        if sid and find_session(slot.ui.repo, sid) is None:  # stopped before Claude Code saved anything
+            sid = ""
+        slot.ui.session_id = sid or None  # known before the engine says it: a second restart must not lose the conversation
+        slot.task = asyncio.ensure_future(app.run_slot(slot, sid or None, False, row))
+    return [slot for slot, _ in made]
+
+
+def after_restart(slot: "GuiSlot", row: dict[str, Any]) -> None:
+    """The first lines in a conversation after the restart (called once its history is on the page)."""
+    if row.get("cut"):
+        console.print(T("[yellow]⏸ The restart after the update stopped Claude here.[/] [dim]Type 'continue' to carry on.[/]",
+                        "[yellow]⏸ Mulai ulang sesudah update menghentikan Claude di sini.[/] [dim]Ketik 'lanjutkan' untuk meneruskan.[/]"))
+    if not slot.ui.slot_title:
+        slot.ui.slot_title = str(row.get("title") or "")
+    if row.get("unsent"):
+        slot.hub.emit("prefill", {"text": "\n\n".join(str(x) for x in row["unsent"]), "again": True})
 STDIN_MAX = 1_000_000  # batas isi pipe yang ikut dikirim ke Claude di mode -p (karakter)
 
 
@@ -20062,7 +20532,8 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
             sys.exit(T("--queue can't be combined with -p or --gui.", "--queue tidak bisa digabung dengan -p atau --gui."))
         resolve_api_key()
         sys.exit(run_queue_file(args, repo))
-    args.worktree_info = None
+    again = take_handoff() if args.gui else {}  # the GUI restarted itself after an update
+    args.worktree_info = again.get("worktree")
     if args.worktree is not None:
         if not shutil.which("git"):
             sys.exit(T("--worktree needs git.", "--worktree butuh git."))
@@ -20146,7 +20617,7 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
     ui: UI | None = None
     try:
         if args.gui:
-            ui = run_gui(repo, args, resume_id, continue_last)
+            ui = run_gui(repo, args, resume_id, continue_last, again)
         else:
             ui = UI(repo, args)
             ui_ref.append(ui)

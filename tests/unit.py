@@ -2501,7 +2501,7 @@ check("DOC2 both guides list every command", not _missing, _missing)
 _opts = set(_re.findall(r'add_argument\((?:"-\w", )?"(--[a-z-]+)"', (_root / "src/90_main.py").read_text(encoding="utf-8")))
 _missing = [(n, o) for n, t in _guides.items() for o in _opts if not _re.search(r"^\| .*`(?:-\w`, `)?(?:--doctor )?" + o + r"[ `]", t.split("### A. ")[1].split("### B. ")[0], _re.M)]
 check("DOC3 both guides list every command-line option", len(_opts) > 25 and not _missing, _missing)
-_internal = {"CCMINI_BOOTSTRAPPED", "CCMINI_INSTALLER", "CCMINI_LAUNCHER", "CCMINI_PASTE_OUT", "CCMINI_SESSION_FILE", "CCMINI_CLIPBOARD_IMAGE"}
+_internal = {"CCMINI_BOOTSTRAPPED", "CCMINI_INSTALLER", "CCMINI_LAUNCHER", "CCMINI_PASTE_OUT", "CCMINI_SESSION_FILE", "CCMINI_CLIPBOARD_IMAGE", "CCMINI_RESTART"}
 _vars = set().union(*(_re.findall(r'"(CCMINI_[A-Z_]+)"', f.read_text(encoding="utf-8")) for f in (_root / "src").glob("*.py"))) - _internal
 _missing = [(n, v) for n, t in _guides.items() for v in _vars if v not in t.split("### E. ")[1]]
 check("DOC4 both guides list every CCMINI_ variable", len(_vars) > 25 and not _missing, _missing)

@@ -285,7 +285,8 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
             sys.exit(T("--queue can't be combined with -p or --gui.", "--queue tidak bisa digabung dengan -p atau --gui."))
         resolve_api_key()
         sys.exit(run_queue_file(args, repo))
-    args.worktree_info = None
+    again = take_handoff() if args.gui else {}  # the GUI restarted itself after an update
+    args.worktree_info = again.get("worktree")
     if args.worktree is not None:
         if not shutil.which("git"):
             sys.exit(T("--worktree needs git.", "--worktree butuh git."))
@@ -369,7 +370,7 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
     ui: UI | None = None
     try:
         if args.gui:
-            ui = run_gui(repo, args, resume_id, continue_last)
+            ui = run_gui(repo, args, resume_id, continue_last, again)
         else:
             ui = UI(repo, args)
             ui_ref.append(ui)
