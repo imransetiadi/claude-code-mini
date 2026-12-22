@@ -19,6 +19,8 @@ It checks that everything is in place and publishes the release with this sectio
 - **Installing on a Mac with an Intel processor.** One library no longer has a ready-made package for those Macs, so the
   installation compiled it: over ten minutes without a word, and impossible without a Rust compiler. Now it takes the newest
   version that is ready-made.
+- **`--host 0.0.0.0` on a Mac no longer makes macOS ask "Allow Python to find devices on local networks?"**. The app never
+  looks for devices; it only looked up the Mac's own address in a way that counts as that.
 - **Error messages on a phone are a readable card below the top bar.** They were half as wide as the screen, up to six lines
   high, and covered the buttons of a permission card. Longer notices use the full width too.
 

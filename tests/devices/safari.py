@@ -37,7 +37,10 @@ def why():
         t = (OUT / f).read_text().splitlines() if (OUT / f).exists() else ["(none)"]; print("  ", f, len(t), [x[:200] for x in t[-4:]], flush=True)
     for f in sorted(OUT.glob("home/.local/share/claude-code-mini/logs/*.log")): print("  ", f.name, f.read_text()[-1500:], flush=True)
     print("   serve:", (SHOTS / f"serve-{sys.argv[1]}.log").read_text()[-600:], flush=True)
-def el(css): return d.find_element(By.CSS_SELECTOR, css)
+class Tap:  # the bubble with a Safari tip covers the Send button in the simulator, and real taps take a minute there
+    def __init__(self, css): self.css = css
+    def click(self): d.execute_script("const e=document.querySelector(arguments[0]);e.focus();e.click()", self.css)
+def el(css): return Tap(css) if IOS else d.find_element(By.CSS_SELECTOR, css)
 def step(name, f):
     try: f()
     except Exception as e:
@@ -60,7 +63,6 @@ def look():
     d.execute_script("document.body.innerHTML='<h1 style=color:red>only this</h1>'"); time.sleep(2); shot("look-only-heading")
     d.get(info["url"]); time.sleep(4); d.set_window_size(1000, 650); time.sleep(2); shot("look-again-resized"); d.save_screenshot(str(SHOTS / "mac-00-from-the-driver.png"))
     subprocess.run(["osascript", "-e", 'tell application "Safari" to activate']); time.sleep(2); shot("look-activated")
-if not IOS: step("look", look)
 def fill(css, text):
     if IOS: d.execute_script("const e=document.querySelector(arguments[0]);e.focus();e.value=arguments[1];e.dispatchEvent(new Event('input',{bubbles:true}))", css, text)
     else: el(css).send_keys(text)
@@ -81,16 +83,20 @@ def three():
     d.execute_script("document.activeElement.blur()"); time.sleep(2); view("keyboard closed"); shot("keyboard-closed")
 step("long", three)
 def four():
-    el("#sidetoggle").click(); time.sleep(1.5); shot("history"); el("#sesssearch").click(); time.sleep(2); view("history search"); shot("history-search")
+    (None if d.execute_script("return document.body.classList.contains('side-open')") else el("#sidetoggle").click()); time.sleep(1.5); shot("history"); el("#sesssearch").click(); time.sleep(2); view("history search"); shot("history-search")
     d.execute_script("document.activeElement.blur()"); time.sleep(1); view("after search"); (el("#sidehide").click() if IOS else None)
     time.sleep(1); el("#gitbtn").click(); time.sleep(2); shot("changes"); el("#chgclose").click(); time.sleep(1); el("#morebtn").click(); time.sleep(1); shot("more"); el("#morebtn").click()
     el("#setbtn").click(); time.sleep(1); shot("settings"); el("#setbtn").click()
 step("panels", four)
+PNG = "iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mP8z8BQz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC"
+def chips(): return d.execute_script("return document.getElementById('chips').innerText")
 def five():
-    png = OUT / "red.png"; import base64; png.write_bytes(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mP8z8BQz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC"))
-    if not IOS: d.execute_script("document.getElementById('fileinput').hidden=false"); el("#fileinput").send_keys(str(png)); d.execute_script("document.getElementById('fileinput').hidden=true")
-    else: d.execute_script("const b=Uint8Array.from(atob(arguments[0]),c=>c.charCodeAt(0));const dt=new DataTransfer();dt.items.add(new File([b],'foto.png',{type:'image/png'}));const f=document.getElementById('fileinput');f.files=dt.files;f.dispatchEvent(new Event('change'))", __import__("base64").b64encode(png.read_bytes()).decode())
-    wait("document.querySelectorAll('.chip').length"); time.sleep(2); view("attached"); shot("attached"); send("[[readatt:]]"); wait("[...document.querySelectorAll('.reply .md')].some(x=>/DIBACA/.test(x.textContent))"); time.sleep(1); shot("attachment-read")
+    if not IOS:
+        import base64; png = Path.home() / "Downloads" / "red.png"; png.parent.mkdir(exist_ok=True); png.write_bytes(base64.b64decode(PNG))
+        d.execute_script("document.getElementById('fileinput').hidden=false"); el("#fileinput").send_keys(str(png)); d.execute_script("document.getElementById('fileinput').hidden=true"); time.sleep(3)
+        print("chosen by the driver:", repr(chips()), flush=True); d.execute_script("document.querySelectorAll('#chips button').forEach(b=>b.click())")
+    d.execute_script("const b=Uint8Array.from(atob(arguments[0]),c=>c.charCodeAt(0));const dt=new DataTransfer();dt.items.add(new File([b],'foto.png',{type:'image/png'}));const f=document.getElementById('fileinput');f.files=dt.files;f.dispatchEvent(new Event('change'))", PNG)
+    time.sleep(3); print("made in the page:", repr(chips()), flush=True); shot("attached"); send("[[readatt:]]"); wait("[...document.querySelectorAll('.reply .md')].some(x=>/DIBACA/.test(x.textContent))", 20); time.sleep(1); shot("attachment-read")
 step("attach", five)
 print("errors", d.execute_script("return JSON.stringify(window.__err)"))
 if IOS:
@@ -100,4 +106,15 @@ if IOS:
         subprocess.run(["xcrun", "simctl", "launch", dev, "com.apple.mobilesafari"], capture_output=True); t = time.time()
         ok = wait("[...document.querySelectorAll('.reply .md')].some(x=>/written while away/.test(x.textContent))", 45); print("back from another app: answer visible", ok, round(time.time() - t, 1), "s"); shot("back")
     step("away", six)
-d.quit(); os.kill(info["pid"], 2); time.sleep(2); srv.kill()
+d.quit()
+if IOS:  # a normal Safari tab, a real tap, and what the on-screen keyboard leaves of the page
+    dev = os.environ["UDID"]; run = lambda *a: print("  ", a[0], subprocess.run(a, capture_output=True, text=True).stdout.strip()[-300:], flush=True)
+    run("xcrun", "simctl", "openurl", dev, info["url"]); time.sleep(12); shot("tab")
+    pos = subprocess.run(["osascript", "-e", 'tell application "Simulator" to activate', "-e", 'delay 1', "-e", 'tell application "System Events" to tell process "Simulator" to get {position, size} of window 1'], capture_output=True, text=True); print("window", pos.stdout, pos.stderr)
+    try:
+        x, y, w, h = [int(v) for v in pos.stdout.replace(" ", "").strip().split(",")]; k = w / 402; top = y + h - 874 * k
+        for name, px, py in (("tip-closed", 365, 619), ("real-keyboard", 200, 646)):
+            run("cliclick", f"c:{round(x + px * k)},{round(top + py * k)}"); time.sleep(4); shot(name)
+        subprocess.run(["screencapture", "-x", str(SHOTS / "ios-99-the-whole-desktop.png")])
+    except Exception as e: print("no real tap", e)
+os.kill(info["pid"], 2); time.sleep(2); srv.kill()

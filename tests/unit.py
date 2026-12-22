@@ -502,6 +502,24 @@ check("V2 gnureadline terpisah dari library wajib dan hanya dari wheel (tanpa co
       not any("gnureadline" in x for x in ng.REQUIREMENTS) and len(pips) == 2
       and "--only-binary=:all:" in pips[1] and "gnureadline" in pips[1] and "gnureadline" not in pips[0], repr(pips))
 check("V3 a ready-made package goes before a newer one that has to be compiled (cryptography on Intel Macs)", "--prefer-binary" in pips[0], repr(pips[0]))
+
+# the addresses for a phone on a Mac: from ifconfig, without looking up the computer's name (macOS then asks "Allow Python to
+# find devices on local networks?")
+import socket as _sock
+class _Ifconfig:
+    returncode, stderr = 0, ""
+    stdout = ("lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384\n\tinet 127.0.0.1 netmask 0xff000000\n\tinet6 ::1 prefixlen 128\n"
+              "en0: flags=8863<UP,BROADCAST> mtu 1500\n\tinet6 fe80::1%en0 prefixlen 64\n\tinet 192.168.7.20 netmask 0xffffff00 broadcast 192.168.7.255\n"
+              "en5: flags=8863<UP,BROADCAST> mtu 1500\n\tinet 169.254.10.2 netmask 0xffff0000 broadcast 169.254.255.255\n"
+              "utun4: flags=8051<UP,POINTOPOINT> mtu 1280\n\tinet 100.101.102.103 --> 100.101.102.103 netmask 0xffffffff\n")
+_asked = []
+saved = (ng.subprocess.run, sys.platform, _sock.getaddrinfo, ng.tailscale_ip)
+ng.subprocess.run, sys.platform = lambda cmd, *a, **k: _Ifconfig(), "darwin"
+_sock.getaddrinfo, ng.tailscale_ip = lambda *a, **k: _asked.append(a) or [], lambda: ""
+got = ng.local_ips()
+ng.subprocess.run, sys.platform, _sock.getaddrinfo, ng.tailscale_ip = saved
+check("V4 a Mac's addresses for a phone come from ifconfig, without looking up its name",
+      got[-2:] == ["192.168.7.20", "100.101.102.103"] and not any(x.startswith(("127.", "169.254.")) for x in got) and not _asked, repr((got, _asked)))
 print("\nFAILS (optional deps):", fails or "none")
 
 # ============ W) API key: --set-key / rotate ============
