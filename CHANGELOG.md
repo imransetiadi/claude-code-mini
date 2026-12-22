@@ -57,7 +57,7 @@ the iPhone Simulator, and Safari and Terminal on macOS.
   address in the terminal, pointed to `127.0.0.1`, where nothing was listening. An address that isn't this computer's is now
   named as such, with the right ones, instead of "no free port".
 - **New answers after the phone's screen was off.** The page kept saying "connected" on a connection that was long dead and
-  showed nothing new until it was reloaded. Now it connects again within about two seconds after you come back, or after a
+  showed nothing new until it was reloaded. Now it connects again within a few seconds after you come back, or after a
   change from Wi-Fi to mobile data, and you stay at the place where you were reading.
 - **The message box stays above the on-screen keyboard**, with the top bar and the conversation still in view.
 - **Enter on an on-screen keyboard starts a new line**, because there is no Shift+Enter there. The arrow button sends.

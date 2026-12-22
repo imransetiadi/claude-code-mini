@@ -15,7 +15,13 @@ opt = Options()
 if IOS:
     opt.set_capability("platformName", "iOS"); opt.set_capability("safari:useSimulator", True); opt.set_capability("safari:deviceType", "iPhone")
     if os.environ.get("UDID"): opt.set_capability("safari:deviceUDID", os.environ["UDID"])
-d = webdriver.Safari(options=opt); d.set_script_timeout(60)
+if IOS: subprocess.run(["xcrun", "simctl", "openurl", os.environ["UDID"], "http://127.0.0.1:1/"], capture_output=True); time.sleep(60)
+for left in (3, 2, 1, 0):  # the first start of Safari in a cold simulator takes longer than the driver waits
+    try: d = webdriver.Safari(options=opt); break
+    except Exception as e:
+        print("no session yet", left, str(e)[:120], flush=True); time.sleep(20)
+        if not left: raise
+d.set_script_timeout(60)
 print("capabilities", {k: v for k, v in d.capabilities.items() if "ersion" in k or "ame" in k})
 n = 0
 def shot(name):

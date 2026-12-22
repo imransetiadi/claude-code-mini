@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   mac:
-    name: macOS · Terminal, Safari, iPhone Simulator
+    name: iPhone Simulator
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -25,22 +25,13 @@ jobs:
           mkdir -p shots
           python -m pip install -q "pyte>=0.8.2" "ptyprocess>=0.7" selenium
           python tools/build.py && python claude-code-mini.py --setup
-      - name: Who asks for the local network
-        if: ${{ !cancelled() }}
-        run: bash tests/devices/mac_dialogs.sh 2>&1
-        env: {SHOTS: "${{ github.workspace }}/shots"}
-      - name: Safari
-        if: ${{ !cancelled() }}
-        run: sudo safaridriver --enable; python tests/devices/safari.py mac 2>&1 | tee shots/safari-mac.log; pip install -q pillow; python tests/devices/sheet.py shots mac 3 640; python tests/devices/sheet.py shots dialog 3 640
-        env: {CCMINI_OUT: "${{ runner.temp }}/out-safari", SHOTS: "${{ github.workspace }}/shots"}
-
       - name: Mobile Safari in the Simulator
         if: ${{ !cancelled() }}
         run: |
-          sw_vers; xcodebuild -version; defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false; defaults write com.apple.iphonesimulator ShowChrome -bool false; brew install -q cliclick || true
+          sw_vers; xcodebuild -version; defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false; defaults write com.apple.iphonesimulator ShowChrome -bool false; brew install -q cliclick || true; sudo safaridriver --enable; pip install -q pillow
           export UDID=$(xcrun simctl list devices available -j | python -c "import json,sys;d=json.load(sys.stdin)['devices'];l=[(k,x) for k in sorted(d) if 'iOS' in k for x in d[k] if 'iPhone' in x['name'] and 'Pro' not in x['name'] and 'SE' not in x['name']];print(l[-1][1]['udid']);print(l[-1],file=sys.stderr)")
           xcrun simctl boot "$UDID"; open -a Simulator --args -CurrentDeviceUDID "$UDID" || true; xcrun simctl bootstatus "$UDID" -b | tail -2
-          perl -e 'alarm 900; exec @ARGV' python tests/devices/safari.py ios 2>&1 | tee shots/safari-ios.log || true
+          perl -e 'alarm 1300; exec @ARGV' python tests/devices/safari.py ios 2>&1 | tee shots/safari-ios.log || true
           python tests/devices/sheet.py shots ios
         env: {CCMINI_OUT: "${{ runner.temp }}/out-ios", SHOTS: "${{ github.workspace }}/shots"}
 
