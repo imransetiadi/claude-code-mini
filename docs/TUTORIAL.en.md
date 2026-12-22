@@ -484,8 +484,8 @@ Everything works as in the terminal; only the presentation differs:
   its number), tick several where it says `pick one or more`, or type your own answer under `Other`, then click
   **Send answer**. A single question with one choice is sent as soon as you click. **Let Claude decide** hands the
   choice back to Claude (section 6.7).
-- **New version.** When a newer version is on GitHub, a strip at the top of the page says so, with a button that
-  copies the `claude-code-mini --update` command (section 17).
+- **New version.** When a new version is released, a strip at the top of the page says so, with an **Update now** button
+  (section 17). To look for one yourself: **⋯ > Check for updates**.
 - **Bottom bar.** One button summarizing the model and permission mode (e.g. `Sonnet 5.6 · auto-accept edits`); click
   it to change the permission mode, model, effort and language (sections 10 and 3.6). Next to it: context usage,
   cost, goal, and background tasks.
@@ -1395,7 +1395,19 @@ don't share it, and don't combine it with `--yolo`. Host names other than this c
 protection); add a Tailscale MagicDNS name with `--allow-host name.tailnet.ts.net` to use it.
 
 The address is also shown as a QR code to scan with your phone, in the terminal (`CCMINI_NO_QR=1` hides it) and under
-**⋯ → Open on your phone**.
+**⋯ → Open on your phone**. On the computer itself the window opens as usual.
+
+If the page doesn't open on the phone: check that the phone is on the same Wi-Fi (or that Tailscale is on). On Windows,
+when the firewall asks about Python the first time, choose **Allow** for private networks.
+
+What is different on a phone:
+
+- **Enter on the on-screen keyboard** starts a new line; the arrow button sends the message.
+- **The screen turning off, or a change of network,** doesn't stop Claude. When you open the page again it reconnects by
+  itself and shows what happened in the meantime.
+- **The microphone button is hidden** on an `http://` address with an IP number, because browsers only allow the
+  microphone on `https` or `localhost`. Use the microphone key of the phone's keyboard.
+- **Notifications** while the page isn't open: set them up with `/notify` (section 22), for example through the ntfy app.
 
 ## 17. Updating and uninstalling
 
@@ -1405,9 +1417,20 @@ Updating to the newest version takes one command:
 claude-code-mini --update
 ```
 
-It downloads the latest `claude-code-mini.py` from GitHub into the install folder, then updates the libraries
-(including the Claude Code engine) as `--setup` does. Windows of claude-code-mini that are open can stay open, but they
-keep using the old version until you close and reopen them.
+It downloads `claude-code-mini.py` from the newest [release](https://github.com/imransetiadi/claude-code-mini/releases) on
+GitHub into the install folder, then updates the libraries (including the Claude Code engine) as `--setup` does. Windows of
+claude-code-mini that are open can stay open, but they keep using the old version until you close and reopen them.
+
+Before anything is replaced, the file has to match the SHA-256 checksum that GitHub has for that release. That catches a
+download that was cut off or changed on the way. It doesn't protect against someone who can publish releases in this
+repository, because the checksum comes from the same place. The installers check the file in the same way.
+
+**In the GUI**, the strip at the top of the page (or **⋯ > Check for updates**) does the same with a button. You can keep
+working while it installs. Then choose **Restart now**, or **Restart when Claude is done**: the app starts again on the same
+address, the page reloads by itself, and your open conversations and unsent text come back. If you restart while Claude is
+working, that answer is interrupted; its conversation comes back with your message ready to send again. A new version that
+doesn't start is not switched to. On Windows, `--update` may ask you to close the app first when library files are in use; it
+says so, and the installed version stays as it was.
 
 **Going back.** Every update keeps the version it replaces, with the exact library versions it used. If the new one gives you
 trouble:
@@ -1423,8 +1446,7 @@ nothing; name the version you want, as in the second line.
 
 You don't have to check by hand: about twice a day claude-code-mini looks at GitHub in the background. When a newer
 version is out, it prints `⬆ A new version of claude-code-mini is available. Update with:  claude-code-mini --update`
-when it starts, and the GUI shows a strip at the top of the page with a button that copies the command. Turn the
-check off with `CCMINI_NO_UPDATE_CHECK=1`.
+when it starts, and the GUI shows the strip at the top of the page. Turn the check off with `CCMINI_NO_UPDATE_CHECK=1`.
 
 Running the installer command again ([section 3.0](#30-the-fastest-way-the-one-command-installer)) works too.
 
@@ -1510,6 +1532,55 @@ Keys are only ever shown masked: the `sk-ant-` prefix and the last 4 characters.
 Once the new key works, delete the old one on the [API keys](https://platform.claude.com/settings/keys) page. For
 scripts: without a terminal, `--set-key` reads the key from its input, for example
 `claude-code-mini --set-key < new-key.txt`.
+
+### 17.2 Back up, or move to another computer
+
+```bash
+claude-code-mini --backup                 # a file in your home folder
+claude-code-mini --backup ~/usb/          # or in this folder, or under this name
+```
+
+This saves your settings, saved prompts, cost record and conversations in one file,
+`claude-code-mini-backup-DATE.zip`. In the GUI it is under **⋯ > Back up and restore**, where you can also choose which
+projects' conversations go in.
+
+**What isn't in it**, because the file would then work like a password:
+
+- your API key. On the other computer, save it with `claude-code-mini --set-key` (section 17.1);
+- the phone notification address (`/notify`);
+- MCP servers: they are in each project's `.mcp.json`, often with a token.
+
+Keys and tokens inside conversations are taken out as well when they have a known form (Anthropic, OpenAI, GitHub, GitLab,
+Slack, AWS, Google, npm, Telegram, private keys), and claude-code-mini says how many. It can't recognize every secret, and
+conversations hold what you typed and parts of your files, so keep the backup to yourself. Your project files, attachments
+and the file versions for `/rewind` are not in it either.
+
+On the other computer, install claude-code-mini and restore the file:
+
+```bash
+claude-code-mini --restore ~/Downloads/claude-code-mini-backup-2026-12-22-1800.zip
+```
+
+It first shows what is in the file and asks. **Nothing that is there already is deleted or replaced:**
+
+- a conversation that is already there is skipped, or gets the messages it lacks. When both sides went on in their own way,
+  the backup's becomes a second conversation with "(backup)" in its title;
+- a setting that is different there stays, unless you choose the backup's. Settings that make Claude ask less
+  (`/guard off`, auto mode) or that run a command (`/statusline`) are each asked about;
+- a saved prompt with the same name comes beside yours.
+
+Restore only files you made yourself: Claude reads a restored conversation when you continue it. Close conversations that
+are open in another window first.
+
+**Projects in another place.** Conversations belong to a folder. A project in your home folder is looked for at the same
+place in the new home folder, also between Windows, macOS and Linux. Is it somewhere else? The GUI has a box for each
+project; in the terminal, say it with `--map`, as often as needed:
+
+```bash
+claude-code-mini --restore backup.zip --map "C:\Users\dana\code=/home/dana/projects"
+```
+
+A folder above the projects is enough, and an empty new folder (`--map "/old/app="`) leaves that project out.
 
 ## 18. Troubleshooting
 
@@ -1823,7 +1894,9 @@ the prompt cache and roughly what that saved.
   own viewer.
 - **Formulas, diagrams and HTML previews**: `$E=mc^2$` and `$$…$$` in an answer are drawn as formulas, a ` ```mermaid `
   block as a diagram, and a ` ```html ` block gets a **Preview** button that shows the page in a sealed frame without
-  network access. The formula and diagram libraries come from cdn.jsdelivr.net; offline, the code is shown instead.
+  network access. The formula and diagram libraries (KaTeX and Mermaid) are downloaded once, when you install or update,
+  so this works without internet. If that download failed, the GUI tries again when an answer needs them, and shows the code
+  until then.
 - **Line numbers from the keyboard**: in a diff or the file viewer, Tab to a line number, move with ↑/↓ (Page
   Up/Down, Home, End), and press Enter to reference that line.
 - **Voice input**: the microphone button dictates into the message box, in the interface language. It uses the
@@ -1849,7 +1922,8 @@ usage: claude-code-mini [-h] [--model MODEL]
                         [--on-limit {auto,manual,ask}] [--lang {en,id}] [--yolo]
                         [--no-guard] [-c] [-r [SESSION_ID]] [-p PROMPT] [--queue FILE]
                         [--output-format {text,json}] [--buffer-mb BUFFER_MB] [--setup]
-                        [--update] [--rollback [VERSION]] [--set-key] [--doctor]
+                        [--update] [--rollback [VERSION]] [--backup [FILE]]
+                        [--restore FILE] [--map OLD=NEW] [--set-key] [--doctor]
                         [--bundle] [--user-settings] [--version] [--app] [--remove-app]
                         [--gui] [--port PORT] [--no-browser] [--host ADDRESS]
                         [--allow-host NAME] [-w [NAME]]
@@ -1873,8 +1947,11 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `--output-format json` | `-p` mode: the result as one JSON object on stdout (section 13) |
 | `--buffer-mb MB` | the tool-output size limit (default: 64) |
 | `--setup` | install/update the libraries and the `claude-code-mini` command |
-| `--update` | download the newest version from GitHub, then update the libraries (section 17) |
+| `--update` | install the newest release from GitHub, then update the libraries (section 17) |
 | `--rollback [VERSION]` | go back to the version from before the last update, or to one release (section 17) |
+| `--backup [FILE]` | save settings, saved prompts and conversations in one file, without the API key (section 17.2) |
+| `--restore FILE` | put a backup back, also on another computer; shows what is in it and asks first (section 17.2) |
+| `--map OLD=NEW` | with `--restore`: conversations of the folder OLD belong to the folder NEW here (section 17.2) |
 | `--set-key` | save or replace the API key; checked with Anthropic first, never shown on screen (section 17.1) |
 | `--doctor` | check the installation end to end and show how to fix what is wrong (section 18) |
 | `--doctor --bundle` | the same, then save its output and the logs to a zip file for a bug report (section 18) |
@@ -1970,6 +2047,9 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `~/.local/share/claude-code-mini/venv/` | libraries: claude-agent-sdk (with the Claude Code engine), rich, prompt_toolkit |
 | `~/.local/share/claude-code-mini/uploads/` | attachments from the GUI (deleted after 14 days) |
 | `~/.local/share/claude-code-mini/update-check.json` | the result of the last version check |
+| `~/.local/share/claude-code-mini/update.log`, `update.lock` | what the last update from the GUI printed; keeps two updates from running at once |
+| `~/.local/share/claude-code-mini/lib/` | KaTeX and Mermaid, for formulas and diagrams without internet |
+| `~/.local/share/claude-code-mini/backup-tmp/` | backups on their way to or from the browser (deleted after a day) |
 | `~/.local/share/claude-code-mini/previous/` | the version before the last update, for `--rollback` (section 17) |
 | `~/.local/share/claude-code-mini/usage.jsonl` | cost per turn for `/cost` (time, cost, tokens, model, folder) |
 | `~/.local/share/claude-code-mini/logs/` | event log (no message content; API keys masked) for tracking down problems (section 18) |
@@ -2023,8 +2103,9 @@ For the installer and `--update`:
 
 | Variable | What it does |
 |---|---|
-| `CCMINI_REF` | the branch, tag or commit to download (default: `main`) |
+| `CCMINI_REF` | a release to install, such as `v1.7.0` (default: the newest one). A branch or commit, such as `main`, also works; there is no checksum for those |
 | `CCMINI_REPO` | the GitHub repository to download from, for a fork (default: `imransetiadi/claude-code-mini`) |
+| `CCMINI_GITHUB` | another server with the same addresses as github.com, such as a mirror in your company; its API is expected under `/api` |
 | `CCMINI_PYTHON` | installer only: the Python to use (full path), instead of looking for one |
 | `CCMINI_NEW_KEY=1` | installer only: ask for an API key even if one is saved |
 | `CCMINI_SOURCE` | installer only: install this local `claude-code-mini.py` instead of downloading it |

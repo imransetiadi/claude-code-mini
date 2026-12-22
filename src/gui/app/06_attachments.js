@@ -83,7 +83,7 @@ function addFiles(files) {
 let lightboxOpener = null;
 function closeLightbox() {
   $("lightbox").classList.remove("on");
-  if (lightboxOpener && document.contains(lightboxOpener)) lightboxOpener.focus(); else input.focus();
+  if (lightboxOpener && document.contains(lightboxOpener)) lightboxOpener.focus(); else backToBox();
   lightboxOpener = null;
 }
 function showImage(src, name) {

@@ -79,9 +79,11 @@ import contextlib
 import contextvars
 import copy
 import difflib
+import errno
 import html as htmllib
 import inspect
 import io
+import itertools
 import json
 import logging
 import os
@@ -999,6 +1001,7 @@ def setup() -> None:
         print(T("  Windows that are still open keep using the old version: close and reopen them.",
                 "  Jendela yang masih terbuka tetap memakai versi lama: tutup lalu buka lagi."))
     setup_desktop_app()  # ikon aplikasi (05_desktop_app.py)
+    setup_libs()  # KaTeX and Mermaid (03_page_libs.py)
     if WINDOWS:
         windows_engine_notes()
     if os.environ.get("CCMINI_INSTALLER"):  # install.sh / install.ps1 mengurus PATH, API key dan pesan penutupnya
@@ -1035,8 +1038,8 @@ def setup() -> None:
 
 
 # Versi rilis (GitHub Releases, tag vX.Y.Z, CHANGELOG.md). Dinaikkan saat rilis; workflow release memastikan tag dan
-# angka ini sama. --update tetap membandingkan isi file (sha), jadi perbaikan di main juga sampai ke user.
-VERSION = "1.6.2"
+# angka ini sama. --update dan pemberitahuan versi baru hanya melihat rilis (02_update.py).
+VERSION = "1.7.0"
 GITHUB_REPO = "imransetiadi/claude-code-mini"
 UPDATE_FILE = DATA_DIR / "update-check.json"
 
@@ -1119,229 +1122,6 @@ def blob_sha(data: bytes) -> str:
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
-def update_self() -> None:
-    """--update: unduh claude-code-mini.py terbaru dari GitHub ke folder instalasi, lalu jalankan --setup dengan
-    versi itu (library ikut diperbarui). Hanya memakai library bawaan Python, seperti --setup."""
-    import ast
-    import json
-    import urllib.request
-
-    setup_windows_console()
-    repo = os.environ.get("CCMINI_REPO") or GITHUB_REPO
-    ref = os.environ.get("CCMINI_REF") or "main"
-    url = f"https://raw.githubusercontent.com/{repo}/{ref}/claude-code-mini.py"
-    print(T(f"→ Downloading the latest claude-code-mini.py ({ref}) …",
-            f"→ Mengunduh claude-code-mini.py terbaru ({ref}) …"), flush=True)
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": "claude-code-mini"})
-        with http_open(req, 60) as r:
-            data = r.read()
-        ast.parse(data.decode("utf-8"))
-        if b"def bootstrap" not in data:
-            raise ValueError(T("not claude-code-mini.py", "bukan claude-code-mini.py"))
-    except Exception as e:
-        _say("✗", T(f"Couldn't fetch the latest version from {url}: {e}",
-                    f"Gagal mengambil versi terbaru dari {url}: {e}"), "red")
-        sys.exit(1)
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    dst = DATA_DIR / "claude-code-mini.py"
-    new_sha = blob_sha(data)
-    if dst.exists() and blob_sha(dst.read_bytes()) == new_sha:
-        _say("✓", T("Already up to date. Libraries are still checked and updated.",
-                    "Sudah versi terbaru. Library tetap diperiksa dan diperbarui."), "green")
-    else:
-        stage_previous()
-        replace_app(data)
-        _say("✓", T("claude-code-mini updated to the latest version.",
-                    "claude-code-mini diperbarui ke versi terbaru."), "green")
-    with contextlib.suppress(OSError):
-        UPDATE_FILE.write_text(json.dumps({"checked": time.time(), "remote": new_sha}), encoding="utf-8")
-    sys.exit(subprocess.call([sys.executable, str(dst), "--setup"], env={**os.environ, "CCMINI_LANG": LANG}))
-
-
-# ---------------------------------------------------------------- the version before the last update (--rollback)
-# previous/       the app file and library versions from before the last update that changed something
-# previous-next/  the same, taken when an update starts; becomes previous/ when that update is done. When an update fails
-#                 halfway it stays, so --rollback goes back to what worked, not to something half new.
-# rolled-back/    the version that --rollback installed. 1.5.0 and older don't keep what their --update replaces, so the
-#                 --setup of the newer version takes it from here.
-PREVIOUS_DIR = DATA_DIR / "previous"
-PREVIOUS_NEXT = DATA_DIR / "previous-next"
-ROLLED_BACK = DATA_DIR / "rolled-back"
-REPLACED_FILE = DATA_DIR / ".claude-code-mini.py.old"  # left by the installers, which replace the app before --setup runs
-LIBRARIES = {"sdk": "claude-agent-sdk", "rich": "rich", "prompt_toolkit": "prompt_toolkit"}
-
-
-def app_version(data: bytes) -> str:
-    m = re.search(rb'^VERSION = "([\w.-]{1,40})"', data, re.M)
-    return m.group(1).decode() if m else "?"
-
-
-def describe_version(info: dict[str, str]) -> str:
-    return f"{info.get('version') or '?'}, claude-agent-sdk {info.get('sdk') or '?'}"
-
-
-def installed_state() -> tuple[bytes, dict[str, str]]:
-    """The installed app file and its library versions; (b"", {}) when nothing is installed yet."""
-    app = DATA_DIR / "claude-code-mini.py"
-    try:
-        data = app.read_bytes()
-    except OSError:
-        return b"", {}
-    facts = install_facts()
-    return data, {"version": app_version(data), "sha": blob_sha(data), **{k: facts.get(k, "") for k in LIBRARIES}}
-
-
-def write_state(folder: Path, data: bytes, info: dict[str, str]) -> None:
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / "claude-code-mini.py").write_bytes(data)
-    (folder / "versions.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")  # last: a state is complete with it
-
-
-def read_state(folder: Path) -> tuple[bytes, dict[str, str]]:
-    try:
-        info = json.loads((folder / "versions.json").read_text(encoding="utf-8"))
-        data = (folder / "claude-code-mini.py").read_bytes()
-    except (OSError, ValueError):
-        return b"", {}
-    return (data, {str(k): str(v) for k, v in info.items()}) if isinstance(info, dict) and info.get("sha") == blob_sha(data) else (b"", {})
-
-
-def stage_previous(replaced: bool = False) -> None:
-    """Before an update or --setup changes anything. One that was left by a failed update stays: it is the last state
-    that worked. replaced: the installed app file may be the new one already (--setup as the last step of --update)."""
-    with contextlib.suppress(OSError):
-        if not read_state(PREVIOUS_NEXT)[0]:
-            data, info = installed_state()
-            if REPLACED_FILE.is_file():
-                data = REPLACED_FILE.read_bytes()
-                info.update(version=app_version(data), sha=blob_sha(data))
-            elif replaced:
-                old, old_info = read_state(ROLLED_BACK)
-                if old and old_info["sha"] != info.get("sha"):
-                    data, info = old, old_info
-            if data and info.get("sdk"):
-                write_state(PREVIOUS_NEXT, data, info)
-        REPLACED_FILE.unlink(missing_ok=True)
-
-
-def commit_previous() -> str:
-    """After a successful update: what was there before becomes the version --rollback goes back to. Returns what was
-    kept, or "" when nothing changed (then the older one stays)."""
-    shutil.rmtree(ROLLED_BACK, ignore_errors=True)
-    data, info = read_state(PREVIOUS_NEXT)
-    if not data:
-        return ""
-    try:
-        if installed_state()[1] == info:
-            info = {}
-        else:
-            write_state(PREVIOUS_DIR, data, info)
-        shutil.rmtree(PREVIOUS_NEXT, ignore_errors=True)
-    except OSError:
-        return ""
-    return describe_version(info) if info else ""
-
-
-def kept_state(now: dict[str, str]) -> tuple[bytes, dict[str, str]]:
-    """What --rollback goes back to: the version from before an update that failed halfway, otherwise the one from before
-    the last update. Never what is installed now (`now`): going back to that would change nothing."""
-    for folder in (PREVIOUS_NEXT, PREVIOUS_DIR):
-        data, info = read_state(folder)
-        if data and info != now:
-            return data, info
-    return b"", {}
-
-
-def replace_app(data: bytes) -> None:
-    """The installed app file, all at once: a full disk or a missing permission leaves the old one as it was."""
-    app, tmp = DATA_DIR / "claude-code-mini.py", DATA_DIR / ".claude-code-mini.py.new"
-    try:
-        tmp.write_bytes(data)
-        os.replace(tmp, app)
-    except OSError as e:
-        with contextlib.suppress(OSError):
-            tmp.unlink(missing_ok=True)
-        _say("✗", T(f"Couldn't write {app}: {e}. claude-code-mini itself wasn't changed; free up space or check the folder's "
-                    "permissions, then try again.",
-                    f"Tidak bisa menulis {app}: {e}. claude-code-mini sendiri tidak berubah; kosongkan ruang disk atau cek izin "
-                    "foldernya, lalu coba lagi."), "red")
-        sys.exit(1)
-
-
-def rollback_hint() -> None:
-    if read_state(PREVIOUS_NEXT)[0]:
-        print(T("  The version that worked before is kept: claude-code-mini --rollback",
-                "  Versi yang tadinya jalan masih disimpan: claude-code-mini --rollback"))
-
-
-def pip_exact(info: dict[str, str]) -> bool:
-    """Exactly these library versions (only the ones that differ from what is installed)."""
-    have = install_facts()
-    want = [f"{name}=={info[k]}" for k, name in LIBRARIES.items() if info.get(k) and info[k] != have.get(k)]
-    if not want:
-        return True
-    print(T(f"→ Installing {', '.join(want)} …", f"→ Memasang {', '.join(want)} …"), flush=True)
-    return subprocess.run([str(VENV_PY), "-m", "pip", "install", "-q", "--disable-pip-version-check", *want]).returncode == 0
-
-
-def rollback(version: str = "") -> None:
-    """--rollback: back to the app and library versions from before the last update (run it again to undo that), or to
-    one release: --rollback 1.5.0. Only Python's own library, like --setup and --update."""
-    import urllib.request
-
-    setup_windows_console()
-    now, now_info = installed_state()
-    if not now:
-        _say("✗", T("claude-code-mini isn't installed yet (--setup), so there is no version to go back to.",
-                    "claude-code-mini belum terpasang (--setup), jadi belum ada versi untuk kembali."), "red")
-        sys.exit(1)
-    if version:
-        repo = os.environ.get("CCMINI_REPO") or GITHUB_REPO
-        url = f"https://raw.githubusercontent.com/{repo}/v{version}/claude-code-mini.py"
-        print(T(f"→ Downloading version {version} …", f"→ Mengunduh versi {version} …"), flush=True)
-        try:
-            with http_open(urllib.request.Request(url, headers={"User-Agent": "claude-code-mini"}), 60) as r:
-                data = r.read()
-            if b"def bootstrap" not in data:
-                raise ValueError(T("not claude-code-mini.py", "bukan claude-code-mini.py"))
-        except Exception as e:
-            _say("✗", T(f"Couldn't fetch version {version}: {e}", f"Versi {version} tidak bisa diambil: {e}"), "red")
-            print(T(f"  All versions: https://github.com/{repo}/releases", f"  Semua versi: https://github.com/{repo}/releases"))
-            sys.exit(1)
-        info = {"version": app_version(data), "sha": blob_sha(data)}  # its libraries aren't known: they stay as they are
-        if info["sha"] == now_info["sha"]:
-            _say("✓", T(f"Version {info['version']} is already installed; nothing was changed.",
-                        f"Versi {info['version']} memang sudah terpasang; tidak ada yang diubah."), "green")
-            sys.exit(0)
-    else:
-        data, info = kept_state(now_info)
-        if not data:
-            _say("!", T(f"No version other than the installed one ({now_info['version']}) is kept, so nothing was changed: an "
-                        "earlier version is kept at the next update. To get one release: claude-code-mini --rollback 1.5.0",
-                        f"Tidak ada versi lain yang tersimpan selain yang terpasang ({now_info['version']}), jadi tidak ada yang "
-                        "diubah: versi lama baru disimpan saat update berikutnya. Untuk mengambil satu rilis: "
-                        "claude-code-mini --rollback 1.5.0"), "yellow")
-            sys.exit(1)
-    if not pip_exact(info):
-        _say("✗", T("The libraries couldn't be installed (see above), so nothing was changed in claude-code-mini itself.",
-                    "Library-nya tidak bisa dipasang (lihat di atas), jadi claude-code-mini sendiri tidak diubah."), "red")
-        sys.exit(1)
-    replace_app(data)
-    if blob_sha(now) != info["sha"] or any(info.get(k) and info[k] != now_info.get(k) for k in LIBRARIES):
-        write_state(PREVIOUS_DIR, now, now_info)  # the way back again
-    shutil.rmtree(PREVIOUS_NEXT, ignore_errors=True)
-    with contextlib.suppress(OSError):
-        write_state(ROLLED_BACK, *installed_state())  # so the next update can be undone, whichever version runs it
-    f = install_facts()
-    _say("✓", T(f"claude-code-mini is back at version {info['version']} (claude-agent-sdk {f['sdk']}). Close and reopen windows that "
-                "are still running.",
-                f"claude-code-mini kembali ke versi {info['version']} (claude-agent-sdk {f['sdk']}). Tutup lalu buka lagi jendela "
-                "yang masih jalan."), "green")
-    print(T("  To the latest version again: claude-code-mini --update", "  Ke versi terbaru lagi: claude-code-mini --update"))
-    sys.exit(0)
-
-
 def install_facts() -> dict[str, str]:
     """Versi yang terpasang: script (awal sha blob git), library di venv, dan mesin Claude Code bawaan SDK."""
     facts = {"script": "", "sdk": "", "rich": "", "prompt_toolkit": "", "engine": ""}
@@ -1377,9 +1157,7 @@ def show_version() -> None:
 def doctor() -> None:
     """--doctor: periksa instalasi dari ujung ke ujung (versi, library, perintah, PATH, API key, koneksi) dan beri
     tahu cara memperbaiki yang bermasalah. Hanya library bawaan Python; tidak ada yang diubah."""
-    import json
     import platform
-    import urllib.request
 
     setup_windows_console()
     bad = warn = 0
@@ -1414,26 +1192,23 @@ def doctor() -> None:
 
     print("⚛ claude-code-mini --doctor")
     f = install_facts()
-    remote = ""
+    latest: dict[str, str] = {}
     offline = os.environ.get("CCMINI_NO_UPDATE_CHECK") or os.environ.get("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")
-    with contextlib.suppress(Exception):
-        if offline:
-            raise RuntimeError(T("version check disabled", "cek versi dimatikan"))
-        req = urllib.request.Request(
-            f"https://api.github.com/repos/{os.environ.get('CCMINI_REPO') or GITHUB_REPO}/contents/claude-code-mini.py"
-            f"?ref={os.environ.get('CCMINI_REF') or 'main'}",
-            headers={"User-Agent": "claude-code-mini", "Accept": "application/vnd.github+json"})
-        with http_open(req, 8) as r:
-            remote = str(json.load(r).get("sha") or "")
-    where = tilde(Path(__file__).resolve())
-    if remote and f["script"] and not remote.startswith(f["script"]):
-        row("!", T("Version", "Versi"), T(f"{VERSION} ({f['script']}, {where}) · a newer version is on GitHub",
-                                          f"{VERSION} ({f['script']}, {where}) · ada versi lebih baru di GitHub"),
+    if not offline:
+        with contextlib.suppress(Exception):
+            latest = release_info(timeout=8)
+    here = f"{VERSION} ({f['script'] or '?'}, {tilde(Path(__file__).resolve())})"
+    if latest and version_key(latest["version"]) > version_key(VERSION):
+        row("!", T("Version", "Versi"), T(f"{here} · version {latest['version']} is out", f"{here} · versi {latest['version']} sudah terbit"),
             "claude-code-mini --update")
+    elif latest and latest["version"] == VERSION and app_sha256(Path(__file__).read_bytes()) != latest["sha256"]:
+        row("!", T("Version", "Versi"), T(f"{here} · not the same file as release {VERSION}", f"{here} · filenya tidak sama dengan rilis {VERSION}"),
+            T("claude-code-mini --update installs the released one", "claude-code-mini --update memasang versi rilisnya"))
     else:
-        row("✓", T("Version", "Versi"), f"{VERSION} ({f['script'] or '?'}, {where})"
-            + (T(" · same as GitHub", " · sama dengan GitHub") if remote else
-               T(" · couldn't compare with GitHub", " · belum bisa dibandingkan dengan GitHub")))
+        row("✓", T("Version", "Versi"), here + (
+            T(" · the newest release", " · rilis terbaru") if latest and latest["version"] == VERSION else
+            T(f" · newer than the newest release ({latest['version']})", f" · lebih baru dari rilis terbaru ({latest['version']})") if latest else
+            T(" · couldn't compare with GitHub", " · belum bisa dibandingkan dengan GitHub")))
     row("✓", T("System", "Sistem"), f"{platform.system()} {platform.release()} · {platform.machine()} · Python "
                                     f"{sys.version.split()[0]} ({sys.executable})")
     if f["sdk"] and f["rich"] and f["prompt_toolkit"]:
@@ -1446,6 +1221,10 @@ def doctor() -> None:
     if old:
         row("✓", T("Previous", "Sebelumnya"), T(f"{describe_version(old)} is kept (claude-code-mini --rollback goes back to it)",
                                                 f"{describe_version(old)} masih disimpan (kembali ke sana: claude-code-mini --rollback)"))
+    lacking, names = missing_libs(), "KaTeX " + KATEX.rsplit("-", 1)[1] + " · Mermaid " + MERMAID.rsplit("-", 1)[1]
+    row("!" if lacking else "✓", T("Formulas", "Rumus"), names + (
+        T(" · not on this computer yet; the GUI downloads them when an answer needs them", " · belum ada di komputer ini; GUI mengunduhnya saat dibutuhkan") if lacking else
+        T(" · work without internet", " · tampil tanpa internet")), T("or now: claude-code-mini --setup", "atau sekarang: claude-code-mini --setup") if lacking else "")
     if f["engine"]:
         row("✓", T("Engine", "Mesin"), T(f"Claude Code {f['engine']} (bundled with claude-agent-sdk)",
                                          f"Claude Code {f['engine']} (bawaan claude-agent-sdk)"))
@@ -1604,6 +1383,518 @@ def bootstrap() -> None:
         sys.exit(1)
     _reexec_in_venv()
 
+
+
+# ---------------------------------------------------------------- releases: what --update and --rollback VERSION install
+# Only published releases, and only when the file is exactly the one that was published: its SHA-256 has to be the one
+# that GitHub recorded for it, or the one in the release's SHA256SUMS when GitHub's API can't be asked (it answers 60
+# questions an hour per address, which an office can use up). So a damaged, cut off or replaced download is never
+# installed. It isn't a signature: who can publish releases in the repository decides what is in them.
+APP_FILE = "claude-code-mini.py"
+APP_MAX = 64 * 1024 * 1024
+RELEASE_RE = re.compile(r"v?(\d{1,6})\.(\d{1,6})\.(\d{1,6})")
+
+
+class ReleaseError(Exception):
+    """Why a release can't be used, in the user's language."""
+
+
+def version_key(version: Any) -> tuple[int, ...]:
+    """1.10.0 is newer than 1.9.2. Something that isn't a version is older than everything."""
+    m = RELEASE_RE.fullmatch(str(version or ""))
+    return tuple(int(x) for x in m.groups()) if m else (-1,)
+
+
+def app_repo() -> str:
+    return os.environ.get("CCMINI_REPO") or GITHUB_REPO
+
+
+def github_url(path: str, api: bool = False) -> str:
+    base = (os.environ.get("CCMINI_GITHUB") or "").rstrip("/")  # another server with the same addresses (tests, a mirror)
+    if api:
+        return f"{base + '/api' if base else 'https://api.github.com'}/repos/{app_repo()}/{path}"
+    return f"{base or 'https://github.com'}/{app_repo()}/{path}"
+
+
+def fetch(url: str, timeout: float, limit: int = APP_MAX, api: bool = False) -> tuple[bytes, str]:
+    """(content, the address it finally came from)"""
+    import urllib.request
+
+    headers = {"User-Agent": "claude-code-mini", **({"Accept": "application/vnd.github+json"} if api else {})}
+    with http_open(urllib.request.Request(url, headers=headers), timeout) as r:
+        data = r.read(limit + 1)
+        if len(data) > limit:
+            raise ReleaseError(T(f"{url} is larger than expected", f"{url} lebih besar dari seharusnya"))
+        return data, r.geturl()
+
+
+def release_info(version: str = "", timeout: float = 20, checksum: bool = True) -> dict[str, str]:
+    """{"version", "sha256"} of the newest release, or of `version`. checksum=False: only which version it is."""
+    import urllib.error
+
+    missing = ReleaseError(T(f"there is no release {version}" if version else "nothing has been released yet",
+                             f"rilis {version} tidak ada" if version else "belum ada rilis"))
+    try:
+        raw, _ = fetch(github_url(f"releases/tags/v{version}" if version else "releases/latest", api=True), timeout, api=True)
+        rel = json.loads(raw)
+        tag = str(rel["tag_name"])
+        digest = next((str(a.get("digest") or "") for a in rel["assets"] if a.get("name") == APP_FILE), "")
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise missing from None
+        tag = digest = ""  # too many questions from this address, or a proxy that only lets github.com through
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        tag = digest = ""
+    if not RELEASE_RE.fullmatch(tag):  # github.com itself sends .../releases/latest on to .../releases/tag/v1.7.0
+        tag = f"v{version}" if version else fetch(github_url("releases/latest"), timeout)[1].rstrip("/").rpartition("/")[2]
+        if not RELEASE_RE.fullmatch(tag):
+            raise missing
+    found = {"version": tag.removeprefix("v"), "sha256": digest.removeprefix("sha256:").lower()}
+    if checksum and not re.fullmatch(r"[0-9a-f]{64}", found["sha256"]):
+        try:
+            sums = fetch(github_url(f"releases/download/{tag}/SHA256SUMS"), timeout, 65536)[0].decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise
+            sums = ""
+        m = re.search(rf"^([0-9a-fA-F]{{64}}) [ *]{re.escape(APP_FILE)}\s*$", sums, re.M)
+        if not m:
+            raise ReleaseError(T(f"the checksum of version {found['version']} can't be fetched right now, so the download couldn't "
+                                 "be checked. Try again in an hour",
+                                 f"checksum versi {found['version']} sedang tidak bisa diambil, jadi hasil unduhannya tidak bisa "
+                                 "diperiksa. Coba lagi satu jam lagi"))
+        found["sha256"] = m.group(1).lower()
+    return found
+
+
+def app_sha256(data: bytes) -> str:
+    """As published: line ends that git or an editor changed on Windows don't count."""
+    import hashlib
+
+    return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
+
+
+def download_release(info: dict[str, str]) -> bytes:
+    """claude-code-mini.py of this release, checked against its SHA-256."""
+    import hashlib
+
+    data, _ = fetch(github_url(f"releases/download/v{info['version']}/{APP_FILE}"), 120)
+    if hashlib.sha256(data).hexdigest() != info["sha256"]:
+        raise ReleaseError(T("the download isn't the file that was published (its SHA-256 is different). It was damaged or changed on "
+                             "the way; try again, or use another network",
+                             "hasil unduhannya bukan file yang dirilis (SHA-256-nya berbeda). File itu rusak atau diubah di jalan; "
+                             "coba lagi, atau pakai jaringan lain"))
+    if app_version(data) != info["version"] or b"def bootstrap" not in data:
+        raise ReleaseError(T(f"the file in release {info['version']} isn't that version of claude-code-mini",
+                             f"file di rilis {info['version']} bukan claude-code-mini versi itu"))
+    return data
+
+
+def download_ref(ref: str) -> bytes:
+    """CCMINI_REF: a branch or commit, for trying out something that isn't released. There is no checksum for those."""
+    import ast
+
+    data, _ = fetch(f"https://raw.githubusercontent.com/{app_repo()}/{ref}/{APP_FILE}", 60)
+    ast.parse(data.decode("utf-8"))
+    if b"def bootstrap" not in data:
+        raise ReleaseError(T("that isn't claude-code-mini.py", "itu bukan claude-code-mini.py"))
+    return data
+
+
+@contextlib.contextmanager
+def one_update_at_a_time() -> Any:
+    """Two updates at once (two windows, or the GUI's button and a terminal) would install into the same virtualenv. The
+    system lets go of the lock by itself when the process ends."""
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    with open(DATA_DIR / "update.lock", "ab") as f:
+        try:
+            if msvcrt is not None:
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            _say("!", T("Another update is already running. Wait until it is done.",
+                        "Update lain sedang berjalan. Tunggu sampai selesai."), "yellow")
+            sys.exit(1)
+        yield
+
+
+def update_self() -> None:
+    """--update: the newest release from GitHub into the installation folder, then --setup with that version (which also
+    updates the libraries). Only Python's own library, like --setup."""
+    setup_windows_console()
+    with one_update_at_a_time():
+        sys.exit(_update_self())
+
+
+def _update_self() -> int:
+    ref = (os.environ.get("CCMINI_REF") or "").strip()
+    dst = DATA_DIR / APP_FILE
+    have = dst.read_bytes() if dst.exists() else b""
+    mine, data = app_version(have), b""
+    try:
+        if ref and not RELEASE_RE.fullmatch(ref):
+            print(T(f"→ Downloading claude-code-mini.py from {ref} (CCMINI_REF; not a release, so there is no checksum) …",
+                    f"→ Mengunduh claude-code-mini.py dari {ref} (CCMINI_REF; bukan rilis, jadi tidak ada checksum) …"), flush=True)
+            data = download_ref(ref)
+            version, same, older = f"{app_version(data)} ({ref})", have and blob_sha(have) == blob_sha(data), False
+        else:
+            print(T("→ Looking for the newest release …", "→ Mencari rilis terbaru …"), flush=True)
+            info = release_info(ref.removeprefix("v"))
+            version, same = info["version"], app_sha256(have) == info["sha256"]
+            older = not ref and version_key(mine) > version_key(version)
+            if not (same or older):
+                print(T(f"→ Downloading version {version} …", f"→ Mengunduh versi {version} …"), flush=True)
+                data = download_release(info)
+                _say("✓", T(f"Checked: this is the file that was published (SHA-256 {info['sha256'][:16]}…).",
+                            f"Diperiksa: ini file yang dirilis (SHA-256 {info['sha256'][:16]}…)."), "green")
+    except Exception as e:
+        _say("✗", T(f"Couldn't get the newest version: {e}. Nothing was changed.",
+                    f"Versi terbaru tidak bisa diambil: {e}. Tidak ada yang diubah."), "red")
+        return 1
+    if same:
+        _say("✓", T(f"Version {version} is the newest one and already installed. Libraries are still checked and updated.",
+                    f"Sudah versi terbaru ({version}). Library tetap diperiksa dan diperbarui."), "green")
+    elif older:
+        _say("✓", T(f"The installed version ({mine}) is newer than the newest release ({version}), so it stays. Libraries are still "
+                    f"checked and updated. To get the release instead: claude-code-mini --rollback {version}",
+                    f"Versi yang terpasang ({mine}) lebih baru dari rilis terbaru ({version}), jadi dibiarkan. Library tetap diperiksa "
+                    f"dan diperbarui. Untuk memakai versi rilis: claude-code-mini --rollback {version}"), "green")
+    else:
+        stage_previous()
+        replace_app(data)
+        _say("✓", T(f"claude-code-mini updated to version {version}" + (f" (from {mine})." if have else "."),
+                    f"claude-code-mini diperbarui ke versi {version}" + (f" (dari {mine})." if have else ".")), "green")
+    if not ref:
+        remember_latest(version)
+    return subprocess.call([sys.executable, str(dst), "--setup"], env={**os.environ, "CCMINI_LANG": LANG})
+
+
+def remember_latest(version: str, checked: float | None = None) -> None:
+    """The newest release, for the notice at the next start (update_notice)."""
+    with contextlib.suppress(OSError):
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        UPDATE_FILE.write_text(json.dumps({"checked": time.time() if checked is None else checked, "latest": version}), encoding="utf-8")
+
+
+# ---------------------------------------------------------------- the version before the last update (--rollback)
+# previous/       the app file and library versions from before the last update that changed something
+# previous-next/  the same, taken when an update starts; becomes previous/ when that update is done. When an update fails
+#                 halfway it stays, so --rollback goes back to what worked, not to something half new.
+# rolled-back/    the version that --rollback installed. 1.5.0 and older don't keep what their --update replaces, so the
+#                 --setup of the newer version takes it from here.
+PREVIOUS_DIR = DATA_DIR / "previous"
+PREVIOUS_NEXT = DATA_DIR / "previous-next"
+ROLLED_BACK = DATA_DIR / "rolled-back"
+REPLACED_FILE = DATA_DIR / ".claude-code-mini.py.old"  # left by the installers, which replace the app before --setup runs
+LIBRARIES = {"sdk": "claude-agent-sdk", "rich": "rich", "prompt_toolkit": "prompt_toolkit"}
+
+
+def app_version(data: bytes) -> str:
+    m = re.search(rb'^VERSION = "([\w.-]{1,40})"', data, re.M)
+    return m.group(1).decode() if m else "?"
+
+
+def describe_version(info: dict[str, str]) -> str:
+    return f"{info.get('version') or '?'}, claude-agent-sdk {info.get('sdk') or '?'}"
+
+
+def installed_state() -> tuple[bytes, dict[str, str]]:
+    """The installed app file and its library versions; (b"", {}) when nothing is installed yet."""
+    app = DATA_DIR / "claude-code-mini.py"
+    try:
+        data = app.read_bytes()
+    except OSError:
+        return b"", {}
+    facts = install_facts()
+    return data, {"version": app_version(data), "sha": blob_sha(data), **{k: facts.get(k, "") for k in LIBRARIES}}
+
+
+def write_state(folder: Path, data: bytes, info: dict[str, str]) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "claude-code-mini.py").write_bytes(data)
+    (folder / "versions.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")  # last: a state is complete with it
+
+
+def read_state(folder: Path) -> tuple[bytes, dict[str, str]]:
+    try:
+        info = json.loads((folder / "versions.json").read_text(encoding="utf-8"))
+        data = (folder / "claude-code-mini.py").read_bytes()
+    except (OSError, ValueError):
+        return b"", {}
+    return (data, {str(k): str(v) for k, v in info.items()}) if isinstance(info, dict) and info.get("sha") == blob_sha(data) else (b"", {})
+
+
+def stage_previous(replaced: bool = False) -> None:
+    """Before an update or --setup changes anything. One that was left by a failed update stays: it is the last state
+    that worked. replaced: the installed app file may be the new one already (--setup as the last step of --update)."""
+    with contextlib.suppress(OSError):
+        if not read_state(PREVIOUS_NEXT)[0]:
+            data, info = installed_state()
+            if REPLACED_FILE.is_file():
+                data = REPLACED_FILE.read_bytes()
+                info.update(version=app_version(data), sha=blob_sha(data))
+            elif replaced:
+                old, old_info = read_state(ROLLED_BACK)
+                if old and old_info["sha"] != info.get("sha"):
+                    data, info = old, old_info
+            if data and info.get("sdk"):
+                write_state(PREVIOUS_NEXT, data, info)
+        REPLACED_FILE.unlink(missing_ok=True)
+
+
+def commit_previous() -> str:
+    """After a successful update: what was there before becomes the version --rollback goes back to. Returns what was
+    kept, or "" when nothing changed (then the older one stays)."""
+    shutil.rmtree(ROLLED_BACK, ignore_errors=True)
+    data, info = read_state(PREVIOUS_NEXT)
+    if not data:
+        return ""
+    try:
+        if installed_state()[1] == info:
+            info = {}
+        else:
+            write_state(PREVIOUS_DIR, data, info)
+        shutil.rmtree(PREVIOUS_NEXT, ignore_errors=True)
+    except OSError:
+        return ""
+    return describe_version(info) if info else ""
+
+
+def kept_state(now: dict[str, str]) -> tuple[bytes, dict[str, str]]:
+    """What --rollback goes back to: the version from before an update that failed halfway, otherwise the one from before
+    the last update. Never what is installed now (`now`): going back to that would change nothing."""
+    for folder in (PREVIOUS_NEXT, PREVIOUS_DIR):
+        data, info = read_state(folder)
+        if data and info != now:
+            return data, info
+    return b"", {}
+
+
+def replace_app(data: bytes) -> None:
+    """The installed app file, all at once: a full disk or a missing permission leaves the old one as it was."""
+    app, tmp = DATA_DIR / APP_FILE, DATA_DIR / f".{APP_FILE}.new"
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, app)
+    except OSError as e:
+        with contextlib.suppress(OSError):
+            tmp.unlink(missing_ok=True)
+        _say("✗", T(f"Couldn't write {app}: {e}. claude-code-mini itself wasn't changed; free up space or check the folder's "
+                    "permissions, then try again.",
+                    f"Tidak bisa menulis {app}: {e}. claude-code-mini sendiri tidak berubah; kosongkan ruang disk atau cek izin "
+                    "foldernya, lalu coba lagi."), "red")
+        sys.exit(1)
+
+
+def rollback_hint() -> None:
+    if read_state(PREVIOUS_NEXT)[0]:
+        print(T("  The version that worked before is kept: claude-code-mini --rollback",
+                "  Versi yang tadinya jalan masih disimpan: claude-code-mini --rollback"))
+
+
+def pip_exact(info: dict[str, str]) -> bool:
+    """Exactly these library versions (only the ones that differ from what is installed)."""
+    have = install_facts()
+    want = [f"{name}=={info[k]}" for k, name in LIBRARIES.items() if info.get(k) and info[k] != have.get(k)]
+    if not want:
+        return True
+    print(T(f"→ Installing {', '.join(want)} …", f"→ Memasang {', '.join(want)} …"), flush=True)
+    return subprocess.run([str(VENV_PY), "-m", "pip", "install", "-q", "--disable-pip-version-check", *want]).returncode == 0
+
+
+def rollback(version: str = "") -> None:
+    """--rollback: back to the app and library versions from before the last update (run it again to undo that), or to
+    one release: --rollback 1.5.0. Only Python's own library, like --setup and --update."""
+    setup_windows_console()
+    now, now_info = installed_state()
+    if not now:
+        _say("✗", T("claude-code-mini isn't installed yet (--setup), so there is no version to go back to.",
+                    "claude-code-mini belum terpasang (--setup), jadi belum ada versi untuk kembali."), "red")
+        sys.exit(1)
+    if version:
+        print(T(f"→ Downloading version {version} …", f"→ Mengunduh versi {version} …"), flush=True)
+        try:
+            data = download_release(release_info(version))
+        except Exception as e:
+            _say("✗", T(f"Couldn't fetch version {version}: {e}", f"Versi {version} tidak bisa diambil: {e}"), "red")
+            print(T(f"  All versions: https://github.com/{app_repo()}/releases", f"  Semua versi: https://github.com/{app_repo()}/releases"))
+            sys.exit(1)
+        info = {"version": app_version(data), "sha": blob_sha(data)}  # its libraries aren't known: they stay as they are
+        if info["sha"] == now_info["sha"]:
+            _say("✓", T(f"Version {info['version']} is already installed; nothing was changed.",
+                        f"Versi {info['version']} memang sudah terpasang; tidak ada yang diubah."), "green")
+            sys.exit(0)
+    else:
+        data, info = kept_state(now_info)
+        if not data:
+            _say("!", T(f"No version other than the installed one ({now_info['version']}) is kept, so nothing was changed: an "
+                        "earlier version is kept at the next update. To get one release: claude-code-mini --rollback 1.5.0",
+                        f"Tidak ada versi lain yang tersimpan selain yang terpasang ({now_info['version']}), jadi tidak ada yang "
+                        "diubah: versi lama baru disimpan saat update berikutnya. Untuk mengambil satu rilis: "
+                        "claude-code-mini --rollback 1.5.0"), "yellow")
+            sys.exit(1)
+    if not pip_exact(info):
+        _say("✗", T("The libraries couldn't be installed (see above), so nothing was changed in claude-code-mini itself.",
+                    "Library-nya tidak bisa dipasang (lihat di atas), jadi claude-code-mini sendiri tidak diubah."), "red")
+        sys.exit(1)
+    replace_app(data)
+    if blob_sha(now) != info["sha"] or any(info.get(k) and info[k] != now_info.get(k) for k in LIBRARIES):
+        write_state(PREVIOUS_DIR, now, now_info)  # the way back again
+    shutil.rmtree(PREVIOUS_NEXT, ignore_errors=True)
+    with contextlib.suppress(OSError):
+        write_state(ROLLED_BACK, *installed_state())  # so the next update can be undone, whichever version runs it
+    f = install_facts()
+    _say("✓", T(f"claude-code-mini is back at version {info['version']} (claude-agent-sdk {f['sdk']}). Close and reopen windows that "
+                "are still running.",
+                f"claude-code-mini kembali ke versi {info['version']} (claude-agent-sdk {f['sdk']}). Tutup lalu buka lagi jendela "
+                "yang masih jalan."), "green")
+    print(T("  To the latest version again: claude-code-mini --update", "  Ke versi terbaru lagi: claude-code-mini --update"))
+    sys.exit(0)
+
+
+# ---------- KaTeX and Mermaid: downloaded once by --setup, then formulas and diagrams need no internet ----------
+# Only Python's own library here (--setup runs this). The files come from the npm registry, or from jsDelivr when that
+# can't be reached; it doesn't matter which, because every file has to match the hash below. A new version: change the
+# name and the hashes (base64 of SHA-384: openssl dgst -sha384 -binary FILE | base64 -w0).
+LIB_DIR = DATA_DIR / "lib"
+KATEX, MERMAID = "katex-0.19.1", "mermaid-13.0.0"
+PAGE_LIBS: dict[str, dict[str, str]] = {
+    KATEX: {
+        "katex.min.js": "a1WQdjRj162i159OYq041X6I4K8NenkrI09LlPmiHg0YOb7CR+wJOraXwK9abpnE",
+        "katex.min.css": "WwGtaC6ywCHxA5cstpj/3+xIZvTez8dq2IcBQaXRkenHZ7FVVq1ZROtURwfbtTlG",
+        "fonts/KaTeX_AMS-Regular.woff2": "PY9KakbvJJoGRFr9TsImY6e9PzVmMRFtphQ0xTPhQj7VgIR9nnPXP2nA4P49sNux",
+        "fonts/KaTeX_Caligraphic-Bold.woff2": "GhFwF3Lk94gRRX3fKvK8qVRIaPRKBawaOWoLpTeJCC1rYaTrY7A8sjVjyaJCdvb0",
+        "fonts/KaTeX_Caligraphic-Regular.woff2": "0LpsQdZ8FRkW+0vIhMl+kNMsgYPhTA7pbCJDt43k6AHTpq7dv67sLl+bIaMuOiON",
+        "fonts/KaTeX_Fraktur-Bold.woff2": "23N9yDc6628Shv+2pdeDIDYIXemJPKfZaANtneHGjhBoaxqeQsZQFBRLj+0/drG9",
+        "fonts/KaTeX_Fraktur-Regular.woff2": "N4B5/o3aSwC8EE7MIGghu2mB6cSIwYHNyiY9bhuVnozyLoHpYT+VEEjdYqJ+7mN7",
+        "fonts/KaTeX_Main-Bold.woff2": "MnzwPa3V5+Sly78huHTxfNszB+vQQmvhX4O4+m3UZ7LzQoA9wxEhsgxQsvW1y8dV",
+        "fonts/KaTeX_Main-BoldItalic.woff2": "XtHiL6YLLShFl6oq2ZOcqTQBsloU+AvJDaGE7Xz/76bt4BWZuJn8tsj7dHnKndKi",
+        "fonts/KaTeX_Main-Italic.woff2": "pZ+saBD2/qiUjsKqk1z1NqixWQMZGxYCRcit0Dqfscp5Mj2xUX8bxMm8iKOYsAsQ",
+        "fonts/KaTeX_Main-Regular.woff2": "K4rU/m6R4ygdFA2s4iphVuNOm4ksiQlo7BPut2DKbuGQFsmOTsh1vie2QdS8+qD/",
+        "fonts/KaTeX_Math-BoldItalic.woff2": "/bG/IuB65SsDidFgz28e7vwT1pxHih+EkPgQpjqmDVtOaSsPi/CXI7uT4nJnozAI",
+        "fonts/KaTeX_Math-Italic.woff2": "ahAgpD3waV7F+QiHuM0WaQnVF/FMS0RXhS0dsThbGBuwv3RPHoxvT/8UGwzyOATH",
+        "fonts/KaTeX_SansSerif-Bold.woff2": "FWRmzdMUcxpbgWzOqA1THk/7QOuMshS6cTUeprW3TVnzjVrGnO9oCvWhE9lEwgGX",
+        "fonts/KaTeX_SansSerif-Italic.woff2": "cIAn4buHZvRkXL5LFuK8pAPVzxv0niY78zTOBRHvRmalHZh9IYFAzZQPwNnHj05g",
+        "fonts/KaTeX_SansSerif-Regular.woff2": "hFb2fFUxKsM3r80syP3hRUPdmRjMS09eYDF7almTU926xWabYjc1wdbrC7CaV5N/",
+        "fonts/KaTeX_Script-Regular.woff2": "A6AdZ/mywRJao07EiGdwk4swWZyx+X1pi9aYMAdEYNUcIzbZzbrOlEnIBFn2tUvI",
+        "fonts/KaTeX_Size1-Regular.woff2": "vXXP3yBdT6+htUbz5gNLFqA/PE6AUmW++GDGZTnxOaHX2IFPIG1ie1qo3Ra6QXHy",
+        "fonts/KaTeX_Size2-Regular.woff2": "hCKAtKJzh4FhbOKEWInGgZoaS+sek0VFv7B866K51w2+KRZ5E6GJcpWQHbEPGPZz",
+        "fonts/KaTeX_Size3-Regular.woff2": "dJES0vnXQqt06SV8gVM87Qsddvp2jjMCSjJ/jfADNWOP1feq4AqxkHeo/HZRTeya",
+        "fonts/KaTeX_Size4-Regular.woff2": "N0i7aW7M3/ioHKtRjR78Td+YATjbmUh0waMuUQOjBtv/bp4qTWd58I4etzZ71USy",
+        "fonts/KaTeX_Typewriter-Regular.woff2": "EwGF1si4JOX2592vVUMe7CnToRBlq2lo+w+8tVWLrJW5ZiwBuSry7Ozgs+cGHjmB",
+    },
+    MERMAID: {
+        "mermaid.min.js": "TxQHtmX41zT7+Usuq2Lc2q3Scx8O5jnvSSzQp9Gc4i6ikEsihcZ8gi3eLehP3b5F",
+    },
+}
+LIB_MAX = 40 * 1024 * 1024
+_LIB_LOCK = threading.Lock()
+_LIB_READY: dict[tuple[str, str], bytes] = {}  # checked files, kept in memory by the GUI
+_LIB_FAILED: dict[str, float] = {}  # library -> when its download failed: an answer with ten diagrams tries once
+
+
+def lib_ok(lib: str, name: str, data: bytes) -> bool:
+    import hashlib
+
+    return base64.b64encode(hashlib.sha384(data).digest()).decode() == PAGE_LIBS[lib][name]
+
+
+def lib_saved(lib: str, name: str) -> bytes | None:
+    """The file from this computer; None when it isn't there or isn't the one it should be."""
+    if (lib, name) not in _LIB_READY:
+        try:
+            data = (LIB_DIR / lib / name).read_bytes()
+        except OSError:
+            return None
+        if not lib_ok(lib, name, data):
+            return None
+        _LIB_READY[lib, name] = data
+    return _LIB_READY[lib, name]
+
+
+def missing_libs() -> list[str]:
+    return [lib for lib, files in PAGE_LIBS.items() if any(lib_saved(lib, name) is None for name in files)]
+
+
+def _lib_from_npm(lib: str, timeout: float) -> dict[str, bytes]:
+    import tarfile
+
+    name, version = lib.rsplit("-", 1)
+    pack = fetch(f"https://registry.npmjs.org/{name}/-/{name}-{version}.tgz", timeout, LIB_MAX)[0]
+    out = {}
+    with tarfile.open(fileobj=io.BytesIO(pack), mode="r:gz") as tar:  # read in memory, never unpacked to the disk
+        for member in tar:
+            file = member.name.removeprefix("package/dist/")
+            if file in PAGE_LIBS[lib] and member.isfile() and member.size < LIB_MAX:
+                out[file] = tar.extractfile(member).read()  # type: ignore[union-attr]
+    return out
+
+
+def _lib_from_cdn(lib: str, timeout: float) -> dict[str, bytes]:
+    name, version = lib.rsplit("-", 1)
+    return {file: fetch(f"https://cdn.jsdelivr.net/npm/{name}@{version}/dist/{file}", timeout, LIB_MAX)[0] for file in PAGE_LIBS[lib]}
+
+
+def get_lib(lib: str, timeout: float = 30) -> str:
+    """Download a library that isn't here yet. Returns "" or why it didn't work; never an exception."""
+    why = ""
+    with _LIB_LOCK:
+        if lib not in missing_libs():
+            return ""
+        if time.time() - _LIB_FAILED.get(lib, 0) < 30:
+            return T("the download just failed", "unduhannya baru saja gagal")
+        for source in (_lib_from_npm, _lib_from_cdn):
+            try:
+                files = source(lib, timeout)
+                wrong = [name for name in PAGE_LIBS[lib] if name not in files or not lib_ok(lib, name, files[name])]
+                if wrong:
+                    raise ReleaseError(T(f"{wrong[0]} isn't the file it should be", f"{wrong[0]} bukan file yang seharusnya"))
+                for name, data in files.items():
+                    dst = LIB_DIR / lib / name
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    tmp = dst.with_name(f".{dst.name}.{os.getpid()}.new")
+                    tmp.write_bytes(data)
+                    os.replace(tmp, dst)
+                _LIB_FAILED.pop(lib, None)
+                return ""
+            except Exception as e:  # no internet, a proxy page instead of the file, a full disk: the next source, or later
+                why = why or str(getattr(e, "reason", "") or e) or type(e).__name__
+        _LIB_FAILED[lib] = time.time()
+    return why
+
+
+def setup_libs() -> None:
+    """The last step of --setup. It isn't an error when this fails: the GUI tries again when an answer needs it."""
+    todo = missing_libs()
+    if todo:
+        _say("→", T("Downloading the formula and diagram libraries (about 6 MB, only once) …",
+                    "Mengunduh library rumus dan diagram (sekitar 6 MB, sekali saja) …"))
+    why = next(filter(None, map(get_lib, todo)), "")  # stops at the first one that fails
+    if why:
+        _say("!", T(f"Formulas and diagrams don't work offline yet ({why}). The GUI downloads them when an answer needs them.",
+                    f"Rumus dan diagram belum bisa tampil tanpa internet ({why}). GUI mengunduhnya saat ada jawaban yang membutuhkannya."), "yellow")
+        return
+    with contextlib.suppress(OSError):
+        for old in LIB_DIR.iterdir():  # versions that this app doesn't use any more
+            if old.name not in PAGE_LIBS and old.is_dir():
+                shutil.rmtree(old, ignore_errors=True)
+    _say("✓", T("Formulas and diagrams work without internet", "Rumus dan diagram tampil tanpa internet"), "green")
+
+
+def page_lib(lib: str, name: str) -> bytes | None:
+    """For the GUI: the file, downloaded first when it isn't here yet."""
+    if name not in PAGE_LIBS.get(lib, {}):
+        return None
+    data = lib_saved(lib, name)
+    if data is None:
+        why = get_lib(lib)
+        if why:
+            LOG.warning("library %s tidak bisa diunduh: %s", lib, why)
+        data = lib_saved(lib, name)
+    return data
 
 # ---------- ikon aplikasi (src/app/icon-*.png, dirakit tools/build.py; jangan diedit di sini) ----------
 APP_ICON_256 = """
@@ -3114,66 +3405,61 @@ def oneline(s: str) -> str:
     return " ".join(s.split())
 
 
-# ---------------------------------------------------------------- versi baru di GitHub
+# ---------------------------------------------------------------- a newer release on GitHub (02_update.py)
 UPDATE_EVERY = 12 * 3600
 
 
 def update_check_enabled() -> bool:
-    """Hanya untuk perintah claude-code-mini yang terpasang, dan tidak di CI / tes / kalau dimatikan."""
-    return bool(os.environ.get("CCMINI_LAUNCHER")) and not (
-        os.environ.get("CCMINI_NO_UPDATE_CHECK") or os.environ.get("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"))
+    """Only for the installed claude-code-mini command; not in CI or tests, when it is switched off, or when CCMINI_REF
+    says to follow a branch."""
+    return bool(os.environ.get("CCMINI_LAUNCHER")) and not any(
+        os.environ.get(k) for k in ("CCMINI_NO_UPDATE_CHECK", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "CCMINI_REF"))
 
 
-def update_notice(remote: str | None = None) -> str | None:
-    """Pesan "versi baru tersedia" kalau versi di GitHub (cek terakhir, atau `remote`) beda dengan yang terpasang."""
-    if not update_check_enabled():
-        return None
-    if remote is None:
-        try:
-            remote = json.loads(UPDATE_FILE.read_text(encoding="utf-8")).get("remote")
-        except (OSError, ValueError):
-            return None
-    try:
-        local = blob_sha(Path(__file__).read_bytes())
-    except OSError:
-        return None
-    if remote and remote != local:
-        return T("A new version of claude-code-mini is available. Update with:  claude-code-mini --update",
-                 "Versi baru claude-code-mini tersedia. Update dengan:  claude-code-mini --update")
-    return None
-
-
-def check_for_update(force: bool = False) -> str | None:
-    """Tanya GitHub (paling sering sekali per 12 jam) sha claude-code-mini.py di main; disimpan di update-check.json.
-    Jalan di thread terpisah; gagal tersambung = diam saja."""
-    if not update_check_enabled():
-        return None
+def update_cache() -> dict[str, Any]:
     try:
         cache = json.loads(UPDATE_FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        cache = {}
-    if not force and time.time() - float(cache.get("checked") or 0) < UPDATE_EVERY:
-        return cache.get("remote")
-    import urllib.request
+        return {}
+    return cache if isinstance(cache, dict) and "latest" in cache else {}  # 1.6.2 and older compared files, not versions
 
-    # repo/ref yang sama dengan yang dipakai --update (instalasi dari fork atau ref tertentu tidak salah diberi tahu)
-    url = (f"https://api.github.com/repos/{os.environ.get('CCMINI_REPO') or GITHUB_REPO}/contents/claude-code-mini.py"
-           f"?ref={os.environ.get('CCMINI_REF') or 'main'}")
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": "claude-code-mini",
-                                                   "Accept": "application/vnd.github+json"})
-        with http_open(req, 8) as r:
-            remote = json.loads(r.read().decode("utf-8")).get("sha")
-    except Exception:
-        with contextlib.suppress(OSError):  # gagal (offline / batas API GitHub): coba lagi sejam lagi, bukan tiap start
-            DATA_DIR.mkdir(parents=True, exist_ok=True)
-            UPDATE_FILE.write_text(json.dumps({"checked": time.time() - UPDATE_EVERY + 3600,
-                                               "remote": cache.get("remote")}), encoding="utf-8")
+
+def newer_version(latest: str | None = None) -> str:
+    """The newest release (from the last check, or `latest`) when it is newer than what is running, otherwise ""."""
+    if not update_check_enabled():
+        return ""
+    latest = str(latest or update_cache().get("latest") or "")
+    return latest if version_key(latest) > version_key(VERSION) else ""
+
+
+def update_notice(latest: str | None = None) -> str | None:
+    new = newer_version(latest)
+    return T(f"claude-code-mini {new} is available (you have {VERSION}). Update with:  claude-code-mini --update",
+             f"claude-code-mini {new} tersedia (versimu {VERSION}). Update dengan:  claude-code-mini --update") if new else None
+
+
+def check_for_update(force: bool = False) -> str | None:
+    """Ask GitHub which release is the newest, at most once per 12 hours (kept in update-check.json). Runs in a thread
+    of its own; without a connection it stays silent and tries again an hour later instead of at every start."""
+    if not update_check_enabled():
         return None
-    with contextlib.suppress(OSError):
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
-        UPDATE_FILE.write_text(json.dumps({"checked": time.time(), "remote": remote}), encoding="utf-8")
-    return remote
+    cache = update_cache()
+    try:
+        fresh = time.time() - float(cache.get("checked") or 0) < UPDATE_EVERY
+    except (TypeError, ValueError):
+        fresh = False
+    if fresh and not force:
+        return cache.get("latest")
+    try:
+        latest = release_info(timeout=8, checksum=False)["version"]
+    except Exception as e:
+        LOG.info("cek versi baru gagal: %s", e)
+        remember_latest(str(cache.get("latest") or ""), time.time() - UPDATE_EVERY + 3600)
+        if force:
+            raise
+        return None
+    remember_latest(latest)
+    return latest
 
 
 # ---------------------------------------------------------------- menyalin jawaban Claude (/copy, tombol Salin di GUI)
@@ -13775,7 +14061,7 @@ GUI_HTML = r'''<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <title>claude-code-mini</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%20512%20512%22%20role=%22img%22%20aria-label=%22claude-code-mini%22%3E%3Crect%20width=%22512%22%20height=%22512%22%20rx=%22116%22%20fill=%22%232563EB%22/%3E%3Cg%20transform=%22translate%2864%2064%29%20scale%281.5%29%22%3E%3Cpath%20fill=%22none%22%20stroke=%22%23FFFFFF%22%20d=%22M96%2052L30%20128L96%20204M160%2052L226%20128L160%20204%22%20stroke-width=%2232%22%20stroke-linecap=%22round%22%20stroke-linejoin=%22round%22/%3E%3Ccircle%20fill=%22%23FFFFFF%22%20cx=%22128%22%20cy=%22128%22%20r=%2234%22/%3E%3C/g%3E%3C/svg%3E">
 <script nonce="__CCM_NONCE__">(function(){var T=window.CCM_THEMES={dark:["dark","neon"],midnight:["dark","flat"],synthwave:["dark","neon"],aurora:["dark","neon"],contrast:["dark","flat"],light:["light","flat"],paper:["light","flat"]};function g(k){try{return localStorage.getItem(k)}catch(e){return null}}window.ccmTheme=function(m){var t=m;if(t==="auto"){var s=matchMedia("(prefers-color-scheme: light)").matches?"light":"dark";t=g("ccmini.theme."+s);if(!T[t]||T[t][0]!==s)t=s}if(!T[t])t="dark";var d=document.documentElement;d.dataset.theme=t;d.dataset.fx=T[t][1];return t};window.ccmTheme(g("ccmini.theme")||"dark")})();</script>
@@ -14310,7 +14596,19 @@ body.dragging #drop { display: flex; }
 .notice { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 4px 16px; font: 500 14px/20px var(--sans);
   background: var(--raised); border-bottom: 1px solid var(--border2); }
 .notice[hidden] { display: none; }
-.notice .cpy { width: 24px; height: 24px; }
+.notice.err { color: var(--err); border-bottom-color: var(--err); }
+#noticeText .ic, #noticeText .spin { width: 16px; height: 16px; vertical-align: -3px; margin-right: 4px; }
+#noticeCopy { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+#noticeCopy button { padding: 4px 12px; }
+#noticeCopy a { color: var(--link); padding: 4px; }
+#noticeCopy .cpy.wide { width: auto; height: auto; gap: 4px; }
+.spin { display: inline-block; border: 2px solid var(--border2); border-top-color: var(--accent); border-radius: 9999px; animation: turn 900ms linear infinite; }
+@keyframes turn { to { transform: rotate(360deg); } }
+.updlog { white-space: pre-wrap; overflow-wrap: anywhere; font: 400 12px/20px var(--mono); }
+.restart { position: fixed; inset: 0; z-index: 90; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+  padding: 24px; text-align: center; background: var(--bg); color: var(--text); outline: none; }
+.restart .spin { width: 32px; height: 32px; } .restart h2 { font: 600 20px/28px var(--sans); margin: 0; }
+.restart p { max-width: 560px; margin: 0; color: var(--muted); font: 400 14px/20px var(--sans); }
 #notifybtn, #themebtn { width: 32px; height: 32px; } #notifybtn svg, #themebtn svg { width: 16px; height: 16px; }
 #notifybtn.off { color: var(--faint); }
 textarea { flex: 1; resize: none; font: 400 16px/24px var(--sans); padding: 8px; border: 0; background: none; color: var(--text);
@@ -14672,6 +14970,25 @@ code.fileref:hover, code.fileref:focus-visible { color: var(--accent); text-deco
 .mcp-row .state { font: 400 12px/16px var(--sans); color: var(--muted); padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; }
 .mcp-row .state.connected { color: var(--ok); } .mcp-row .state.failed { color: var(--err); }
 .mcp-row .acts { display: flex; gap: 8px; flex: none; }
+.bk-list { border: 1px solid var(--border); border-radius: 12px; max-height: 264px; overflow: auto; margin-bottom: 16px; }
+.bk-check { display: flex; gap: 12px; align-items: flex-start; padding: 8px 0; cursor: pointer; font: 400 14px/20px var(--sans); }
+.bk-list .bk-check { padding: 8px 12px; } .bk-list .bk-check + .bk-check { border-top: 1px solid var(--border); }
+.bk-list .bk-check:hover { background: var(--hover); } .bk-list .all { color: var(--muted); }
+.bk-check input { flex: none; margin: 2px 0 0; width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
+.bk-check > span { min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.bk-check small, .bk-note { color: var(--muted); font: 400 12px/16px var(--sans); }
+.bk-list .bk-check small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bk-proj { border-bottom: 1px solid var(--border); padding: 4px 0 12px; }
+.bk-to { display: flex; align-items: center; gap: 8px; margin-left: 28px; font: 400 12px/16px var(--sans); color: var(--muted); }
+.bk-to span { flex: none; }
+.bk-to input { flex: 1; min-width: 0; font: 400 12px/16px var(--mono); padding: 8px 12px; border: 1px solid var(--border2); border-radius: 8px; background: var(--bg); color: var(--text); }
+.bk-to input:focus { outline: none; border-color: var(--accent-line); } .bk-to input:disabled { opacity: .5; }
+.bk-note { display: block; margin: 8px 0 0 28px; }
+#sheet h3.first { margin-top: 0; } #sheet .bk-sub { margin: 16px 0 4px; font: 400 14px/20px var(--sans); }
+.bk-out { margin: 0 0 16px; padding-left: 20px; color: var(--muted); font: 400 14px/20px var(--sans); overflow-wrap: anywhere; }
+.bk-out.ok { color: var(--text); } .bk-out li + li { margin-top: 4px; }
+.bk-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 16px; }
+#sheet .bk-acts .empty-u { flex: 1 1 100%; margin: 0; } #sheet .bk-work { margin: 0; display: flex; align-items: center; gap: 8px; color: var(--muted); font: 400 14px/20px var(--sans); }
 .mcp-add { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
 .mcp-add input, #palinput { font: 400 14px/20px var(--sans); padding: 8px 12px; border: 1px solid var(--border2); border-radius: 8px;
   background: var(--bg); color: var(--text); min-width: 0; }
@@ -14780,6 +15097,24 @@ footer { padding: 8px 0 0; } .hintkeys { padding: 8px 0 0; } .rows { padding: 0 
   footer .pill { min-height: 36px; }
   .side-head button:not(.iconbtn) { min-height: 40px; }
 }
+
+/* ================================================================ phones and tablets */
+@media (pointer: coarse) {
+  /* Safari on iPhone zooms the page in when a field with letters under 16px gets the focus, and stays zoomed */
+  input, select, textarea { font-size: 16px !important; }
+  .setpanel select { min-height: 40px; }
+  /* the two buttons left of and in the middle of the top bar are as large as their neighbours */
+  #sidetoggle, header .actions #gitbtn { width: 40px; height: 40px; }
+}
+@media (hover: none) { #stop kbd, .chg-hint, .setpanel .menu-note { display: none; } }  /* keyboard hints without a keyboard */
+/* the on-screen keyboard is open (11_message_box.js, fitKeyboard): the page is as high as what is visible above it, and the settings
+   line makes room for the conversation */
+html.kb, html.kb body { height: var(--visible); overflow: hidden; }
+html.kb footer { display: none; }
+/* writing in a card (a reason, an answer of your own): the message box makes room for it. focus-within, not the field's own
+   focus: the card's Send button must not move away under the finger */
+html.kb #pane:has(.ask:focus-within) #dockwrap { display: none; }
+@media (max-height: 300px) { html.kb header { display: none; } }  /* a phone on its side: only the message box and the last lines */
 
 </style>
 </head>
@@ -14991,10 +15326,11 @@ const IMG_MARK = / \((?:gambar|image)\)$/;  // "- path (image)" in the attachmen
 
 if (location.search) history.replaceState(null, "", location.pathname);  // token tidak terlihat di address bar
 
-function post(action, body) {
-  return fetch("/api/" + action, { method: "POST", headers: { "Content-Type": "application/json", "X-CCMini-Token": TOKEN },
+function post(action, body, seconds) {  // seconds: give up when there is no answer by then
+  const signal = seconds && window.AbortSignal && window.AbortSignal.timeout ? window.AbortSignal.timeout(seconds * 1000) : undefined;
+  return fetch("/api/" + action, { method: "POST", signal, headers: { "Content-Type": "application/json", "X-CCMini-Token": TOKEN },
     body: JSON.stringify(Object.assign({ slot: st.slot }, body || {})) })
-    .then(r => r.json().catch(() => ({})).then(j => r.ok ? j : Object.assign({ ok: false, failed: true, error: t("rejected (", "ditolak (") + r.status + ")" }, j)))
+    .then(r => r.json().catch(() => ({})).then(j => r.ok ? j : Object.assign({ ok: false, failed: true, status: r.status, error: t("rejected (", "ditolak (") + r.status + ")" }, j)))
     .catch(() => ({ ok: false, failed: true, error: t("not connected to claude-code-mini", "tidak tersambung ke claude-code-mini") }));
 }
 function refusal(r) {  // why the server did not take a message ("" = it did): not reachable, or refused (e.g. --budget used up)
@@ -15013,6 +15349,10 @@ function mk(tag, cls, text) {
   if (text != null) e.textContent = text;
   return e;
 }
+// Back to the message box after a click somewhere else, ready to type. Not on a touch screen: there it opens the keyboard
+// over what the tap was about to show.
+const touch = () => window.matchMedia("(pointer: coarse)").matches;
+function backToBox() { if (!touch()) input.focus({ preventScroll: true }); }
 // Follow the newest message: `stuck` = the reader is at the bottom. It is worked out when they scroll, not at every new
 // message (measuring a long page each time is what made long conversations slow to open); when the page then grows, for
 // a message or for a diagram or picture that arrives later, the observer below brings the bottom back into view.
@@ -15065,7 +15405,7 @@ main.addEventListener("scroll", () => {  // tombol "ke pesan terbaru" muncul saa
   b.hidden = near || stuck;
   if (near) b.classList.remove("new");
 }, { passive: true });
-$("tobottom").onclick = () => { main.scrollTop = main.scrollHeight; input.focus({ preventScroll: true }); };
+$("tobottom").onclick = () => { main.scrollTop = main.scrollHeight; backToBox(); };
 const IDEAS = () => [
   [t("Explain this project", "Jelaskan proyek ini"), t("Folder structure, tech stack, and how to run it", "Struktur folder, teknologi, dan cara menjalankannya"),
    t("Explain this project's structure: the technologies it uses, the important folders, and how to run it.",
@@ -15205,7 +15545,7 @@ function toast(text, kind) {
 function announce(text) {  // pembaca layar: status penting diumumkan tanpa memindahkan fokus
   const r = $("sr"); r.textContent = ""; clearTimeout(r._t); r._t = setTimeout(() => { r.textContent = text; }, 100);  // juga di tab latar belakang
 }
-$("errclose").onclick = () => { $("errtoast").hidden = true; input.focus({ preventScroll: true }); };
+$("errclose").onclick = () => { $("errtoast").hidden = true; backToBox(); };
 const COPY_FAILED = () => t("Copy failed: use the copy button on the code block", "Gagal menyalin: pakai tombol salin di blok kodenya");
 function codeText(pre) { return pre.textContent.replace(/\n$/, ""); }  // tanpa Enter di akhir: aman ditempel di terminal
 function copyCmd(text) {  // "/copy" / "/copy N" diketik di kolom pesan: disalin di browser, tidak dikirim ke Claude
@@ -15547,7 +15887,7 @@ function addFiles(files) {
 let lightboxOpener = null;
 function closeLightbox() {
   $("lightbox").classList.remove("on");
-  if (lightboxOpener && document.contains(lightboxOpener)) lightboxOpener.focus(); else input.focus();
+  if (lightboxOpener && document.contains(lightboxOpener)) lightboxOpener.focus(); else backToBox();
   lightboxOpener = null;
 }
 function showImage(src, name) {
@@ -15587,17 +15927,18 @@ function retryBtn(text) {
 }
 // ---------- formulas (KaTeX), Mermaid diagrams and HTML previews (ideas from jcode) ----------
 let katexLoad = null;
-function loadKatex() {  // one pinned file from the CDN, checked against its hash; loaded only when an answer has a formula
+const NONCE = document.currentScript ? document.currentScript.nonce : "";  // only scripts with this page's nonce may run
+function loadKatex() {  // from the app itself (03_page_libs.py), and only when an answer has a formula
   if (window.katex) return Promise.resolve(window.katex);
   if (katexLoad) return katexLoad;
   const k = st.katex;
   if (!k) return Promise.reject(new Error("no katex"));
   katexLoad = new Promise((ok, fail) => {
-    const css = document.createElement("link"); css.rel = "stylesheet"; css.href = k.css; css.integrity = k.css_sri; css.crossOrigin = "anonymous";
+    const css = document.createElement("link"); css.rel = "stylesheet"; css.href = k + "katex.min.css";
     document.head.appendChild(css);
-    const s = document.createElement("script"); s.src = k.js; s.integrity = k.js_sri; s.crossOrigin = "anonymous";
+    const s = document.createElement("script"); s.src = k + "katex.min.js"; s.nonce = NONCE;
     s.onload = () => window.katex ? ok(window.katex) : fail(new Error("katex"));
-    s.onerror = () => { katexLoad = null; fail(new Error("katex")); };
+    s.onerror = () => { katexLoad = null; css.remove(); s.remove(); fail(new Error("katex")); };
     document.head.appendChild(s);
   });
   return katexLoad;
@@ -15609,7 +15950,7 @@ function renderMath(root) {
     const tex = el.textContent;
     try { k.render(tex, el, { displayMode: el.classList.contains("math-d"), throwOnError: false, output: "htmlAndMathml" }); el.classList.add("done"); el.title = tex; }
     catch (e) { /* the TeX source stays visible */ }
-  })).catch(() => els.forEach(el => { el.title = t("Formula (the renderer couldn't be loaded; are you offline?)", "Rumus (penggambarnya tidak bisa dimuat; sedang offline?)"); }));
+  })).catch(() => els.forEach(el => { el.title = t("Formula (its renderer isn't on this computer yet and couldn't be downloaded; are you offline?)", "Rumus (penggambarnya belum ada di komputer ini dan tidak bisa diunduh; sedang offline?)"); }));
 }
 const isDark = () => (window.CCM_THEMES[document.documentElement.dataset.theme] || ["dark"])[0] === "dark";
 let diagramsDark = null;  // the colours the diagrams on the page were drawn in
@@ -15737,13 +16078,6 @@ function speakBtn(text) {
 }
 
 function dropDraft() { const d = chat.querySelector(".reply.draft"); if (d) d.remove(); }
-function showUpdate(text) {
-  if (!text) return;
-  $("noticeText").textContent = "⬆ " + text;
-  const c = $("noticeCopy"); c.textContent = "";
-  c.appendChild(copyBtn(t("Copy command", "Salin perintah"), () => "claude-code-mini --update"));
-  $("notice").hidden = false;
-}
 
 // ---------- kelompok langkah: kartu tool berturut-turut; yang sudah sukses diciutkan jadi satu baris ----------
 let steps = null;  // kelompok yang masih menerima kartu (selama belum ada elemen lain sesudahnya)
@@ -15827,14 +16161,18 @@ const H = {
     d.firstChild.innerHTML = ev.html; links(d.firstChild);
     toBottom(stick);
   },
-  update(ev) { showUpdate(ev.text); },
+  update(ev) { showUpdate(ev); },
   checkpoint(ev) {  // uuid prompt yang baru tercatat -> gelembung terakhir yang cocok dapat tombol Edit
     const bubbles = [...chat.querySelectorAll(".user:not([data-uuid])")];
     const b = bubbles.reverse().find(x => (x.textContent || "").startsWith((ev.text || "").slice(0, 40))) || bubbles[0];
     attachEdit(b, ev.uuid);
   },
   prefill(ev) {  // /edit: the text of the message to change (an unsent one comes back from the drafts, not from the replay)
-    if (replaying) return;
+    if (replaying && !ev.again) return;
+    if (ev.again) {  // after the restart for an update: messages Claude didn't get yet, in front of what is being typed
+      if (input.value.includes(ev.text)) return;
+      input.value = ev.text + (input.value.trim() ? "\n\n" + input.value : ""); autosize(); saveDraft(); return;
+    }
     input.value = ev.text || ""; autosize(); input.focus(); toast(t("Edit the message, then send it", "Ubah pesannya lalu kirim"), "pencil-simple");
   },
   speak(ev) { st.speak = !!ev.on; if (!ev.on) stopSpeaking(); },
@@ -16027,7 +16365,7 @@ const H = {
     // (a typed reason, "Let Claude decide", an answer given in another tab)
     const shown = [...a.card.querySelectorAll(".opts button.chosen")].map(x => x.dataset.label || (x.querySelector("span:not(.tick)") || x).textContent);
     if (!shown.length || shown.join(" · ") !== ev.label) a.card.appendChild(mk("div", "answer", "→ " + ev.label));
-    if (document.activeElement === document.body || a.card.contains(document.activeElement)) input.focus({ preventScroll: true });
+    if (document.activeElement === document.body || a.card.contains(document.activeElement)) backToBox();
     title();
   },
   status(s) {
@@ -16072,6 +16410,7 @@ const H = {
   fatal(ev) { banner(ev.text, "err"); },
   bye(ev) {
     if (ev && ev.closed) { const other = st.slots.find(x => x.id !== st.slot); if (other) { switchSlot(other.id); return; } }
+    if (ev && ev.restart) { restarting((st.update || {}).version || ""); return; }
     closed = true;
     if (es) es.close();
     banner(t("claude-code-mini has stopped. Run it again from the terminal to continue the conversation.",
@@ -16081,8 +16420,25 @@ const H = {
   },
 };
 
+let helloSlot = "", spot = null;
+function readingSpot() {  // the message at the top of the view, for a reader who scrolled up
+  if (stuck) return null;
+  const i = [...chat.children].findIndex(n => n.offsetTop + n.offsetHeight > main.scrollTop);
+  return i < 0 ? null : { i, by: main.scrollTop - chat.children[i].offsetTop };
+}
+function backToSpot() {
+  const n = spot && chat.children[spot.i];
+  if (n) {
+    main.style.scrollBehavior = "auto";
+    main.scrollTop = n.offsetTop + spot.by; main.scrollTop = n.offsetTop + spot.by;  // twice: the first one gives skipped messages their real height
+    main.style.scrollBehavior = ""; stuck = false; lastTop = main.scrollTop; $("tobottom").hidden = false;
+  }
+  spot = null;
+}
 function handle(ev) {
   if (ev.type === "hello") {
+    spot = ev.slot && ev.slot === helloSlot ? readingSpot() : null;  // connected again: the conversation is drawn anew
+    helloSlot = ev.slot || "";
     if (ev.slot) st.slot = ev.slot;
     try { sessionStorage.setItem("ccmini.slot", RUN + st.slot); } catch (e) { /* no storage */ }
     st.repo = ev.repo || ""; draftConv = "";
@@ -16097,11 +16453,15 @@ function handle(ev) {
     st.katex = ev.katex || null; st.speak = !!ev.speak;
     staticLabels();
     $("repo").innerHTML = icon("folder-simple"); $("repo").appendChild(document.createTextNode(ev.repo)); $("repo").title = ev.repo;
+    if (ev.update && ev.update.run) {
+      if (upd.run && upd.run !== ev.update.run) { location.reload(); return; }  // the app restarted while this page wasn't connected (a sleeping phone)
+      upd.run = ev.update.run;
+    }
     showUpdate(ev.update);
     title();
     return;
   }
-  if (ev.type === "ready") { replaying = false; useDraft(draftKey.startsWith("new:")); return; }
+  if (ev.type === "ready") { replaying = false; useDraft(draftKey.startsWith("new:")); backToSpot(); return; }
   if (ev.type !== "status") grew = performance.now();
   if (ev.seq) { if (ev.seq <= lastSeq) return; lastSeq = ev.seq; }
   if (!["draft", "status", "update", "copy", "models", "lang"].includes(ev.type)) dropDraft();
@@ -16120,23 +16480,55 @@ function connLabel(state) {  // status koneksi di footer (teksnya mengikuti baha
 // A reload stays in the conversation this tab was showing (parallel conversations), as long as the app is the same run.
 const RUN = TOKEN.slice(0, 8) + ":";
 try { const was = sessionStorage.getItem("ccmini.slot") || ""; if (was.startsWith(RUN)) st.slot = was.slice(RUN.length); } catch (e) { /* no storage */ }
+const LOST = () => t("Lost the connection to claude-code-mini — retrying…", "Koneksi ke claude-code-mini terputus — mencoba lagi…");
+let heard = 0, retryTimer = null, wakeTimer = null;  // heard: when the server last said something
 function connect() {
-  es = new EventSource("/events?t=" + encodeURIComponent(TOKEN) + (st.slot ? "&s=" + encodeURIComponent(st.slot) : ""));
-  es.onopen = () => { connLabel("connected"); if (!closed) { banner(""); st.stuck = ""; } };
+  clearTimeout(retryTimer);
+  const src = es = new EventSource("/events?t=" + encodeURIComponent(TOKEN) + (st.slot ? "&s=" + encodeURIComponent(st.slot) : ""));
+  heard = Date.now();
+  es.onopen = () => { heard = Date.now(); connLabel("connected"); if (!closed) { banner(""); st.stuck = ""; } };
   es.onerror = () => {
-    if (closed) return;
+    if (closed || src !== es) return;
     connLabel("lost");
-    banner(es.readyState === 2
-      ? t("Lost the connection to claude-code-mini and can't reconnect. If you restart claude-code-mini, open the new URL printed in the terminal.",
-        "Koneksi ke claude-code-mini terputus dan tidak bisa disambung lagi. Kalau claude-code-mini dijalankan ulang, buka URL baru yang dicetak di terminal.")
-      : t("Lost the connection to claude-code-mini — retrying…", "Koneksi ke claude-code-mini terputus — mencoba lagi…"), "err");
+    if (src.readyState !== 2) { banner(LOST(), "err"); return; }  // the browser tries again by itself
+    post("slots").then(r => {  // the browser gave up: is it still the same claude-code-mini?
+      if (closed || src !== es) return;
+      if (r.status !== 403) { banner(LOST(), "err"); retryTimer = setTimeout(reconnect, 3000); return; }
+      banner(t("Lost the connection to claude-code-mini and can't reconnect. If you restart claude-code-mini, open the new URL printed in the terminal.",
+        "Koneksi ke claude-code-mini terputus dan tidak bisa disambung lagi. Kalau claude-code-mini dijalankan ulang, buka URL baru yang dicetak di terminal."), "err");
+    });
   };
   es.onmessage = (e) => {
+    heard = Date.now();
     let ev;
     try { ev = JSON.parse(e.data); } catch (err) { return; }
+    if (ev.type === "ping") return;
     try { handle(ev); } catch (err) { console.error(err); }
   };
 }
+function reconnect() {
+  if (closed) return;
+  if (es) es.close();
+  connect();
+}
+// A phone whose screen was off, or that went from Wi-Fi to mobile data, often keeps a dead connection that never reports an
+// error: the page said "connected" and new answers never came. The server says something every 10 seconds (PING_EVERY),
+// so silence means the connection is gone.
+setInterval(() => {
+  if (closed || document.hidden || !es || es.readyState === 2 || Date.now() - heard < 25000) return;
+  connLabel("lost"); banner(LOST(), "err"); reconnect();
+}, 5000);
+function awake() {  // the page is looked at again, or the network is back: don't wait for the next check
+  if (closed || document.hidden || !es) return;
+  if (connState === "lost") { reconnect(); return; }
+  const last = heard;
+  post("alive");  // a living connection answers with a ping
+  clearTimeout(wakeTimer);
+  wakeTimer = setTimeout(() => { if (heard === last) reconnect(); }, 2000);
+}
+document.addEventListener("visibilitychange", awake);
+window.addEventListener("online", awake);
+window.addEventListener("pageshow", awake);
 
 // ---------- AskUserQuestion: Claude bertanya pilihan ganda ----------
 function questionsCard(ev) {
@@ -16302,10 +16694,31 @@ function autosize() {
   clearTimeout(draftTimer); draftTimer = setTimeout(saveDraft, 250);
   input.style.height = "auto";
   // tinggi pas dengan isi (tanpa +2), supaya tombol 40px di kiri-kanan berjarak sama ke tepi atas dan bawah
-  const cap = window.innerHeight * 0.4, h = input.scrollHeight;
+  const cap = (window.visualViewport ? Math.min(window.innerHeight, window.visualViewport.height) : window.innerHeight) * 0.4, h = input.scrollHeight;
   input.style.height = Math.min(h, cap) + "px";
   input.style.overflowY = h > cap ? "auto" : "hidden";
 }
+// ---------- phones: the on-screen keyboard ----------
+// Chrome on Android makes the page smaller for its keyboard (interactive-widget in page.html). Safari and Firefox lay the
+// keyboard over the page, and scroll the top bar away to show the message box. So the page gets the height that is really
+// visible, and html.kb (keyboard open) leaves out the line of settings under the message box.
+let tallest = 0, vvWidth = 0;
+const keyboardOpen = () => document.documentElement.classList.contains("kb");
+function fitKeyboard() {
+  const v = window.visualViewport, root = document.documentElement;
+  if (v.scale > 1.01) return;  // zoomed in with two fingers: leave the page alone
+  if (v.width !== vvWidth) { vvWidth = v.width; tallest = 0; }  // the phone was turned
+  tallest = Math.max(tallest, v.height, root.clientHeight);
+  const open = touch() && tallest - v.height > 120;
+  root.classList.toggle("kb", open);
+  root.style.setProperty("--visible", open ? v.height + "px" : "");
+  if (open && (v.offsetTop > 0 || window.scrollY > 0)) window.scrollTo(0, 0);
+}
+if (window.visualViewport) {
+  window.visualViewport.addEventListener("resize", fitKeyboard);
+  window.visualViewport.addEventListener("scroll", fitKeyboard);
+}
+
 function guard(cmd) {
   const word = cmd.split(/\s/)[0].toLowerCase();
   if (["/clear", "/resume", "/exit", "/quit"].includes(word) && (st.busy || st.tasks.length))
@@ -16337,7 +16750,7 @@ function send() {
     if (copyCmd(text)) { sent.push(text); histIdx = -1; input.value = ""; autosize(); hideSugg(); return; }
   }
   const typed = input.value;
-  post("send", { text }).then(r => {
+  post("send", { text }, 15).then(r => {  // a phone that just lost its network would keep the message for minutes, unseen
     const why = refusal(r);
     if (!why) return;
     // tidak sampai ke claude-code-mini, atau ditolak (mis. --budget habis): kembalikan ketikan dan lampirannya, jangan hilang diam-diam
@@ -16477,6 +16890,7 @@ input.addEventListener("keydown", (e) => {
     if (e.key === "Escape") { e.preventDefault(); hideSugg(); return; }
   }
   if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (keyboardOpen()) return;  // an on-screen keyboard has no Shift+Enter: its Enter starts a new line, the arrow button sends
     e.preventDefault();
     if (e.isComposing || e.keyCode === 229) return;  // Enter untuk memilih kata di IME, bukan mengirim
     if (!e.repeat) send();
@@ -16544,7 +16958,6 @@ $("notifybtn").onclick = () => {
 };
 notifyUI();
 document.addEventListener("pointerdown", unlockAudio, { once: true });
-$("noticeClose").onclick = () => { $("notice").hidden = true; };
 $("attach").onclick = () => $("fileinput").click();
 $("fileinput").onchange = (e) => { addFiles(e.target.files); e.target.value = ""; input.focus(); };
 document.addEventListener("paste", (e) => {
@@ -16880,7 +17293,7 @@ function switchSlot(id) {
   input.value = drafts[id] || ""; autosize();
   connect(); renderRunning(); loadSessions(); loadPrompts(); loadActions();
   chg.git = ""; chg.hasTurn = false; if (chgOpen()) loadChanges();
-  input.focus({ preventScroll: true });
+  backToBox();
 }
 function slotState(x) {
   const wt = x.worktree ? " · worktree " + x.worktree : x.folder ? " · " + x.folder : "";
@@ -16940,7 +17353,10 @@ async function loadSlots() {
     slotPrev[x.id] = x;
   });
   const sig = JSON.stringify(r.items);
-  if (sig !== st.slotsSig) { st.slotsSig = sig; st.slots = r.items; renderRunning(); if (sideOpen()) renderSessions(); }
+  if (sig !== st.slotsSig) {
+    st.slotsSig = sig; st.slots = r.items; renderRunning(); if (sideOpen()) renderSessions();
+    if (st.update && st.update.state === "ready") showUpdate(st.update);  // "Restart when Claude is done" only while it works
+  }
 }
 setInterval(loadSlots, 1500);
 $("runcount").onclick = (e) => { e.stopPropagation(); setSide(true, true); };
@@ -16984,7 +17400,7 @@ $("actbtn").onclick = (e) => {
     const b = mk("button"); b.setAttribute("role", "menuitem");
     const nm = mk("span"); nm.innerHTML = icon("play"); nm.appendChild(document.createTextNode(" " + a.name));
     b.appendChild(nm); b.appendChild(mk("small", null, a.command));
-    b.onclick = () => { closeActMenu(false); input.focus(); sendCmd("/run " + (i + 1)); };
+    b.onclick = () => { closeActMenu(false); backToBox(); sendCmd("/run " + (i + 1)); };
     m.appendChild(b);
   });
   m.appendChild(mk("div", "menu-note", t("From ", "Dari ") + (actItems[0] && actItems[0].source || t("the actions file", "file aksi"))
@@ -17052,6 +17468,8 @@ const MORE = () => [
   [() => openPalette("file"), icon("file-text"), t("Open a file", "Buka file"), t("View a project file with line numbers", "Lihat file proyek dengan nomor baris")],
   [openMcp, ICON_PLUG, t("MCP servers", "Server MCP"), t("See, add, switch off, or remove", "Lihat, tambah, matikan, atau hapus")],
   [openShare, ICON_PHONE, t("Open on your phone", "Buka di ponsel"), t("QR code of this window's address", "Kode QR alamat jendela ini")],
+  [openBackup, icon("archive"), t("Back up and restore", "Backup dan pulihkan"), t("Everything in one file, also for another computer", "Semuanya dalam satu file, juga untuk komputer lain")],
+  [checkUpdate, icon("download-simple"), t("Check for updates", "Cek versi baru"), t("Install a new version from here", "Pasang versi baru dari sini")],
   ["/help", icon("question"), t("Help", "Bantuan"), t("Commands and shortcuts", "Perintah dan pintasan")],
   null,
   ["/exit", ICON_EXIT, t("Quit", "Keluar"), t("Close claude-code-mini; conversations stay saved", "Tutup claude-code-mini; percakapan tetap tersimpan")],
@@ -17103,6 +17521,7 @@ function relabel() {  // bahasa berganti tanpa reload: teks statis + bagian yang
   const empty = chat.querySelector(".empty");
   if (empty) empty.replaceWith(emptyState());
   loadSessions(); renderRunning(); renderChips(); keyHint();
+  showUpdate(st.update);
   if (st.lastStatus) { chg.git = null; H.status(st.lastStatus); }  // placeholder, footer, tombol Perubahan
   title();
 }
@@ -17361,25 +17780,26 @@ function openMcp() { sheet(t("MCP servers", "Server MCP")).appendChild(mk("p", "
 // ---------- voice input: dictate into the message box (the browser's own speech recognition) ----------
 const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null;
+// What was said so far. Chrome on Android calls every guess final (with confidence 0) and repeats the words before it in the
+// next one ("open", "open the", "open the file"): only the longest of such a row counts.
+function spoken(results) {
+  const list = [...results].map(r => ({ text: r[0].transcript, sure: r[0].confidence > 0 }));
+  const plain = (x) => x.text.trim().toLowerCase();
+  return list.filter((x, i) => x.sure || !list[i + 1] || !plain(list[i + 1]).startsWith(plain(x))).map(x => x.text).join("");
+}
 function micUI() {
   const b = $("mic"), on = !!rec;
-  b.hidden = !SpeechRec; b.classList.toggle("rec", on); b.setAttribute("aria-pressed", on ? "true" : "false");
+  b.hidden = !SpeechRec || !window.isSecureContext; b.classList.toggle("rec", on); b.setAttribute("aria-pressed", on ? "true" : "false");
   b.title = on ? t("Stop dictating", "Berhenti mendikte") : t("Dictate your message (voice input)", "Dikte pesan (input suara)");
   b.setAttribute("aria-label", b.title);
 }
 function toggleMic() {
   if (rec) { rec.stop(); return; }
-  let base = input.value, fin = "";
+  let base = input.value;
   if (base && !/\s$/.test(base)) base += " ";
   const r = new SpeechRec();
   r.lang = LANG === "id" ? "id-ID" : "en-US"; r.continuous = true; r.interimResults = true;
-  r.onresult = (e) => {
-    let interim = "";
-    for (let i = e.resultIndex; i < e.results.length; i++) {
-      if (e.results[i].isFinal) fin += e.results[i][0].transcript; else interim += e.results[i][0].transcript;
-    }
-    input.value = base + fin + interim; autosize(); keyHint();
-  };
+  r.onresult = (e) => { input.value = base + spoken(e.results); autosize(); keyHint(); };
   r.onerror = (e) => {
     if (e.error === "aborted") return;
     const why = { "not-allowed": t("the microphone isn't allowed for this page (check the site settings in your browser; it needs localhost or https)",
@@ -17389,7 +17809,7 @@ function toggleMic() {
       network: t("the browser's speech service can't be reached", "layanan suara browser tidak bisa dihubungi") }[e.error] || e.error;
     toast(t("Voice input stopped: ", "Input suara berhenti: ") + why, "err");
   };
-  r.onend = () => { rec = null; micUI(); input.focus({ preventScroll: true }); };
+  r.onend = () => { rec = null; micUI(); backToBox(); };
   try { r.start(); } catch (e) { toast(t("Voice input couldn't start", "Input suara tidak bisa dimulai"), "err"); return; }
   rec = r; micUI();
   let told = true;
@@ -17401,6 +17821,139 @@ function toggleMic() {
 $("mic").onclick = toggleMic;
 micUI();
 
+// ---------- back up and restore: settings, saved prompts and conversations in one file (86_backup.py) ----------
+ICONS["archive"] = '<svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M224,48H32A16,16,0,0,0,16,64V88a16,16,0,0,0,16,16v88a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V104a16,16,0,0,0,16-16V64A16,16,0,0,0,224,48ZM208,192H48V104H208ZM224,88H32V64H224V88ZM96,136a8,8,0,0,1,8-8h48a8,8,0,0,1,0,16H104A8,8,0,0,1,96,136Z"/></svg>';
+const backupTitle = () => t("Back up and restore", "Backup dan pulihkan");
+function backupCheck(text, on, sub) {  // a checkbox with its text; .box is the checkbox
+  const row = mk("label", "bk-check"), box = mk("input"), txt = mk("span");
+  box.type = "checkbox"; box.checked = !!on;
+  txt.appendChild(mk("span", null, text));
+  if (sub) txt.appendChild(mk("small", null, sub));
+  row.append(box, txt); row.box = box;
+  return row;
+}
+function backupWork(body, text) {  // something that can take a while: say so, also to a screen reader
+  const p = mk("p", "bk-work"); p.setAttribute("role", "status");
+  p.innerHTML = '<span class="spin" aria-hidden="true"></span>'; p.appendChild(document.createTextNode(" " + text));
+  body.appendChild(p);
+  return p;
+}
+async function openBackup() {
+  const body = sheet(backupTitle());
+  const wait = backupWork(body, t("Looking at your conversations…", "Melihat percakapanmu…"));
+  const r = await post("backup", { op: "info" });
+  if (!wait.isConnected) return;  // the sheet shows something else by now
+  wait.remove();
+  if (r.ok === false) { body.appendChild(mk("p", "empty-u", r.error)); return; }
+  body.appendChild(mk("h3", "first", t("Make a backup", "Buat backup")));
+  body.appendChild(mk("p", "empty-u", t("Your settings, saved prompts and the conversations of these projects in one file, to keep or to take to another computer.",
+    "Setelan, prompt simpanan, dan percakapan dari proyek-proyek ini dalam satu file, untuk disimpan atau dibawa ke komputer lain.")));
+  const list = mk("div", "bk-list"), rows = r.projects.map(p => {
+    const row = backupCheck(p.name, true, p.count + t(p.count === 1 ? " conversation · " : " conversations · ", " percakapan · ") + p.size + " · " + p.path);
+    row.title = p.path; row.path = p.path; list.appendChild(row);
+    return row;
+  });
+  if (rows.length > 1) {
+    const all = backupCheck(t("All projects", "Semua proyek"), true);
+    const sync = () => { const n = rows.filter(x => x.box.checked).length; all.box.checked = n === rows.length; all.box.indeterminate = n > 0 && n < rows.length; };
+    all.box.onchange = () => rows.forEach(x => { x.box.checked = all.box.checked; });
+    rows.forEach(x => { x.box.onchange = sync; });
+    all.classList.add("all"); list.prepend(all);
+  }
+  if (rows.length) body.appendChild(list);
+  else body.appendChild(mk("p", "empty-u", t("No conversations yet; the backup holds your settings and prompts.", "Belum ada percakapan; backup berisi setelan dan prompt-mu.")));
+  const out = mk("ul", "bk-out"); r.left_out.forEach(x => out.appendChild(mk("li", null, x)));
+  body.append(mk("p", "bk-sub", t("Not in the file:", "Tidak ada di dalam file:")), out);
+  const go = mk("button", "primary", t("Download the backup", "Unduh backup")); go.type = "button";
+  const acts = mk("div", "bk-acts"); acts.appendChild(go); body.appendChild(acts);
+  go.onclick = async () => {
+    go.disabled = true;
+    const w = backupWork(acts, t("Making the file…", "Membuat file…"));
+    const b = await post("backup", { op: "create", projects: rows.filter(x => x.box.checked).map(x => x.path) });
+    w.remove(); go.disabled = false;
+    if (b.ok === false) { toast(b.error, "err"); return; }
+    const a = mk("a"); a.href = "/backup/" + b.id; a.download = b.name; document.body.appendChild(a); a.click(); a.remove();
+    toast(t("Backup ready: ", "Backup siap: ") + b.name + " (" + b.size + ")", "ok");
+    acts.querySelectorAll(".empty-u").forEach(x => x.remove());
+    acts.appendChild(mk("p", "empty-u", (b.secrets ? t(b.secrets + " keys or tokens inside conversations were removed. ", b.secrets + " key atau token di dalam percakapan dihapus. ") : "")
+      + t("Keep the file to yourself: conversations can still hold private things you typed or that Claude read.",
+        "Simpan file ini untuk dirimu sendiri: percakapan masih bisa memuat hal pribadi yang kamu ketik atau dibaca Claude.")));
+  };
+  body.appendChild(mk("h3", null, t("Restore a backup", "Pulihkan backup")));
+  body.appendChild(mk("p", "empty-u", t("You see what is in the file first. Nothing that is here gets deleted or replaced. Only use a file you made yourself.",
+    "Isinya ditampilkan dulu. Tidak ada yang di sini dihapus atau diganti. Pakai hanya file buatanmu sendiri.")));
+  const pick = mk("button", null, t("Choose a backup file…", "Pilih file backup…")), file = mk("input");
+  pick.type = "button"; file.type = "file"; file.accept = ".zip,application/zip"; file.hidden = true; file.id = "backupfile";
+  pick.onclick = () => file.click();
+  file.onchange = () => { if (file.files[0]) readBackup(file.files[0]); };
+  const acts2 = mk("div", "bk-acts"); acts2.append(pick, file); body.appendChild(acts2);
+}
+async function readBackup(file) {
+  const body = sheet(backupTitle()), wait = backupWork(body, t("Checking the file…", "Memeriksa file…"));
+  const r = await fetch("/restore", { method: "POST", headers: { "Content-Type": "application/zip", "X-CCMini-Token": TOKEN }, body: file })
+    .then(x => x.json()).catch(() => ({ ok: false, error: t("The file couldn't be read.", "File tidak bisa dibaca.") }));
+  if (!wait.isConnected) { if (r.id) post("backup", { op: "forget", id: r.id }); return; }
+  if (r.ok === false) {
+    wait.remove(); body.appendChild(mk("p", "empty-u", r.error));
+    const back = mk("button", null, t("Back", "Kembali")); back.type = "button"; back.onclick = openBackup; body.appendChild(back);
+    return;
+  }
+  showBackup(r);
+}
+function showBackup(r) {  // what is in the file, and where it goes
+  const body = sheet(backupTitle());
+  const when = r.created ? new Date(r.created * 1000).toLocaleString(LANG === "id" ? "id-ID" : "en-GB", { dateStyle: "medium", timeStyle: "short" }) : "?";
+  body.appendChild(mk("p", "empty-u", t("Backup from ", "Backup dari ") + when + " (claude-code-mini " + r.app + ")"));
+  const rows = r.projects.map(p => {
+    const box = mk("div", "bk-proj"), to = mk("input");
+    const row = backupCheck(p.path, true, p.count + t(p.count === 1 ? " conversation" : " conversations", " percakapan"));
+    to.value = p.target; to.spellcheck = false; to.setAttribute("aria-label", t("Folder on this computer for ", "Folder di komputer ini untuk ") + p.path);
+    const at = mk("label", "bk-to"); at.append(mk("span", null, t("Folder here", "Folder di sini")), to);
+    box.append(row, at);
+    if (!p.there) box.appendChild(mk("small", "bk-note", t("This folder isn't here yet. The conversations show up once you open a project in it, or change the folder now.",
+      "Folder ini belum ada di sini. Percakapannya muncul begitu kamu membuka proyek di sana, atau ganti foldernya sekarang.")));
+    row.box.onchange = () => { to.disabled = !row.box.checked; };
+    body.appendChild(box);
+    return { id: p.id, on: row.box, to };
+  });
+  const fresh = r.settings.filter(x => !x.risky && !x.differs), differ = r.settings.filter(x => !x.risky && x.differs), risky = r.settings.filter(x => x.risky);
+  const items = (arr) => { const ul = mk("ul", "bk-out"); arr.forEach(x => ul.appendChild(mk("li", null, x))); return ul; };
+  if (r.prompts || fresh.length) {
+    body.appendChild(mk("p", "bk-sub", t("Also restored:", "Ikut dipulihkan:")));
+    body.appendChild(items([...(r.prompts ? [r.prompts + t(r.prompts === 1 ? " saved prompt" : " saved prompts", " prompt simpanan")] : []), ...fresh.map(x => x.text)]));
+  }
+  let theirs = null;
+  if (differ.length) {
+    theirs = backupCheck(t("Replace my settings where the backup's are different", "Ganti setelanku yang berbeda dengan isi backup"), false);
+    body.append(theirs, items(differ.map(x => x.text)));
+  }
+  const allow = risky.map(x => {
+    const row = backupCheck(x.text, false, t("Makes Claude ask less, or runs a command by itself. Only tick it if you set this yourself.",
+      "Membuat Claude lebih jarang bertanya, atau menjalankan command sendiri. Centang hanya kalau kamu yang mengaturnya."));
+    body.appendChild(row);
+    return { key: x.key, on: row.box };
+  });
+  const go = mk("button", "primary", t("Restore", "Pulihkan")), no = mk("button", null, t("Cancel", "Batal")), acts = mk("div", "bk-acts");
+  go.type = no.type = "button"; acts.append(go, no); body.appendChild(acts);
+  no.onclick = () => { post("backup", { op: "forget", id: r.id }); openBackup(); };
+  go.onclick = async () => {
+    go.disabled = no.disabled = true;
+    const w = backupWork(acts, t("Restoring…", "Memulihkan…"));
+    const targets = {}; rows.forEach(x => { targets[x.id] = x.on.checked ? x.to.value : ""; });
+    const d = await post("backup", { op: "restore", id: r.id, targets, theirs: !!(theirs && theirs.box.checked), allow: allow.filter(x => x.on.checked).map(x => x.key) });
+    w.remove(); go.disabled = no.disabled = false;
+    if (d.ok === false) { toast(d.error, "err"); return; }
+    loadSessions(); loadPrompts();
+    if (!acts.isConnected) { toast(d.lines[0], "ok"); return; }
+    const done = sheet(backupTitle());
+    done.appendChild(items(d.lines)); done.lastChild.classList.add("ok");
+    if (d.failed.length) { done.appendChild(mk("p", "bk-sub", t("Not restored:", "Tidak dipulihkan:"))); done.appendChild(items(d.failed)); }
+    done.appendChild(mk("p", "empty-u", t("Open a project to see its conversations in the list on the left. Settings count from the next conversation on.",
+      "Buka proyeknya untuk melihat percakapannya di daftar kiri. Setelan berlaku mulai percakapan berikutnya.")));
+    const ok = mk("button", "primary", t("Done", "Selesai")); ok.type = "button"; ok.onclick = () => $("sheet").close(); done.appendChild(ok); ok.focus();
+    announce(d.lines.join(". "));
+  };
+}
 // ---------- command palette (Ctrl+K / ⌘K): actions, commands, conversations, prompts, files, issues, projects ----------
 const PAL_KEY = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl+K";
 const pal = { mode: "", all: [], shown: [], idx: 0, seq: 0, loading: false, cmds: [], timer: null };
@@ -17417,6 +17970,8 @@ function palRoot() {
   out.push(E(t("Cost dashboard", "Dashboard biaya"), "/cost", openUsage, "cost budget biaya usage"));
   out.push(E(t("MCP servers", "Server MCP"), "/mcp", openMcp, "mcp tools"));
   out.push(E(t("Open on your phone (QR code)", "Buka di ponsel (kode QR)"), "--host", openShare, "qr phone ponsel hp share"));
+  out.push(E(t("Back up and restore", "Backup dan pulihkan"), "--backup", openBackup, "backup restore export import move computer pindah komputer cadangan pulihkan"));
+  out.push(E(t("Check for updates", "Cek versi baru"), "--update", checkUpdate, "update version versi baru"));
   out.push(E(t("Show or hide chat history", "Tampilkan atau sembunyikan riwayat obrolan"), SIDE_KEY, () => setSide(!sideOpen(), true), "sidebar history riwayat"));
   if (st.busy) out.push(E(t("Stop Claude", "Hentikan Claude"), "Esc", () => post("stop"), "stop cancel batal"));
   Object.keys(THEMES).forEach(id => out.push(E(t("Theme: ", "Tema: ") + THEMES[id][0](), "", () => setTheme(id), "theme tema " + id)));
@@ -17531,6 +18086,112 @@ document.addEventListener("keydown", (e) => {
 }, true);
 H.open_file = (ev) => { if (!replaying && ev.path) openFile(ev.path); };
 
+// ---------- the update from the GUI: the bar at the top, and the restart that brings the conversations back ----------
+ICONS["download-simple"] = '<svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M224,144v64a8,8,0,0,1-8,8H40a8,8,0,0,1-8-8V144a8,8,0,0,1,16,0v56H208V144a8,8,0,0,1,16,0Zm-101.66,5.66a8,8,0,0,0,11.32,0l40-40a8,8,0,0,0-11.32-11.32L136,124.69V32a8,8,0,0,0-16,0v92.69L93.66,98.34a8,8,0,0,0-11.32,11.32Z"/></svg>';
+const upd = { run: "", closed: "", timer: null, said: "" };  // run: the app process this page belongs to; closed: the state whose bar was closed
+function updateNow(op, body) {
+  return post("update", Object.assign({ op }, body || {})).then(r => {
+    if (r.state !== undefined) showUpdate(r);
+    if (r.ok === false) toast(r.error || t("That didn't work", "Tidak berhasil"), "err");
+    return r;
+  });
+}
+async function checkUpdate() {
+  toast(t("Looking for a new version…", "Mencari versi baru…"), "magnifying-glass");
+  upd.closed = "";
+  const r = await updateNow("check");
+  if (r.ok && !r.state) toast(t("You have the newest version (", "Kamu sudah memakai versi terbaru (") + r.current + ")", "ok");
+}
+function busyConversations() { return st.slots.filter(x => x.busy || x.asking || x.tasks).length || (st.busy || st.asking || st.tasks.length ? 1 : 0); }
+function restartNow() {
+  if (busyConversations() && !confirm(t("Claude is still working. Restart now and interrupt it? The conversation comes back, and you can tell Claude to continue.",
+    "Claude masih bekerja. Mulai ulang sekarang dan hentikan? Percakapannya kembali, dan kamu bisa menyuruh Claude melanjutkan."))) return;
+  saveDraft();
+  updateNow("restart", { now: true });
+}
+function showUpdate(u) {  // u: GuiUpdate.snapshot() (85_gui_update.py)
+  if (!u) return;
+  st.update = u;
+  const bar = $("notice"), acts = $("noticeCopy"), key = u.state + " " + u.version;
+  const had = acts.contains(document.activeElement) ? document.activeElement.dataset.act : "";
+  if (u.state === "restarting") { restarting(u.version); return; }
+  if (!u.state) upd.closed = "";
+  bar.hidden = !u.state || upd.closed === key;
+  if (bar.hidden) return;
+  const btn = (act, label, run, main) => {
+    const b = mk("button", main ? "primary" : "", label); b.type = "button"; b.dataset.act = act;
+    b.onclick = () => { b.disabled = true; Promise.resolve(run()).then(() => { b.disabled = false; }); };
+    acts.appendChild(b);
+  };
+  const v = u.version, busy = busyConversations();
+  let text = "", mark = icon("download-simple");
+  acts.textContent = "";
+  bar.classList.toggle("err", u.state === "failed");
+  if (u.state === "available") {
+    text = t("Version " + v + " is available (you have " + u.current + ").", "Versi " + v + " tersedia (versimu " + u.current + ").");
+    if (u.can) btn("start", t("Update now", "Update sekarang"), () => updateNow("start"), true);
+    else acts.appendChild(copyBtn(t("Copy command", "Salin perintah"), () => "claude-code-mini --update", "claude-code-mini --update"));
+    if (u.url) {
+      const a = mk("a", "", t("What's new", "Apa yang baru")); a.href = u.url; a.target = "_blank"; a.rel = "noopener noreferrer";
+      acts.appendChild(a);
+    }
+  } else if (u.state === "running") {
+    mark = '<span class="spin" aria-hidden="true"></span>';
+    text = t("Updating", "Memperbarui") + (v ? t(" to version ", " ke versi ") + v : "") + t(". You can keep working. ", ". Kamu bisa terus bekerja. ") + (u.line || "");
+  } else if (u.state === "ready") {
+    mark = icon("check-circle");
+    text = t("Version " + v + " is installed. Restart to use it: your conversations and their address stay the same.",
+      "Versi " + v + " sudah terpasang. Mulai ulang untuk memakainya: percakapan dan alamatnya tetap sama.");
+    if (busy) btn("wait", t("Restart when Claude is done", "Mulai ulang setelah Claude selesai"), () => updateNow("restart"), true);
+    btn("now", t("Restart now", "Mulai ulang sekarang"), restartNow, !busy);
+  } else if (u.state === "waiting") {
+    mark = '<span class="spin" aria-hidden="true"></span>';
+    text = t("Restarts with version " + v + " as soon as this is done: ", "Dimulai ulang dengan versi " + v + " begitu ini selesai: ") + (u.waiting || []).map(x => clipText(x, 40)).join(", ");
+    btn("now", t("Restart now", "Mulai ulang sekarang"), restartNow);
+    btn("cancel", t("Not now", "Nanti saja"), () => updateNow("cancel"));
+  } else if (u.state === "failed") {
+    mark = icon("warning-circle");
+    text = t("The update didn't work: ", "Update tidak berhasil: ") + (u.line || "");
+    btn("log", t("Details", "Rincian"), () => { const b = sheet(t("Update", "Update"), true); b.appendChild(mk("pre", "updlog", u.log || u.line)); });
+    btn("start", t("Try again", "Coba lagi"), () => updateNow("start"), true);
+  }
+  $("noticeText").innerHTML = mark; $("noticeText").appendChild(document.createTextNode(" " + text));
+  $("noticeClose").hidden = u.state === "waiting";
+  const again = had && acts.querySelector('[data-act="' + had + '"]');
+  if (again) again.focus({ preventScroll: true });
+  if (upd.said !== key) { upd.said = key; if (!replaying || u.state !== "available") announce(text); }  // once per state, not for every line of output
+}
+$("noticeClose").onclick = () => { $("notice").hidden = true; if (st.update) upd.closed = st.update.state + " " + st.update.version; };
+
+// The app closes and the new version starts on the same address: wait until it answers, then load the page again. Every
+// open tab and phone does this by itself; the conversation, its place in the list and unsent text are still there.
+function restarting(version) {
+  if (upd.timer) return;
+  closed = true; saveDraft();
+  if (es) es.close();
+  $("notice").hidden = true; banner("");
+  const box = mk("div", "restart"); box.id = "restart"; box.setAttribute("role", "alertdialog"); box.setAttribute("aria-modal", "true"); box.tabIndex = -1;
+  const h = mk("h2", null, t("Restarting with version ", "Memulai ulang dengan versi ") + version + "…"), hint = mk("p", null, t("Your conversations come back by themselves.", "Percakapanmu kembali sendiri."));
+  h.id = "restarttitle"; box.setAttribute("aria-labelledby", "restarttitle");
+  const spin = mk("span", "spin"); spin.setAttribute("aria-hidden", "true");
+  box.append(spin, h, hint);
+  document.querySelectorAll("dialog[open]").forEach(d => d.close());
+  document.body.appendChild(box); box.focus();
+  const since = Date.now(), old = upd.run;
+  const look = async () => {
+    const r = await post("update", { op: "status" });
+    if (r.run && r.run !== old) { location.reload(); return; }
+    if (Date.now() - since > 40000 && !box.dataset.late) {
+      box.dataset.late = "1"; spin.remove();
+      h.textContent = t("The new version hasn't answered yet", "Versi baru belum menjawab");
+      hint.textContent = t("Look at the terminal window where claude-code-mini runs: it says what is wrong, or prints a new address. This page keeps trying. To go back to the version you had: ",
+        "Lihat jendela terminal tempat claude-code-mini jalan: di sana tertulis masalahnya, atau alamat yang baru. Halaman ini terus mencoba. Untuk kembali ke versi tadi: ");
+      hint.appendChild(mk("code", null, "claude-code-mini --rollback"));
+    }
+    upd.timer = setTimeout(look, box.dataset.late ? 3000 : 700);
+  };
+  upd.timer = setTimeout(look, 700);
+}
 buildThemes();
 applyTheme();
 langSelect();
@@ -18357,8 +19018,8 @@ class WebUI(UI):
     def hello(self) -> dict[str, Any]:
         return {"slot": getattr(self, "slot_id", ""), "repo": str(self.repo), "name": self.repo.name or str(self.repo), "modes": MODE_LABEL,
                 "cycle": MODE_CYCLE, **self.models_payload(), "efforts": EFFORT_LABEL, "windows": WINDOWS,
-                "update": update_notice() or "", "lang": LANG, "langs": LANGS, "speak": bool(load_prefs().get("speak", False)),
-                "katex": {"js": KATEX_JS[0], "js_sri": KATEX_JS[1], "css": KATEX_CSS[0], "css_sri": KATEX_CSS[1]}}
+                "update": self.app.update.snapshot() if getattr(self, "app", None) else {}, "lang": LANG, "langs": LANGS, "speak": bool(load_prefs().get("speak", False)),
+                "katex": f"/lib/{KATEX}/"}
 
     def completions(self, text: str) -> list[dict[str, str]]:
         """Saran untuk kolom chat: /perintah di awal baris, @path di mana saja."""
@@ -18472,10 +19133,14 @@ class WebUI(UI):
         return {"ok": True}
 
 
+PING_EVERY = 10  # seconds between signs of life on a quiet event stream. A phone that slept, or changed networks, keeps a
+#                 dead connection that never reports an error: the page notices the silence and connects again (gui/app/09_events.js)
+
+
 def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | None = None,
                   extra_hosts: set[str] | None = None, any_ip: bool = False) -> Any:
     from starlette.applications import Starlette
-    from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
+    from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
     from starlette.routing import Route
 
     loopback = {"127.0.0.1", "localhost", "::1"}
@@ -18490,9 +19155,8 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
             "X-Content-Type-Options": "nosniff", "Cross-Origin-Opener-Policy": "same-origin",
             "Cross-Origin-Resource-Policy": "same-origin",
             "Permissions-Policy": "camera=(), microphone=(self), geolocation=(), payment=(), usb=()",
-            "Content-Security-Policy": (f"default-src 'none'; {scripts.replace('; ', ' ' + KATEX_JS[0] + '; ') if scripts else ''}"
-                                        f"style-src 'unsafe-inline' {KATEX_CSS[0]}; img-src 'self' data: blob:; "
-                                        f"font-src 'self' {KATEX_FONTS}; connect-src 'self'; frame-src 'self'; "
+            "Content-Security-Policy": (f"default-src 'none'; {scripts}style-src 'unsafe-inline' 'self'; img-src 'self' data: blob:; "
+                                        "font-src 'self'; connect-src 'self'; frame-src 'self'; "
                                         "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"),
         }
 
@@ -18567,9 +19231,9 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
                 yield sse({"type": "ready"})  # akhir putar ulang: mulai dari sini event adalah kejadian baru
                 while True:
                     try:
-                        ev = await asyncio.wait_for(q.get(), 15)
-                    except asyncio.TimeoutError:
-                        yield ": ping\n\n"
+                        ev = await asyncio.wait_for(q.get(), PING_EVERY)
+                    except asyncio.TimeoutError:  # an event, not an SSE comment: the page must see it (PING_EVERY)
+                        yield sse({"type": "ping"})
                         continue
                     if ev is None:
                         break
@@ -18611,15 +19275,40 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
             "Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff",
             "Content-Security-Policy": "default-src 'none'", "Content-Disposition": "inline"})
 
+    async def backup_download(request: Any) -> Any:
+        """The backup file that the GUI's sheet just made (86_backup): a download, so the cookie is the permission."""
+        file = backup_file(request.path_params.get("fid")) if host_ok(request) and token_ok(request.cookies.get(cookie)) else None
+        if file is None:
+            return PlainTextResponse("not found", status_code=404)
+        return FileResponse(file, media_type="application/zip", filename=backup_name(), headers={
+            "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+    async def restore_upload(request: Any) -> Any:
+        if not (host_ok(request) and token_ok(request.headers.get("x-ccmini-token"))):
+            return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
+        return JSONResponse(await receive_backup(request))
+
     async def preview(request: Any) -> Any:
         """A diagram, HTML preview or PDF (84_gui_preview). No token: the long random id is the permission, so the
         sandboxed frame never sees the token."""
         if not host_ok(request):
             return PlainTextResponse("forbidden", status_code=403)
-        out = preview_response(str(request.path_params.get("pid") or ""))
+        pid, name = str(request.path_params.get("pid") or ""), str(request.path_params.get("name") or "")
+        out = await asyncio.to_thread(preview_response, pid, name, re.sub(r"[^\w.:-]", "", request.headers.get("host") or ""))  # may download Mermaid
         if out is None:
             return PlainTextResponse("not found", status_code=404)
         return Response(out[0], media_type=out[1], headers=out[2])
+
+    async def library(request: Any) -> Any:
+        """KaTeX for the page (03_page_libs). With the page's cookie: another site can't find out that this app runs here."""
+        lib, name = str(request.path_params.get("lib") or ""), str(request.path_params.get("name") or "")
+        ok = host_ok(request) and token_ok(request.cookies.get(cookie))
+        data = await asyncio.to_thread(page_lib, lib, name) if ok else None
+        if data is None:
+            return PlainTextResponse("not found", status_code=404)
+        kind = {"js": "text/javascript", "css": "text/css"}.get(name.rsplit(".", 1)[-1], "font/woff2")
+        return Response(data, media_type=kind, headers={"Cache-Control": "private, max-age=31536000, immutable",
+                                                        "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin"})
 
     async def font(request: Any) -> Any:
         """Huruf GUI (Geist). Tanpa token: isinya publik dan tidak mengandung data user."""
@@ -18632,14 +19321,18 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
         return Response(base64.b64decode(data), media_type="font/woff2", headers={
             "Cache-Control": "public, max-age=604800, immutable", "X-Content-Type-Options": "nosniff"})
 
-    return Starlette(routes=[Route("/", page), Route("/events", events), Route("/upload", upload_file), Route("/font/{name}", font), Route("/preview/{pid}", preview),
-                             Route("/preview/{pid}/{name}", preview),
+    return Starlette(routes=[Route("/", page), Route("/events", events), Route("/upload", upload_file), Route("/font/{name}", font), Route("/lib/{lib}/{name:path}", library), Route("/preview/{pid}", preview),
+                             Route("/preview/{pid}/{name}", preview), Route("/backup/{fid}", backup_download),
+                             Route("/restore", restore_upload, methods=["POST"]),
                              Route("/api/{action}", api, methods=["POST"])])
 
 
-async def start_web_server(make_app: Any, port: int, host: str = "127.0.0.1") -> tuple[Any, asyncio.Task, int]:
+async def start_web_server(make_app: Any, port: int, host: str = "127.0.0.1", patience: float = 0) -> tuple[Any, asyncio.Task, int]:
     """Jalankan uvicorn di event loop ini, di host (bawaan 127.0.0.1). Kalau port terpakai, coba port berikutnya.
-    make_app(port) membuat aplikasinya setelah port-nya pasti."""
+    make_app(port) membuat aplikasinya setelah port-nya pasti. With --host <address> or tailscale the server also listens
+    on 127.0.0.1, on the same port: the window on this computer and the first URL in the terminal use that address.
+    patience: seconds to wait for `port` itself first (after a restart the old process may still hold it, and the open
+    page only knows that address)."""
     import socket
 
     import uvicorn
@@ -18652,31 +19345,49 @@ async def start_web_server(make_app: Any, port: int, host: str = "127.0.0.1") ->
         def capture_signals(self) -> Any:
             yield
 
-    sock = None
-    for cand in [port, *range(port + 1, min(port + 20, 65536)), 0] if port else [0]:  # ports stop at 65535
-        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        if not WINDOWS:  # di Windows SO_REUSEADDR malah membolehkan dua proses memakai port yang sama
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    hosts = [host] if host in ("127.0.0.1", "0.0.0.0") else [host, "127.0.0.1"]
+
+    def bound(cand: int) -> list[Any]:
+        """A socket on every address, all on one port; [] when that port is taken."""
+        socks: list[Any] = []
         try:
-            s.bind((host, cand))
-        except OSError:
-            s.close()
-            continue
-        sock = s
-        break
-    if sock is None:
+            for h in hosts:
+                s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                socks.append(s)
+                if not WINDOWS:  # di Windows SO_REUSEADDR malah membolehkan dua proses memakai port yang sama
+                    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                s.bind((h, socks[0].getsockname()[1] if len(socks) > 1 else cand))
+            return socks
+        except OSError as e:
+            for s in socks:
+                s.close()
+            if isinstance(e, socket.gaierror) or e.errno in (errno.EADDRNOTAVAIL, 10049):  # 10049: the same on Windows
+                own = ", ".join(local_ips()) or "-"
+                raise SystemExit(T(f"--host {host}: this computer doesn't have that address. Its addresses: {own}",
+                                   f"--host {host}: komputer ini tidak punya alamat itu. Alamatnya: {own}")) from None
+            return []
+
+    until, socks = time.monotonic() + patience, []
+    while patience and not (socks := bound(port)) and time.monotonic() < until:
+        await asyncio.sleep(0.25)
+    for cand in [port, *range(port + 1, min(port + 20, 65536)), 0] if port else [0] * 5:  # ports stop at 65535
+        socks = socks or bound(cand)
+        if socks:
+            break
+    if not socks:
         raise OSError(T("no free port for the GUI", "tidak ada port kosong untuk GUI"))
-    config = uvicorn.Config(make_app(sock.getsockname()[1]), log_level="warning", access_log=False, lifespan="off", timeout_graceful_shutdown=1,
+    port = socks[0].getsockname()[1]
+    config = uvicorn.Config(make_app(port), log_level="warning", access_log=False, lifespan="off", timeout_graceful_shutdown=1,
                             server_header=False)
     server = QuietServer(config)
-    task = asyncio.ensure_future(server.serve(sockets=[sock]))
+    task = asyncio.ensure_future(server.serve(sockets=socks))
     for _ in range(200):
         if server.started or task.done():
             break
         await asyncio.sleep(0.05)
     if task.done():
         task.result()  # lempar error start-nya
-    return server, task, sock.getsockname()[1]
+    return server, task, port
 
 
 def open_browser(url: str) -> bool:
@@ -18759,6 +19470,13 @@ class GuiApp:
         self.closed_cost = 0.0  # biaya percakapan yang sudah ditutup (tetap dihitung untuk --budget)
         self.share_urls: list[str] = []  # token URLs for other devices (--host); the GUI shows the first as a QR code
         self.budget_hit = False
+        self.update = GuiUpdate(self)
+        self.handoff: dict[str, Any] | None = None  # set: the GUI closes to restart with the version just installed (state())
+
+    def state(self) -> dict[str, Any]:
+        """The conversations of this run, for the process that takes over after an update (restart_program)."""
+        return {"slots": [handoff_row(sl) for sl in self.slots.values()], "seq": self.seq, "closed_cost": self.closed_cost,
+                "repo": str(self.repo), "worktree": getattr(self.args, "worktree_info", None), "from": VERSION}
 
     def total_cost(self) -> float:
         """Biaya semua percakapan GUI di run ini (yang terbuka + yang sudah ditutup)."""
@@ -18814,7 +19532,7 @@ class GuiApp:
         slot.task = asyncio.ensure_future(self.run_slot(slot, resume_id, cont))
         return slot
 
-    async def run_slot(self, slot: GuiSlot, rid: str | None, cont: bool) -> None:
+    async def run_slot(self, slot: GuiSlot, rid: str | None, cont: bool, again: dict[str, Any] | None = None) -> None:
         _CONSOLE_VAR.set(slot.console)  # semua output percakapan ini (dan task turunannya) ke tab-nya sendiri
         ui, hub = slot.ui, slot.hub
         ticker = asyncio.ensure_future(status_ticker(ui, hub))
@@ -18826,6 +19544,8 @@ class GuiApp:
                     ui.new_view("resume", latest[0].session_id)
             if rid:
                 ui.new_view("resume", rid)
+            if again:  # this conversation was open before the restart after an update
+                after_restart(slot, again)
             while True:
                 try:
                     ui.awake_since = time.time()
@@ -18950,6 +19670,14 @@ class GuiApp:
         """Aksi tingkat aplikasi (daftar/buka/tutup percakapan); selebihnya diteruskan ke percakapan `body.slot`."""
         if action == "slots":
             return {"ok": True, "items": self.summary()}
+        if action == "update":  # the bar at the top: look for a new version, install it, restart
+            return await self.update.api(str(body.get("op") or ""), body)
+        if action == "backup":  # menu "Back up and restore"
+            return await gui_backup_api(self, body)
+        if action == "alive":  # a phone that woke up asks for a sign of life on its event stream (see PING_EVERY)
+            for q in list(self.get(body.get("slot")).hub.clients):
+                q.put_nowait({"type": "ping"})
+            return {"ok": True}
         if action == "lang":  # one language for the whole app: every conversation tab switches together
             code = lang_code(body.get("lang"))
             if code is None:
@@ -19090,13 +19818,14 @@ def gui_bind(args: argparse.Namespace) -> tuple[str, set[str], bool, list[str]]:
     return host, extra, False, [host]
 
 
-def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continue_last: bool) -> WebUI:
+def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continue_last: bool, again: dict[str, Any] | None = None) -> WebUI:
     """Mode --gui: server web lokal + percakapan Claude (bisa beberapa sekaligus) di event loop yang sama, sampai
-    /exit atau Ctrl+C di terminal."""
+    /exit atau Ctrl+C di terminal. again: this process takes over from the version before an update (take_handoff)."""
     global console
     term = console
-    token = secrets.token_urlsafe(24)
+    token = str(again["token"]) if again else secrets.token_urlsafe(24)
     result: list[WebUI] = []
+    handoff: list[dict[str, Any]] = []
 
     async def main_coro() -> None:
         global console
@@ -19104,20 +19833,27 @@ def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continu
         server = task = None
         try:
             console = _SlotConsole(term)  # tiap percakapan menulis ke tab-nya sendiri (lihat GuiApp.run_slot)
-            first = app.spawn(resume_id, continue_last)
+            back = restore_slots(app, again) if again else []
+            first = back[0] if back else app.spawn(resume_id, continue_last)
             result.append(first.ui)
             # cookie per port: dua GUI di port berbeda tidak saling menimpa
             launch = [secrets.token_urlsafe(18)]
             bind, extra, any_ip, lan_ips = gui_bind(args)
             server, task, port = await start_web_server(
-                lambda p: build_web_app(app, token, f"ccmini_{p}", launch, extra, any_ip), args.port, bind)
+                lambda p: build_web_app(app, token, f"ccmini_{p}", launch, extra, any_ip), args.port, bind,
+                RESTART_PORT_WAIT if again else 0)
             url = f"http://127.0.0.1:{port}/?t={token}"
             # Browser dibuka dengan kode sekali pakai: baris perintah proses browser bisa dilihat proses lain (ps),
             # token permanennya tidak ikut di sana. URL ber-token hanya dicetak di terminal ini.
-            opened = not args.no_browser and open_browser(f"http://127.0.0.1:{port}/?c={launch[0]}")
+            # After a restart the page that is still open finds this process by itself, unless the port had to change.
+            wanted = bool(again.get("browser")) and port != args.port if again else not args.no_browser
+            opened = wanted and open_browser(f"http://127.0.0.1:{port}/?c={launch[0]}")
+            if again:
+                term.print(T(f"[green]✓ Restarted with version {VERSION}[/] [dim](was {rich_escape(str(again.get('from')))})[/]",
+                             f"[green]✓ Dimulai ulang dengan versi {VERSION}[/] [dim](tadinya {rich_escape(str(again.get('from')))})[/]"))
             term.print(f"[bold cyan]⚛ claude-code-mini GUI[/] · 📂 {rich_escape(str(repo))}")
             term.print(f"  {url}", soft_wrap=True, highlight=False)
-            term.print("[dim]  " + (T("The browser is open. ", "Browser sudah dibuka. ") if opened
+            term.print("[dim]  " + (T("The browser is open. ", "Browser sudah dibuka. ") if opened or again
                                     else T("Open the URL above in a browser. ", "Buka URL di atas di browser. "))
                        + T("Keep this terminal open; Ctrl+C (or /exit in the GUI) to stop.[/]",
                            "Biarkan terminal ini terbuka; Ctrl+C (atau /exit di GUI) untuk berhenti.[/]"))
@@ -19170,16 +19906,12 @@ def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continu
             release = on_ctrl_c(asyncio.get_running_loop(), request_stop)
             await asyncio.to_thread(clean_uploads)
 
-            async def update_watch() -> None:  # versi baru terdeteksi saat GUI jalan -> beri tahu browser
-                note = update_notice(await asyncio.to_thread(check_for_update))
-                if note:
-                    for sl in list(app.slots.values()):
-                        sl.hub.emit("update", {"text": note})
-
-            asyncio.ensure_future(update_watch())
-            guard = asyncio.ensure_future(app.budget_guard())
+            helpers = [asyncio.ensure_future(app.update.watch()), asyncio.ensure_future(app.budget_guard())]
             await app.done.wait()
-            guard.cancel()
+            for h in helpers:
+                h.cancel()
+            if app.handoff is not None and app.error is None:
+                handoff.append({**app.handoff, "token": token, "port": port, "browser": bool(again.get("browser") if again else not args.no_browser)})
         finally:
             slots = list(app.slots.values())
             for sl in slots:  # percakapan lain yang masih jalan ikut ditutup (prosesnya dihentikan dengan rapi)
@@ -19188,7 +19920,7 @@ def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continu
             await asyncio.gather(*(sl.task for sl in slots if sl.task is not None), return_exceptions=True)
             console = term
             for sl in slots:
-                sl.hub.emit("bye", {})
+                sl.hub.emit("bye", {"restart": True} if handoff else {})
             await asyncio.sleep(0.3)
             for sl in slots:
                 sl.hub.close()
@@ -19198,7 +19930,7 @@ def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continu
                     await asyncio.wait_for(task, 5)
             if slots and result and all(sl.ui is not result[0] for sl in slots):
                 result[0] = slots[0].ui  # percakapan pertama sudah ditutup: main() melaporkan yang masih terbuka
-            for sl in slots:  # percakapan lain yang masih terbuka: cara melanjutkannya (yang utama dicetak main())
+            for sl in slots if not handoff else []:  # percakapan lain yang masih terbuka: cara melanjutkannya (yang utama dicetak main())
                 if result and sl.ui is not result[0] and sl.ui.session_id:
                     other = rich_escape(clip(sl.ui.slot_title or sl.id, 50))
                     term.print(T(f"[dim]Other conversation ({other}):[/]  ", f"[dim]Percakapan lain ({other}):[/]  ")
@@ -19212,6 +19944,9 @@ def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continu
     except KeyboardInterrupt:
         console = term
         term.print(T("\n[dim]GUI stopped.[/]", "\n[dim]GUI dihentikan.[/]"))
+        handoff.clear()
+    if handoff:
+        restart_program(args, handoff[0])
     return result[0] if result else WebUI(repo, args, WebHub())
 
 
@@ -19513,13 +20248,8 @@ async def gui_extra_api(ui: Any, action: str, body: dict[str, Any]) -> dict[str,
 # ---------- GUI: diagrams, formulas, HTML previews, Markdown and PDF files (ideas from jcode) ----------
 # The main page keeps its strict policy (scripts only with the page's nonce). Anything that runs code of its own (a
 # Mermaid diagram, an HTML preview) is served from /preview/<id> with a sandbox policy: an opaque origin with no access
-# to the page, the token, the API or the network (only the pinned Mermaid script). KaTeX for formulas is loaded into the
-# page itself, from one pinned file with its integrity hash.
-CDN = "https://cdn.jsdelivr.net/npm/"
-KATEX_JS = (CDN + "katex@0.19.1/dist/katex.min.js", "sha384-a1WQdjRj162i159OYq041X6I4K8NenkrI09LlPmiHg0YOb7CR+wJOraXwK9abpnE")
-KATEX_CSS = (CDN + "katex@0.19.1/dist/katex.min.css", "sha384-WwGtaC6ywCHxA5cstpj/3+xIZvTez8dq2IcBQaXRkenHZ7FVVq1ZROtURwfbtTlG")
-KATEX_FONTS = CDN + "katex@0.19.1/dist/fonts/"
-MERMAID_JS = (CDN + "mermaid@13.0.0/dist/mermaid.min.js", "sha384-TxQHtmX41zT7+Usuq2Lc2q3Scx8O5jnvSSzQp9Gc4i6ikEsihcZ8gi3eLehP3b5F")
+# to the page, the token, the API or the network (only the Mermaid script, from this app, under the same random id). KaTeX
+# for formulas is loaded into the page itself, also from this app. Neither needs the internet (03_page_libs.py).
 PREVIEW_MAX, PREVIEW_BYTES_MAX = 80, 96 * 1024 * 1024  # previews kept in memory: how many, and how large together
 PREVIEW_CODE_MAX = 262_144  # bytes of HTML / Mermaid code per preview (the limit jcode uses for inline HTML)
 PDF_MAX = 30 * 1024 * 1024
@@ -19539,8 +20269,9 @@ SIZE_SCRIPT = ("<script>(function(){var s=function(){parent.postMessage({ccmPrev
                "if(window.ResizeObserver)new ResizeObserver(s).observe(document.documentElement);setTimeout(s,50)})()</script>")
 
 
-def preview_response(pid: str) -> tuple[bytes, str, dict[str, str]] | None:
-    """(body, media type, headers) of /preview/<id>, or None when it doesn't exist (any more)."""
+def preview_response(pid: str, name: str = "", host: str = "") -> tuple[bytes, str, dict[str, str]] | None:
+    """(body, media type, headers) of /preview/<id>, or None when it doesn't exist (any more). A diagram's page gets its
+    script from /preview/<id>/mermaid.min.js; host: this server's name, as the browser wrote it."""
     item = PREVIEWS.get(pid)
     if item is None:
         return None
@@ -19552,18 +20283,21 @@ def preview_response(pid: str) -> tuple[bytes, str, dict[str, str]] | None:
                                          "Content-Security-Policy": "frame-ancestors 'self'"}  # more would break the browser's PDF viewer
     sandbox = ("sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; "
                "font-src data:; media-src data: blob:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; ")
+    if kind == "mermaid" and name:
+        script = page_lib(MERMAID, name)
+        return None if script is None else (script, "text/javascript", {**base, "Cross-Origin-Resource-Policy": "cross-origin"})  # the frame has no origin
     if kind == "mermaid":
         code = htmllib.escape(data.decode("utf-8", "replace"))
         theme = "dark" if dark else "default"
-        fail = json.dumps(T("The diagram renderer couldn't be loaded (it comes from cdn.jsdelivr.net; are you offline?). "
+        fail = json.dumps(T("The diagram renderer isn't on this computer yet, and it couldn't be downloaded (are you offline?). "
                             "The code is shown instead.",
-                            "Penggambar diagram tidak bisa dimuat (diambil dari cdn.jsdelivr.net; sedang offline?). "
+                            "Penggambar diagram belum ada di komputer ini dan tidak bisa diunduh (sedang offline?). "
                             "Kodenya ditampilkan."))
         page = (f"<!doctype html><html><head><meta charset='utf-8'>"
                 f"<meta name='color-scheme' content='{'dark' if dark else 'light'}'><style>html{{background:transparent}}body{{margin:8px;background:transparent;"
                 f"color:{'#e8eaf0' if dark else '#1a1a1a'};font:13px system-ui,sans-serif}}pre{{margin:0;white-space:pre-wrap;"
                 f"font:12px ui-monospace,monospace}}.err{{color:#e5484d;margin-bottom:6px}}svg{{max-width:100%;height:auto}}"
-                f"</style><script src='{MERMAID_JS[0]}' integrity='{MERMAID_JS[1]}' crossorigin='anonymous'></script></head>"
+                f"</style><script src='/preview/{pid}/mermaid.min.js'></script></head>"
                 f"<body><pre class='mermaid' id='m'>{code}</pre><script>(async function(){{var m=document.getElementById('m');"
                 f"function bad(t){{var p=document.createElement('div');p.className='err';p.textContent=t;"
                 f"m.classList.remove('mermaid');document.body.insertBefore(p,m)}}"
@@ -19571,7 +20305,7 @@ def preview_response(pid: str) -> tuple[bytes, str, dict[str, str]] | None:
                 f"try{{mermaid.initialize({{startOnLoad:false,securityLevel:'strict',theme:'{theme}'}});"
                 f"await mermaid.run({{nodes:[m]}})}}catch(e){{bad('Mermaid: '+(e&&e.message||e))}}}})()</script>"
                 f"{SIZE_SCRIPT}</body></html>")
-        csp = sandbox + f"script-src 'unsafe-inline' {MERMAID_JS[0]}"
+        csp = sandbox + f"script-src 'unsafe-inline' 'self' http://{host}/preview/{pid}/mermaid.min.js"  # 'self' alone: not in every browser
         return page.encode("utf-8"), "text/html", {**base, "Content-Security-Policy": csp}
     # kind == "html": the code as its own page, no network at all
     body = data.decode("utf-8", "replace")
@@ -19636,6 +20370,1033 @@ def math_restore(html: str, found: list[tuple[str, bool]], tag: str) -> str:
         return f'<{"div" if disp else "span"} class="{cls}">{htmllib.escape(tex)}</{"div" if disp else "span"}>'
     html = re.sub(rf"<p>{tag}x(\d+)x</p>", lambda m: el(int(m.group(1))) if found[int(m.group(1))][1] else m.group(0), html)
     return re.sub(rf"{tag}x(\d+)x", lambda m: el(int(m.group(1))), html)
+# ---------- the update from the GUI: --update in the background, then a restart that brings every conversation back ----------
+RELEASE_PAGE = "https://github.com/{repo}/releases/tag/v{version}"
+UPDATE_LOG = DATA_DIR / "update.log"
+RESTART_REST = 3.0  # seconds without any work before a restart that waits for Claude: with a /goal the next turn starts by itself
+RESTART_PORT_WAIT = 15.0  # the new process waits this long for the old one's port (the open page only knows that address)
+
+
+def resting(ui: Any) -> bool:
+    """Nothing in this conversation would be cut off by a restart: no turn, question, command, message on its way,
+    background task or wait for the API limit."""
+    return not (ui.working() or ui.busy() or ui.waiters or ui.running_bg() or ui.sent_pending or ui.prompt.queue
+                or ui.btw_tasks or ui.limit_at)
+
+
+class GuiUpdate:
+    """The state of the update that the GUI shows in its bar: "" (nothing to say), "available", "running" (--update runs
+    as its own process, so the conversations go on and closing the GUI doesn't stop it halfway), "ready" (installed;
+    this process still is the old version), "waiting" (restarts when Claude is done), "restarting" or "failed"."""
+
+    def __init__(self, app: "GuiApp"):
+        self.app, self.state, self.version, self.line, self.log = app, "", "", "", ""
+        self.run = secrets.token_urlsafe(9)  # this process: a page that still shows another one reloads itself
+        self.task: asyncio.Task | None = None
+        self.waiter: asyncio.Task | None = None
+        self.mine = self.installed()[1]
+        self.broken: set[str] = set()  # installed files that didn't start here (their sha): never offered for a restart
+
+    @staticmethod
+    def allowed() -> bool:
+        """Only when the installed command runs: a checkout of the repository isn't what --update replaces."""
+        with contextlib.suppress(OSError):
+            return bool(os.environ.get("CCMINI_LAUNCHER")) and os.path.samefile(__file__, DATA_DIR / APP_FILE)
+        return False
+
+    @staticmethod
+    def installed() -> tuple[str, str]:
+        try:
+            data = (DATA_DIR / APP_FILE).read_bytes()
+        except OSError:
+            return "", ""
+        return app_version(data), blob_sha(data)
+
+    def snapshot(self) -> dict[str, Any]:
+        state, version = self.state, self.version
+        if not state and newer_version():
+            state, version = "available", newer_version()
+        return {"state": state, "version": version, "current": VERSION, "line": self.line, "run": self.run, "can": self.allowed(),
+                "log": self.log if state == "failed" else "",
+                "url": RELEASE_PAGE.format(repo=app_repo(), version=version) if RELEASE_RE.fullmatch(version) else "",
+                "waiting": self.busy_titles() if state == "waiting" else []}
+
+    def tell(self) -> None:
+        snap = self.snapshot()
+        for sl in list(self.app.slots.values()):
+            sl.hub.emit("update", snap)
+
+    def set(self, state: str, **facts: Any) -> None:
+        self.state = state
+        for k, v in facts.items():
+            setattr(self, k, v)
+        self.tell()
+
+    # --- looking for a new version ---
+    def look_on_disk(self) -> bool:
+        """--update may also have run in a terminal: then only the restart is left."""
+        if self.state in ("", "available", "failed") and self.allowed():
+            version, sha = self.installed()
+            if sha and sha != self.mine and version_key(version) >= version_key(VERSION) and not self.try_new(sha):
+                self.state, self.version = "ready", version
+                return True
+        return False
+
+    async def watch(self) -> None:
+        """At the start and then every hour: a GUI often stays open for days. GitHub is asked at most twice a day."""
+        while True:
+            before = self.snapshot()
+            await asyncio.to_thread(check_for_update)
+            await asyncio.to_thread(self.look_on_disk)
+            if self.snapshot() != before:
+                self.tell()
+            await asyncio.sleep(3600)
+
+    async def check(self) -> dict[str, Any]:
+        """"Check for updates" in the menu: also when the automatic check is switched off (CCMINI_NO_UPDATE_CHECK)."""
+        if self.state in ("running", "waiting", "restarting") or await asyncio.to_thread(self.look_on_disk):
+            return {"ok": True, **self.snapshot()}
+        try:
+            latest = (await asyncio.to_thread(release_info, "", 15, False))["version"]
+        except Exception as e:
+            return {"ok": False, "error": T(f"Couldn't look for a new version: {e}", f"Versi baru tidak bisa dicek: {e}")}
+        await asyncio.to_thread(remember_latest, latest)
+        if version_key(latest) > version_key(VERSION):
+            self.set("available", version=latest)
+        elif self.state in ("available", "failed"):
+            self.set("")
+        return {"ok": True, **self.snapshot(), "newest": latest}
+
+    # --- installing it ---
+    def start(self) -> str:
+        if self.state in ("running", "ready", "waiting", "restarting"):
+            return ""
+        if not self.allowed():
+            return T("Only the installed claude-code-mini command can be updated from here.",
+                     "Dari sini hanya perintah claude-code-mini yang terpasang yang bisa diperbarui.")
+        env = {**os.environ, "CCMINI_LANG": LANG, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
+        # its own process group and output file: Ctrl+C here, or a closed window, doesn't leave a half-installed version
+        own: dict[str, Any] = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}  # type: ignore[attr-defined]
+                               if WINDOWS else {"start_new_session": True})
+        try:
+            with open(os.open(UPDATE_LOG, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as out:
+                proc = subprocess.Popen([sys.executable, str(DATA_DIR / APP_FILE), "--update"], stdin=subprocess.DEVNULL, stdout=out,
+                                        stderr=subprocess.STDOUT, cwd=DATA_DIR, env=env, **own)
+        except OSError as e:
+            return T(f"The update couldn't start: {e}", f"Update tidak bisa dimulai: {e}")
+        LOG.info("update dari GUI dimulai")
+        self.set("running", version=self.version or newer_version(), line="", log="")
+        self.task = asyncio.ensure_future(self.follow(proc))
+        return ""
+
+    @staticmethod
+    def output() -> list[str]:
+        try:
+            text = UPDATE_LOG.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return []
+        return [ln.rstrip() for ln in re.sub(r"\x1b\[[0-9;]*m", "", text).splitlines() if ln.strip()]
+
+    async def follow(self, proc: Any) -> None:
+        while proc.poll() is None:
+            await asyncio.sleep(0.4)
+            line = clip(next((ln for ln in reversed(self.output()) if ln[:1] in "→✓"), "").lstrip("→✓ "), 160)
+            line = re.sub(r"[<>=~!]+[\d.]+(?:,[<>=~!]+[\d.]+)*", "", line)  # "rich>=13,<16" -> "rich"
+            if line != self.line:
+                self.set("running", line=line)
+        lines = self.output()
+        version, sha = await asyncio.to_thread(self.installed)
+        if proc.returncode == 0 and sha != self.mine:
+            self.set("running", version=version, line=T("Trying the new version …", "Mencoba versi baru …"))
+            broken = await asyncio.to_thread(self.try_new, sha)
+            if broken:
+                lines += [T(f"✗ Version {version} is installed, but it doesn't start on this computer:",
+                            f"✗ Versi {version} terpasang, tapi tidak bisa jalan di komputer ini:"), broken,
+                          T("Nothing was restarted, so you can keep working. Go back to the version you had with: claude-code-mini --rollback",
+                            "Belum ada yang dimulai ulang, jadi kamu bisa lanjut bekerja. Kembali ke versi tadi dengan: claude-code-mini --rollback")]
+        else:
+            broken = "" if proc.returncode == 0 else "?"
+        LOG.info("update dari GUI selesai: kode %s, terpasang %s", proc.returncode, version)
+        if broken:
+            why = next((ln for ln in reversed(lines) if ln.startswith("✗")), lines[-1] if lines else "?")
+            self.set("failed", line=clip(why.lstrip("✗ "), 300), log="\n".join(lines[-40:]))
+        elif sha != self.mine:
+            self.set("ready", line="")
+        else:  # nothing newer than this version; the libraries were checked
+            self.set("", version="", line="")
+
+    def try_new(self, sha: str) -> str:
+        """"" when the installed version starts (all its libraries import), otherwise its error."""
+        if sha in self.broken:
+            return "?"
+        try:
+            r = subprocess.run([sys.executable, str(DATA_DIR / APP_FILE), "--version"], capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=120, stdin=subprocess.DEVNULL, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+        except (OSError, subprocess.SubprocessError) as e:
+            return str(e)  # perhaps only this once (a slow computer): not remembered
+        if r.returncode == 0:
+            return ""
+        self.broken.add(sha)
+        return (r.stderr or r.stdout).strip()[-1500:] or f"exit {r.returncode}"
+
+    # --- the restart ---
+    def busy_titles(self) -> list[str]:
+        out = [sl.ui.slot_title or T("New conversation", "Percakapan baru") for sl in self.app.slots.values() if not resting(sl.ui)]
+        return out + [T(f"parallel task #{r.num}", f"tugas paralel #{r.num}") for r in PARALLEL_RUNS if r.proc.poll() is None]
+
+    def restart(self, now: bool) -> str:
+        if self.state not in ("ready", "waiting"):
+            return T("There is no new version to restart with.", "Tidak ada versi baru untuk dimulai ulang.")
+        if now or not self.busy_titles():
+            self.go()
+        elif self.waiter is None:
+            self.set("waiting")
+            self.waiter = asyncio.ensure_future(self.wait())
+        return ""
+
+    def cancel(self) -> None:
+        if self.waiter is not None:
+            self.waiter.cancel()
+            self.waiter = None
+        if self.state == "waiting":
+            self.set("ready")
+
+    async def wait(self) -> None:
+        rest, told = 0.0, self.busy_titles()
+        while rest < RESTART_REST:
+            busy = self.busy_titles()
+            rest = 0.0 if busy else rest + 0.5
+            if busy and busy != told:
+                told = busy
+                self.set("waiting")
+            await asyncio.sleep(0.5)
+        self.waiter = None
+        self.go()
+
+    def go(self) -> None:
+        self.app.handoff = self.app.state()
+        self.set("restarting")
+        self.app.finish()
+
+    async def api(self, op: str, body: dict[str, Any]) -> dict[str, Any]:
+        err = ""
+        if op == "check":
+            return await self.check()
+        if op == "start":
+            err = self.start()
+        elif op == "restart":
+            err = self.restart(bool(body.get("now")))
+        elif op == "cancel":
+            self.cancel()
+        return {"ok": not err, "error": err, **self.snapshot()}
+
+
+def handoff_row(slot: "GuiSlot") -> dict[str, Any]:
+    """What a conversation needs to go on after the restart. Messages that Claude didn't get yet go back to the message
+    box; permissions given "until claude-code-mini closes" are asked again."""
+    ui = slot.ui
+    unsent = [*(label for _, label in ui.sent_pending), *ui.prompt.queue]
+    return {"id": slot.id, "session": ui.session_id or "", "repo": str(ui.repo), "worktree": ui.worktree, "title": ui.slot_title,
+            "model": ui.args.model, "alias": ui.args.model_alias, "mode": ui.args.mode, "effort": ui.args.effort, "cost": ui.cost_total + ui.cost_live,
+            "context": list(ui.pending_context), "dirs": list(ui.extra_dirs), "unsent": unsent, "cut": ui.working()}
+
+
+def restart_args(args: argparse.Namespace, state: dict[str, Any]) -> list[str]:
+    """The command line of the new process: what this run was started with, but in this folder and on this port."""
+    argv = [str(state["repo"]), "--gui", "--no-browser", "--port", str(state["port"]), "--lang", LANG, "--mode", args.mode,
+            "--model", args.model_alias or args.model, "--effort", args.effort or "auto", "--buffer-mb", str(args.buffer_mb)]
+    for name in ("budget", "on_limit", "host"):
+        if getattr(args, name, None):
+            argv += ["--" + name.replace("_", "-"), str(getattr(args, name))]
+    for name in getattr(args, "allow_host", None) or []:
+        argv += ["--allow-host", name]
+    return argv + ["--" + name.replace("_", "-") for name in ("no_guard", "user_settings", "app") if getattr(args, name, False)]
+
+
+def restart_program(args: argparse.Namespace, state: dict[str, Any]) -> None:
+    """The GUI has closed: the installed version takes over in this terminal, with the same address and conversations."""
+    import atexit
+    import tempfile
+
+    fd, name = tempfile.mkstemp(prefix=".restart-", suffix=".json", dir=DATA_DIR)  # only this user can read it: it has the token
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(state, f)
+    argv = [sys.executable, str(DATA_DIR / APP_FILE), *restart_args(args, state)]
+    env = {**{k: v for k, v in os.environ.items() if k != "CCMINI_BOOTSTRAPPED"}, "CCMINI_RESTART": name}
+    LOG.info("mulai ulang sesudah update")
+    atexit._run_exitfuncs()  # exec skips them: parallel tasks stop here, not when the new version closes
+    sys.stdout.flush()
+    sys.stderr.flush()
+    if WINDOWS:  # as in _reexec_in_venv: this process stays, so the terminal keeps waiting
+        signal.signal(signal.SIGINT, lambda *_: None)
+        sys.exit(subprocess.call(argv, env=env))
+    os.execve(argv[0], argv, env)
+
+
+def take_handoff() -> dict[str, Any]:
+    """What the version before the restart left for this one ({} on a normal start). Read once, then gone."""
+    name = os.environ.pop("CCMINI_RESTART", "")
+    for old in DATA_DIR.glob(".restart-*.json"):  # a restart that never got this far
+        with contextlib.suppress(OSError):
+            if str(old) != name and time.time() - old.stat().st_mtime > 600:
+                old.unlink()
+    if not name:
+        return {}
+    path = Path(name)
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+        path.unlink()
+    except (OSError, ValueError) as e:
+        LOG.error("data mulai ulang tidak terbaca: %s", e)
+        return {}
+    return state if isinstance(state, dict) and isinstance(state.get("slots"), list) and state.get("token") else {}
+
+
+def restore_slots(app: "GuiApp", again: dict[str, Any]) -> list["GuiSlot"]:
+    """The conversations from before the restart, with the same tab ids, so every open page finds its own again."""
+    app.closed_cost = float(again.get("closed_cost") or 0)
+    rows = [r for r in again["slots"] if isinstance(r, dict) and Path(str(r.get("repo"))).is_dir()]
+    made = []
+    for row in rows:
+        args = copy.copy(app.args)
+        args.resume, args.cont, args.worktree_info = None, False, row.get("worktree")
+        args.model, args.model_alias, args.mode, args.effort = row["model"], row.get("alias"), row["mode"], row.get("effort")
+        slot = GuiSlot(app, int(str(row["id"])[1:]), args, Path(row["repo"]))
+        ui = slot.ui
+        ui.cost_base, ui.pending_context, ui.extra_dirs = float(row.get("cost") or 0), list(row.get("context") or []), list(row.get("dirs") or [])
+        ui.was_connected = True  # an error now stops this conversation, not the whole GUI (stops_everything)
+        app.slots[slot.id] = slot
+        app.seq = max(app.seq, int(str(row["id"])[1:]))
+        made.append((slot, row))
+    app.seq = max(app.seq, int(again.get("seq") or 0))
+    left = app.budget_left()
+    for slot, row in made:
+        if left is not None:
+            slot.ui.args.budget = round(max(left, 0.01), 4)
+        sid = str(row.get("session") or "")
+        if sid and find_session(slot.ui.repo, sid) is None:  # stopped before Claude Code saved anything
+            sid = ""
+        slot.ui.session_id = sid or None  # known before the engine says it: a second restart must not lose the conversation
+        slot.task = asyncio.ensure_future(app.run_slot(slot, sid or None, False, row))
+    return [slot for slot, _ in made]
+
+
+def after_restart(slot: "GuiSlot", row: dict[str, Any]) -> None:
+    """The first lines in a conversation after the restart (called once its history is on the page)."""
+    if row.get("cut"):
+        console.print(T("[yellow]⏸ The restart after the update stopped Claude here.[/] [dim]Type 'continue' to carry on.[/]",
+                        "[yellow]⏸ Mulai ulang sesudah update menghentikan Claude di sini.[/] [dim]Ketik 'lanjutkan' untuk meneruskan.[/]"))
+    if not slot.ui.slot_title:
+        slot.ui.slot_title = str(row.get("title") or "")
+    if row.get("unsent"):
+        slot.hub.emit("prefill", {"text": "\n\n".join(str(x) for x in row["unsent"]), "again": True})
+# ---------- backup and restore: settings, saved prompts and conversations in one file (--backup, --restore, the GUI) ----------
+# The file is a zip: manifest.json, settings.json, usage.jsonl and conversations/p<number>/<id>.jsonl (as Claude Code keeps
+# them). It never holds the API key or anything else that works as a password. A file that is restored may come from anywhere:
+# every name and value is checked, nothing that is here is replaced, and settings that make Claude ask less need a yes.
+BACKUP_FORMAT = 1
+BACKUP_TMP = DATA_DIR / "backup-tmp"  # the GUI's downloads and uploads; cleaned up after a day at the latest
+_SID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+SESSION_NAME = re.compile(rf"{_SID}\.jsonl")
+BACKUP_ENTRY = re.compile(rf"conversations/(p\d{{1,5}})/({_SID})\.jsonl")
+RESTORE_MAX_FILES, RESTORE_MAX_BYTES, RESTORE_MAX_LINE = 100_000, 8 * 1024 ** 3, 256 * 1024 ** 2
+BACKUP_GONE = b"[secret removed from the backup]"
+# Formats that are always a key or token, also when they stand in the middle of a conversation: Anthropic, OpenAI, GitHub, GitLab,
+# Slack, AWS, npm, Google, a Telegram bot, a private key. Not next to other base64 characters: that is part of a picture.
+SECRET_FORMATS = re.compile(
+    rb"(?<![A-Za-z0-9+/_-])(?:sk-ant-[A-Za-z0-9_-]{10,}|sk-[A-Za-z0-9_-]{32,}|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,}"
+    rb"|glpat-[A-Za-z0-9_-]{20,}|xox[abeoprs]-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[0-9A-Z]{16}|npm_[A-Za-z0-9]{36}|AIza[0-9A-Za-z_-]{35}"
+    rb"|\d{8,10}:[A-Za-z0-9_-]{35})(?![A-Za-z0-9+/=])|-----BEGIN [A-Z ]{0,30}PRIVATE KEY-----[^\"]*?-----END [A-Z ]{0,30}PRIVATE KEY-----")
+# Lines of a conversation file that aren't messages but are kept. The others belong to the old computer: its file checkpoints
+# (/rewind would restore, or delete, files from them), permission mode, folder moves.
+SESSION_LINES = {"custom-title", "ai-title", "last-prompt", "summary", "tag", "cost-state", "content-replacement", "tools-used"}
+
+
+class BackupError(Exception):
+    """The file can't be made or restored; the text says why."""
+
+
+def _is_amount(v: Any) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v < 1e9
+
+
+SETTING_CHECKS: dict[str, Any] = {
+    "model": lambda v: isinstance(v, str) and re.fullmatch(r"[\w.:/\[\]-]{1,100}", v) is not None,
+    "mode": lambda v: v in REMEMBERED_MODES, "effort": lambda v: v == "" or v in EFFORTS, "on_limit": lambda v: v in LIMIT_MODES,
+    **{k: lambda v: isinstance(v, bool) for k in ("vim", "poke", "autoreview", "speak", "guard")},
+    "budget_day": _is_amount, "budget_month": _is_amount,
+    "statusline": lambda v: isinstance(v, str) and 0 < len(v) <= 2000 and v.isprintable(),
+}
+
+
+@localized
+def _texts_backup() -> None:
+    global SETTING_NAMES
+    SETTING_NAMES = {
+        "language": T("language", "bahasa"), "model": "model", "mode": T("permission mode", "mode izin"), "effort": "effort",
+        "on_limit": T("at an API limit", "saat kena limit API"), "vim": T("vim keys", "tombol vim"), "poke": "/poke", "autoreview": "/autoreview",
+        "speak": "/speak", "guard": T("ask before dangerous commands (/guard)", "tanya sebelum command berbahaya (/guard)"),
+        "budget_day": T("daily limit ($)", "batas harian ($)"), "budget_month": T("monthly limit ($)", "batas bulanan ($)"),
+        "statusline": T("status line command", "command status line")}
+
+
+def risky_setting(key: str, value: Any) -> bool:
+    """Makes Claude ask less, or runs a command by itself: never taken from a file without a yes for exactly this."""
+    return key == "statusline" or (key == "guard" and value is False) or (key == "mode" and value == "auto")
+
+
+def projects_dir() -> Path:
+    return USER_CLAUDE_DIR / "projects"  # where Claude Code keeps every conversation, one folder per project
+
+
+def project_folder(path: str) -> Path:
+    from claude_agent_sdk import project_key_for_directory
+
+    return projects_dir() / project_key_for_directory(path)
+
+
+# --- making a backup ---
+def session_cwd(file: Path) -> str:
+    """The folder a conversation ran in: the first one that its lines name."""
+    with contextlib.suppress(OSError), file.open("rb") as f:
+        for _, raw in zip(range(400), f, strict=False):
+            if b'"cwd"' in raw:
+                with contextlib.suppress(ValueError, RecursionError):
+                    d = json.loads(raw)
+                    if isinstance(d, dict) and isinstance(d.get("cwd"), str) and d["cwd"]:
+                        return d["cwd"]
+    return ""
+
+
+def backup_projects() -> list[dict[str, Any]]:
+    """Every project with saved conversations: [{path, name, bytes, last, files}], the last used one first."""
+    out = []
+    try:
+        folders = [d for d in projects_dir().iterdir() if d.is_dir()]
+    except OSError:
+        return []
+    for d in folders:
+        files, path = [], ""
+        with contextlib.suppress(OSError):
+            for f in d.iterdir():
+                if SESSION_NAME.fullmatch(f.name) and f.is_file() and (st := f.stat()).st_size:
+                    files.append((f, st.st_size, st.st_mtime))
+        for f, _, _ in sorted(files, key=lambda x: -x[2]):
+            cwd = session_cwd(f)
+            if cwd and re.sub(r"[^A-Za-z0-9]", "-", cwd)[:200] == d.name[:200]:  # not a folder it only visited (cd)
+                path = cwd
+                break
+            path = path or cwd
+        if files and path:
+            out.append({"path": path, "name": re.split(r"[\\/]", path.rstrip("\\/"))[-1] or path, "bytes": sum(s for _, s, _ in files),
+                        "last": max(m for _, _, m in files), "files": files})
+    return sorted(out, key=lambda p: -p["last"])
+
+
+def known_secrets() -> list[bytes]:
+    """The exact values this computer uses: the API key, and the notification address (whoever has it can use it)."""
+    values = [saved_key(), os.environ.get("ANTHROPIC_API_KEY", "").strip(), str(load_prefs().get("notify_url") or "").strip()]
+    return [json.dumps(v)[1:-1].encode() for v in dict.fromkeys(values) if len(v) >= 12]
+
+
+def without_secrets(line: bytes, exact: list[bytes]) -> tuple[bytes, int]:
+    """One line of a conversation without keys and tokens, and how many there were."""
+    def clean(raw: bytes) -> tuple[bytes, int]:
+        n = 0
+        for value in exact:
+            n += raw.count(value)
+            raw = raw.replace(value, BACKUP_GONE)
+        raw, more = SECRET_FORMATS.subn(BACKUP_GONE, raw)
+        return raw, n + more
+
+    out, n = clean(line)
+    if n and b'"thinking"' in line:  # signed by the API: a changed thinking block would be refused, so it goes as a whole
+        with contextlib.suppress(ValueError, RecursionError, AttributeError, TypeError):
+            d = json.loads(line)
+            blocks = d["message"]["content"]
+            kept = [b for b in blocks if b.get("type") != "thinking" or not clean(json.dumps(b, ensure_ascii=False).encode("utf-8", "replace"))[1]]
+            if len(kept) < len(blocks):
+                d["message"]["content"] = kept or [{"type": "text", "text": BACKUP_GONE.decode()}]
+                out = clean(json.dumps(d, separators=(",", ":")).encode() + b"\n")[0]
+    return out, n
+
+
+def left_out() -> list[str]:
+    """What a backup never holds, for the user to set up again on the other computer."""
+    prefs = load_prefs()
+    return [T("your API key: enter it on the other computer with claude-code-mini --set-key",
+              "API key-mu: masukkan di komputer lain dengan claude-code-mini --set-key"),
+            *([T("the phone notification address (/notify): it works like a password", "alamat notifikasi ponsel (/notify): alamat itu seperti kata sandi")]
+              if prefs.get("notify_url") else []),
+            T("MCP servers (.mcp.json in each project): they often hold tokens", "server MCP (.mcp.json di tiap proyek): sering berisi token"),
+            T("your project files, attachments and the file versions for /rewind", "file proyekmu, lampiran, dan versi file untuk /rewind")]
+
+
+def backup_name() -> str:
+    return f"claude-code-mini-backup-{time.strftime('%Y-%m-%d-%H%M')}.zip"
+
+
+def make_backup(out: Path, folders: set[str] | None = None) -> dict[str, Any]:
+    """Write the backup file (only for this user, complete or not at all). folders: only these projects' conversations.
+    Returns {path, bytes, projects, conversations, prompts, secrets}."""
+    import zipfile
+
+    prefs, exact = load_prefs(), known_secrets()
+    settings = {k: prefs[k] for k, ok in SETTING_CHECKS.items() if k in prefs and prefs[k] is not None and ok(prefs[k])}
+    secrets_found = 0
+
+    def text(value: Any) -> str:
+        nonlocal secrets_found
+        raw, n = without_secrets(json.dumps(value, ensure_ascii=False, indent=1).encode("utf-8", "replace"), exact)
+        secrets_found += n
+        return raw.decode("utf-8")
+
+    prompts = {str(k): str(v) for k, v in prefs["prompts"].items()} if isinstance(prefs.get("prompts"), dict) else {}
+    projects = [p for p in backup_projects() if folders is None or p["path"] in folders]
+    listed: list[dict[str, Any]] = []
+    tmp = out.with_name(f".{out.name}.{os.getpid()}.new")
+    try:
+        with open(os.open(tmp, os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600), "w+b") as raw, \
+                zipfile.ZipFile(raw, "w", zipfile.ZIP_DEFLATED) as z:
+            for i, p in enumerate(projects, 1):
+                rows = []
+                for file, _, mtime in p["files"]:
+                    entry = zipfile.ZipInfo(f"conversations/p{i}/{file.name}", time.localtime(max(mtime, 315619200))[:6])  # a zip starts in 1980
+                    entry.compress_type, entry.external_attr = zipfile.ZIP_DEFLATED, 0o600 << 16
+                    with file.open("rb") as src, z.open(entry, "w", force_zip64=True) as dst:
+                        for line in src:
+                            if not line.endswith(b"\n"):  # Claude is writing this line right now
+                                try:
+                                    json.loads(line)
+                                except ValueError:
+                                    break
+                                line += b"\n"
+                            line, n = without_secrets(line, exact)
+                            secrets_found += n
+                            dst.write(line)
+                    rows.append({"id": file.stem, "mtime": int(mtime)})
+                listed.append({"id": f"p{i}", "path": p["path"], "sessions": rows})
+            with contextlib.suppress(OSError):
+                z.writestr("usage.jsonl", COST_LOG.read_text(encoding="utf-8", errors="replace"))
+            z.writestr("settings.json", text({"settings": settings, "language": read_config().get("language"), "prompts": prompts,
+                                              "pinned": pinned_sessions(), "recent": [p["path"] for p in recent_projects()]}))
+            z.writestr("manifest.json", json.dumps({
+                "format": BACKUP_FORMAT, "app": VERSION, "created": int(time.time()), "home": str(Path.home()), "system": sys.platform,
+                "projects": listed}, indent=1))
+            z.writestr("README.txt", T(
+                "A backup of claude-code-mini: settings, saved prompts and conversations.\n"
+                "Restore it: claude-code-mini --restore FILE, or in the GUI: menu > Back up and restore.\n\n"
+                "Keep this file to yourself: conversations hold what you and Claude wrote, and parts of your files.\n"
+                "Not in it: ", "Backup claude-code-mini: setelan, prompt simpanan, dan percakapan.\n"
+                "Mengembalikannya: claude-code-mini --restore FILE, atau di GUI: menu > Backup dan pulihkan.\n\n"
+                "Simpan file ini untuk dirimu sendiri: percakapan memuat tulisanmu, jawaban Claude, dan potongan file-mu.\n"
+                "Tidak ada di dalamnya: ") + "; ".join(left_out()) + ".\n")
+        try:
+            os.link(tmp, out)  # fails when a file with that name appeared in the meantime: never replace one
+        except FileExistsError:
+            raise BackupError(T(f"{out} already exists.", f"{out} sudah ada.")) from None
+        except OSError:  # a disk without links (exFAT)
+            if out.exists():
+                raise BackupError(T(f"{out} already exists.", f"{out} sudah ada.")) from None
+            os.replace(tmp, out)
+    except (OSError, zipfile.LargeZipFile) as e:
+        raise BackupError(T(f"The backup couldn't be written: {e}", f"Backup tidak bisa ditulis: {e}")) from e
+    finally:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+    LOG.info("backup dibuat: %d percakapan dari %d proyek", sum(len(p["files"]) for p in projects), len(projects))
+    return {"path": str(out), "bytes": out.stat().st_size, "projects": len(projects), "conversations": sum(len(p["files"]) for p in projects),
+            "prompts": len(prompts), "secrets": secrets_found}
+
+
+# --- reading one ---
+def network_path(path: str) -> bool:
+    r"""\\server\share: Windows signs in to that server as soon as somebody looks whether the folder is there. A path from a
+    file never gets that far; the user can still type one."""
+    return re.match(r"[\\/]{2}", path) is not None
+
+
+def here_path(path: str, old_home: str) -> str:
+    """The folder on this computer for a folder in the backup: the same one, or the same place in this user's home folder."""
+    local = not network_path(path) and Path(path).is_absolute()
+    with contextlib.suppress(OSError, ValueError):
+        if local and Path(path).is_dir():
+            return path
+    parts = [x for x in re.split(r"[\\/]+", path) if x not in ("", ".", "..")]
+    home = [x for x in re.split(r"[\\/]+", old_home) if x]
+    if home and [x.lower() for x in parts[:len(home)]] == [x.lower() for x in home]:
+        return str(Path.home().joinpath(*parts[len(home):]))
+    if local:
+        return path
+    return str(Path.home() / parts[-1]) if parts and ":" not in parts[-1] else str(Path.home())
+
+
+def read_backup(path: Path) -> dict[str, Any]:
+    """Check a backup file completely and say what is in it; nothing is changed. BackupError when it isn't one, or when
+    something in it is not as --backup writes it."""
+    import zipfile
+
+    def bad(en: str, idn: str) -> BackupError:
+        return BackupError(T(f"This file can't be restored: {en}.", f"File ini tidak bisa dipulihkan: {idn}."))
+
+    def small(z: Any, name: str, limit: int) -> Any:
+        info = z.getinfo(name)
+        if info.file_size > limit:
+            raise bad(f"{name} is too large", f"{name} terlalu besar")
+        return json.loads(z.read(info).decode("utf-8"))
+
+    try:
+        with zipfile.ZipFile(path) as z:
+            infos = z.infolist()
+            names = [i.filename for i in infos]
+            if "manifest.json" not in names or "settings.json" not in names:
+                raise bad("it isn't a backup made by claude-code-mini", "ini bukan backup buatan claude-code-mini")
+            if len(infos) > RESTORE_MAX_FILES or sum(i.file_size for i in infos) > RESTORE_MAX_BYTES:
+                raise bad("it is too large", "isinya terlalu besar")
+            if len(set(names)) != len(names) or any(i.flag_bits & 1 or i.compress_type not in (0, 8) for i in infos):
+                raise bad("its list of files is damaged", "daftar isinya rusak")
+            manifest, saved = small(z, "manifest.json", 64 * 1024 ** 2), small(z, "settings.json", 16 * 1024 ** 2)
+            if not isinstance(manifest, dict) or not isinstance(saved, dict) or not isinstance(manifest.get("format"), int):
+                raise bad("its contents are damaged", "isinya rusak")
+            if manifest["format"] > BACKUP_FORMAT:
+                raise bad("it was made by a newer version; update claude-code-mini first (--update)",
+                          "dibuat oleh versi yang lebih baru; perbarui claude-code-mini dulu (--update)")
+    except (OSError, ValueError, KeyError, RecursionError, NotImplementedError, RuntimeError, zipfile.BadZipFile) as e:
+        raise bad(f"it is damaged or not a backup ({clip(str(e), 120)})", f"rusak atau bukan backup ({clip(str(e), 120)})") from e
+    there = {i.filename: i for i in infos}
+    home, projects = str(manifest.get("home") or ""), []
+    for p in manifest.get("projects") if isinstance(manifest.get("projects"), list) else []:
+        if not (isinstance(p, dict) and re.fullmatch(r"p\d{1,5}", str(p.get("id"))) and isinstance(p.get("path"), str) and isinstance(p.get("sessions"), list)):
+            continue
+        old, rows = p["path"][:4000], []
+        if not old.isprintable():
+            continue
+        for s in p["sessions"]:
+            name = f"conversations/{p['id']}/{s.get('id')}.jsonl" if isinstance(s, dict) else ""
+            if BACKUP_ENTRY.fullmatch(name) and name in there:
+                mtime = s.get("mtime")
+                rows.append({"id": s["id"], "entry": name, "bytes": there[name].file_size, "crc": there[name].CRC,
+                             "mtime": min(mtime, time.time()) if isinstance(mtime, int) and mtime > 0 else time.time()})
+        if rows:
+            projects.append({"id": p["id"], "path": old, "target": here_path(old, home), "sessions": rows})
+    raw = saved.get("settings") if isinstance(saved.get("settings"), dict) else {}
+    prompts = saved.get("prompts") if isinstance(saved.get("prompts"), dict) else {}
+    settings = {k: raw[k] for k, ok in SETTING_CHECKS.items() if k in raw and ok(raw[k])}
+    if lang_code(saved.get("language")):
+        settings["language"] = lang_code(saved.get("language"))
+    created = manifest.get("created")
+    return {"file": path, "app": clip(oneline(str(manifest.get("app") or "?")), 20), "system": clip(oneline(str(manifest.get("system") or "?")), 20),
+            "created": created if isinstance(created, int) and 0 < created < 1e11 else 0, "home": home, "settings": settings,
+            "prompts": {name: v[:8000] for k, v in list(prompts.items())[:200]
+                        if isinstance(v, str) and v.strip() and (name := "".join(c for c in oneline(k) if c.isprintable())[:60].strip())},
+            "pinned": [x for x in saved.get("pinned") or [] if isinstance(x, str)][:200] if isinstance(saved.get("pinned"), list) else [],
+            "usage": "usage.jsonl" in there, "projects": projects}
+
+
+def moved_path(cwd: str, old: str, new: str) -> str:
+    """cwd inside the folder `old` -> the same place inside `new`, written the way this computer writes paths."""
+    if cwd == old or cwd.startswith((old.rstrip("\\/") + "/", old.rstrip("\\/") + "\\")):
+        rest = [x for x in re.split(r"[\\/]+", cwd[len(old):]) if x not in ("", "..")]
+        return str(Path(new).joinpath(*rest)) if rest else new
+    return cwd
+
+
+def restored_lines(z: Any, entry: str, sid: str, old: str, new: str) -> Any:
+    """The lines of a conversation as they are written here: this folder, this id, without what belongs to the other computer."""
+    with z.open(entry) as f:
+        while line := f.readline(RESTORE_MAX_LINE):
+            try:
+                d = json.loads(line)
+            except (ValueError, RecursionError):
+                continue
+            if not isinstance(d, dict) or not (isinstance(d.get("uuid"), str) or d.get("type") in SESSION_LINES):
+                continue
+            d.pop("permissionMode", None)
+            if "sessionId" in d:
+                d["sessionId"] = sid
+            if isinstance(d.get("cwd"), str):
+                cwd = moved_path(d["cwd"], old, new)
+                d["cwd"] = new if network_path(cwd) and not network_path(new) else cwd
+            yield d.get("uuid"), json.dumps(d, separators=(",", ":")).encode() + b"\n"
+
+
+def message_ids(file: Path) -> set[str]:
+    out = set()
+    with file.open("rb") as f:
+        for line in f:
+            with contextlib.suppress(ValueError, RecursionError):
+                d = json.loads(line)
+                if isinstance(d, dict) and isinstance(d.get("uuid"), str):
+                    out.add(d["uuid"])
+    return out
+
+
+def restore_session(z: Any, row: dict[str, Any], old: str, new: str, busy: set[str]) -> tuple[str, str]:
+    """One conversation. (what happened, its id here): "new"; "same" (all of it is here already); "more" (the backup went
+    further: its extra messages are added); "copy" (both went on in their own way: the backup's becomes a second one);
+    "open" (it is open right now: left alone)."""
+    folder = project_folder(new)
+    file, sid = folder / f"{row['id']}.jsonl", row["id"]
+    if file.exists():
+        have = message_ids(file)
+        theirs = {u for u, _ in restored_lines(z, row["entry"], sid, old, new) if u}
+        if theirs <= have:
+            return "same", sid
+        if sid in busy:
+            return "open", sid
+        if have <= theirs:
+            with file.open("r+b") as f:
+                f.seek(0, os.SEEK_END)
+                if f.tell():
+                    f.seek(-1, os.SEEK_END)
+                    if f.read(1) != b"\n":
+                        f.write(b"\n")
+                f.writelines(line for u, line in restored_lines(z, row["entry"], sid, old, new) if u and u not in have)
+            os.utime(file, (row["mtime"], row["mtime"]))
+            return "more", sid
+        import uuid
+
+        sid = str(uuid.uuid5(uuid.UUID(sid), f"{row['crc']}-{row['bytes']}"))  # the same one when this backup is restored again
+        file = folder / f"{sid}.jsonl"
+        if file.exists():
+            return "same", sid
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    tmp = folder / f".{sid}.restore"
+    n = 0
+    title = ""
+    try:
+        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0), 0o600), "wb") as f:
+            for _, line in restored_lines(z, row["entry"], sid, old, new):
+                f.write(line)
+                n += 1
+                if line.startswith((b'{"type":"custom-title"', b'{"type":"ai-title"', b'{"type":"last-prompt"')):
+                    d = json.loads(line)
+                    title = str(d.get("customTitle") or d.get("aiTitle") or title or clip(oneline(str(d.get("lastPrompt") or "")), 80))
+            if sid != row["id"] and title:  # two conversations with one title: say which one is the backup's
+                f.write(json.dumps({"type": "custom-title", "customTitle": f"{title[:200]} (backup)", "sessionId": sid}, separators=(",", ":")).encode() + b"\n")
+        if not n:
+            return "empty", sid
+        os.utime(tmp, (row["mtime"], row["mtime"]))
+        os.replace(tmp, file)
+    finally:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+    return ("copy" if sid != row["id"] else "new"), sid
+
+
+def restore_plan(b: dict[str, Any]) -> dict[str, Any]:
+    """The parts that need an answer: settings that are different here, and the ones that make Claude ask less."""
+    prefs = {**load_prefs(), "language": lang_code(read_config().get("language"))}
+    changes = [{"key": k, "name": SETTING_NAMES[k], "value": v, "here": prefs.get(k), "risky": risky_setting(k, v)}
+               for k, v in b["settings"].items() if prefs.get(k) != v]
+    mine = prefs.get("prompts") if isinstance(prefs.get("prompts"), dict) else {}
+    return {"settings": changes, "prompts": sum(1 for v in b["prompts"].values() if v not in mine.values())}
+
+
+def restore_backup(b: dict[str, Any], targets: dict[str, str] | None = None, theirs: bool = False, allow: set[str] | None = None,
+                   busy: set[str] | None = None) -> dict[str, Any]:
+    """Put a checked backup (read_backup) back. targets: {project id: folder here, "" = leave out}; theirs: a setting that is
+    different here is replaced too (the old settings file is kept); allow: the risky settings the user agreed to."""
+    import zipfile
+
+    result: dict[str, Any] = {k: 0 for k in ("new", "same", "more", "copy", "open", "empty", "settings", "prompts", "usage")}
+    result.update(failed=[], kept="")
+    prefs, plan = load_prefs(), restore_plan(b)
+    change: dict[str, Any] = {}
+    language = ""
+    for row in plan["settings"]:
+        if (row["here"] is not None and not theirs) or (row["risky"] and row["key"] not in (allow or set())):
+            continue
+        result["settings"] += 1
+        if row["key"] == "language":
+            language = row["value"]
+        else:
+            change[row["key"]] = row["value"]
+    prompts = dict(prefs["prompts"]) if isinstance(prefs.get("prompts"), dict) else {}
+    for name, text in b["prompts"].items():
+        if text in prompts.values():
+            continue
+        free = next(n for n in itertools.chain([name], (f"{name[:54]} ({i})" for i in itertools.count(2))) if n not in prompts)
+        prompts[free] = text
+        result["prompts"] += 1
+    if result["prompts"]:
+        change["prompts"] = prompts
+    ids: dict[str, str] = {}
+    folders = []
+    try:
+        with zipfile.ZipFile(b["file"]) as z:
+            for p in b["projects"]:
+                target = (targets or {}).get(p["id"], p["target"]).strip()
+                if not target:
+                    continue
+                new = Path(target).expanduser()
+                if not new.is_absolute():
+                    result["failed"].append(T(f"{target}: give the whole path of the folder", f"{target}: tulis path lengkap foldernya"))
+                    continue
+                folders.append(str(new))
+                for row in p["sessions"]:
+                    try:
+                        what, ids[row["id"]] = restore_session(z, row, p["path"], os.path.realpath(new), busy or set())
+                        result[what] += 1
+                    except (OSError, zipfile.BadZipFile, EOFError, ValueError) as e:
+                        if isinstance(e, OSError) and e.errno in (errno.ENOSPC, errno.EDQUOT):
+                            raise  # the disk is full: no use in trying the others
+                        result["failed"].append(f"{p['path']}: {row['id'][:8]}: {clip(str(e), 200)}")
+            if b["usage"]:
+                result["usage"] = restore_usage(z)
+    except (OSError, zipfile.BadZipFile) as e:
+        result["failed"].append(clip(str(e), 300))
+    pins = [ids[x] for x in b["pinned"] if x in ids]
+    if set(pins) - set(pinned_sessions()):
+        change["pinned_sessions"] = list(dict.fromkeys([*pinned_sessions(), *pins]))[:200]
+    recent = prefs.get("recent_projects") if isinstance(prefs.get("recent_projects"), list) else []
+    more = [f for f in dict.fromkeys(folders) if f not in recent and Path(f).is_dir()]
+    if more:
+        change["recent_projects"] = [*recent, *more][:RECENT_MAX]
+    try:
+        if change and PREFS_FILE.exists():
+            kept = PREFS_FILE.resolve().with_name(f"prefs.before-restore-{time.strftime('%Y%m%d-%H%M%S')}.json")
+            shutil.copy2(PREFS_FILE, kept)
+            result["kept"] = tilde(kept)
+        if change:
+            write_settings(PREFS_FILE, change)
+        if language:
+            write_config(language=language)
+    except OSError as e:
+        result["failed"].append(T(f"the settings couldn't be saved: {e}", f"setelan tidak bisa disimpan: {e}"))
+    LOG.info("backup dipulihkan: %s", {k: v for k, v in result.items() if isinstance(v, int) and v})
+    return result
+
+
+def restore_usage(z: Any) -> int:
+    """The cost log (/cost, daily and monthly limits): rows that aren't here yet, only the fields and types it has."""
+    def key(r: dict[str, Any]) -> tuple[Any, ...]:
+        return round(float(r["t"])), round(float(r["cost"]), 6), str(r.get("model")), str(r.get("repo"))
+
+    have, new = {key(r) for r in cost_rows()}, []
+    with z.open("usage.jsonl") as f:
+        while (line := f.readline(10_000)) and len(new) < COST_LOG_KEEP_LINES:
+            with contextlib.suppress(ValueError, TypeError, AttributeError, OverflowError):
+                d = json.loads(line)
+                if not (_is_amount(d["cost"]) and 0 < d["t"] <= time.time() + 86400 and isinstance(d["model"], str) and isinstance(d["repo"], str)):
+                    continue
+                row = {"t": int(d["t"]), "cost": round(float(d["cost"]), 6), "model": d["model"][:100], "repo": d["repo"][:200],
+                       **{k: d[k] for k in ("in", "out", "cw", "cr") if isinstance(d.get(k), int) and 0 < d[k] < 1e12}}
+                if key(row) not in have:
+                    have.add(key(row))
+                    new.append(json.dumps(row))
+    if new:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        with open(COST_LOG, "a", encoding="utf-8") as out:
+            out.write("".join(x + "\n" for x in new))
+    return len(new)
+
+
+def restore_words(r: dict[str, Any]) -> list[str]:
+    """What restore_backup did, one line each."""
+    n = r["new"] + r["copy"] + r["more"]
+    out = [T(f"{n} conversations restored", f"{n} percakapan dipulihkan")]
+    if r["more"]:
+        out.append(T(f"{r['more']} of them were here already and got the messages that were missing",
+                     f"{r['more']} di antaranya sudah ada di sini dan dilengkapi pesan yang belum ada"))
+    if r["copy"]:
+        out.append(T(f"{r['copy']} of them went on differently here, so the backup's is a second conversation beside yours",
+                     f"{r['copy']} di antaranya sudah berlanjut lain di sini, jadi versi backup menjadi percakapan kedua di samping punyamu"))
+    if r["same"]:
+        out.append(T(f"{r['same']} conversations were here already", f"{r['same']} percakapan memang sudah ada di sini"))
+    if r["open"]:
+        out.append(T(f"{r['open']} are open right now and were left alone: close them and restore again",
+                     f"{r['open']} sedang terbuka dan tidak disentuh: tutup dulu lalu pulihkan lagi"))
+    for key, en, idn in (("settings", "settings", "setelan"), ("prompts", "saved prompts", "prompt simpanan"), ("usage", "rows of the cost log", "baris catatan biaya")):
+        if r[key]:
+            out.append(T(f"{r[key]} {en} restored", f"{r[key]} {idn} dipulihkan"))
+    if r["kept"]:
+        out.append(T(f"your settings from before are kept in {r['kept']}", f"setelanmu yang tadi disimpan di {r['kept']}"))
+    return out
+
+
+def setting_words(row: dict[str, Any]) -> str:
+    def say(v: Any) -> str:
+        return {True: T("on", "nyala"), False: T("off", "mati"), None: T("not set", "belum diatur"), "": "auto"}.get(v, str(v))
+
+    return f"{row['name']}: {say(row['value'])}" + (T(f" (here: {say(row['here'])})", f" (di sini: {say(row['here'])})") if row["here"] is not None else "")
+
+
+# --- the command line ---
+def backup_cli(arg: str) -> None:
+    out = Path(arg).expanduser() if arg else Path.home() / backup_name()
+    if arg.endswith(("/", "\\")) and not out.is_dir():
+        sys.exit(T(f"✗ There is no folder {out}.", f"✗ Tidak ada folder {out}."))
+    if out.is_dir():
+        out = out / backup_name()
+    if out.exists():
+        sys.exit(T(f"✗ {out} already exists. Give another name.", f"✗ {out} sudah ada. Pakai nama lain."))
+    console.print(T("[dim]→ Making the backup …[/]", "[dim]→ Membuat backup …[/]"))
+    try:
+        r = make_backup(out)
+    except BackupError as e:
+        sys.exit(f"✗ {e}")
+    console.print(T(f"[green]✓ Backup saved:[/] {rich_escape(r['path'])} [dim]({fmt_size(r['bytes'])})[/]",
+                    f"[green]✓ Backup disimpan:[/] {rich_escape(r['path'])} [dim]({fmt_size(r['bytes'])})[/]"), soft_wrap=True)
+    console.print(T(f"  {r['conversations']} conversations from {r['projects']} projects, {r['prompts']} saved prompts, and your settings.",
+                    f"  {r['conversations']} percakapan dari {r['projects']} proyek, {r['prompts']} prompt simpanan, dan setelanmu."))
+    console.print(T("  Not in it:", "  Tidak ada di dalamnya:"))
+    for x in left_out():
+        console.print(f"  [dim]·[/] {rich_escape(x)}")
+    if r["secrets"]:
+        console.print(T(f"[yellow]  {r['secrets']} keys or tokens inside conversations were removed too.[/]",
+                        f"[yellow]  {r['secrets']} key atau token di dalam percakapan juga dihapus.[/]"))
+    console.print(T("[dim]  Keep the file to yourself: conversations can still hold private things you typed or that Claude read.\n"
+                    "  On the other computer: claude-code-mini --restore FILE[/]",
+                    "[dim]  Simpan file ini untuk dirimu sendiri: percakapan masih bisa memuat hal pribadi yang kamu ketik atau dibaca Claude.\n"
+                    "  Di komputer lain: claude-code-mini --restore FILE[/]"))
+
+
+def map_targets(b: dict[str, Any], pairs: list[str]) -> dict[str, str]:
+    """--map OLD=NEW: OLD is a folder of the backup or one above it; an empty NEW leaves that project out."""
+    out = {}
+    for p in b["projects"]:
+        for pair in pairs:
+            old, sep, new = pair.partition("=")
+            if not sep or not old:
+                sys.exit(T(f"✗ --map needs OLD=NEW, not {pair!r}.", f"✗ --map butuh LAMA=BARU, bukan {pair!r}."))
+            there = moved_path(p["path"], old.rstrip("\\/") or old, "\0")
+            if there != p["path"]:
+                out[p["id"]] = str(Path(new).expanduser().resolve()) + there[1:] if new else ""
+    return out
+
+
+def restore_cli(file: str, pairs: list[str]) -> None:
+    def yes(question: str) -> bool:
+        try:
+            return input(question + T(" [y/N] ", " [y/T] ")).strip().lower() in ("y", "yes", "ya")
+        except EOFError:
+            print()
+            return False
+
+    try:
+        b = read_backup(Path(file).expanduser())
+    except BackupError as e:
+        sys.exit(f"✗ {e}")
+    plan, targets = restore_plan(b), map_targets(b, pairs)
+    when = f"{datetime.fromtimestamp(b['created']):%Y-%m-%d %H:%M}" if b["created"] else "?"
+    console.print(T(f"[bold]Backup from {when}[/] [dim](claude-code-mini {rich_escape(b['app'])}, {rich_escape(b['system'])})[/]",
+                    f"[bold]Backup dari {when}[/] [dim](claude-code-mini {rich_escape(b['app'])}, {rich_escape(b['system'])})[/]"))
+    for p in b["projects"]:
+        to = targets.get(p["id"], p["target"])
+        note = T(" [dim](left out)[/]", " [dim](tidak ikut)[/]") if not to else "" if Path(to).is_dir() else T(
+            " [yellow](this folder isn't here yet)[/]", " [yellow](folder ini belum ada di sini)[/]")
+        console.print(f"  {len(p['sessions'])} × [cyan]{rich_escape(p['path'])}[/]" + (f" → {rich_escape(to)}" if to and to != p["path"] else "") + note, soft_wrap=True)
+    if any((to := targets.get(p["id"], p["target"])) and not Path(to).is_dir() for p in b["projects"]):
+        console.print(T("[dim]  Conversations show up when you open claude-code-mini in their folder. Is a project somewhere else here? "
+                        "Add --map \"OLD FOLDER=NEW FOLDER\".[/]",
+                        "[dim]  Percakapan muncul saat claude-code-mini dibuka di foldernya. Proyeknya ada di tempat lain di sini? "
+                        "Tambahkan --map \"FOLDER LAMA=FOLDER BARU\".[/]"))
+    if plan["prompts"]:
+        console.print(T(f"  {plan['prompts']} saved prompts", f"  {plan['prompts']} prompt simpanan"))
+    if new := [r for r in plan["settings"] if r["here"] is None and not r["risky"]]:
+        console.print(T("  Settings that you haven't set here: ", "  Setelan yang belum kamu atur di sini: ") + rich_escape("; ".join(map(setting_words, new))))
+    console.print(T("[yellow]  Only restore a file you made yourself: Claude reads restored conversations when you continue them.[/]",
+                    "[yellow]  Pulihkan hanya file buatanmu sendiri: Claude membaca percakapan yang dipulihkan saat kamu melanjutkannya.[/]"))
+    if not yes(T("Restore it? Nothing that is here gets deleted.", "Pulihkan? Tidak ada yang dihapus di sini.")):
+        sys.exit(T("Nothing was changed.", "Tidak ada yang diubah."))
+    differ = [r for r in plan["settings"] if r["here"] is not None and not r["risky"]]
+    theirs = False
+    if differ:
+        for r in differ:
+            console.print(f"  · {rich_escape(setting_words(r))}")
+        theirs = yes(T("Use the backup's settings where they differ?", "Pakai setelan dari backup untuk yang berbeda?"))
+    allow = set()
+    for r in plan["settings"]:
+        if r["risky"] and (r["here"] is None or theirs or not differ):
+            if yes(T(f"This makes Claude ask less or runs a command by itself. Take it too? {setting_words(r)}",
+                     f"Ini membuat Claude lebih jarang bertanya atau menjalankan command sendiri. Ikut dipakai? {setting_words(r)}")):
+                allow.add(r["key"])
+    r = restore_backup(b, targets, theirs, allow)
+    for line in restore_words(r):
+        console.print(f"[green]✓[/] {rich_escape(line)}")
+    for line in r["failed"][:20]:
+        console.print(f"[red]✗ {rich_escape(line)}[/]")
+    if not os.environ.get("ANTHROPIC_API_KEY") and not saved_key():
+        console.print(T("Next: save your API key with [bold]claude-code-mini --set-key[/]", "Berikutnya: simpan API key dengan [bold]claude-code-mini --set-key[/]"))
+    sys.exit(1 if r["failed"] else 0)
+
+
+# --- the GUI ---
+def backup_tmp(name: str = "") -> Path:
+    """A file of the GUI's backup sheet; files that nobody needs any more go on the way."""
+    private_dir(BACKUP_TMP)
+    with contextlib.suppress(OSError):
+        for f in BACKUP_TMP.iterdir():
+            with contextlib.suppress(OSError):
+                if time.time() - f.stat().st_mtime > 86400:
+                    f.unlink()
+    return BACKUP_TMP / (name or f"{secrets.token_hex(16)}.zip")
+
+
+def backup_file(fid: Any) -> Path | None:
+    f = BACKUP_TMP / f"{fid}.zip"
+    return f if re.fullmatch(r"[0-9a-f]{32}", str(fid or "")) and f.is_file() else None
+
+
+async def receive_backup(request: Any) -> dict[str, Any]:
+    """POST /restore: the chosen file, straight to disk (a backup can be larger than the memory should hold)."""
+    out, size, good = backup_tmp(), 0, False
+    try:
+        with open(os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600), "wb") as f:
+            async for part in request.stream():
+                size += len(part)
+                if size > RESTORE_MAX_BYTES:
+                    raise BackupError(T("The file is too large.", "File-nya terlalu besar."))
+                f.write(part)
+        view = await asyncio.to_thread(backup_view, out)
+        good = True
+        return {"ok": True, "id": out.stem, **view}
+    except (BackupError, OSError) as e:
+        return {"ok": False, "error": str(e)}
+    finally:
+        if not good:  # also when the page was closed halfway
+            with contextlib.suppress(OSError):
+                out.unlink()
+
+
+def backup_view(file: Path) -> dict[str, Any]:
+    b = read_backup(file)
+    plan = restore_plan(b)
+    return {"created": b["created"], "app": b["app"], "prompts": plan["prompts"],
+            "settings": [{"key": r["key"], "text": setting_words(r), "differs": r["here"] is not None, "risky": r["risky"]} for r in plan["settings"]],
+            "projects": [{"id": p["id"], "path": p["path"], "target": p["target"], "there": Path(p["target"]).is_dir(), "count": len(p["sessions"])}
+                         for p in b["projects"]]}
+
+
+async def gui_backup_api(app: "GuiApp", body: dict[str, Any]) -> dict[str, Any]:
+    op = str(body.get("op") or "info")
+    try:
+        if op == "info":
+            rows = await asyncio.to_thread(backup_projects)
+            return {"ok": True, "left_out": left_out(), "prompts": len(load_prefs().get("prompts") or {}),
+                    "projects": [{"path": p["path"], "name": p["name"], "count": len(p["files"]), "size": fmt_size(p["bytes"])} for p in rows]}
+        if op == "create":
+            chosen = body.get("projects")
+            out = backup_tmp()
+            r = await asyncio.to_thread(make_backup, out, {str(x) for x in chosen} if isinstance(chosen, list) else None)
+            return {"ok": True, "id": out.stem, "name": backup_name(), "size": fmt_size(r["bytes"]), "secrets": r["secrets"], "conversations": r["conversations"]}
+        file = backup_file(body.get("id"))
+        if op == "restore" and file is not None:
+            b = await asyncio.to_thread(read_backup, file)
+            targets = {str(k): str(v) for k, v in body["targets"].items()} if isinstance(body.get("targets"), dict) else {}
+            allow = {str(x) for x in body["allow"]} if isinstance(body.get("allow"), list) else set()
+            busy = {sl.ui.session_id for sl in app.slots.values() if sl.ui.session_id}
+            r = await asyncio.to_thread(restore_backup, b, targets, bool(body.get("theirs")), allow, busy)
+            with contextlib.suppress(OSError):
+                file.unlink()
+            return {"ok": True, "lines": restore_words(r), "failed": r["failed"][:20]}
+        if op == "forget" and file is not None:
+            file.unlink()
+            return {"ok": True}
+    except (BackupError, OSError) as e:
+        return {"ok": False, "error": str(e)}
+    return {"ok": False, "error": T("That file is no longer here. Choose it again.", "File itu sudah tidak ada. Pilih lagi.")}
 STDIN_MAX = 1_000_000  # batas isi pipe yang ikut dikirim ke Claude di mode -p (karakter)
 
 
@@ -19803,6 +21564,17 @@ def main() -> None:
     p.add_argument("--rollback", nargs="?", const="", metavar="VERSION",
                    help=T("go back to the version from before the last update, or to one release (--rollback 1.5.0)",
                           "kembali ke versi sebelum update terakhir, atau ke satu rilis (--rollback 1.5.0)"))
+    p.add_argument("--backup", nargs="?", const="", metavar="FILE",
+                   help=T("save your settings, saved prompts and conversations in one file (default: in your home folder); "
+                          "the API key is never in it",
+                          "simpan setelan, prompt simpanan, dan percakapan dalam satu file (bawaan: di folder home); API key "
+                          "tidak pernah ikut"))
+    p.add_argument("--restore", metavar="FILE",
+                   help=T("put a backup back, also on another computer; shows what is in it and asks first",
+                          "kembalikan sebuah backup, juga di komputer lain; isinya ditampilkan dan ditanya dulu"))
+    p.add_argument("--map", action="append", metavar=T("OLD=NEW", "LAMA=BARU"),
+                   help=T("with --restore: the conversations of the folder OLD belong to the folder NEW on this computer",
+                          "dengan --restore: percakapan dari folder LAMA menjadi milik folder BARU di komputer ini"))
     p.add_argument("--set-key", action="store_true",
                    help=T("save / replace the API key (rotate); the key is checked with Anthropic first and never "
                           "shown on screen",
@@ -19908,9 +21680,17 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
         p.error(T("--gui can't be combined with -p", "--gui tidak bisa digabung dengan -p"))
     if (args.host or args.allow_host) and not args.gui:
         p.error(T("--host and --allow-host only work with --gui", "--host dan --allow-host hanya untuk --gui"))
+    if args.map and args.restore is None:
+        p.error(T("--map only works with --restore", "--map hanya untuk --restore"))
     if args.yolo:
         args.mode = "bypassPermissions"
     check_settings()
+    if args.backup is not None:
+        backup_cli(args.backup)
+        return
+    if args.restore is not None:
+        restore_cli(args.restore, args.map or [])
+        return
     start_choices(args)
     args.model, args.model_alias = resolve_model(args.model)
 
@@ -19923,7 +21703,8 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
             sys.exit(T("--queue can't be combined with -p or --gui.", "--queue tidak bisa digabung dengan -p atau --gui."))
         resolve_api_key()
         sys.exit(run_queue_file(args, repo))
-    args.worktree_info = None
+    again = take_handoff() if args.gui else {}  # the GUI restarted itself after an update
+    args.worktree_info = again.get("worktree")
     if args.worktree is not None:
         if not shutil.which("git"):
             sys.exit(T("--worktree needs git.", "--worktree butuh git."))
@@ -20007,7 +21788,7 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
     ui: UI | None = None
     try:
         if args.gui:
-            ui = run_gui(repo, args, resume_id, continue_last)
+            ui = run_gui(repo, args, resume_id, continue_last, again)
         else:
             ui = UI(repo, args)
             ui_ref.append(ui)

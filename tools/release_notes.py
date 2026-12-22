@@ -61,7 +61,8 @@ $env:CCMINI_REF = "{tag}"; irm {raw}/install.ps1 | iex
 ```
 
 Or download `claude-code-mini.py` below and run `python3 claude-code-mini.py --setup` (Windows:
-`py claude-code-mini.py --setup`). Note that `--update` moves you to the newest `main` again.
+`py claude-code-mini.py --setup`). Note that `--update` moves you to the newest release again. `SHA256SUMS` has the
+checksums of the files, for `sha256sum -c SHA256SUMS --ignore-missing`.
 </details>
 
 Full history: [CHANGELOG.md](https://github.com/{REPO}/blob/{tag}/CHANGELOG.md)"""

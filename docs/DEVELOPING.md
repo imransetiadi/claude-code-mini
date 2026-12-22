@@ -29,7 +29,7 @@ because a new minor version of a 0.x library may change its interface: raise the
 
 ## The source
 
-`claude-code-mini.py` is one file, the one that the installer and `--update` download, but it is **built** from `src/`:
+`claude-code-mini.py` is one file, the one that the installers and `--update` download, but it is **built** from `src/`:
 numbered Python parts that are joined in order, and the GUI as plain `src/gui/page.html`, `style.css` and the numbered
 JavaScript parts in `src/gui/app/`, which are inlined into the page. Edit the files in `src/`, then rebuild and commit both:
 
@@ -43,7 +43,9 @@ All parts share one namespace: a function in any part can use names from the oth
 
 | Part | Contents |
 |---|---|
-| `00_bootstrap.py` | `VERSION`, the languages (`T("English", "Indonesian")`), reading and writing the settings files, installing the libraries, `--setup`, `--update`, `--rollback`, `--set-key`, `--doctor` |
+| `00_bootstrap.py` | `VERSION`, the languages (`T("English", "Indonesian")`), reading and writing the settings files, installing the libraries, `--setup`, `--set-key`, `--doctor` |
+| `02_update.py` | releases and their checksum: `--update`, `--rollback` |
+| `03_page_libs.py` | KaTeX and Mermaid: names, hashes, the download at the end of `--setup` |
 | `05_desktop_app.py`, `app/` | the app icon (`.app`, `.desktop`, Start menu shortcuts) and `--app`; the icon pictures come from `tools/app_icon.py` and are embedded by the build |
 | `10_core.py`, `20_input.py` | imports and constants, the update check, copying, `/goal`, background tasks; arrow-key menus and the prompt |
 | `22_menu.py` | the "/" menu and `/help`: groups, and the order by how often you use each command |
@@ -56,9 +58,11 @@ All parts share one namespace: a function in any part can use names from the oth
 | `59_guard.py`, `59_guard_cloud.py` | what counts as a dangerous command: on this computer and in git; in the cloud, clusters and databases, plus the project's own list |
 | `59_jcode.py`, `59_jcode_more.py` | the guard's question, `/poke`, `/btw`, statistics, `/catchup`; `/fork`, `/autoreview`, `/wrapped`, `/speak`, sleeping GUI conversations |
 | `70_gui_head.py`, `71_gui_fonts.py`, `gui/` | the GUI's fonts, page, styles and script |
-| `gui/app/` | the page's script. The parts are joined inside one function, so they share names just like the Python parts: `01_base.js` (language, requests to the server), `02_chat.js`, `03_themes.js`, `04_copy.js`, `05_sidebar.js` (history, icons), `06_attachments.js`, `07_answers.js` (streaming, formulas, diagrams, reading aloud), `08_steps.js`, `09_events.js` (everything the server sends), `10_questions.js`, `11_message_box.js`, `12_changes.js`, `13_costs.js`, `14_conversations.js` (several at once), `15_menus.js`, `16_sheets.js` (file viewer, phone, MCP), `17_voice.js`, `18_palette.js`, `19_start.js` (runs last) |
+| `gui/app/` | the page's script. The parts are joined inside one function, so they share names just like the Python parts: `01_base.js` (language, requests to the server), `02_chat.js`, `03_themes.js`, `04_copy.js`, `05_sidebar.js` (history, icons), `06_attachments.js`, `07_answers.js` (streaming, formulas, diagrams, reading aloud), `08_steps.js`, `09_events.js` (everything the server sends), `10_questions.js`, `11_message_box.js`, `12_changes.js`, `13_costs.js`, `14_conversations.js` (several at once), `15_menus.js`, `16_sheets.js` (file viewer, phone, MCP), `17_voice.js`, `18_backup.js`, `18_palette.js`, `18_update.js`, `19_start.js` (runs last) |
 | `80_gui_render.py`, `81_gui_web.py`, `82_gui_server.py` | the GUI in Python: HTML rendering, attachments and clipboard; `WebUI` and the event stream; the HTTP server, parallel conversations and `run_gui` |
 | `83_gui_extra.py`, `84_gui_preview.py` | the command palette, file viewer, discarding changes, pinned conversations, project switcher, MCP panel; formulas, Mermaid diagrams, HTML previews, Markdown and PDF files |
+| `85_gui_update.py` | the update button, and the restart that hands the open conversations to the new version |
+| `86_backup.py` | `--backup`, `--restore` and the same in the GUI |
 | `90_main.py` | command-line options and `main()` |
 
 A new slash command needs its description in `LOCAL_COMMANDS` (`10_core.py`), a handler with `@command("/name")`, and a
@@ -73,11 +77,11 @@ Windows, Ubuntu and macOS, plus the oldest supported Python (3.10). They also ru
 
 | File | What it tests |
 |---|---|
-| `tests/unit.py` | functions, the git commands against throwaway repositories, `--update` and `--rollback` when a step fails, and `tools/release.py` |
+| `tests/unit.py` | functions, the git commands against throwaway repositories, `--update` and `--rollback` when a step fails, backups (also hostile ones), and `tools/release.py` |
 | `tests/e2e.py` | the terminal in a pseudo-terminal: permission questions, menus with real key presses, typing while Claude works, `-p` and its exit codes |
 | `tests/gui.py` | the GUI's server over HTTP: the event stream, changes panel, parallel conversations |
 | `tests/browser.py`, `browser.js` | the GUI's page in a real browser (Playwright): sending, permission cards, the "/" menu, the history, drafts after a reload, a narrow window |
-| `tests/install.py` | both installers, `--set-key`, `--update` and `--rollback` |
+| `tests/install.py` | both installers, `--set-key`, `--update` (also from the GUI, with the restart) and `--rollback`, against a local stand-in for GitHub's releases ([`tests/fakegithub.py`](../tests/fakegithub.py), through `CCMINI_GITHUB`) |
 
 The end-to-end tests run the real Claude Code engine against a small local fake of the Messages API
 ([`tests/fakeapi.py`](../tests/fakeapi.py)), so they need no API key and cost nothing. `install.sh` is also run on fresh
@@ -136,7 +140,11 @@ the tag and the release in one step. When something is wrong (the version is alr
 for it, `claude-code-mini.py` isn't built from `src/`, a test failed) it publishes nothing, and the page of the run says what
 to do. Pushing a tag `vX.Y.Z` still works as well; that way doesn't wait for the tests.
 
-Keep each release's tag: `claude-code-mini --rollback X.Y.Z` downloads `claude-code-mini.py` from it.
+A release has `claude-code-mini.py`, both installers and `SHA256SUMS`. `--update` and the installers take the newest release
+and compare the file with the checksum (GitHub's own digest of the asset, or `SHA256SUMS`).
+
+- Keep each release's tag and its files: `claude-code-mini --rollback X.Y.Z` downloads `claude-code-mini.py` from it.
+- Version 1.6.2 and older update from `main`, so what is on `main` has to work. Merge only what could be released.
 
 ## Design rules
 
@@ -148,7 +156,7 @@ Keep each release's tag: `claude-code-mini --rollback X.Y.Z` downloads `claude-c
   least 4.5:1 in every theme, a status region for screen readers, focus that moves into and back out of menus, Enter that
   is safe with Japanese, Korean and Chinese input, errors that stay until you close them, and no sideways scrolling at
   390 px.
-- KaTeX and Mermaid are pinned versions from cdn.jsdelivr.net, checked against their hash and loaded only when an answer
-  needs them.
+- The page loads nothing from other sites. KaTeX and Mermaid are pinned versions that `--setup` downloads (npm, or jsDelivr
+  when that can't be reached), checked against their hashes; the local server hands them out when an answer needs them.
 - The logo is one solid nucleus held between two bold angle brackets. [`tools/logo.py`](../tools/logo.py) draws every
   copy.

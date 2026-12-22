@@ -37,7 +37,7 @@ $("actbtn").onclick = (e) => {
     const b = mk("button"); b.setAttribute("role", "menuitem");
     const nm = mk("span"); nm.innerHTML = icon("play"); nm.appendChild(document.createTextNode(" " + a.name));
     b.appendChild(nm); b.appendChild(mk("small", null, a.command));
-    b.onclick = () => { closeActMenu(false); input.focus(); sendCmd("/run " + (i + 1)); };
+    b.onclick = () => { closeActMenu(false); backToBox(); sendCmd("/run " + (i + 1)); };
     m.appendChild(b);
   });
   m.appendChild(mk("div", "menu-note", t("From ", "Dari ") + (actItems[0] && actItems[0].source || t("the actions file", "file aksi"))
@@ -105,6 +105,8 @@ const MORE = () => [
   [() => openPalette("file"), icon("file-text"), t("Open a file", "Buka file"), t("View a project file with line numbers", "Lihat file proyek dengan nomor baris")],
   [openMcp, ICON_PLUG, t("MCP servers", "Server MCP"), t("See, add, switch off, or remove", "Lihat, tambah, matikan, atau hapus")],
   [openShare, ICON_PHONE, t("Open on your phone", "Buka di ponsel"), t("QR code of this window's address", "Kode QR alamat jendela ini")],
+  [openBackup, icon("archive"), t("Back up and restore", "Backup dan pulihkan"), t("Everything in one file, also for another computer", "Semuanya dalam satu file, juga untuk komputer lain")],
+  [checkUpdate, icon("download-simple"), t("Check for updates", "Cek versi baru"), t("Install a new version from here", "Pasang versi baru dari sini")],
   ["/help", icon("question"), t("Help", "Bantuan"), t("Commands and shortcuts", "Perintah dan pintasan")],
   null,
   ["/exit", ICON_EXIT, t("Quit", "Keluar"), t("Close claude-code-mini; conversations stay saved", "Tutup claude-code-mini; percakapan tetap tersimpan")],
@@ -156,6 +158,7 @@ function relabel() {  // bahasa berganti tanpa reload: teks statis + bagian yang
   const empty = chat.querySelector(".empty");
   if (empty) empty.replaceWith(emptyState());
   loadSessions(); renderRunning(); renderChips(); keyHint();
+  showUpdate(st.update);
   if (st.lastStatus) { chg.git = null; H.status(st.lastStatus); }  // placeholder, footer, tombol Perubahan
   title();
 }

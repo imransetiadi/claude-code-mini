@@ -40,7 +40,7 @@ function toast(text, kind) {
 function announce(text) {  // pembaca layar: status penting diumumkan tanpa memindahkan fokus
   const r = $("sr"); r.textContent = ""; clearTimeout(r._t); r._t = setTimeout(() => { r.textContent = text; }, 100);  // juga di tab latar belakang
 }
-$("errclose").onclick = () => { $("errtoast").hidden = true; input.focus({ preventScroll: true }); };
+$("errclose").onclick = () => { $("errtoast").hidden = true; backToBox(); };
 const COPY_FAILED = () => t("Copy failed: use the copy button on the code block", "Gagal menyalin: pakai tombol salin di blok kodenya");
 function codeText(pre) { return pre.textContent.replace(/\n$/, ""); }  // tanpa Enter di akhir: aman ditempel di terminal
 function copyCmd(text) {  // "/copy" / "/copy N" diketik di kolom pesan: disalin di browser, tidak dikirim ke Claude

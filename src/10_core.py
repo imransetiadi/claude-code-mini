@@ -573,66 +573,61 @@ def oneline(s: str) -> str:
     return " ".join(s.split())
 
 
-# ---------------------------------------------------------------- versi baru di GitHub
+# ---------------------------------------------------------------- a newer release on GitHub (02_update.py)
 UPDATE_EVERY = 12 * 3600
 
 
 def update_check_enabled() -> bool:
-    """Hanya untuk perintah claude-code-mini yang terpasang, dan tidak di CI / tes / kalau dimatikan."""
-    return bool(os.environ.get("CCMINI_LAUNCHER")) and not (
-        os.environ.get("CCMINI_NO_UPDATE_CHECK") or os.environ.get("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"))
+    """Only for the installed claude-code-mini command; not in CI or tests, when it is switched off, or when CCMINI_REF
+    says to follow a branch."""
+    return bool(os.environ.get("CCMINI_LAUNCHER")) and not any(
+        os.environ.get(k) for k in ("CCMINI_NO_UPDATE_CHECK", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "CCMINI_REF"))
 
 
-def update_notice(remote: str | None = None) -> str | None:
-    """Pesan "versi baru tersedia" kalau versi di GitHub (cek terakhir, atau `remote`) beda dengan yang terpasang."""
-    if not update_check_enabled():
-        return None
-    if remote is None:
-        try:
-            remote = json.loads(UPDATE_FILE.read_text(encoding="utf-8")).get("remote")
-        except (OSError, ValueError):
-            return None
-    try:
-        local = blob_sha(Path(__file__).read_bytes())
-    except OSError:
-        return None
-    if remote and remote != local:
-        return T("A new version of claude-code-mini is available. Update with:  claude-code-mini --update",
-                 "Versi baru claude-code-mini tersedia. Update dengan:  claude-code-mini --update")
-    return None
-
-
-def check_for_update(force: bool = False) -> str | None:
-    """Tanya GitHub (paling sering sekali per 12 jam) sha claude-code-mini.py di main; disimpan di update-check.json.
-    Jalan di thread terpisah; gagal tersambung = diam saja."""
-    if not update_check_enabled():
-        return None
+def update_cache() -> dict[str, Any]:
     try:
         cache = json.loads(UPDATE_FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        cache = {}
-    if not force and time.time() - float(cache.get("checked") or 0) < UPDATE_EVERY:
-        return cache.get("remote")
-    import urllib.request
+        return {}
+    return cache if isinstance(cache, dict) and "latest" in cache else {}  # 1.6.2 and older compared files, not versions
 
-    # repo/ref yang sama dengan yang dipakai --update (instalasi dari fork atau ref tertentu tidak salah diberi tahu)
-    url = (f"https://api.github.com/repos/{os.environ.get('CCMINI_REPO') or GITHUB_REPO}/contents/claude-code-mini.py"
-           f"?ref={os.environ.get('CCMINI_REF') or 'main'}")
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": "claude-code-mini",
-                                                   "Accept": "application/vnd.github+json"})
-        with http_open(req, 8) as r:
-            remote = json.loads(r.read().decode("utf-8")).get("sha")
-    except Exception:
-        with contextlib.suppress(OSError):  # gagal (offline / batas API GitHub): coba lagi sejam lagi, bukan tiap start
-            DATA_DIR.mkdir(parents=True, exist_ok=True)
-            UPDATE_FILE.write_text(json.dumps({"checked": time.time() - UPDATE_EVERY + 3600,
-                                               "remote": cache.get("remote")}), encoding="utf-8")
+
+def newer_version(latest: str | None = None) -> str:
+    """The newest release (from the last check, or `latest`) when it is newer than what is running, otherwise ""."""
+    if not update_check_enabled():
+        return ""
+    latest = str(latest or update_cache().get("latest") or "")
+    return latest if version_key(latest) > version_key(VERSION) else ""
+
+
+def update_notice(latest: str | None = None) -> str | None:
+    new = newer_version(latest)
+    return T(f"claude-code-mini {new} is available (you have {VERSION}). Update with:  claude-code-mini --update",
+             f"claude-code-mini {new} tersedia (versimu {VERSION}). Update dengan:  claude-code-mini --update") if new else None
+
+
+def check_for_update(force: bool = False) -> str | None:
+    """Ask GitHub which release is the newest, at most once per 12 hours (kept in update-check.json). Runs in a thread
+    of its own; without a connection it stays silent and tries again an hour later instead of at every start."""
+    if not update_check_enabled():
         return None
-    with contextlib.suppress(OSError):
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
-        UPDATE_FILE.write_text(json.dumps({"checked": time.time(), "remote": remote}), encoding="utf-8")
-    return remote
+    cache = update_cache()
+    try:
+        fresh = time.time() - float(cache.get("checked") or 0) < UPDATE_EVERY
+    except (TypeError, ValueError):
+        fresh = False
+    if fresh and not force:
+        return cache.get("latest")
+    try:
+        latest = release_info(timeout=8, checksum=False)["version"]
+    except Exception as e:
+        LOG.info("cek versi baru gagal: %s", e)
+        remember_latest(str(cache.get("latest") or ""), time.time() - UPDATE_EVERY + 3600)
+        if force:
+            raise
+        return None
+    remember_latest(latest)
+    return latest
 
 
 # ---------------------------------------------------------------- menyalin jawaban Claude (/copy, tombol Salin di GUI)

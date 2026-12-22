@@ -38,10 +38,31 @@ function autosize() {
   clearTimeout(draftTimer); draftTimer = setTimeout(saveDraft, 250);
   input.style.height = "auto";
   // tinggi pas dengan isi (tanpa +2), supaya tombol 40px di kiri-kanan berjarak sama ke tepi atas dan bawah
-  const cap = window.innerHeight * 0.4, h = input.scrollHeight;
+  const cap = (window.visualViewport ? Math.min(window.innerHeight, window.visualViewport.height) : window.innerHeight) * 0.4, h = input.scrollHeight;
   input.style.height = Math.min(h, cap) + "px";
   input.style.overflowY = h > cap ? "auto" : "hidden";
 }
+// ---------- phones: the on-screen keyboard ----------
+// Chrome on Android makes the page smaller for its keyboard (interactive-widget in page.html). Safari and Firefox lay the
+// keyboard over the page, and scroll the top bar away to show the message box. So the page gets the height that is really
+// visible, and html.kb (keyboard open) leaves out the line of settings under the message box.
+let tallest = 0, vvWidth = 0;
+const keyboardOpen = () => document.documentElement.classList.contains("kb");
+function fitKeyboard() {
+  const v = window.visualViewport, root = document.documentElement;
+  if (v.scale > 1.01) return;  // zoomed in with two fingers: leave the page alone
+  if (v.width !== vvWidth) { vvWidth = v.width; tallest = 0; }  // the phone was turned
+  tallest = Math.max(tallest, v.height, root.clientHeight);
+  const open = touch() && tallest - v.height > 120;
+  root.classList.toggle("kb", open);
+  root.style.setProperty("--visible", open ? v.height + "px" : "");
+  if (open && (v.offsetTop > 0 || window.scrollY > 0)) window.scrollTo(0, 0);
+}
+if (window.visualViewport) {
+  window.visualViewport.addEventListener("resize", fitKeyboard);
+  window.visualViewport.addEventListener("scroll", fitKeyboard);
+}
+
 function guard(cmd) {
   const word = cmd.split(/\s/)[0].toLowerCase();
   if (["/clear", "/resume", "/exit", "/quit"].includes(word) && (st.busy || st.tasks.length))
@@ -73,7 +94,7 @@ function send() {
     if (copyCmd(text)) { sent.push(text); histIdx = -1; input.value = ""; autosize(); hideSugg(); return; }
   }
   const typed = input.value;
-  post("send", { text }).then(r => {
+  post("send", { text }, 15).then(r => {  // a phone that just lost its network would keep the message for minutes, unseen
     const why = refusal(r);
     if (!why) return;
     // tidak sampai ke claude-code-mini, atau ditolak (mis. --budget habis): kembalikan ketikan dan lampirannya, jangan hilang diam-diam
@@ -213,6 +234,7 @@ input.addEventListener("keydown", (e) => {
     if (e.key === "Escape") { e.preventDefault(); hideSugg(); return; }
   }
   if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (keyboardOpen()) return;  // an on-screen keyboard has no Shift+Enter: its Enter starts a new line, the arrow button sends
     e.preventDefault();
     if (e.isComposing || e.keyCode === 229) return;  // Enter untuk memilih kata di IME, bukan mengirim
     if (!e.repeat) send();
@@ -280,7 +302,6 @@ $("notifybtn").onclick = () => {
 };
 notifyUI();
 document.addEventListener("pointerdown", unlockAudio, { once: true });
-$("noticeClose").onclick = () => { $("notice").hidden = true; };
 $("attach").onclick = () => $("fileinput").click();
 $("fileinput").onchange = (e) => { addFiles(e.target.files); e.target.value = ""; input.focus(); };
 document.addEventListener("paste", (e) => {
