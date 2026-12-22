@@ -308,13 +308,14 @@ EFFORT_DEFAULT_WORDS = ("auto", "bawaan", "default", "reset")
 # Glob and Grep have to stay in this list in some form: the engine leaves them out of the session otherwise.
 # File edits are allowed by the "acceptEdits" mode; everything else (Bash, ...) asks.
 READ_RULES = ["Read(./**)", "Glob(./**)", "Grep(./**)"]
-AUTO_TOOLS = ["TodoWrite", "WebSearch", *READ_RULES]
+PLAN_RULES = ["TodoWrite", "TaskCreate", "TaskUpdate", "TaskGet", "TaskList"]  # Claude's own checklist (59_plan.py)
+AUTO_TOOLS = [*PLAN_RULES, "WebSearch", *READ_RULES]
 
 
 def auto_tools_text() -> str:
     """AUTO_TOOLS for people (/allow)."""
-    return T("reading and searching files in the project folder, web search, todo notes",
-             "membaca dan mencari file di folder proyek, pencarian web, catatan todo")
+    return T("reading and searching files in the project folder, web search, Claude's plan",
+             "membaca dan mencari file di folder proyek, pencarian web, rencana Claude")
 
 
 BELL_AFTER = 30.0  # detik: bunyi bel terminal kalau Claude selesai / bertanya setelah bekerja selama ini
@@ -350,7 +351,9 @@ def _texts_spinner() -> None:
     SPINNER_VERBS = (["Thinking", "Tinkering", "Brewing", "Pondering", "Coding", "Musing", "Exploring", "Composing"]
                      if LANG != "id" else
                      ["Berpikir", "Mengulik", "Meracik", "Menimbang", "Ngoding", "Merenung", "Menelusuri", "Menyusun"])
-    TOOL_LABEL = {"TodoWrite": "Update Todos", "Edit": "Update", "MultiEdit": "Update",
+    plan = T("Plan", "Rencana")
+    TOOL_LABEL = {"TodoWrite": plan, "TaskCreate": plan, "TaskUpdate": plan, "TaskList": plan, "TaskGet": plan,
+                  "Edit": "Update", "MultiEdit": "Update",
                   "AskUserQuestion": T("Question", "Pertanyaan")}
 
 

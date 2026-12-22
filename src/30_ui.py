@@ -121,7 +121,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         self.goal: Goal | None = None  # goal aktif (/goal); hilang saat /clear & /resume, tetap saat sambung ulang
         self.last_goal: Goal | None = None
         self.plan_file: str | None = None  # file rencana yang terakhir ditulis Claude di plan mode (~/.claude/plans/…)
-        self.todos: list[dict[str, Any]] = []  # Claude's latest todo list (TodoWrite), for /poke
+        self.todos: list[dict[str, Any]] = []  # Claude's plan (59_plan.py), shown in the GUI and used by /poke
         self.poke_sig: tuple | None = None  # unfinished todos at the last nudge: never nudge twice for the same list
         self.poke_count = 0  # nudges since the user's last message
         self.edit_stats: dict[str, Any] = {"add": 0, "del": 0, "files": set()}  # lines changed by Claude's file tools
@@ -193,11 +193,16 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         # (goal.paused sengaja TIDAK di-reset di sini: giliran "/goal" (status) harus tetap melihatnya;
         #  jeda dicabut di classify() begitu prompt user benar-benar diproses Claude)
 
-    def status_text(self) -> Text:
+    def turn_stats(self) -> list[str]:
+        """How long the turn has been running and what Claude has written so far: ["13s", "↓ 1.2k tokens"]."""
         bits = [fmt_dur(time.monotonic() - self.turn_start)]
         tokens = sum(list(self.out_tokens.values()))
         if tokens:
             bits.append(T(f"↓ {fmt_tokens(tokens)} tokens", f"↓ {fmt_tokens(tokens)} token"))
+        return bits
+
+    def status_text(self) -> Text:
+        bits = self.turn_stats()
         if self.goal:
             bits.append(self.goal_note or T(f"🎯 goal · {self.goal.checks} check{'' if self.goal.checks == 1 else 's'}", f"🎯 goal · {self.goal.checks} cek"))
         bits.append(T("esc to interrupt", "esc untuk berhenti"))
@@ -715,6 +720,9 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
                 for b in results:
                     note_tool_result(self, b.tool_use_id, bool(b.is_error),
                                      getattr(msg, "tool_use_result", None) if len(results) == 1 else None)
+                    name = self.tool_names.get(b.tool_use_id, "")
+                    if name in PLAN_TOOLS and not nested:
+                        plan_result(self, name, b.tool_use_id, self.result_text(b), bool(b.is_error))
                     self.print_tool_result(b, nested)
                 self.spin_start()
             elif (not nested and blocks and isinstance(blocks[0], TextBlock)

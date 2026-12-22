@@ -38,7 +38,8 @@ class UIViewMixin:
                     return text.count("\n", 0, idx) + 1
         return 1
 
-    def edit_view(self, path: str, old: str, new: str, max_lines: int = 14) -> Group:
+    def edit_rows(self, path: str, old: str, new: str) -> tuple[list[tuple[int | None, str, str]], int, int]:
+        """An edit as rows (line number, "+" / "-" / " " / "⋮", text), plus the lines added and removed."""
         start = self.find_line(path, old, new)
         old_l, new_l = old.splitlines(), new.splitlines()
         rows: list[tuple[int | None, str, str]] = []
@@ -54,6 +55,10 @@ class UIViewMixin:
             rows += [(start + j, "+", new_l[j]) for j in range(j1, j2)]
             dels += i2 - i1
             adds += j2 - j1
+        return rows, adds, dels
+
+    def edit_view(self, path: str, old: str, new: str, max_lines: int = 14) -> Group:
+        rows, adds, dels = self.edit_rows(path, old, new)
         width = len(str(max((r[0] or 0) for r in rows))) if rows else 1
         body = Text()
         for ln, sign, line in rows[:max_lines]:
@@ -163,6 +168,8 @@ class UIViewMixin:
                      f"{inp.get('delaySeconds', '?')} detik · {clip(str(inp.get('reason', '')), 100)}"), None
         if name == "TodoWrite":
             return "", self.todo_view(inp.get("todos", []))
+        if name in PLAN_TOOLS:
+            return plan_note(self, name, inp)
         if name == "Skill":
             return inp.get("skill", inp.get("command", "")), None
         if name == "ToolSearch":
@@ -188,6 +195,7 @@ class UIViewMixin:
     def new_view(self, kind: str, session_id: str | None) -> None:
         """Percakapan berganti ("clear" = baru, "resume" = lanjutkan). Terminal: cuplikan riwayat di bawah yang lama.
         GUI (WebUI): layar dibersihkan dan isi percakapan yang dilanjutkan ditampilkan lengkap."""
+        self.todos = []  # the plan belongs to the conversation that was left
         if kind == "resume" and session_id:
             show_history(session_id, self.repo)
 
@@ -264,7 +272,7 @@ class UIViewMixin:
         text = self.result_text(block).strip("\n")
         if block.is_error:
             return "Error: " + clip(text.splitlines()[0] if text else T("failed", "gagal"), 300)
-        if name == "TodoWrite":
+        if name in PLAN_TOOLS:
             return None
         task = self.task_by_tool.get(block.tool_use_id)
         if name == "Read":

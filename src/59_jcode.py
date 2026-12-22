@@ -316,8 +316,8 @@ def edit_delta(name: str, inp: dict[str, Any], before: str | None) -> tuple[int,
 def note_tool_use(ui: Any, name: str, tool_id: str, inp: dict[str, Any], nested: bool) -> None:
     """Called for each tool call as Claude makes it: todos (/poke), files read (conflict notices) and the content a
     Write replaces (edit statistics)."""
-    if name == "TodoWrite" and not nested:
-        ui.todos = [t for t in inp.get("todos") or [] if isinstance(t, dict)]
+    if name in PLAN_TOOLS and not nested:
+        plan_use(ui, name, tool_id, inp)
     path = inp.get("file_path") or inp.get("notebook_path")
     if not path:
         return

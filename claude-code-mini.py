@@ -2849,13 +2849,14 @@ EFFORT_DEFAULT_WORDS = ("auto", "bawaan", "default", "reset")
 # Glob and Grep have to stay in this list in some form: the engine leaves them out of the session otherwise.
 # File edits are allowed by the "acceptEdits" mode; everything else (Bash, ...) asks.
 READ_RULES = ["Read(./**)", "Glob(./**)", "Grep(./**)"]
-AUTO_TOOLS = ["TodoWrite", "WebSearch", *READ_RULES]
+PLAN_RULES = ["TodoWrite", "TaskCreate", "TaskUpdate", "TaskGet", "TaskList"]  # Claude's own checklist (59_plan.py)
+AUTO_TOOLS = [*PLAN_RULES, "WebSearch", *READ_RULES]
 
 
 def auto_tools_text() -> str:
     """AUTO_TOOLS for people (/allow)."""
-    return T("reading and searching files in the project folder, web search, todo notes",
-             "membaca dan mencari file di folder proyek, pencarian web, catatan todo")
+    return T("reading and searching files in the project folder, web search, Claude's plan",
+             "membaca dan mencari file di folder proyek, pencarian web, rencana Claude")
 
 
 BELL_AFTER = 30.0  # detik: bunyi bel terminal kalau Claude selesai / bertanya setelah bekerja selama ini
@@ -2891,7 +2892,9 @@ def _texts_spinner() -> None:
     SPINNER_VERBS = (["Thinking", "Tinkering", "Brewing", "Pondering", "Coding", "Musing", "Exploring", "Composing"]
                      if LANG != "id" else
                      ["Berpikir", "Mengulik", "Meracik", "Menimbang", "Ngoding", "Merenung", "Menelusuri", "Menyusun"])
-    TOOL_LABEL = {"TodoWrite": "Update Todos", "Edit": "Update", "MultiEdit": "Update",
+    plan = T("Plan", "Rencana")
+    TOOL_LABEL = {"TodoWrite": plan, "TaskCreate": plan, "TaskUpdate": plan, "TaskList": plan, "TaskGet": plan,
+                  "Edit": "Update", "MultiEdit": "Update",
                   "AskUserQuestion": T("Question", "Pertanyaan")}
 
 
@@ -4593,7 +4596,8 @@ class UIViewMixin:
                     return text.count("\n", 0, idx) + 1
         return 1
 
-    def edit_view(self, path: str, old: str, new: str, max_lines: int = 14) -> Group:
+    def edit_rows(self, path: str, old: str, new: str) -> tuple[list[tuple[int | None, str, str]], int, int]:
+        """An edit as rows (line number, "+" / "-" / " " / "⋮", text), plus the lines added and removed."""
         start = self.find_line(path, old, new)
         old_l, new_l = old.splitlines(), new.splitlines()
         rows: list[tuple[int | None, str, str]] = []
@@ -4609,6 +4613,10 @@ class UIViewMixin:
             rows += [(start + j, "+", new_l[j]) for j in range(j1, j2)]
             dels += i2 - i1
             adds += j2 - j1
+        return rows, adds, dels
+
+    def edit_view(self, path: str, old: str, new: str, max_lines: int = 14) -> Group:
+        rows, adds, dels = self.edit_rows(path, old, new)
         width = len(str(max((r[0] or 0) for r in rows))) if rows else 1
         body = Text()
         for ln, sign, line in rows[:max_lines]:
@@ -4718,6 +4726,8 @@ class UIViewMixin:
                      f"{inp.get('delaySeconds', '?')} detik · {clip(str(inp.get('reason', '')), 100)}"), None
         if name == "TodoWrite":
             return "", self.todo_view(inp.get("todos", []))
+        if name in PLAN_TOOLS:
+            return plan_note(self, name, inp)
         if name == "Skill":
             return inp.get("skill", inp.get("command", "")), None
         if name == "ToolSearch":
@@ -4743,6 +4753,7 @@ class UIViewMixin:
     def new_view(self, kind: str, session_id: str | None) -> None:
         """Percakapan berganti ("clear" = baru, "resume" = lanjutkan). Terminal: cuplikan riwayat di bawah yang lama.
         GUI (WebUI): layar dibersihkan dan isi percakapan yang dilanjutkan ditampilkan lengkap."""
+        self.todos = []  # the plan belongs to the conversation that was left
         if kind == "resume" and session_id:
             show_history(session_id, self.repo)
 
@@ -4819,7 +4830,7 @@ class UIViewMixin:
         text = self.result_text(block).strip("\n")
         if block.is_error:
             return "Error: " + clip(text.splitlines()[0] if text else T("failed", "gagal"), 300)
-        if name == "TodoWrite":
+        if name in PLAN_TOOLS:
             return None
         task = self.task_by_tool.get(block.tool_use_id)
         if name == "Read":
@@ -5918,7 +5929,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         self.goal: Goal | None = None  # goal aktif (/goal); hilang saat /clear & /resume, tetap saat sambung ulang
         self.last_goal: Goal | None = None
         self.plan_file: str | None = None  # file rencana yang terakhir ditulis Claude di plan mode (~/.claude/plans/…)
-        self.todos: list[dict[str, Any]] = []  # Claude's latest todo list (TodoWrite), for /poke
+        self.todos: list[dict[str, Any]] = []  # Claude's plan (59_plan.py), shown in the GUI and used by /poke
         self.poke_sig: tuple | None = None  # unfinished todos at the last nudge: never nudge twice for the same list
         self.poke_count = 0  # nudges since the user's last message
         self.edit_stats: dict[str, Any] = {"add": 0, "del": 0, "files": set()}  # lines changed by Claude's file tools
@@ -5990,11 +6001,16 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         # (goal.paused sengaja TIDAK di-reset di sini: giliran "/goal" (status) harus tetap melihatnya;
         #  jeda dicabut di classify() begitu prompt user benar-benar diproses Claude)
 
-    def status_text(self) -> Text:
+    def turn_stats(self) -> list[str]:
+        """How long the turn has been running and what Claude has written so far: ["13s", "↓ 1.2k tokens"]."""
         bits = [fmt_dur(time.monotonic() - self.turn_start)]
         tokens = sum(list(self.out_tokens.values()))
         if tokens:
             bits.append(T(f"↓ {fmt_tokens(tokens)} tokens", f"↓ {fmt_tokens(tokens)} token"))
+        return bits
+
+    def status_text(self) -> Text:
+        bits = self.turn_stats()
         if self.goal:
             bits.append(self.goal_note or T(f"🎯 goal · {self.goal.checks} check{'' if self.goal.checks == 1 else 's'}", f"🎯 goal · {self.goal.checks} cek"))
         bits.append(T("esc to interrupt", "esc untuk berhenti"))
@@ -6512,6 +6528,9 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
                 for b in results:
                     note_tool_result(self, b.tool_use_id, bool(b.is_error),
                                      getattr(msg, "tool_use_result", None) if len(results) == 1 else None)
+                    name = self.tool_names.get(b.tool_use_id, "")
+                    if name in PLAN_TOOLS and not nested:
+                        plan_result(self, name, b.tool_use_id, self.result_text(b), bool(b.is_error))
                     self.print_tool_result(b, nested)
                 self.spin_start()
             elif (not nested and blocks and isinstance(blocks[0], TextBlock)
@@ -10562,6 +10581,7 @@ def build_options(ui: UI, resume_id: str | None = None, continue_last: bool = Fa
         # /rewind: simpan snapshot file + kirim balik uuid tiap prompt user
         enable_file_checkpointing=True,
         extra_args={"replay-user-messages": None},
+        env=plan_env(),
         stderr=on_cli_stderr,
     )
     kwargs["add_dirs"] = readable_dirs(ui)
@@ -12934,8 +12954,8 @@ def edit_delta(name: str, inp: dict[str, Any], before: str | None) -> tuple[int,
 def note_tool_use(ui: Any, name: str, tool_id: str, inp: dict[str, Any], nested: bool) -> None:
     """Called for each tool call as Claude makes it: todos (/poke), files read (conflict notices) and the content a
     Write replaces (edit statistics)."""
-    if name == "TodoWrite" and not nested:
-        ui.todos = [t for t in inp.get("todos") or [] if isinstance(t, dict)]
+    if name in PLAN_TOOLS and not nested:
+        plan_use(ui, name, tool_id, inp)
     path = inp.get("file_path") or inp.get("notebook_path")
     if not path:
         return
@@ -13095,6 +13115,86 @@ def notify_conflicts(ui: Any, full: str, shown: str = "") -> None:
                             "[dim]Claude diberi tahu bersama pesanmu berikutnya.[/]"))
         finally:
             _CONSOLE_VAR.reset(token)
+# ---------- Claude's plan: the checklist it keeps for work with several steps ----------
+# Claude Code keeps it with TaskCreate / TaskUpdate (TodoWrite in older versions). On current models it only offers those
+# tools when asked to (CLAUDE_CODE_ENABLE_TODO_TOOLS, see PLAN_ENV); without that there is no plan to show and /poke never
+# has anything to do. The definitions are loaded when Claude wants them, so a turn without a plan costs nothing extra.
+PLAN_ENV = {"CLAUDE_CODE_ENABLE_TODO_TOOLS": "1"}
+PLAN_TOOLS = {"TodoWrite", "TaskCreate", "TaskUpdate", "TaskGet", "TaskList"}
+PLAN_STATUS = {"pending", "in_progress", "completed"}
+PLAN_LINE = re.compile(r"^#(\S+) \[(\w+)\] (.+?)(?: \[blocked by .*\])?$", re.M)
+
+
+def plan_env() -> dict[str, str]:
+    """Environment for the engine: the plan tools on, unless the user's own environment says otherwise."""
+    return {k: os.environ.get(k) or v for k, v in PLAN_ENV.items()}
+
+
+def plan_find(ui: Any, task_id: Any) -> dict[str, Any] | None:
+    return next((t for t in ui.todos if t.get("id") == str(task_id)), None)
+
+
+def plan_done(ui: Any) -> int:
+    return sum(t.get("status") == "completed" for t in ui.todos)
+
+
+def plan_use(ui: Any, name: str, tool_id: str, inp: dict[str, Any]) -> None:
+    """A call of one of the plan tools, as Claude makes it. The number of a new task is only known from the result."""
+    if name == "TodoWrite":
+        ui.todos = [t for t in inp.get("todos") or [] if isinstance(t, dict)]
+    elif name == "TaskCreate":
+        if ui.todos and all(t.get("status") == "completed" for t in ui.todos):
+            ui.todos = []  # the previous plan is finished: this is a new one
+        ui.todos.append({"content": oneline(str(inp.get("subject") or "")), "activeForm": oneline(str(inp.get("activeForm") or "")),
+                         "status": "pending", "id": "", "call": tool_id})
+    elif name == "TaskUpdate":
+        t = plan_find(ui, inp.get("taskId"))
+        if t is None:
+            return
+        if inp.get("status") == "deleted":
+            ui.todos.remove(t)
+            return
+        if inp.get("status") in PLAN_STATUS:
+            t["status"] = inp["status"]
+        if inp.get("subject"):
+            t["content"] = oneline(str(inp["subject"]))
+        if inp.get("activeForm"):
+            t["activeForm"] = oneline(str(inp["activeForm"]))
+
+
+def plan_result(ui: Any, name: str, tool_id: str, text: str, error: bool) -> None:
+    if name == "TaskCreate":
+        t = next((t for t in ui.todos if t.get("call") == tool_id), None)
+        if t is None:
+            return
+        m = re.search(r"#(\w+)", text)
+        if error or not m:
+            ui.todos.remove(t)
+        else:
+            t["id"] = m.group(1)
+    elif name == "TaskList" and not error:  # the engine's own list: fills in what we did not see (a resumed conversation)
+        rows = [{"id": i, "status": s, "content": c} for i, s, c in PLAN_LINE.findall(text) if s in PLAN_STATUS]
+        if rows and any(r["status"] != "completed" for r in rows):
+            old = {t.get("id"): t for t in ui.todos}
+            ui.todos = [{**old.get(r["id"], {}), **r} for r in rows if r["status"] != "completed" or r["id"] in old]
+
+
+def plan_items(ui: Any) -> list[dict[str, str]]:
+    """The plan for the GUI: [{text, active, status}]."""
+    return [{"text": str(t.get("content") or ""), "active": str(t.get("activeForm") or ""),
+             "status": t["status"] if t.get("status") in PLAN_STATUS else "pending"} for t in ui.todos if isinstance(t, dict)]
+
+
+def plan_note(ui: Any, name: str, inp: dict[str, Any]) -> tuple[str, Any]:
+    """One line about a plan tool for the terminal, e.g. "2/5 · ◐ Running the tests"."""
+    if name == "TaskCreate":
+        return "☐ " + clip(oneline(str(inp.get("subject") or "")), 120), None
+    if name == "TaskUpdate":
+        t, status = plan_find(ui, inp.get("taskId")), str(inp.get("status") or "")
+        what = clip(str((t or {}).get("content") or inp.get("subject") or f"#{inp.get('taskId', '?')}"), 120)
+        mark = {"completed": "☒ ", "in_progress": "◐ ", "deleted": "✗ "}.get(status, "")
+        return (f"{plan_done(ui)}/{len(ui.todos)} · " if ui.todos else "") + mark + what, None
+    return "", None
 # ---------- more ideas from jcode: /fork, /autoreview, /wrapped, /speak, idle hibernation (GUI) ----------
 AUTOREVIEW_DIFF_MAX = 60_000  # bytes of diff sent for review
 HIBERNATE_DEFAULT_MIN = 30.0
@@ -17866,6 +17966,87 @@ class _SlotConsole:
         return getattr(_CONSOLE_VAR.get() or self._fallback, name)
 
 
+# ---------- GUI: what a step of Claude shows ----------
+# A step is one line in the browser ("Editing src/app.py  +6 −2"); its details open under it. The page gets the facts
+# (path, diff rows, lines added and removed, a short result) and draws them itself, so diffs look the same everywhere.
+STEP_DIFF_ROWS = 400  # rows of one edit sent to the page; the rest is counted ("… 120 more lines")
+SHELL_TOOLS = ("Bash", "PowerShell")
+QUIET_TOOLS = ("ToolSearch",)  # the engine loading a tool's definition: says nothing about the work
+FILE_TOOLS = ("Read", "Write", "Edit", "MultiEdit", "NotebookEdit")
+
+
+def step_diff(ui: Any, name: str, inp: dict[str, Any]) -> dict[str, Any]:
+    """Edit / MultiEdit / Write as rows for the page: {rows: [[number, sign, text]], add, del, more}. sign: "+", "-",
+    " ", or "@" for a gap."""
+    path = str(inp.get("file_path") or "")
+    rows: list[tuple[int | None, str, str]] = []
+    adds = dels = 0
+    if name == "Write":
+        lines = str(inp.get("content") or "").splitlines()
+        rows, adds = [(i, "+", line) for i, line in enumerate(lines[:STEP_DIFF_ROWS + 1], 1)], len(lines)
+        more = max(0, len(lines) - STEP_DIFF_ROWS)
+    else:
+        edits = [e for e in inp.get("edits") or [] if isinstance(e, dict)] if name == "MultiEdit" else [inp]
+        for e in edits:
+            part, a, d = ui.edit_rows(path, str(e.get("old_string") or ""), str(e.get("new_string") or ""))
+            if rows and part:
+                rows.append((None, "@", ""))
+            rows += part
+            adds, dels = adds + a, dels + d
+        more = max(0, len(rows) - STEP_DIFF_ROWS)
+    return {"rows": [[n, "@" if sign == "⋮" else sign, clip(text, 2000)] for n, sign, text in rows[:STEP_DIFF_ROWS]],
+            "add": adds, "del": dels, "more": more}
+
+
+def step_facts(ui: Any, name: str, inp: dict[str, Any], history: bool = False) -> dict[str, Any]:
+    """What the page needs to draw a step. history = a conversation opened again: no diff rows, because the line numbers
+    can't be told from a file that has changed since."""
+    out: dict[str, Any] = {"tool": name}
+    path = inp.get("file_path") or inp.get("notebook_path")
+    if name in FILE_TOOLS and path:
+        out["path"] = ui.rel(str(path))
+    if name in SHELL_TOOLS:
+        out["desc"] = clip(oneline(str(inp.get("description") or "")), 200)
+    if name in ("Edit", "MultiEdit", "Write"):
+        d = step_diff(ui, name, inp)
+        out["add"], out["del"] = d["add"], d["del"]
+        if not history:
+            out["diff"] = {"rows": d["rows"], "more": d["more"]}
+    return out
+
+
+def step_note(name: str, text: str, error: bool) -> str:
+    """The result of a step in a few words, shown at the end of its line."""
+    text = text.strip()
+    lines = text.splitlines()
+    if name in SHELL_TOOLS:
+        m = re.match(r"Exit code (\d+)", text)
+        if error:
+            return T(f"exit code {m.group(1)}", f"kode keluar {m.group(1)}") if m else T("failed", "gagal")
+        last = next((ln.strip() for ln in reversed(lines) if re.search(r"\w", ln)), "")
+        return clip(last, 80)
+    if error:
+        return T("failed", "gagal")
+    if name == "Read":
+        n = len(lines)
+        return T(f"{n} line{'' if n == 1 else 's'}", f"{n} baris")
+    if name in ("Grep", "Glob"):
+        m = re.match(r"Found (\d+) (?:file|total)", text)
+        n = int(m.group(1)) if m else 0 if not text or text.startswith("No ") else len(lines)
+        return T("nothing found", "tidak ada") if not n else T(f"{n} result{'' if n == 1 else 's'}", f"{n} hasil")
+    return ""
+
+
+def permission_facts(ui: Any, tool: str, inp: dict[str, Any], ctx: Any) -> dict[str, Any]:
+    """The contents of a permission card as facts (the page draws the command or the diff), plus the reasons."""
+    out = step_facts(ui, tool, inp)
+    if tool in SHELL_TOOLS:
+        out["command"] = str(inp.get("command") or "")
+    reason = perm_reason(getattr(ctx, "decision_reason", None))
+    blocked = getattr(ctx, "blocked_path", None)
+    out["why"] = [x for x in (T(f"Reason: {reason}", f"Alasan: {reason}") if reason else "",
+                              T(f"Outside the allowed directories: {blocked}", f"Di luar folder yang diizinkan: {blocked}") if blocked else "") if x]
+    return out
 class WebHub:
     """Event dari UI ke semua tab browser (Server-Sent Events). Riwayatnya disimpan, jadi tab yang baru dibuka atau
     di-reload langsung menampilkan percakapan yang sedang berjalan. Aman dipanggil dari thread lain."""
@@ -18026,6 +18207,7 @@ class WebUI(UI):
         self.draft_idx: Any = None  # blok teks yang sedang mengalir (streaming)
         self.draft_text = ""
         self.draft_sent, self.draft_wait = 0.0, 0.08  # when the last draft went out, and the pause until the next one
+        self.step_start: dict[str, float] = {}  # tool call -> when it started
         self.slot_id = ""  # percakapan paralel di GUI: id slot ini (lihat GuiApp)
         self.slot_title = ""
 
@@ -18080,6 +18262,7 @@ class WebUI(UI):
             info = find_session(self.repo, session_id)
             title = clip(session_title(info), 120) if info else ""
         self.slot_title = title
+        self.todos = []  # the plan belongs to the conversation that was left
         self.hub.reset()
         self.hub.emit("reset", {"kind": kind, "session": session_id or "", "title": title})
         if kind == "resume" and session_id:
@@ -18120,17 +18303,29 @@ class WebUI(UI):
                 elif kind == "tool_use" and m.type == "assistant":
                     name, inp = b.get("name") or "", b.get("input") or {}
                     self.tool_names[b.get("id", "")] = name
+                    if name in PLAN_TOOLS:
+                        plan_use(self, name, b.get("id", ""), inp)
+                        continue
+                    if name in QUIET_TOOLS:
+                        continue
                     summary, _ = self.describe_tool(name, inp)
                     cmd = inp.get("command", "") if name in ("Bash", "PowerShell") else ""
                     self.hub.emit("tool", {"id": b.get("id", ""), "name": TOOL_LABEL.get(name, name), "summary": summary,
-                                           "detail": "", "nested": False, "copy": cmd if isinstance(cmd, str) else ""})
+                                           "detail": "", "nested": False, "copy": cmd if isinstance(cmd, str) else "",
+                                           **step_facts(self, name, inp, history=True)})
                 elif kind == "tool_result" and m.type == "user":
                     block = ToolResultBlock(tool_use_id=b.get("tool_use_id", ""), content=b.get("content"),
                                             is_error=bool(b.get("is_error")))
-                    msg = self.result_summary(block)
+                    name = self.tool_names.get(block.tool_use_id, "")
+                    if name in PLAN_TOOLS:
+                        plan_result(self, name, block.tool_use_id, self.result_text(block), bool(block.is_error))
+                        continue
+                    msg = None if name in QUIET_TOOLS else self.result_summary(block)
                     if msg is not None:
                         self.hub.emit("tool_result", {"id": block.tool_use_id, "summary": msg,
+                                                      "note": step_note(name, self.result_text(block), bool(block.is_error)),
                                                       "error": bool(block.is_error), "full": "", "nested": False})
+        self.hub.emit("plan", {"items": plan_items(self)})
 
     def show_text(self, text: str) -> None:
         nums = [n for _, n in self.remember_answer(text)]
@@ -18143,33 +18338,46 @@ class WebUI(UI):
         self.hub.emit("user", {"text": text})
 
     def print_tool_use(self, block: ToolUseBlock, nested: bool) -> None:
+        if block.name in QUIET_TOOLS:
+            return
+        if block.name in PLAN_TOOLS and not nested:  # drawn as the plan above the message box, not as a step
+            self.hub.emit("plan", {"items": plan_items(self)})
+            return
+        self.step_start[block.id] = time.monotonic()
         summary, detail = self.describe_tool(block.name, block.input or {})
         cmd = (block.input or {}).get("command", "") if block.name in ("Bash", "PowerShell") else ""
         self.hub.emit("tool", {"id": block.id, "name": TOOL_LABEL.get(block.name, block.name), "summary": summary,
                                "detail": rich_html(detail) if detail is not None else "", "nested": nested,
-                               "copy": cmd if isinstance(cmd, str) else ""})
+                               "copy": cmd if isinstance(cmd, str) else "", **step_facts(self, block.name, block.input or {})})
 
     def print_tool_result(self, block: ToolResultBlock, nested: bool) -> None:
         name = self.tool_names.get(block.tool_use_id, "")
-        msg = self.result_summary(block)
+        if name in PLAN_TOOLS and not nested:
+            self.hub.emit("plan", {"items": plan_items(self)})
+            return
+        msg = None if name in QUIET_TOOLS else self.result_summary(block)
+        secs = time.monotonic() - self.step_start.pop(block.tool_use_id, time.monotonic())
         if msg is None:
             return
         full = "" if name in ("Read", "Edit", "MultiEdit", "Write", "NotebookEdit") else self.result_text(block).strip("\n")
         if full.strip() == msg.strip() or (not block.is_error and len(full.splitlines()) <= 4 and len(full) <= 720):
             full = ""  # ringkasannya sudah memuat semuanya
         self.hub.emit("tool_result", {"id": block.tool_use_id, "summary": msg, "error": bool(block.is_error),
+                                      "note": step_note(name, self.result_text(block), bool(block.is_error)),
+                                      "took": fmt_dur(secs) if secs >= 2 else "",
                                       "full": clip(full, 30000), "nested": nested})
 
     # --- pertanyaan (izin, rencana, pilihan) ---
     async def ask_web(self, kind: str, title: str, body: str = "", options: Any = (),
-                      reason: str | None = None) -> tuple[str | None, str]:
+                      reason: str | None = None, facts: dict[str, Any] | None = None) -> tuple[str | None, str]:
         """Tampilkan pertanyaan di browser dan tunggu jawabannya: (nilai pilihan atau None kalau dibatalkan, alasan)."""
         self.ask_seq += 1
         qid = f"q{self.ask_seq}"
         fut = asyncio.get_running_loop().create_future()
         self.waiters[qid] = fut
         opts = [{"value": o[0], "label": o[1], "note": o[2] if len(o) > 2 else ""} for o in options]
-        self.hub.emit("ask", {"id": qid, "kind": kind, "title": title, "body": body, "options": opts, "reason": reason})
+        self.hub.emit("ask", {"id": qid, "kind": kind, "title": title, "body": body, "options": opts, "reason": reason,
+                              **({"facts": facts} if facts else {})})
         if kind in ("permission", "plan"):
             phone_notify(self, "ask", T("Claude needs your permission.", "Claude butuh izinmu.") if kind == "permission"
                          else T("Claude's plan is waiting for your approval.", "Rencana Claude menunggu persetujuanmu."))
@@ -18267,7 +18475,8 @@ class WebUI(UI):
              ("always", T(f"Yes, and don't ask again for {rules or tool}", f"Ya, dan jangan tanya lagi untuk {rules or tool}"),
               note),
              ("no", T("No, and tell Claude what to do instead", "Tidak, dan beri tahu Claude harus bagaimana"))],
-            reason=T("Tell Claude what to do instead (optional)", "Kasih tahu Claude harus gimana (opsional)"))
+            reason=T("Tell Claude what to do instead (optional)", "Kasih tahu Claude harus gimana (opsional)"),
+            facts=permission_facts(self, tool, inp, ctx))
         return self.cancelled(T(f"{tool} permission", f"Izin {tool}")) if ans is None else self.permission_answer(tool, ans, suggestions, rules, why)
 
     async def ask_danger(self, cmd: str, why: str) -> tuple[bool, str]:
@@ -18327,6 +18536,9 @@ class WebUI(UI):
         g = self.goal
         return {
             "busy": self.working(), "working": working, "asking": bool(self.waiters),
+            # nothing special to report: the page then says itself what Claude is doing, from the step that is running
+            "stats": " · ".join(self.turn_stats()) if self.fg_active and not (
+                self.goal or self.waiting_bg or self.retry_text() or self.active_fg_agent()) else "",
             "mode": self.args.mode, "mode_label": MODE_LABEL.get(self.args.mode, self.args.mode), "model": self.args.model, "effort": self.args.effort or "",
             "cost": f"${self.cost_total:.4f}", "ctx": None if self.ctx_pct is None else round(self.ctx_pct),
             "goal": (f"🎯 {clip(oneline(g.condition), 60)} · {g.checks} {T('checks', 'cek')}"
