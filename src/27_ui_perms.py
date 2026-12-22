@@ -200,20 +200,24 @@ class UIPermissionMixin:
             ans, why = "no", ("" if why == CANCEL else why)
         return self.permission_answer(tool, ans, suggestions, rules, why)
 
+    def permission_note(self, text: str) -> None:
+        """What a permission answer changed from now on."""
+        console.print(f"[dim]✓ {rich_escape(text)}[/]")
+
     def permission_answer(self, tool: str, ans: str, suggestions: list[Any], rules: str, why: str = "") -> Any:
         """Jawaban izin -> hasil untuk Claude Code. ans: "1"/"yes" = ya, "2"/"always" = jangan tanya lagi, lainnya = tidak."""
         if ans in ("", "1", "y", "ya", "yes"):
             return PermissionResultAllow()
         if ans in ("2", "a", "always", "selalu"):
             if rules:
-                console.print(T(f"[dim]✓ Rule added: {rich_escape(rules)}[/]", f"[dim]✓ Aturan ditambahkan: {rich_escape(rules)}[/]"))
+                self.permission_note(T(f"Rule added: {rules}", f"Aturan ditambahkan: {rules}"))
                 for s in suggestions:  # saran bisa ikut mengganti mode (mis. acceptEdits) -> sinkronkan footer
                     if s.type == "setMode" and s.mode:
                         self.args.mode = s.mode
                 return PermissionResultAllow(updated_permissions=suggestions)
             self.session_allow.add(tool)
-            console.print(T(f"[dim]✓ {rich_escape(tool)} allowed without asking until you exit.[/]",
-                            f"[dim]✓ {rich_escape(tool)} diizinkan tanpa tanya sampai keluar dari script.[/]"))
+            self.permission_note(T(f"{tool} allowed without asking until you exit.",
+                                   f"{tool} diizinkan tanpa tanya sampai keluar dari script."))
             return PermissionResultAllow()
         return PermissionResultDeny(message=why or T(f"The user denied the use of {tool}. Ask what to do instead.",
                                                      f"User menolak penggunaan {tool}. Tanyakan alternatifnya."))

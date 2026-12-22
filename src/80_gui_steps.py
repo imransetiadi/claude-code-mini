@@ -71,7 +71,7 @@ def step_note(name: str, text: str, error: bool) -> str:
 
 def permission_facts(ui: Any, tool: str, inp: dict[str, Any], ctx: Any) -> dict[str, Any]:
     """The contents of a permission card as facts (the page draws the command or the diff), plus the reasons."""
-    out = step_facts(ui, tool, inp)
+    out = {**step_facts(ui, tool, inp), "call": getattr(ctx, "tool_use_id", None) or ""}  # call: the step it is about
     if tool in SHELL_TOOLS:
         out["command"] = str(inp.get("command") or "")
     reason = perm_reason(getattr(ctx, "decision_reason", None))

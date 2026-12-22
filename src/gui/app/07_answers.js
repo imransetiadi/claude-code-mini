@@ -93,6 +93,7 @@ function dressMarkdown(root) {  // rendered Markdown (answer, plan, file): links
     const wrap = mk("div", "codewrap"), n = pre.dataset.copy;
     pre.replaceWith(wrap); wrap.appendChild(pre);
     wrap.appendChild(copyBtn(n ? t("Copy code · /copy ", "Salin kode · /copy ") + n : t("Copy code", "Salin kode"), () => codeText(pre)));
+    hlBlock(pre);
     codePreview(pre, wrap);
     if (codeScroll) codeScroll.observe(pre);
   });

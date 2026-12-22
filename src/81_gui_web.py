@@ -158,6 +158,7 @@ class WebUI(UI):
         self.draft_idx: Any = None  # blok teks yang sedang mengalir (streaming)
         self.draft_text = ""
         self.draft_sent, self.draft_wait = 0.0, 0.08  # when the last draft went out, and the pause until the next one
+        self.conn_note = ""
         self.step_start: dict[str, float] = {}  # tool call -> when it started
         self.slot_id = ""  # percakapan paralel di GUI: id slot ini (lihat GuiApp)
         self.slot_title = ""
@@ -214,6 +215,7 @@ class WebUI(UI):
             title = clip(session_title(info), 120) if info else ""
         self.slot_title = title
         self.todos = []  # the plan belongs to the conversation that was left
+        self.conn_note = ""
         self.hub.reset()
         self.hub.emit("reset", {"kind": kind, "session": session_id or "", "title": title})
         if kind == "resume" and session_id:
@@ -287,6 +289,12 @@ class WebUI(UI):
 
     def show_user(self, text: str, gap: bool = True) -> None:
         self.hub.emit("user", {"text": text})
+
+    def connected_note(self, markup: str) -> None:  # technical: a tooltip on "connected" in the footer, not a line in the chat
+        self.conn_note = Text.from_markup(markup).plain
+
+    def permission_note(self, text: str) -> None:  # joins the answered permission
+        self.hub.emit("answer_note", {"text": text})
 
     def print_tool_use(self, block: ToolUseBlock, nested: bool) -> None:
         if block.name in QUIET_TOOLS:
@@ -503,6 +511,7 @@ class WebUI(UI):
             "limit": self.limit_label() if self.limit_at else "",
             "edits": edits_label(self),
             "sleeping": bool(getattr(self, "sleeping", False)), "stuck": self.stuck, "stuck_n": self.stuck_n,
+            "conn": self.conn_note,
         }
 
     async def show_turn_changes(self, files: list[dict[str, Any]]) -> None:

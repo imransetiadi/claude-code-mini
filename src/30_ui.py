@@ -961,20 +961,18 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         if self.header_shown:
             return
         self.header_shown = True
-        console.print(T(
-            f"[dim]✓ Connected · model [bold]{data.get('model', '?')}[/bold] · "
-            f"mode {data.get('permissionMode', '?')} · auth: {source} · "
-            f"{len(data.get('tools', []))} tools available[/]",
-            f"[dim]✓ Terhubung · model [bold]{data.get('model', '?')}[/bold] · "
-            f"mode {data.get('permissionMode', '?')} · auth: {source} · "
-            f"{len(data.get('tools', []))} tool tersedia[/]"
-        ))
+        model, mode, n = data.get("model", "?"), data.get("permissionMode", "?"), len(data.get("tools", []))
+        self.connected_note(T(f"Connected · model [bold]{model}[/bold] · mode {mode} · auth: {source} · {n} tools available",
+                              f"Terhubung · model [bold]{model}[/bold] · mode {mode} · auth: {source} · {n} tool tersedia"))
         tools = data.get("tools") or []
         if "PowerShell" in tools and "Bash" not in tools:  # Windows tanpa Git Bash
             console.print(T("[dim]  Commands run through PowerShell (Git Bash not found · "
                             "install Git for Windows to use Bash: winget install -e --id Git.Git)[/]",
                             "[dim]  Command dijalankan lewat PowerShell (Git Bash tidak ditemukan · "
                             "pasang Git for Windows untuk memakai Bash: winget install -e --id Git.Git)[/]"))
+
+    def connected_note(self, markup: str) -> None:
+        console.print(f"[dim]✓ {markup}[/]")
 
     def on_result(self, msg: ResultMessage) -> None:
         self.spin_stop()

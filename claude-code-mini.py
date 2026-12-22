@@ -5448,20 +5448,24 @@ class UIPermissionMixin:
             ans, why = "no", ("" if why == CANCEL else why)
         return self.permission_answer(tool, ans, suggestions, rules, why)
 
+    def permission_note(self, text: str) -> None:
+        """What a permission answer changed from now on."""
+        console.print(f"[dim]✓ {rich_escape(text)}[/]")
+
     def permission_answer(self, tool: str, ans: str, suggestions: list[Any], rules: str, why: str = "") -> Any:
         """Jawaban izin -> hasil untuk Claude Code. ans: "1"/"yes" = ya, "2"/"always" = jangan tanya lagi, lainnya = tidak."""
         if ans in ("", "1", "y", "ya", "yes"):
             return PermissionResultAllow()
         if ans in ("2", "a", "always", "selalu"):
             if rules:
-                console.print(T(f"[dim]✓ Rule added: {rich_escape(rules)}[/]", f"[dim]✓ Aturan ditambahkan: {rich_escape(rules)}[/]"))
+                self.permission_note(T(f"Rule added: {rules}", f"Aturan ditambahkan: {rules}"))
                 for s in suggestions:  # saran bisa ikut mengganti mode (mis. acceptEdits) -> sinkronkan footer
                     if s.type == "setMode" and s.mode:
                         self.args.mode = s.mode
                 return PermissionResultAllow(updated_permissions=suggestions)
             self.session_allow.add(tool)
-            console.print(T(f"[dim]✓ {rich_escape(tool)} allowed without asking until you exit.[/]",
-                            f"[dim]✓ {rich_escape(tool)} diizinkan tanpa tanya sampai keluar dari script.[/]"))
+            self.permission_note(T(f"{tool} allowed without asking until you exit.",
+                                   f"{tool} diizinkan tanpa tanya sampai keluar dari script."))
             return PermissionResultAllow()
         return PermissionResultDeny(message=why or T(f"The user denied the use of {tool}. Ask what to do instead.",
                                                      f"User menolak penggunaan {tool}. Tanyakan alternatifnya."))
@@ -6769,20 +6773,18 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         if self.header_shown:
             return
         self.header_shown = True
-        console.print(T(
-            f"[dim]✓ Connected · model [bold]{data.get('model', '?')}[/bold] · "
-            f"mode {data.get('permissionMode', '?')} · auth: {source} · "
-            f"{len(data.get('tools', []))} tools available[/]",
-            f"[dim]✓ Terhubung · model [bold]{data.get('model', '?')}[/bold] · "
-            f"mode {data.get('permissionMode', '?')} · auth: {source} · "
-            f"{len(data.get('tools', []))} tool tersedia[/]"
-        ))
+        model, mode, n = data.get("model", "?"), data.get("permissionMode", "?"), len(data.get("tools", []))
+        self.connected_note(T(f"Connected · model [bold]{model}[/bold] · mode {mode} · auth: {source} · {n} tools available",
+                              f"Terhubung · model [bold]{model}[/bold] · mode {mode} · auth: {source} · {n} tool tersedia"))
         tools = data.get("tools") or []
         if "PowerShell" in tools and "Bash" not in tools:  # Windows tanpa Git Bash
             console.print(T("[dim]  Commands run through PowerShell (Git Bash not found · "
                             "install Git for Windows to use Bash: winget install -e --id Git.Git)[/]",
                             "[dim]  Command dijalankan lewat PowerShell (Git Bash tidak ditemukan · "
                             "pasang Git for Windows untuk memakai Bash: winget install -e --id Git.Git)[/]"))
+
+    def connected_note(self, markup: str) -> None:
+        console.print(f"[dim]✓ {markup}[/]")
 
     def on_result(self, msg: ResultMessage) -> None:
         self.spin_stop()
@@ -14138,13 +14140,16 @@ iframe.pdfview { display: block; width: 100%; height: calc(100vh - 208px); min-h
 .reply { display: flex; flex-direction: column; gap: 4px; }
 .reply .acts { display: flex; gap: 4px; opacity: .45; transition: opacity var(--t-ui); }
 .reply:hover .acts, .reply .acts:focus-within { opacity: 1; }
+.reply.mid { position: relative; }  /* said between steps: its buttons float in on hover instead of taking a line */
+.reply.mid .acts { position: absolute; top: calc(100% - 4px); left: 0; z-index: 2; opacity: 0; border-radius: 8px; background: var(--panel); }
+.reply.mid:hover .acts, .reply.mid .acts:focus-within { opacity: 1; }
 .reply .acts .cpy { width: 24px; height: 24px; border-color: transparent; background: none; }
 .reply .acts .cpy:hover { border-color: var(--border2); background: var(--raised); }
 .reply .acts .cpy::after { right: auto; left: 0; }
-.tool .head .cpy { margin-left: auto; align-self: center; width: 24px; height: 24px; opacity: 0; }
+.tool .head .cpy { width: 24px; height: 24px; opacity: 0; border-color: transparent; background: none; }
 .tool:hover .head .cpy, .tool .head .cpy:focus-visible, .tool .head .cpy.ok { opacity: 1; }
 .tool .head .cpy::after { bottom: auto; top: 50%; right: calc(100% + 8px); transform: translateY(-50%); }
-@media (hover: none) { .tool .head .cpy, .reply .acts, .codewrap > .cpy { opacity: 1; } }
+@media (hover: none) { .tool .head .cpy, .reply .acts, .codewrap > .cpy { opacity: 1; } .reply.mid .acts { display: none; } }
 /* Body 5: 14/20 medium */
 .toast { position: fixed; left: 50%; bottom: 160px; transform: translate(-50%, 8px); z-index: 50; pointer-events: none;
   background: var(--panel); color: var(--text); border: 1px solid var(--border2); box-shadow: var(--shadow);
@@ -14284,41 +14289,84 @@ body.chg-open .chg-inner { animation: slideleft var(--t-move) both; }
   body.side-open #side { transform: none; box-shadow: var(--shadow); }
   .side-inner { width: 100%; } body.side-open .side-inner { animation: none; }
 }
-/* Body 6: 14/20, tanpa italic */
-details.thinking { color: var(--muted); font: 400 14px/20px var(--sans); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; background: var(--panel); }
-details.thinking summary { cursor: pointer; }
-details.thinking div { white-space: pre-wrap; padding: 4px 0 0; }
-/* kartu tool: border keliling; status lewat titik warna (bukan garis di satu sisi) */
-.tool { position: relative; border: 1px solid var(--border); background: var(--panel); border-radius: 12px; overflow: hidden; }
-.tool.nested { margin-left: 24px; }
-.tool.err { border-color: color-mix(in srgb, var(--err) 45%, transparent); }
-.tool.run { border-color: var(--accent-line); }
-.tool .head { display: flex; gap: 8px; align-items: baseline; padding: 8px 12px; font: 400 14px/20px var(--sans); }
-.tool .dot { color: var(--ok); } .tool.nested .dot { color: var(--c5); } .tool.err .dot { color: var(--err); }
-.tool.run .dot { color: var(--accent); animation: blink 1.6s var(--ease) infinite; }
-.tool .name { font-weight: 500; white-space: nowrap; }
-.tool .sum { font: 400 12px/16px var(--mono); color: var(--muted); overflow-wrap: anywhere; align-self: center; }
-.tool pre, pre.log, .ask pre { margin: 0; font: 400 12px/16px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-.tool .detail { padding: 0 12px 8px 32px; }
-.tool .result { border-top: 1px solid var(--border); padding: 8px 12px 8px 32px; color: var(--muted); }
-.tool .result.err { color: var(--err); }
-.tool details summary { cursor: pointer; font: 500 12px/16px var(--sans); color: var(--accent); margin-top: 4px; }
-.tool details pre { max-height: 360px; overflow: auto; background: var(--code); padding: 8px 12px; border-radius: 8px; margin-top: 4px; color: var(--text); border: 1px solid var(--border); }
-pre.log { padding: 0 2px; color: var(--muted); }
-.tool pre.prose { font: 400 14px/20px var(--sans); white-space: normal; }
-.tool .result pre.prose { font-size: 13px; }
-.steps { display: flex; flex-direction: column; gap: 8px; }
-.steps-head { align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 4px 12px 4px 8px; border-radius: 9999px;
-  font: 400 13px/20px var(--sans); color: var(--muted); background: var(--panel); border-color: var(--border); }
-.steps-head:hover:not(:disabled) { color: var(--text); }
+/* Steps: one line per step on a thin rail; the group folds into a sentence when Claude moves on */
+.steps { display: flex; flex-direction: column; min-width: 0; }
+.steps-head { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 4px 8px 4px 0; border-color: transparent; background: none;
+  font: 400 14px/20px var(--sans); color: var(--muted); text-align: left; }
+.steps-head:hover:not(:disabled) { color: var(--text); background: none; border-color: transparent; }
 .steps-head .steps-sum { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.steps-head::before { content: ""; width: 8px; height: 8px; border-radius: 9999px; background: var(--ok); flex: none; order: -1; }
-.steps.run .steps-head::before { background: var(--accent); animation: blink 1.6s var(--ease) infinite; }
-.steps.err .steps-head::before { background: var(--err); }
-.steps-head .caret { transition: transform var(--t-ui); }
-.steps.open .steps-head .caret { transform: rotate(90deg); }
-.steps-body { display: flex; flex-direction: column; gap: 8px; }
-.steps:not(.open) .steps-body { display: none; }
+.steps-head .steps-bad { color: var(--err); white-space: nowrap; margin-left: 4px; }
+.steps-head .steps-bad:empty { display: none; }
+.steps-head .caret { width: 24px; padding: 0 4px; transition: transform var(--t-ui); }
+.steps.open > .steps-head .caret { transform: rotate(90deg); }
+.steps.single > .steps-head { display: none; }
+.steps-body { display: flex; flex-direction: column; min-width: 0; }
+.steps:not(.live):not(.open):not(.single) > .steps-body > .tool:not(.err),
+.steps:not(.live):not(.open):not(.single) > .steps-body > .ask.done,
+.steps.live:not(.open) > .steps-body > .early { display: none; }
+.tool { position: relative; min-width: 0; }
+.tool.nested { margin-left: 24px; }
+.tool::before { content: ""; position: absolute; left: 11.5px; top: 28px; bottom: -4px; width: 1px; background: var(--border2); }
+.tool:last-child:not(.show)::before { display: none; }
+.tool .head { display: flex; align-items: center; min-height: 32px; border-radius: 8px; }
+.tool .line { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 4px 8px 4px 0; border-color: transparent; background: none; text-align: left;
+  font: 400 14px/20px var(--sans); color: var(--muted); }
+.tool .line:disabled { opacity: 1; }
+.tool .line:hover:not(:disabled) { background: none; border-color: transparent; }
+.tool .line:active:not(:disabled) { transform: none; }
+.tool .line:hover:not(:disabled) .what { color: var(--text); text-decoration: underline; text-decoration-color: var(--border2); text-underline-offset: 4px; }
+.tool .tic { flex: none; width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; border-radius: 9999px; color: var(--muted); }
+.tool.run .tic { color: var(--accent); background: var(--accent-soft); animation: blink 1.6s var(--ease) infinite; }
+.tool.err .tic { color: var(--err); }
+.tool .verb { flex: none; font-weight: 500; color: var(--text); }
+.tool .what { font: 400 13px/20px var(--mono); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: color var(--t-ui); }
+.tool[data-kind="think"] .what { font-family: var(--sans); font-size: 14px; }
+.tool .note, .tool .took { flex: none; font: 400 12px/16px var(--sans); color: var(--faint); font-variant-numeric: tabular-nums; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool .note:empty, .tool .took:empty { display: none; }
+.tool .took { margin-left: auto; }
+.tool.err .note { color: var(--err); }
+.pm { flex: none; display: inline-flex; gap: 6px; font: 400 12px/16px var(--mono); font-variant-numeric: tabular-nums; }
+.pm .add { color: var(--ok); } .pm .del { color: var(--err); }
+.tool .more { display: none; flex-direction: column; gap: 8px; padding: 0 0 12px 32px; min-width: 0; }
+.tool.show > .more { display: flex; }
+.tool pre, pre.log, .ask pre { margin: 0; font: 400 12px/16px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.desc { margin: 0; font: 400 14px/20px var(--sans); color: var(--muted); }
+.tool .cmd, .tool .out, .tool .detail { padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--code); max-height: 360px; overflow: auto; }
+.tool .cmd { font-size: 13px; line-height: 20px; }
+.tool .out { color: var(--muted); } .tool .out.err { border-color: color-mix(in srgb, var(--err) 40%, transparent); color: var(--text); }
+.tool .think { white-space: pre-wrap; overflow-wrap: anywhere; font: 400 14px/20px var(--sans); color: var(--muted); max-width: 72ch; max-height: 480px; overflow: auto; }
+pre.log { padding: 0 2px; color: var(--muted); }
+.morerows { align-self: flex-start; font: 500 12px/16px var(--sans); padding: 4px 8px; color: var(--accent); border-color: transparent; background: none; }
+.cutrows { font: 400 12px/16px var(--sans); color: var(--faint); padding: 4px 12px; }
+/* a change, drawn the same way under a step, in a permission and in the Changes panel */
+.diffwrap { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--code); overflow: hidden; }
+.dl.step-diff { border-top: 0; }
+.dl.step-diff .n { cursor: default; } .dl.step-diff .n:hover { color: var(--muted); text-decoration: none; }
+.dl .sg { flex: none; width: 16px; color: var(--muted); user-select: none; }
+.dl .a .sg { color: var(--ok); } .dl .r .sg { color: var(--err); }
+.dl .gap { color: var(--faint); }
+.dl.folded .rest { display: none; }
+.diffwrap .morerows { margin: 0 4px 4px 40px; }
+.dl .a .ch { background: color-mix(in srgb, var(--ok) 34%, transparent); border-radius: 2px; }
+.dl .r .ch { background: color-mix(in srgb, var(--err) 34%, transparent); border-radius: 2px; }
+/* colours in code */
+.xc { color: var(--faint); } .xs { color: var(--c2); } .xn { color: var(--c3); } .xk { color: var(--c5); } .xf { color: var(--c4); } .xt, .xa { color: var(--c6); }
+.dline { display: block; } .dline.a { background: color-mix(in srgb, var(--ok) 14%, transparent); } .dline.r { background: color-mix(in srgb, var(--err) 14%, transparent); }
+.dline.h { color: var(--muted); }
+/* an answered permission is one quiet line under its step */
+.steps .ask { margin: 4px 0 12px 32px; }
+.steps .ask.done { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin: -4px 0 4px 32px; padding: 0; border: 0; background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none;
+  font: 400 12px/16px var(--sans); color: var(--faint); }
+.steps .ask.done .body, .steps .ask.done .chosen kbd, .steps .ask.done .chosen small { display: none; }
+.steps .ask.done .title { margin: 0; font-size: 0; } .steps .ask.done .title .ic { width: 14px; height: 14px; color: var(--faint); }
+.steps .ask.done .opts { display: contents; }
+.steps .ask.done .opts button.chosen { padding: 0; border: 0; background: none; box-shadow: none; color: inherit; font: inherit; display: inline; }
+.steps .ask.done .answer { margin: 0; font: inherit; color: inherit; }
+.ask .body.facts { display: flex; flex-direction: column; gap: 8px; background: none; border: 0; padding: 0; }
+.ask .body .cmd { padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--code); font-size: 13px; line-height: 20px; }
+.ask .body .fhead { display: flex; align-items: center; gap: 12px; font: 400 13px/20px var(--mono); }
+.ask .body .fhead .p { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ask .body .why { margin: 0; font: 400 12px/16px var(--sans); color: var(--muted); }
 /* akhir giliran: "✓ Selesai · 14.4 detik · $0.18" (rincian di tooltip) */
 .donestat { display: flex; gap: 8px; align-items: center; font: 400 12px/16px var(--sans); color: var(--faint); font-variant-numeric: tabular-nums; cursor: default; }
 .donestat > span + span::before { content: "·"; margin-right: 8px; }
@@ -14452,8 +14500,8 @@ footer .fstat { display: inline-flex; align-items: center; gap: 8px; flex-wrap: 
 .b { font-weight: 600; } .d { opacity: .62; } .i { font-style: normal; opacity: .8; } .u { text-decoration: underline; } .s { text-decoration: line-through; }
 .c0{color:var(--c0)}.c1{color:var(--c1)}.c2{color:var(--c2)}.c3{color:var(--c3)}.c4{color:var(--c4)}.c5{color:var(--c5)}.c6{color:var(--c6)}.c7{color:var(--c7)}.c8{color:var(--c8)}.c9{color:var(--c9)}.c10{color:var(--c10)}.c11{color:var(--c11)}.c12{color:var(--c12)}.c13{color:var(--c13)}.c14{color:var(--c14)}.c15{color:var(--c15)}.bg0{background:var(--c0)}.bg1{background:var(--c1)}.bg2{background:var(--c2)}.bg3{background:var(--c3)}.bg4{background:var(--c4)}.bg5{background:var(--c5)}.bg6{background:var(--c6)}.bg7{background:var(--c7)}.bg8{background:var(--c8)}.bg9{background:var(--c9)}.bg10{background:var(--c10)}.bg11{background:var(--c11)}.bg12{background:var(--c12)}.bg13{background:var(--c13)}.bg14{background:var(--c14)}.bg15{background:var(--c15)}
 @media (max-width: 640px) {
-  body { font-size: 14px; line-height: 20px; } textarea { font-size: 16px; } .user { max-width: 96%; } .tool.nested { margin-left: 8px; }
-  .tool .detail, .tool .result { padding-left: 12px; } #chat { padding: 16px 12px 24px; } #dock .inner { padding: 8px 12px 12px; }
+  body { font-size: 14px; line-height: 20px; } textarea { font-size: 16px; } .user { max-width: 96%; } .tool.nested { margin-left: 16px; }
+  .tool .more { padding-left: 0; } .steps .ask:not(.done) { margin-left: 0; } #chat { padding: 16px 12px 24px; } #dock .inner { padding: 8px 12px 12px; }
   .actions button span { display: none; } .actions button { padding: 8px; } .repo { display: none; }
   .empty .ideas { grid-template-columns: 1fr; } .empty { margin-top: 32px; } .empty h2 { font-size: 24px; line-height: 32px; }
  header { gap: 8px; padding: 8px 12px; flex-wrap: nowrap; } .actions { flex-wrap: nowrap; gap: 4px; margin-left: auto; }
@@ -14634,15 +14682,15 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
 /* gelembung, kartu, dan panel: kaca biru malam di atas langit berbintang */
 :root[data-fx="neon"] .user { background: linear-gradient(135deg, rgba(var(--fx-b),.20), rgba(var(--fx2),.16)); border-color: rgba(var(--fx),.42);
   box-shadow: 0 0 24px rgba(var(--fx),.10); }
-:root[data-fx="neon"] .tool, :root[data-fx="neon"] details.thinking, :root[data-fx="neon"] .changes-card {
+:root[data-fx="neon"] .changes-card {
   background: rgba(var(--fx-panel),.78); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
-:root[data-fx="neon"] .tool.run { box-shadow: var(--glow-soft); }
+:root[data-fx="neon"] .tool.run .tic { box-shadow: var(--glow-soft); }
 :root[data-fx="neon"] .ask { background: rgba(var(--fx-panel),.88); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
   box-shadow: 0 0 0 1px rgba(255,200,87,.25), 0 0 28px rgba(255,200,87,.12); }
 :root[data-fx="neon"] .ask.questions { box-shadow: var(--glow-soft); }
 :root[data-fx="neon"] .ask.done { box-shadow: none; }
 :root[data-fx="neon"] .ask .opts button.chosen { box-shadow: var(--glow-soft); }
-:root[data-fx="neon"] .md pre, :root[data-fx="neon"] .tool details pre { border-color: rgba(var(--fx),.18); box-shadow: inset 0 0 24px rgba(var(--fx),.05); }
+:root[data-fx="neon"] .md pre { border-color: rgba(var(--fx),.18); box-shadow: inset 0 0 24px rgba(var(--fx),.05); }
 :root[data-fx="neon"] .md code { border-color: rgba(var(--fx),.22); color: var(--fx-code); }
 :root[data-fx="neon"] .md pre code { color: inherit; }
 :root[data-fx="neon"] .md a { text-shadow: 0 0 12px rgba(var(--fx-link),.45); }
@@ -14658,7 +14706,6 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
 :root[data-fx="neon"] #conn::before { box-shadow: 0 0 8px var(--ok); }
 :root[data-fx="neon"] #conn.lost::before { box-shadow: 0 0 8px var(--err); }
 :root[data-fx="neon"] #setbtn, :root[data-fx="neon"] footer .pill { background: rgba(var(--fx-raised),.8); }
-:root[data-fx="neon"] .steps-head { background: rgba(var(--fx-panel),.78); }
 :root[data-fx="neon"] .reply.draft .md::after { text-shadow: 0 0 8px var(--accent); }
 
 /* sidebar, panel Perubahan, menu, dialog */
@@ -14683,7 +14730,7 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
 /* Small text meets WCAG AA (4.5:1) in both themes. Dimming by opacity stacked on an already muted colour: dim log
    text was 3.0:1 in the light theme, the Copy/Retry row under an answer 2.1:1. */
 .d { opacity: var(--dim); }
-.reply .acts { opacity: .85; }
+.reply:not(.mid) .acts { opacity: .85; }
 .dl .n { color: var(--muted); }             /* line numbers on the tinted added/removed rows */
 .sess.on .w { color: var(--muted); }        /* "2 min ago · main" on the selected row */
 #stop kbd { opacity: 1; border-color: color-mix(in srgb, currentColor 55%, transparent); }
@@ -15752,6 +15799,7 @@ function dressMarkdown(root) {  // rendered Markdown (answer, plan, file): links
     const wrap = mk("div", "codewrap"), n = pre.dataset.copy;
     pre.replaceWith(wrap); wrap.appendChild(pre);
     wrap.appendChild(copyBtn(n ? t("Copy code · /copy ", "Salin kode · /copy ") + n : t("Copy code", "Salin kode"), () => codeText(pre)));
+    hlBlock(pre);
     codePreview(pre, wrap);
     if (codeScroll) codeScroll.observe(pre);
   });
@@ -15845,51 +15893,397 @@ function showUpdate(text) {
   $("notice").hidden = false;
 }
 
-// ---------- kelompok langkah: kartu tool berturut-turut; yang sudah sukses diciutkan jadi satu baris ----------
-let steps = null;  // kelompok yang masih menerima kartu (selama belum ada elemen lain sesudahnya)
+// ---------- colours in code: answers, diffs, the file viewer (our own small tokenizer: nothing to download) ----------
+// A token is [class, text]: xc comment, xs string, xn number, xk keyword, xf function, xt type or tag, xa attribute or key.
+const WORDS = (s) => new Set(s.split(" "));
+const KW_C = "if else for while do switch case default break continue return new delete try catch finally throw this super null true false void static const class extends import export in of instanceof typeof yield async await";
+const HL = {
+  js: { kw: WORDS(KW_C + " let var function from as get set undefined NaN interface type enum implements private public protected readonly declare namespace abstract keyof satisfies"), line: "//", block: 1, tick: 1 },
+  c: { kw: WORDS(KW_C + " int long short char float double bool boolean byte unsigned signed struct enum union typedef sizeof auto namespace using template virtual override final public private protected package interface implements throws abstract extern volatile inline string var val fun when is object data companion internal func guard let where protocol extension init self Self nil struct defer go chan map range select fallthrough type fn mut pub impl trait mod use crate ref match move dyn unsafe loop"), line: "//", block: 1 },
+  php: { kw: WORDS(KW_C + " echo function use namespace public private protected foreach as array fn match isset unset empty require include require_once include_once abstract interface trait implements"), line: "//", block: 1, dollar: 1 },
+  py: { kw: WORDS("and as assert async await break class continue def del elif else except finally for from global if import in is lambda None nonlocal not or pass raise return True False try while with yield match case self cls"), line: "#", triple: 1, deco: 1 },
+  rb: { kw: WORDS("alias and begin break case class def defined? do else elsif end ensure false for if in module next nil not or redo rescue retry return self super then true undef unless until when while yield require require_relative attr_accessor attr_reader puts"), line: "#" },
+  sh: { kw: WORDS("if then else elif fi for while until do done case esac in function return exit export local set unset source alias echo cd read shift trap eval exec sudo param foreach begin process end"), line: "#", dollar: 1, words: 1 },
+  sql: { kw: WORDS("select from where and or not null is in as on join left right inner outer full cross group by order having limit offset insert into values update set delete create table view index drop alter add column primary key foreign references unique default check constraint distinct union all case when then else end exists between like asc desc begin commit rollback with returning true false integer text varchar boolean timestamp date numeric serial"), line: "--", block: 1, nocase: 1 },
+  conf: { kw: WORDS("true false null yes no on off"), line: "#", key: 1 },
+  json: { kw: WORDS("true false null"), line: "//", key: 1 },
+  css: { kw: WORDS("!important"), block: 1, css: 1 },
+  html: { markup: 1 },
+};
+const HL_NAMES = {
+  js: "js javascript jsx mjs cjs ts typescript tsx", c: "c h cc cpp hpp cxx cs csharp java kt kotlin go golang rs rust swift scala dart proto gradle",
+  php: "php", py: "py python pyi py3", rb: "rb ruby", sh: "sh bash shell zsh console ps1 powershell dockerfile makefile bat", sql: "sql",
+  conf: "yaml yml toml ini cfg conf env properties tf hcl", json: "json jsonc json5", css: "css scss less sass", html: "html htm xml svg vue svelte",
+};
+const HL_BY_NAME = {};
+Object.keys(HL_NAMES).forEach(k => HL_NAMES[k].split(" ").forEach(n => { HL_BY_NAME[n] = k; }));
+function hlLang(name) {  // "src/app.py", "python", ".tsx", "Dockerfile" -> a key of HL, "" = no colours
+  const s = String(name || "").toLowerCase().split(/[\\/]/).pop();
+  return HL_BY_NAME[s] || HL_BY_NAME[s.includes(".") ? s.split(".").pop() : ""] || "";
+}
+const HL_MAX = 200000;  // characters: a longer text is shown without colours
+function hlTokens(code, lang) {  // -> one list of tokens per line
+  const L = HL[lang], out = [[]];
+  const put = (cls, text) => text.split("\n").forEach((part, i) => { if (i) out.push([]); if (part) out[out.length - 1].push([cls, part]); });
+  if (!L || code.length > HL_MAX) { put("", code); return out; }
+  if (L.markup) { hlMarkup(code, put); return out; }
+  const str = (L.triple ? '"""[\\s\\S]*?(?:"""|$)|\'\'\'[\\s\\S]*?(?:\'\'\'|$)|' : "") + (L.tick ? "`(?:\\\\[\\s\\S]|[^`\\\\])*(?:`|$)|" : "")
+    + '"(?:\\\\.|[^"\\\\\\n])*(?:"|$|(?=\\n))' + (L.nocase || lang !== "conf" ? "|'(?:\\\\.|[^'\\\\\\n])*(?:'|$|(?=\\n))" : "|'[^'\\n]*'");
+  const comment = [L.line === "#" ? "(?<![\\w$&])#[^\\n]*" : L.line ? (L.line === "//" ? "(?<!:)\\/\\/" : "--") + "[^\\n]*" : "", L.block ? "\\/\\*[\\s\\S]*?(?:\\*\\/|$)" : ""].filter(Boolean).join("|") || "(?!)";
+  const re = new RegExp("(" + comment + ")|(" + str + ")|(" + (L.deco ? "@[\\w.]+|" : "") + (L.dollar ? "\\$\\{?\\w+\\}?|" : "") + (L.css ? "[.#@&]?-{0,2}[a-zA-Z_][\\w-]*(?=\\s*[:({])|--[\\w-]+|#[0-9a-fA-F]{3,8}\\b|" : "") + "(?!)" + ")"
+    + "|(\\b\\d[\\w.]*%?)|([A-Za-z_][\\w]*[?!]?)", "g");
+  let at = 0, m;
+  while ((m = re.exec(code))) {
+    if (m.index > at) put("", code.slice(at, m.index));
+    const w = m[0]; at = re.lastIndex;
+    if (!w) { re.lastIndex++; continue; }
+    const next = code.slice(at, at + 24);
+    if (m[1]) put("xc", w);
+    else if (m[2]) put(L.key && /^\s*:/.test(next) ? "xa" : "xs", w);
+    else if (m[3]) put(L.css && w[0] === "#" ? "xn" : L.deco && w[0] === "@" ? "xf" : "xa", w);
+    else if (m[4]) put("xn", w);
+    else {
+      const bare = w.replace(/[?!]$/, ""), low = L.nocase ? bare.toLowerCase() : bare;
+      if (L.kw && L.kw.has(low) && code[m.index - 1] !== "." && !(L.key && /^\s*[:=]/.test(next))) put("xk", w);
+      else if (L.key && /^[\w.-]*\s*[:=]/.test(next) && /(?:^|\n)[\s\-"]*$/.test(code.slice(Math.max(0, m.index - 60), m.index))) put("xa", w);
+      else if (/^\(/.test(next)) put("xf", w);
+      else if (/^[A-Z]/.test(w) && /[a-z]/.test(w) && lang !== "sh" && lang !== "sql") put("xt", w);
+      else put("", w);
+    }
+  }
+  if (at < code.length) put("", code.slice(at));
+  return out;
+}
+function hlMarkup(code, put) {  // HTML, XML, Vue: tags, attributes, strings, comments
+  const re = /(<!--[\s\S]*?(?:-->|$))|(<\/?)([\w:-]+)((?:"[^"]*"|'[^']*'|[^>"'])*)(\/?>|$)/g;
+  let at = 0, m;
+  while ((m = re.exec(code))) {
+    if (m.index > at) put("", code.slice(at, m.index));
+    at = re.lastIndex;
+    if (!m[0]) { re.lastIndex++; continue; }
+    if (m[1]) { put("xc", m[1]); continue; }
+    put("", m[2]); put("xt", m[3]);
+    let a = 0, x;
+    const attr = /("[^"]*"|'[^']*')|([\w:@.-]+)/g;
+    while ((x = attr.exec(m[4]))) { if (x.index > a) put("", m[4].slice(a, x.index)); put(x[1] ? "xs" : "xa", x[0]); a = attr.lastIndex; }
+    put("", m[4].slice(a) + m[5]);
+  }
+  if (at < code.length) put("", code.slice(at));
+}
+function hlFill(el, tokens, marks) {  // draw one line; marks = [[from, to], …] characters that changed
+  el.textContent = "";
+  let pos = 0;
+  tokens.forEach(([cls, text]) => {
+    let a = 0;
+    const cut = (to, on) => {
+      if (to <= a) return;
+      const part = text.slice(a, to); a = to;
+      if (!cls && !on) { el.appendChild(document.createTextNode(part)); return; }
+      el.appendChild(mk("span", (cls + (on ? " ch" : "")).trim(), part));
+    };
+    (marks || []).forEach(([from, to]) => { cut(Math.min(text.length, Math.max(a, from - pos)), false); cut(Math.min(text.length, to - pos), true); });
+    cut(text.length, false);
+    pos += text.length;
+  });
+}
+function wordDiff(a, b) {  // two versions of a line -> the changed characters of each, or null when they have little in common
+  const split = (s) => s.match(/\w+|\s+|[^\w\s]/g) || [];
+  const x = split(a), y = split(b);
+  if (x.length * y.length > 40000 || !x.length || !y.length) return null;
+  const n = x.length, k = y.length, best = Array.from({ length: n + 1 }, () => new Uint16Array(k + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = k - 1; j >= 0; j--) best[i][j] = x[i] === y[j] ? best[i + 1][j + 1] + 1 : Math.max(best[i + 1][j], best[i][j + 1]);
+  const ma = [], mb = [];
+  let i = 0, j = 0, pa = 0, pb = 0, kept = 0;
+  const mark = (list, from, len) => { const l = list[list.length - 1]; if (l && l[1] === from) l[1] += len; else list.push([from, from + len]); };
+  while (i < n || j < k) {
+    if (i < n && j < k && x[i] === y[j]) { if (x[i].trim()) kept += x[i].length; pa += x[i++].length; pb += y[j++].length; }
+    else if (j >= k || (i < n && best[i + 1][j] >= best[i][j + 1])) { mark(ma, pa, x[i].length); pa += x[i++].length; }
+    else { mark(mb, pb, y[j].length); pb += y[j++].length; }
+  }
+  const size = (s) => s.replace(/\s/g, "").length;
+  return kept >= Math.max(size(a), size(b)) * 0.4 ? [ma, mb] : null;
+}
+// Rows of a diff or a file: [{sign: " " | "+" | "-", text, el}]. The old and the new side are read separately, so a comment
+// or a string over several lines gets its colours; lines changed in place get their changed words marked.
+function paintRows(rows, lang) {
+  const sides = { new: rows.filter(r => r.sign !== "-"), old: rows.some(r => r.sign === "-") ? rows.filter(r => r.sign !== "+") : [] };
+  const tok = new Map();
+  [["old", "-"], ["new", ""]].forEach(([side, only]) => {
+    const list = sides[side];
+    if (!list.length) return;
+    const lines = hlTokens(list.map(r => r.text).join("\n"), lang);
+    list.forEach((r, i) => { if (!only || r.sign === only) tok.set(r, lines[i] || []); });
+  });
+  const marks = new Map();
+  for (let i = 0; i < rows.length;) {
+    if (rows[i].sign !== "-") { i++; continue; }
+    let d = i; while (d < rows.length && rows[d].sign === "-") d++;
+    let e = d; while (e < rows.length && rows[e].sign === "+") e++;
+    for (let k = 0; k < Math.min(d - i, e - d); k++) {
+      const w = wordDiff(rows[i + k].text, rows[d + k].text);
+      if (w) { marks.set(rows[i + k], w[0]); marks.set(rows[d + k], w[1]); }
+    }
+    i = Math.max(e, i + 1);
+  }
+  rows.forEach(r => { if (r.text) hlFill(r.el, tok.get(r) || [["", r.text]], marks.get(r)); });
+}
+function hlBlock(pre) {  // a code block in an answer; a diff gets its added and removed lines coloured
+  const code = pre.querySelector("code") || pre, name = (String(code.className).match(/language-([\w+#-]+)/) || [])[1] || "";
+  const text = code.textContent, body = text.replace(/\n$/, "");
+  if (!body || code.children.length || text.length > HL_MAX) return;
+  if (name === "diff" || name === "patch") {
+    code.textContent = "";
+    body.split("\n").forEach(l => code.appendChild(mk("span", "dline" + (/^\+(?!\+\+)/.test(l) ? " a" : /^-(?!--)/.test(l) ? " r" : /^@@/.test(l) ? " h" : ""), l + "\n")));
+    return;
+  }
+  const lang = hlLang(name);
+  if (!lang) return;
+  code.textContent = "";
+  hlTokens(body, lang).forEach((line, i) => {
+    if (i) code.appendChild(document.createTextNode("\n"));
+    line.forEach(([cls, part]) => code.appendChild(cls ? mk("span", cls, part) : document.createTextNode(part)));
+  });
+}
+// ---------- steps: what Claude does, one line each on a timeline; a finished group folds into one sentence ----------
+// div.steps(.live = still growing)(.open = every line shown)
+//   button.steps-head            "Read 3 files, edited 2, ran 1 command"
+//   div.steps-body > div.tool    icon, verb, target, short result; .show = its details are open
+let steps = null;  // the group that still takes steps (as long as nothing else came after it)
+const LIVE_ROWS = 6;  // a growing group shows its newest lines; the earlier ones are one click away
 const ICON_CARET = '<svg class="ic caret" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M181.66,133.66l-80,80a8,8,0,0,1-11.32-11.32L164.69,128,90.34,53.66a8,8,0,0,1,11.32-11.32l80,80A8,8,0,0,1,181.66,133.66Z"/></svg>';
+const stepIcon = (d) => '<svg class="ic" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + d + '"/></svg>';
+const STEP_ICON = {
+  read: stepIcon("M128 72c-16-16-40-24-88-24v144c48 0 72 8 88 24 16-16 40-24 88-24V48c-48 0-72 8-88 24zM128 72v144"),
+  edit: stepIcon("M160 48l48 48L96 208H48v-48zM136 72l48 48"),
+  write: stepIcon("M152 32H64v192h128V72zM152 32v40h40M128 120v64M96 152h64"),
+  run: stepIcon("M48 72l56 56-56 56M128 184h80"),
+  find: stepIcon("M112 176a64 64 0 1 0 0-128 64 64 0 0 0 0 128zM160 160l52 52"),
+  web: stepIcon("M128 220a92 92 0 1 0 0-184 92 92 0 0 0 0 184zM36 128h184M128 36c-52 52-52 132 0 184M128 36c52 52 52 132 0 184"),
+  agent: stepIcon("M64 40v112M64 152a28 28 0 1 0 0 56 28 28 0 0 0 0-56zM192 48a28 28 0 1 0 0 56 28 28 0 0 0 0-56zM192 104c0 40-40 48-128 48"),
+  think: stepIcon("M88 192h80M100 224h56M128 32a72 72 0 0 0-44 129c4 3 4 7 4 11h80c0-4 0-8 4-11a72 72 0 0 0-44-129z"),
+  other: stepIcon("M128 40l76 44v88l-76 44-76-44V84zM128 128l76-44M128 128v88M128 128L52 84"),
+};
+const STEP_KIND = { Read: "read", Edit: "edit", MultiEdit: "edit", NotebookEdit: "edit", Write: "write", Bash: "run", PowerShell: "run",
+  Grep: "find", Glob: "find", WebSearch: "web", WebFetch: "web", Task: "agent", Agent: "agent", Thinking: "think" };
+function stepVerb(tool, running) {  // "" = a tool without a verb of its own: its name is shown instead
+  const v = { Read: ["Reading", "Read", "Membaca"], Write: ["Writing", "Wrote", "Menulis"], Edit: ["Editing", "Edited", "Mengedit"],
+    MultiEdit: ["Editing", "Edited", "Mengedit"], NotebookEdit: ["Editing", "Edited", "Mengedit"], Bash: ["Running", "Ran", "Menjalankan"],
+    PowerShell: ["Running", "Ran", "Menjalankan"], Grep: ["Searching for", "Searched for", "Mencari"], Glob: ["Finding files", "Found files", "Mencari file"],
+    WebSearch: ["Searching the web for", "Searched the web for", "Mencari di web"], WebFetch: ["Opening", "Opened", "Membuka"],
+    Task: ["Agent", "Agent", "Agent"], Agent: ["Agent", "Agent", "Agent"], Skill: ["Using the skill", "Used the skill", "Memakai skill"],
+    Thinking: ["Thinking", "Thought", "Berpikir"] }[tool];
+  return v ? t(v[running ? 0 : 1], v[2]) : "";
+}
+function stepCount(kind, n) {  // a part of the sentence above a folded group
+  const s = n === 1 ? "" : "s";
+  return { read: t("read " + n + " file" + s, "membaca " + n + " file"), edit: t("edited " + n + " file" + s, "mengedit " + n + " file"),
+    write: t("wrote " + n + " file" + s, "menulis " + n + " file"), run: t("ran " + n + " command" + s, "menjalankan " + n + " command"),
+    find: t("searched " + (n === 1 ? "once" : n + " times"), "mencari " + n + " kali"), web: t("looked at " + n + " web source" + s, "melihat " + n + " sumber web"),
+    agent: t("used " + n + " agent" + s, "memakai " + n + " agent"), think: t("thought", "berpikir"),
+    other: t("used " + n + " other tool" + s, "memakai " + n + " tool lain") }[kind];
+}
+function stepsSentence(cards) {  // "Read 3 files, edited 2 files, ran 1 command · 1 failed"
+  const seen = new Map();  // kind -> what it touched: the same file read twice is one file
+  cards.filter(c => !c.classList.contains("nested")).forEach((c, i) => {
+    const kind = c.dataset.kind, what = ["read", "edit", "write"].includes(kind) && c.dataset.path ? c.dataset.path : "#" + i;
+    if (!seen.has(kind)) seen.set(kind, new Set());
+    seen.get(kind).add(what);
+  });
+  if (seen.size > 1) seen.delete("think");
+  const s = [...seen].map(([kind, set]) => stepCount(kind, set.size)).join(", ");
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
 function stepsGroup() {
   if (steps && steps.el === chat.lastElementChild) return steps;
-  const el = mk("div", "steps open"), head = mk("button", "steps-head"), body = mk("div", "steps-body");
-  head.type = "button"; head.setAttribute("aria-expanded", "true");
-  head.innerHTML = ICON_CARET; head.appendChild(mk("span", "steps-sum"));
-  head.onclick = () => { const o = !el.classList.contains("open"); el.classList.toggle("open", o); head.setAttribute("aria-expanded", o ? "true" : "false"); el.dataset.user = "1"; };
+  sealSteps();
+  const el = mk("div", "steps live"), head = mk("button", "steps-head"), body = mk("div", "steps-body");
+  head.type = "button"; head.innerHTML = ICON_CARET; head.append(mk("span", "steps-sum"), mk("span", "steps-bad"));
+  const g = steps = { el, head, body, cards: [] };
+  head.onclick = () => { el.classList.toggle("open"); el.dataset.user = "1"; stepsSummary(g); };
   el.append(head, body);
-  const stick = nearBottom();
+  const stick = nearBottom(), empty = chat.querySelector(".empty");
+  if (empty) empty.remove();
   place(el); lastLog = null;
   toBottom(stick);
-  steps = { el, head, body, cards: [] };
-  return steps;
+  return g;
 }
-function stepsSummary(g) {  // "3 langkah · Update ×2 · Bash" (+ "1 gagal" / "berjalan…")
-  const counts = new Map();
-  g.cards.forEach(c => counts.set(c.dataset.name, (counts.get(c.dataset.name) || 0) + 1));
-  const names = [...counts].map(([n, k]) => n + (k > 1 ? " ×" + k : "")).join(" · ");
-  const err = g.cards.filter(c => c.classList.contains("err")).length, run = g.cards.some(c => c.classList.contains("run"));
-  let s = (g.cards.length === 1 ? names + (g.cards[0].dataset.sum ? " · " + g.cards[0].dataset.sum : "") : g.cards.length + t(" steps · ", " langkah · ") + names);
-  if (err) s += " · " + err + t(" failed", " gagal");
-  g.head.querySelector(".steps-sum").textContent = s;
-  g.el.classList.toggle("err", !!err); g.el.classList.toggle("run", run);
-  const open = g.el.classList.contains("open");
-  g.head.title = run ? t("Running", "Sedang berjalan")
-    : t(open ? "Click to hide the step details" : "Click to show the step details", "Klik untuk " + (open ? "menyembunyikan" : "melihat") + " rincian langkah");
+function stepsSummary(g) {
+  const live = g.el.classList.contains("live"), open = g.el.classList.contains("open"), n = g.cards.length;
+  const early = live ? g.cards.slice(0, -LIVE_ROWS) : [];
+  g.cards.forEach((c, i) => c.classList.toggle("early", i < early.length && !c.classList.contains("run")));
+  g.el.classList.toggle("single", live ? !early.length : n === 1);
+  g.head.querySelector(".steps-sum").textContent = live ? t(early.length + " earlier step" + (early.length === 1 ? "" : "s"), early.length + " langkah sebelumnya")
+    : stepsSentence(g.cards);
+  const bad = g.cards.filter(c => c.classList.contains("err")).length;
+  g.head.querySelector(".steps-bad").textContent = bad ? bad + t(" failed", " gagal") : "";
+  g.head.setAttribute("aria-expanded", open ? "true" : "false");
+  g.head.title = open ? t("Hide the steps", "Sembunyikan langkah") : t("Show every step", "Tampilkan semua langkah");
 }
-function sealSteps() {  // ada elemen lain sesudah kelompok: ciutkan kalau semua langkahnya sukses
+function sealSteps() {  // something else came after the group: fold it (what failed stays in sight)
   const g = steps;
   if (!g) return;
   steps = null;
+  g.el.classList.remove("live");
+  if (!g.el.dataset.user) g.cards.forEach(c => { if (!c.dataset.user) stepShow(c, false); });
   stepsSummary(g);
-  if (g.el.dataset.user) return;  // dibuka/ditutup sendiri oleh user: jangan diubah
-  const ok = g.cards.every(c => !c.classList.contains("run") && !c.classList.contains("err"));
-  g.el.classList.toggle("open", !ok); g.head.setAttribute("aria-expanded", ok ? "false" : "true");
+}
+function groupOf(card) {  // a result can come after its group was folded
+  const el = card.closest(".steps");
+  if (!el) return null;
+  return steps && steps.el === el ? steps : { el, head: el.querySelector(".steps-head"), cards: [...el.querySelectorAll(":scope > .steps-body > .tool")] };
 }
 function addTool(card) {
   const g = stepsGroup(), stick = nearBottom();
   g.body.appendChild(card); g.cards.push(card); stepsSummary(g);
   toBottom(stick);
 }
-
+function stepShow(card, on) {
+  const line = card.querySelector(".line"), more = card.querySelector(".more");
+  if (!more.children.length) on = false;
+  card.classList.toggle("show", on);
+  if (more.children.length) line.setAttribute("aria-expanded", on ? "true" : "false");
+}
+function stepRow(tool, what, opts) {  // -> div.tool; opts: name, nested, kind
+  const card = mk("div", "tool run" + (opts.nested ? " nested" : "")), head = mk("div", "head"), line = mk("button", "line");
+  const kind = opts.kind || STEP_KIND[tool] || "other";
+  card.dataset.kind = kind; card.dataset.tool = tool; card.dataset.name = opts.name || tool;
+  line.type = "button"; line.disabled = true;
+  const ic = mk("span", "tic"); ic.innerHTML = STEP_ICON[kind];
+  const w = mk("span", "what", what); if (what) w.title = what;
+  line.append(ic, mk("span", "verb", stepVerb(tool, true) || opts.name || tool), w, mk("span", "note"), mk("span", "took"));
+  head.appendChild(line);
+  const more = mk("div", "more");
+  card.append(head, more);
+  line.onclick = () => { card.dataset.user = "1"; if (card._open) card._open(); else stepShow(card, !card.classList.contains("show")); };
+  return card;
+}
+function stepMore(card, node) {  // something to open: the line becomes a button that does something
+  card.querySelector(".more").appendChild(node);
+  const line = card.querySelector(".line"); line.disabled = false;
+  if (!line.hasAttribute("aria-expanded")) line.setAttribute("aria-expanded", "false");
+}
+function stepDone(card, ev) {
+  card.classList.remove("run");
+  if (ev.error) card.classList.add("err");
+  const verb = stepVerb(card.dataset.tool, false);
+  if (verb) card.querySelector(".verb").textContent = verb;
+  if (ev.note) card.querySelector(".note").textContent = ev.note;
+  if (ev.took) card.querySelector(".took").textContent = ev.took;
+}
+const DIFF_FOLD = 16;  // rows of an edit shown at first
+function diffView(path, diff) {  // rows from the server: [[number, sign, text], …]
+  const box = mk("div", "dl step-diff"), rows = [];
+  diff.rows.forEach(([no, sign, text], i) => {
+    const row = mk("div", sign === "+" ? "a" : sign === "-" ? "r" : sign === "@" ? "gap" : ""), c = mk("span", "c", text || " ");
+    row.append(mk("span", "n", no == null ? "" : String(no)), mk("span", "sg", sign === "@" ? "⋯" : sign.trim()), c);
+    if (i >= DIFF_FOLD) row.classList.add("rest");
+    if (sign !== "@") rows.push({ sign, text, el: c });
+    box.appendChild(row);
+  });
+  paintRows(rows, hlLang(path));
+  const wrap = mk("div", "diffwrap"); wrap.appendChild(box);
+  const hidden = Math.max(0, diff.rows.length - DIFF_FOLD);
+  if (hidden > 3) {
+    box.classList.add("folded");
+    const b = mk("button", "morerows", t("Show " + hidden + " more lines", "Tampilkan " + hidden + " baris lagi")); b.type = "button";
+    b.onclick = () => { box.classList.remove("folded"); b.remove(); };
+    wrap.appendChild(b);
+  }
+  if (diff.more) wrap.appendChild(mk("div", "cutrows", t("… and " + diff.more + " more lines (open the file to see them)", "… dan " + diff.more + " baris lagi (buka filenya untuk melihat)")));
+  return wrap;
+}
+function sumEl(add, del) {
+  const s = mk("span", "pm");
+  if (add) s.appendChild(mk("span", "add", "+" + add));
+  if (del) s.appendChild(mk("span", "del", "−" + del));
+  return s;
+}
+const oneLine = (s) => String(s || "").split("\n").map(x => x.trim()).filter(Boolean).join(" ⏎ ");
+function toolRow(ev) {  // event "tool" -> its line
+  const tool = ev.tool || ev.name || "", shell = tool === "Bash" || tool === "PowerShell";
+  const card = stepRow(tool, shell ? oneLine(ev.copy) || ev.summary : ev.path || ev.summary || "", { name: ev.name, nested: ev.nested });
+  if (ev.path) card.dataset.path = ev.path;
+  if (shell) {
+    card.dataset.desc = ev.desc || "";
+    if (ev.desc) stepMore(card, mk("p", "desc", ev.desc));
+    if (ev.copy) {
+      const cmd = mk("pre", "cmd"); cmd.appendChild(mk("code", "language-sh", ev.copy)); hlBlock(cmd);
+      stepMore(card, cmd);
+      card.querySelector(".head").appendChild(copyBtn(t("Copy command", "Salin command"), () => ev.copy));
+    }
+  }
+  if (ev.add || ev.del) card.querySelector(".note").replaceWith(sumEl(ev.add, ev.del));
+  if (ev.diff && ev.diff.rows.length) {
+    stepMore(card, diffView(ev.path || "", ev.diff));
+    if (!replaying) stepShow(card, true);  // an edit is what you want to see as it happens; it folds with its group
+  } else if (ev.detail && !shell && !ev.diff && ev.add == null) {
+    const pre = mk("pre", "detail"); pre.innerHTML = ev.detail; stepMore(card, pre);
+  }
+  if (tool === "Read" && ev.path) {
+    const line = card.querySelector(".line"); line.disabled = false; line.title = t("Open this file", "Buka file ini");
+    card._open = () => openFile(ev.path);
+  }
+  return card;
+}
+function toolResult(card, ev) {
+  const quiet = card.dataset.kind === "read" || card.dataset.kind === "edit" || card.dataset.kind === "write";
+  const text = ev.full || ev.summary || "";
+  stepDone(card, ev);
+  if (ev.error || (!quiet && text)) {
+    const lines = text.split("\n"), long = ev.error && lines.length > 14;
+    const out = mk("pre", "out" + (ev.error ? " err" : ""), long ? "…\n" + lines.slice(-12).join("\n") : text);
+    if (long) {
+      const all = mk("button", "morerows", t("Show the full output", "Tampilkan output lengkap")); all.type = "button";
+      all.onclick = () => { out.textContent = text; all.remove(); };
+      stepMore(card, all);
+    }
+    if (ev.error) card._open = null;
+    stepMore(card, out);
+  }
+  const g = groupOf(card);
+  if (ev.error && !replaying && g && g.el.classList.contains("live")) stepShow(card, true);
+  if (g) stepsSummary(g);
+}
+function askCall(ev) { return ev.facts && ev.facts.call ? tools.get(ev.facts.call) : null; }
+function placeAsk(ev, card) {  // a permission belongs to its step: under that line, not after the group
+  const row = askCall(ev), g = row && groupOf(row);
+  if (!g || !g.el.classList.contains("live")) { add(card); return; }
+  const stick = nearBottom();
+  stepShow(row, false);
+  row.classList.add("asking"); row.after(card);
+  toBottom(stick);
+}
+function askDone(ev) {
+  const row = askCall(ev);
+  if (!row) return;
+  row.classList.remove("asking");
+  const g = groupOf(row);
+  if (g && g.el.classList.contains("live") && ev.facts.diff) stepShow(row, true);
+}
+function askBody(ev) {  // what the permission is about: the command, or the change itself
+  const f = ev.facts, box = mk("div", "body facts");
+  if (f.command != null) {
+    if (f.desc) box.appendChild(mk("p", "desc", f.desc));
+    const pre = mk("pre", "cmd"); pre.appendChild(mk("code", "language-sh", f.command)); hlBlock(pre); box.appendChild(pre);
+  } else if (f.diff && f.diff.rows.length) {
+    const head = mk("div", "fhead"); head.append(mk("span", "p", f.path || ""), sumEl(f.add, f.del)); box.append(head, diffView(f.path || "", f.diff));
+  } else return null;
+  (f.why || []).forEach(x => box.appendChild(mk("p", "why", x)));
+  return box;
+}
+function nowDoing() {  // for the line above the message box: the step that is running, in words
+  const row = [...tools.values()].reverse().find(c => c.classList.contains("run") && c.isConnected);
+  if (row) return row.querySelector(".verb").textContent + " " + (row.dataset.desc || row.querySelector(".what").textContent);
+  return chat.querySelector(".reply.draft") ? t("Writing the answer", "Menulis jawaban") : t("Thinking", "Berpikir");
+}
 // ---------- event dari claude-code-mini ----------
+let lastAsk = null;
+function doing() {  // the line above the message box while Claude works
+  const s = st.lastStatus;
+  if (!s || !(s.busy || s.asking)) return;
+  $("workingText").textContent = s.asking ? t("Waiting for your answer…", "Menunggu jawabanmu…") : s.stats ? nowDoing() + "… · " + s.stats
+    : s.working || t("Claude is working…", "Claude bekerja…");
+}
 const H = {
   user(ev) {  // lampiran tampil sebagai label kecil, bukan daftar path
     lastSpeaker = "user"; lastUserText = ev.text || "";
@@ -15952,7 +16346,7 @@ const H = {
     draftConv = sessCurrent = ev.session || "";  // the history knows at once too: the conversation just left can be clicked again
     if (!replaying) useDraft(ev.kind !== "resume");  // text typed before "+ New" goes along to the new conversation
     switching(false); stopSpeaking();
-    chat.textContent = ""; tools.clear(); asks.clear(); lastLog = null; steps = null; answers.length = 0; lastSpeaker = ""; lastUserText = "";
+    chat.textContent = ""; tools.clear(); asks.clear(); lastLog = null; steps = null; lastAsk = null; answers.length = 0; lastSpeaker = ""; lastUserText = "";
     if (ev.kind === "resume") {
       const ct = mk("div", "convtitle"); ct.appendChild(mk("span", null, ev.title || t("Previous conversation", "Percakapan sebelumnya"))); chat.appendChild(ct);
     } else chat.appendChild(emptyState());
@@ -15981,55 +16375,22 @@ const H = {
   copy(ev) { copyText(ev.text).then(ok => toast(ok ? ev.what + t(" copied", " disalin") : COPY_FAILED(), ok ? "ok" : "err")); },
   thinking(ev) {
     speaker();
-    const d = mk("details", "thinking");
-    d.appendChild(mk("summary", null, t("✻ Thinking…", "✻ Berpikir…")));
-    d.appendChild(mk("div", null, ev.text));
-    add(d);
+    const row = stepRow("Thinking", clipText(ev.text, 160), {});
+    stepDone(row, {}); stepMore(row, mk("div", "think", ev.text));
+    addTool(row);
   },
   tool(ev) {
     if (!ev.nested) speaker();
-    const card = mk("div", "tool run" + (ev.nested ? " nested" : ""));
-    card.dataset.name = ev.name || ""; card.dataset.sum = (ev.summary || "").slice(0, 80);
-    const head = mk("div", "head");
-    head.appendChild(mk("span", "dot", "●"));
-    head.appendChild(mk("span", "name", ev.name));
-    if (ev.summary) head.appendChild(mk("span", "sum", ev.summary));
-    if (ev.copy) head.appendChild(copyBtn(t("Copy command", "Salin command"), () => ev.copy));
-    card.appendChild(head);
-    if (ev.detail) {  // satu baris (mis. keterangan command) = teks biasa; beberapa baris (diff, kode) = monospace
-      const pre = mk("pre", "detail"); pre.innerHTML = ev.detail;
-      if (!pre.textContent.trim().includes("\n")) pre.classList.add("prose");
-      card.appendChild(pre);
-    }
-    tools.set(ev.id, card);
-    addTool(card);
+    const said = chat.lastElementChild;
+    if (said && said.classList.contains("reply")) said.classList.add("mid");  // only the last answer of a turn keeps its buttons in view
+    const row = toolRow(ev);
+    tools.set(ev.id, row);
+    addTool(row); doing();
   },
   tool_result(ev) {
-    const box = mk("div", "result" + (ev.error ? " err" : ""));
-    const out = mk("pre", null, ev.summary || "");
-    if (!(ev.summary || "").includes("\n") && !ev.full) out.classList.add("prose");
-    box.appendChild(out);
-    if (ev.full) {
-      const d = mk("details");
-      d.appendChild(mk("summary", null, t("Show full output", "Lihat output lengkap")));
-      d.appendChild(mk("pre", null, ev.full));
-      box.appendChild(d);
-    }
-    const card = tools.get(ev.id);
-    if (!card) { add(box); return; }
-    const stick = nearBottom();
-    card.classList.remove("run");
-    if (ev.error) card.classList.add("err");
-    card.appendChild(box);
-    const g = card.closest(".steps");
-    if (g) {
-      if (steps && steps.el === g) stepsSummary(steps);
-      else {  // kelompok sudah ditutup (hasil datang belakangan): perbarui ringkasannya
-        const cards = [...g.querySelectorAll(":scope > .steps-body > .tool")];
-        stepsSummary({ el: g, head: g.querySelector(".steps-head"), cards });
-        if (ev.error && !g.dataset.user) { g.classList.add("open"); g.querySelector(".steps-head").setAttribute("aria-expanded", "true"); }
-      }
-    }
+    const row = tools.get(ev.id), stick = nearBottom();
+    if (!row) return;
+    toolResult(row, ev); doing();
     toBottom(stick);
   },
   log(ev) {
@@ -16081,7 +16442,9 @@ const H = {
     card.appendChild(head);
     card.setAttribute("role", "group"); card.setAttribute("aria-labelledby", head.id);
     if (!replaying) announce((ev.title || "").replace(EMOJI_LEAD, "") + t(". Choose with the up and down arrows, then press Enter.", ". Pilih dengan panah atas bawah lalu Enter."));
-    if (ev.body) {
+    const facts = ev.facts ? askBody(ev) : null;
+    if (facts) card.appendChild(facts);
+    else if (ev.body) {
       const plan = ev.kind === "plan";
       const b = mk(plan ? "div" : "pre", "body" + (plan ? " md" : ""));
       b.innerHTML = ev.body;
@@ -16101,7 +16464,7 @@ const H = {
     card.appendChild(opts);
     card.appendChild(mk("div", "keyhint", t("↑↓ move · Enter select · or press 1–", "↑↓ pindah · Enter pilih · atau tekan 1–") + ev.options.length));
     asks.set(ev.id, { card, ev });
-    add(card);
+    placeAsk(ev, card);
     if (!input.value) opts.firstChild.focus({ preventScroll: true });
     title();
   },
@@ -16128,7 +16491,11 @@ const H = {
     const shown = [...a.card.querySelectorAll(".opts button.chosen")].map(x => x.dataset.label || (x.querySelector("span:not(.tick)") || x).textContent);
     if (!shown.length || shown.join(" · ") !== ev.label) a.card.appendChild(mk("div", "answer", "→ " + ev.label));
     if (document.activeElement === document.body || a.card.contains(document.activeElement)) input.focus({ preventScroll: true });
+    askDone(a.ev); lastAsk = a.card;
     title();
+  },
+  answer_note(ev) {  // "Rule added: Bash(npm test:*)", under the answer that added it
+    if (lastAsk && lastAsk.isConnected) lastAsk.appendChild(mk("div", "answer note", ev.text));
   },
   status(s) {
     // daftar riwayat diperbarui saat percakapan berganti (/clear, lanjutkan) atau giliran selesai (judul & urutan)
@@ -16137,6 +16504,7 @@ const H = {
     if (st.busy && !s.busy && !s.asking) { notify(t("✓ Claude is done", "✓ Claude selesai"), st.name || "claude-code-mini"); if (!replaying) announce(t("Claude is done", "Claude selesai")); }
     chat.setAttribute("aria-busy", s.busy && !s.asking ? "true" : "false");
     st.session = s.session;
+    st.connNote = s.conn || ""; if (connState === "connected") $("conn").title = st.connNote;
     if (s.session && s.session !== draftConv) { draftConv = s.session; if (!replaying) useDraft(true); }  // a new conversation got its id
     const stuck = s.stuck ? s.stuck_n + " " + s.stuck : "";  // only this conversation stopped (e.g. its folder is gone)
     if (stuck !== (st.stuck || "")) {
@@ -16145,7 +16513,7 @@ const H = {
     }
     st.busy = s.busy; st.asking = s.asking; st.tasks = s.tasks || []; st.mode = s.mode; st.model = s.model; st.effort = s.effort || "";
     $("working").hidden = !(s.busy || s.asking);
-    $("workingText").textContent = s.working || (s.asking ? t("Waiting for your answer…", "Menunggu jawabanmu…") : t("Claude is working…", "Claude bekerja…"));
+    doing();
     const rows = $("rows");
     rows.textContent = "";
     (s.pending || []).forEach(x => rows.appendChild(mk("div", null, t("⏳ Claude reads this after the current step: ", "⏳ dibaca Claude setelah langkah ini: ") + x)));
@@ -16190,7 +16558,7 @@ function handle(ev) {
     st.langs = ev.langs || st.langs;
     switching(false);
     chat.textContent = ""; chat.appendChild(emptyState());
-    tools.clear(); asks.clear(); lastLog = null; steps = null; answers.length = 0; lastSeq = 0; replaying = true; lastSpeaker = ""; lastUserText = "";
+    tools.clear(); asks.clear(); lastLog = null; steps = null; lastAsk = null; answers.length = 0; lastSeq = 0; replaying = true; lastSpeaker = ""; lastUserText = "";
     st.modes = ev.modes || {}; st.cycle = ev.cycle || []; st.models = ev.models || {}; st.efforts = ev.efforts || {};
     st.modelInfo = ev.model_info || {};
     st.name = ev.name || "";
@@ -18039,7 +18407,7 @@ def step_note(name: str, text: str, error: bool) -> str:
 
 def permission_facts(ui: Any, tool: str, inp: dict[str, Any], ctx: Any) -> dict[str, Any]:
     """The contents of a permission card as facts (the page draws the command or the diff), plus the reasons."""
-    out = step_facts(ui, tool, inp)
+    out = {**step_facts(ui, tool, inp), "call": getattr(ctx, "tool_use_id", None) or ""}  # call: the step it is about
     if tool in SHELL_TOOLS:
         out["command"] = str(inp.get("command") or "")
     reason = perm_reason(getattr(ctx, "decision_reason", None))
@@ -18207,6 +18575,7 @@ class WebUI(UI):
         self.draft_idx: Any = None  # blok teks yang sedang mengalir (streaming)
         self.draft_text = ""
         self.draft_sent, self.draft_wait = 0.0, 0.08  # when the last draft went out, and the pause until the next one
+        self.conn_note = ""
         self.step_start: dict[str, float] = {}  # tool call -> when it started
         self.slot_id = ""  # percakapan paralel di GUI: id slot ini (lihat GuiApp)
         self.slot_title = ""
@@ -18263,6 +18632,7 @@ class WebUI(UI):
             title = clip(session_title(info), 120) if info else ""
         self.slot_title = title
         self.todos = []  # the plan belongs to the conversation that was left
+        self.conn_note = ""
         self.hub.reset()
         self.hub.emit("reset", {"kind": kind, "session": session_id or "", "title": title})
         if kind == "resume" and session_id:
@@ -18336,6 +18706,12 @@ class WebUI(UI):
 
     def show_user(self, text: str, gap: bool = True) -> None:
         self.hub.emit("user", {"text": text})
+
+    def connected_note(self, markup: str) -> None:  # technical: a tooltip on "connected" in the footer, not a line in the chat
+        self.conn_note = Text.from_markup(markup).plain
+
+    def permission_note(self, text: str) -> None:  # joins the answered permission
+        self.hub.emit("answer_note", {"text": text})
 
     def print_tool_use(self, block: ToolUseBlock, nested: bool) -> None:
         if block.name in QUIET_TOOLS:
@@ -18552,6 +18928,7 @@ class WebUI(UI):
             "limit": self.limit_label() if self.limit_at else "",
             "edits": edits_label(self),
             "sleeping": bool(getattr(self, "sleeping", False)), "stuck": self.stuck, "stuck_n": self.stuck_n,
+            "conn": self.conn_note,
         }
 
     async def show_turn_changes(self, files: list[dict[str, Any]]) -> None:
