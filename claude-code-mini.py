@@ -15048,6 +15048,8 @@ if (window.ResizeObserver) {
   const ro = new ResizeObserver(() => {
     grew = performance.now();
     if (performance.now() - readerActs < 400) { stuck = atBottom(); return; }  // the reader opened something: leave the view where it is
+    const field = document.activeElement;  // on a phone: what is being typed into a card stays in view when the keyboard opens
+    if (touch() && chat.contains(field) && field.matches("input, textarea")) { field.scrollIntoView({ block: "center", behavior: "instant" }); return; }
     if (stuck && !chat.querySelector(":scope > .empty")) jump();
   });
   ro.observe(chat); ro.observe(main);
@@ -16472,7 +16474,8 @@ function selects() {
   if (st.mode && !want.includes(st.mode)) want.push(st.mode);
   if (m.dataset.sig !== want.join()) {
     m.textContent = "";
-    want.forEach(k => { const o = mk("option", null, st.modes[k] || k); o.value = k; m.appendChild(o); });
+    const plain = (name) => touch() ? name.replace(/^[^\p{L}\p{N}]+/u, "") : name;  // Android has no ⏵ in its fonts: two empty boxes
+    want.forEach(k => { const o = mk("option", null, plain(st.modes[k] || k)); o.value = k; m.appendChild(o); });
     m.dataset.sig = want.join();
   }
   m.value = st.mode;

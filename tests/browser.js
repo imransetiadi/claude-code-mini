@@ -252,6 +252,7 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
   app.port = String(line.port);
   await page.goto(app.href);
   await page.locator("#conn", { hasText: "connected" }).waitFor({ timeout: 30000 });
+  const inView = (field) => field.evaluate((e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; });
   const focused = () => page.evaluate(() => document.activeElement.id || document.activeElement.tagName);
   await check("B24 phone: answering a permission doesn't bring up the keyboard", async () => {
     await box().fill("[[sh:echo four > from-phone.txt]]");
@@ -282,13 +283,27 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
     await page.setViewportSize({ width: full.width, height: 260 });  // a phone on its side has even less
     await page.locator("html.kb").waitFor({ timeout: 5000 });
     const reason = page.locator(".ask:not(.done) .reason input");
-    await reason.fill("not on the phone");
     same(await page.locator(".composer").isVisible(), false, "message box shown");
-    const at = await reason.evaluate((e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; });
-    same(at, true, "reason field in view");
+    await page.waitForTimeout(300);
+    same(await inView(reason), true, "reason field in view");
+    await reason.fill("not on the phone");
     await page.locator(".ask:not(.done) .reason button").tap();
     await page.locator(".ask.done .answer", { hasText: "not on the phone" }).waitFor({ timeout: 30000 });
     await page.setViewportSize(full);
+    await idle();
+    await box().fill("one\ntwo");
+  });
+  await check("B25c phone: an own answer to the first of two questions stays in view when the keyboard opens", async () => {
+    const full = page.viewportSize();
+    await box().fill("[[ask:Which colour?|Blue|Green||*Which sizes?|Small|Large]]");
+    await page.locator("#send").tap();
+    const own = page.locator(".ask.questions:not(.done) .other").first();
+    await own.tap({ timeout: 60000 });
+    await page.setViewportSize({ width: full.width, height: 420 });
+    await page.waitForTimeout(300);
+    same(await inView(own), true, "field in view");
+    await page.setViewportSize(full);
+    await page.locator(".ask.questions:not(.done) .qactions button").nth(1).tap();
     await idle();
     await box().fill("one\ntwo");
   });

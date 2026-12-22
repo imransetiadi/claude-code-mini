@@ -10,6 +10,8 @@ if (window.ResizeObserver) {
   const ro = new ResizeObserver(() => {
     grew = performance.now();
     if (performance.now() - readerActs < 400) { stuck = atBottom(); return; }  // the reader opened something: leave the view where it is
+    const field = document.activeElement;  // on a phone: what is being typed into a card stays in view when the keyboard opens
+    if (touch() && chat.contains(field) && field.matches("input, textarea")) { field.scrollIntoView({ block: "center", behavior: "instant" }); return; }
     if (stuck && !chat.querySelector(":scope > .empty")) jump();
   });
   ro.observe(chat); ro.observe(main);
