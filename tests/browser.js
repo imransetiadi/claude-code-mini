@@ -51,6 +51,8 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
   page.on("pageerror", (e) => errors.push(String(e)));
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
   page.on("dialog", (d) => d.accept());
+  const foreign = [];
+  page.on("request", (r) => { if (/^(https?|wss?):/.test(r.url()) && new URL(r.url()).host !== new URL(url).host) foreign.push(r.url()); });
 
   await openPage();
   await check("B1 the page connects and shows the start page", async () => {
@@ -276,6 +278,17 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
     await page.locator("#sheet .bk-out.ok", { hasText: "1 conversations restored" }).waitFor();
     same(await page.locator("#sheet img").count(), 0, "pictures from a name");
     await page.locator("#sheet button.primary", { hasText: "Done" }).click();
+  });
+
+  // ---- formulas and diagrams come from the app: the browser asks no other site for anything
+  await check("B27 a formula and a diagram are drawn without internet", async () => {
+    await say("[[say:The area is $\\pi r^2$.\\n\\n```mermaid\\ngraph TD; Alpha-->Beta\\n```\\n]]");
+    await page.locator("#chat .math.done .katex-html").last().waitFor({ timeout: 60000 });
+    const frame = page.frameLocator("iframe.pv.mermaid").last();
+    await frame.locator("svg .node", { hasText: "Alpha" }).waitFor({ timeout: 60000 });
+    await idle();
+    await page.waitForFunction(() => [...document.fonts].some((f) => f.family.includes("KaTeX_Main") && f.status === "loaded"));
+    same(foreign, [], "requests to other sites");
   });
 
   // ---- a phone-sized window

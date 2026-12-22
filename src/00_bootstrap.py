@@ -1001,6 +1001,7 @@ def setup() -> None:
         print(T("  Windows that are still open keep using the old version: close and reopen them.",
                 "  Jendela yang masih terbuka tetap memakai versi lama: tutup lalu buka lagi."))
     setup_desktop_app()  # ikon aplikasi (05_desktop_app.py)
+    setup_libs()  # KaTeX and Mermaid (03_page_libs.py)
     if WINDOWS:
         windows_engine_notes()
     if os.environ.get("CCMINI_INSTALLER"):  # install.sh / install.ps1 mengurus PATH, API key dan pesan penutupnya
@@ -1220,6 +1221,10 @@ def doctor() -> None:
     if old:
         row("✓", T("Previous", "Sebelumnya"), T(f"{describe_version(old)} is kept (claude-code-mini --rollback goes back to it)",
                                                 f"{describe_version(old)} masih disimpan (kembali ke sana: claude-code-mini --rollback)"))
+    lacking, names = missing_libs(), "KaTeX " + KATEX.rsplit("-", 1)[1] + " · Mermaid " + MERMAID.rsplit("-", 1)[1]
+    row("!" if lacking else "✓", T("Formulas", "Rumus"), names + (
+        T(" · not on this computer yet; the GUI downloads them when an answer needs them", " · belum ada di komputer ini; GUI mengunduhnya saat dibutuhkan") if lacking else
+        T(" · work without internet", " · tampil tanpa internet")), T("or now: claude-code-mini --setup", "atau sekarang: claude-code-mini --setup") if lacking else "")
     if f["engine"]:
         row("✓", T("Engine", "Mesin"), T(f"Claude Code {f['engine']} (bundled with claude-agent-sdk)",
                                          f"Claude Code {f['engine']} (bawaan claude-agent-sdk)"))

@@ -8,6 +8,7 @@ Playwright when it isn't installed in this folder."""
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -66,6 +67,9 @@ def main() -> None:
     subprocess.run([*git, "add", "-A"], cwd=REPO, capture_output=True)
     subprocess.run([*git, "commit", "-qm", "start"], cwd=REPO, capture_output=True)
     old = old_conversations()
+    lib = Path.home() / ".local" / "share" / "claude-code-mini" / "lib"  # what --setup downloaded: this test needs no internet
+    if lib.is_dir():
+        shutil.copytree(lib, APP_HOME / ".local" / "share" / "claude-code-mini" / "lib", dirs_exist_ok=True)
     fake, g = start_fake(), None
     try:
         g = Gui(CCMINI_LANG="en", CCMINI_NO_UPDATE_CHECK="1")

@@ -1001,6 +1001,7 @@ def setup() -> None:
         print(T("  Windows that are still open keep using the old version: close and reopen them.",
                 "  Jendela yang masih terbuka tetap memakai versi lama: tutup lalu buka lagi."))
     setup_desktop_app()  # ikon aplikasi (05_desktop_app.py)
+    setup_libs()  # KaTeX and Mermaid (03_page_libs.py)
     if WINDOWS:
         windows_engine_notes()
     if os.environ.get("CCMINI_INSTALLER"):  # install.sh / install.ps1 mengurus PATH, API key dan pesan penutupnya
@@ -1220,6 +1221,10 @@ def doctor() -> None:
     if old:
         row("✓", T("Previous", "Sebelumnya"), T(f"{describe_version(old)} is kept (claude-code-mini --rollback goes back to it)",
                                                 f"{describe_version(old)} masih disimpan (kembali ke sana: claude-code-mini --rollback)"))
+    lacking, names = missing_libs(), "KaTeX " + KATEX.rsplit("-", 1)[1] + " · Mermaid " + MERMAID.rsplit("-", 1)[1]
+    row("!" if lacking else "✓", T("Formulas", "Rumus"), names + (
+        T(" · not on this computer yet; the GUI downloads them when an answer needs them", " · belum ada di komputer ini; GUI mengunduhnya saat dibutuhkan") if lacking else
+        T(" · work without internet", " · tampil tanpa internet")), T("or now: claude-code-mini --setup", "atau sekarang: claude-code-mini --setup") if lacking else "")
     if f["engine"]:
         row("✓", T("Engine", "Mesin"), T(f"Claude Code {f['engine']} (bundled with claude-agent-sdk)",
                                          f"Claude Code {f['engine']} (bawaan claude-agent-sdk)"))
@@ -1750,6 +1755,146 @@ def rollback(version: str = "") -> None:
     sys.exit(0)
 
 
+# ---------- KaTeX and Mermaid: downloaded once by --setup, then formulas and diagrams need no internet ----------
+# Only Python's own library here (--setup runs this). The files come from the npm registry, or from jsDelivr when that
+# can't be reached; it doesn't matter which, because every file has to match the hash below. A new version: change the
+# name and the hashes (base64 of SHA-384: openssl dgst -sha384 -binary FILE | base64 -w0).
+LIB_DIR = DATA_DIR / "lib"
+KATEX, MERMAID = "katex-0.19.1", "mermaid-13.0.0"
+PAGE_LIBS: dict[str, dict[str, str]] = {
+    KATEX: {
+        "katex.min.js": "a1WQdjRj162i159OYq041X6I4K8NenkrI09LlPmiHg0YOb7CR+wJOraXwK9abpnE",
+        "katex.min.css": "WwGtaC6ywCHxA5cstpj/3+xIZvTez8dq2IcBQaXRkenHZ7FVVq1ZROtURwfbtTlG",
+        "fonts/KaTeX_AMS-Regular.woff2": "PY9KakbvJJoGRFr9TsImY6e9PzVmMRFtphQ0xTPhQj7VgIR9nnPXP2nA4P49sNux",
+        "fonts/KaTeX_Caligraphic-Bold.woff2": "GhFwF3Lk94gRRX3fKvK8qVRIaPRKBawaOWoLpTeJCC1rYaTrY7A8sjVjyaJCdvb0",
+        "fonts/KaTeX_Caligraphic-Regular.woff2": "0LpsQdZ8FRkW+0vIhMl+kNMsgYPhTA7pbCJDt43k6AHTpq7dv67sLl+bIaMuOiON",
+        "fonts/KaTeX_Fraktur-Bold.woff2": "23N9yDc6628Shv+2pdeDIDYIXemJPKfZaANtneHGjhBoaxqeQsZQFBRLj+0/drG9",
+        "fonts/KaTeX_Fraktur-Regular.woff2": "N4B5/o3aSwC8EE7MIGghu2mB6cSIwYHNyiY9bhuVnozyLoHpYT+VEEjdYqJ+7mN7",
+        "fonts/KaTeX_Main-Bold.woff2": "MnzwPa3V5+Sly78huHTxfNszB+vQQmvhX4O4+m3UZ7LzQoA9wxEhsgxQsvW1y8dV",
+        "fonts/KaTeX_Main-BoldItalic.woff2": "XtHiL6YLLShFl6oq2ZOcqTQBsloU+AvJDaGE7Xz/76bt4BWZuJn8tsj7dHnKndKi",
+        "fonts/KaTeX_Main-Italic.woff2": "pZ+saBD2/qiUjsKqk1z1NqixWQMZGxYCRcit0Dqfscp5Mj2xUX8bxMm8iKOYsAsQ",
+        "fonts/KaTeX_Main-Regular.woff2": "K4rU/m6R4ygdFA2s4iphVuNOm4ksiQlo7BPut2DKbuGQFsmOTsh1vie2QdS8+qD/",
+        "fonts/KaTeX_Math-BoldItalic.woff2": "/bG/IuB65SsDidFgz28e7vwT1pxHih+EkPgQpjqmDVtOaSsPi/CXI7uT4nJnozAI",
+        "fonts/KaTeX_Math-Italic.woff2": "ahAgpD3waV7F+QiHuM0WaQnVF/FMS0RXhS0dsThbGBuwv3RPHoxvT/8UGwzyOATH",
+        "fonts/KaTeX_SansSerif-Bold.woff2": "FWRmzdMUcxpbgWzOqA1THk/7QOuMshS6cTUeprW3TVnzjVrGnO9oCvWhE9lEwgGX",
+        "fonts/KaTeX_SansSerif-Italic.woff2": "cIAn4buHZvRkXL5LFuK8pAPVzxv0niY78zTOBRHvRmalHZh9IYFAzZQPwNnHj05g",
+        "fonts/KaTeX_SansSerif-Regular.woff2": "hFb2fFUxKsM3r80syP3hRUPdmRjMS09eYDF7almTU926xWabYjc1wdbrC7CaV5N/",
+        "fonts/KaTeX_Script-Regular.woff2": "A6AdZ/mywRJao07EiGdwk4swWZyx+X1pi9aYMAdEYNUcIzbZzbrOlEnIBFn2tUvI",
+        "fonts/KaTeX_Size1-Regular.woff2": "vXXP3yBdT6+htUbz5gNLFqA/PE6AUmW++GDGZTnxOaHX2IFPIG1ie1qo3Ra6QXHy",
+        "fonts/KaTeX_Size2-Regular.woff2": "hCKAtKJzh4FhbOKEWInGgZoaS+sek0VFv7B866K51w2+KRZ5E6GJcpWQHbEPGPZz",
+        "fonts/KaTeX_Size3-Regular.woff2": "dJES0vnXQqt06SV8gVM87Qsddvp2jjMCSjJ/jfADNWOP1feq4AqxkHeo/HZRTeya",
+        "fonts/KaTeX_Size4-Regular.woff2": "N0i7aW7M3/ioHKtRjR78Td+YATjbmUh0waMuUQOjBtv/bp4qTWd58I4etzZ71USy",
+        "fonts/KaTeX_Typewriter-Regular.woff2": "EwGF1si4JOX2592vVUMe7CnToRBlq2lo+w+8tVWLrJW5ZiwBuSry7Ozgs+cGHjmB",
+    },
+    MERMAID: {
+        "mermaid.min.js": "TxQHtmX41zT7+Usuq2Lc2q3Scx8O5jnvSSzQp9Gc4i6ikEsihcZ8gi3eLehP3b5F",
+    },
+}
+LIB_MAX = 40 * 1024 * 1024
+_LIB_LOCK = threading.Lock()
+_LIB_READY: dict[tuple[str, str], bytes] = {}  # checked files, kept in memory by the GUI
+_LIB_FAILED: dict[str, float] = {}  # library -> when its download failed: an answer with ten diagrams tries once
+
+
+def lib_ok(lib: str, name: str, data: bytes) -> bool:
+    import hashlib
+
+    return base64.b64encode(hashlib.sha384(data).digest()).decode() == PAGE_LIBS[lib][name]
+
+
+def lib_saved(lib: str, name: str) -> bytes | None:
+    """The file from this computer; None when it isn't there or isn't the one it should be."""
+    if (lib, name) not in _LIB_READY:
+        try:
+            data = (LIB_DIR / lib / name).read_bytes()
+        except OSError:
+            return None
+        if not lib_ok(lib, name, data):
+            return None
+        _LIB_READY[lib, name] = data
+    return _LIB_READY[lib, name]
+
+
+def missing_libs() -> list[str]:
+    return [lib for lib, files in PAGE_LIBS.items() if any(lib_saved(lib, name) is None for name in files)]
+
+
+def _lib_from_npm(lib: str, timeout: float) -> dict[str, bytes]:
+    import tarfile
+
+    name, version = lib.rsplit("-", 1)
+    pack = fetch(f"https://registry.npmjs.org/{name}/-/{name}-{version}.tgz", timeout, LIB_MAX)[0]
+    out = {}
+    with tarfile.open(fileobj=io.BytesIO(pack), mode="r:gz") as tar:  # read in memory, never unpacked to the disk
+        for member in tar:
+            file = member.name.removeprefix("package/dist/")
+            if file in PAGE_LIBS[lib] and member.isfile() and member.size < LIB_MAX:
+                out[file] = tar.extractfile(member).read()  # type: ignore[union-attr]
+    return out
+
+
+def _lib_from_cdn(lib: str, timeout: float) -> dict[str, bytes]:
+    name, version = lib.rsplit("-", 1)
+    return {file: fetch(f"https://cdn.jsdelivr.net/npm/{name}@{version}/dist/{file}", timeout, LIB_MAX)[0] for file in PAGE_LIBS[lib]}
+
+
+def get_lib(lib: str, timeout: float = 30) -> str:
+    """Download a library that isn't here yet. Returns "" or why it didn't work; never an exception."""
+    why = ""
+    with _LIB_LOCK:
+        if lib not in missing_libs():
+            return ""
+        if time.time() - _LIB_FAILED.get(lib, 0) < 30:
+            return T("the download just failed", "unduhannya baru saja gagal")
+        for source in (_lib_from_npm, _lib_from_cdn):
+            try:
+                files = source(lib, timeout)
+                wrong = [name for name in PAGE_LIBS[lib] if name not in files or not lib_ok(lib, name, files[name])]
+                if wrong:
+                    raise ReleaseError(T(f"{wrong[0]} isn't the file it should be", f"{wrong[0]} bukan file yang seharusnya"))
+                for name, data in files.items():
+                    dst = LIB_DIR / lib / name
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    tmp = dst.with_name(f".{dst.name}.{os.getpid()}.new")
+                    tmp.write_bytes(data)
+                    os.replace(tmp, dst)
+                _LIB_FAILED.pop(lib, None)
+                return ""
+            except Exception as e:  # no internet, a proxy page instead of the file, a full disk: the next source, or later
+                why = why or str(getattr(e, "reason", "") or e) or type(e).__name__
+        _LIB_FAILED[lib] = time.time()
+    return why
+
+
+def setup_libs() -> None:
+    """The last step of --setup. It isn't an error when this fails: the GUI tries again when an answer needs it."""
+    todo = missing_libs()
+    if todo:
+        _say("→", T("Downloading the formula and diagram libraries (about 6 MB, only once) …",
+                    "Mengunduh library rumus dan diagram (sekitar 6 MB, sekali saja) …"))
+    why = next(filter(None, map(get_lib, todo)), "")  # stops at the first one that fails
+    if why:
+        _say("!", T(f"Formulas and diagrams don't work offline yet ({why}). The GUI downloads them when an answer needs them.",
+                    f"Rumus dan diagram belum bisa tampil tanpa internet ({why}). GUI mengunduhnya saat ada jawaban yang membutuhkannya."), "yellow")
+        return
+    with contextlib.suppress(OSError):
+        for old in LIB_DIR.iterdir():  # versions that this app doesn't use any more
+            if old.name not in PAGE_LIBS and old.is_dir():
+                shutil.rmtree(old, ignore_errors=True)
+    _say("✓", T("Formulas and diagrams work without internet", "Rumus dan diagram tampil tanpa internet"), "green")
+
+
+def page_lib(lib: str, name: str) -> bytes | None:
+    """For the GUI: the file, downloaded first when it isn't here yet."""
+    if name not in PAGE_LIBS.get(lib, {}):
+        return None
+    data = lib_saved(lib, name)
+    if data is None:
+        why = get_lib(lib)
+        if why:
+            LOG.warning("library %s tidak bisa diunduh: %s", lib, why)
+        data = lib_saved(lib, name)
+    return data
 
 # ---------- ikon aplikasi (src/app/icon-*.png, dirakit tools/build.py; jangan diedit di sini) ----------
 APP_ICON_256 = """
@@ -15759,17 +15904,18 @@ function retryBtn(text) {
 }
 // ---------- formulas (KaTeX), Mermaid diagrams and HTML previews (ideas from jcode) ----------
 let katexLoad = null;
-function loadKatex() {  // one pinned file from the CDN, checked against its hash; loaded only when an answer has a formula
+const NONCE = document.currentScript ? document.currentScript.nonce : "";  // only scripts with this page's nonce may run
+function loadKatex() {  // from the app itself (03_page_libs.py), and only when an answer has a formula
   if (window.katex) return Promise.resolve(window.katex);
   if (katexLoad) return katexLoad;
   const k = st.katex;
   if (!k) return Promise.reject(new Error("no katex"));
   katexLoad = new Promise((ok, fail) => {
-    const css = document.createElement("link"); css.rel = "stylesheet"; css.href = k.css; css.integrity = k.css_sri; css.crossOrigin = "anonymous";
+    const css = document.createElement("link"); css.rel = "stylesheet"; css.href = k + "katex.min.css";
     document.head.appendChild(css);
-    const s = document.createElement("script"); s.src = k.js; s.integrity = k.js_sri; s.crossOrigin = "anonymous";
+    const s = document.createElement("script"); s.src = k + "katex.min.js"; s.nonce = NONCE;
     s.onload = () => window.katex ? ok(window.katex) : fail(new Error("katex"));
-    s.onerror = () => { katexLoad = null; fail(new Error("katex")); };
+    s.onerror = () => { katexLoad = null; css.remove(); s.remove(); fail(new Error("katex")); };
     document.head.appendChild(s);
   });
   return katexLoad;
@@ -15781,7 +15927,7 @@ function renderMath(root) {
     const tex = el.textContent;
     try { k.render(tex, el, { displayMode: el.classList.contains("math-d"), throwOnError: false, output: "htmlAndMathml" }); el.classList.add("done"); el.title = tex; }
     catch (e) { /* the TeX source stays visible */ }
-  })).catch(() => els.forEach(el => { el.title = t("Formula (the renderer couldn't be loaded; are you offline?)", "Rumus (penggambarnya tidak bisa dimuat; sedang offline?)"); }));
+  })).catch(() => els.forEach(el => { el.title = t("Formula (its renderer isn't on this computer yet and couldn't be downloaded; are you offline?)", "Rumus (penggambarnya belum ada di komputer ini dan tidak bisa diunduh; sedang offline?)"); }));
 }
 const isDark = () => (window.CCM_THEMES[document.documentElement.dataset.theme] || ["dark"])[0] === "dark";
 let diagramsDark = null;  // the colours the diagrams on the page were drawn in
@@ -18778,7 +18924,7 @@ class WebUI(UI):
         return {"slot": getattr(self, "slot_id", ""), "repo": str(self.repo), "name": self.repo.name or str(self.repo), "modes": MODE_LABEL,
                 "cycle": MODE_CYCLE, **self.models_payload(), "efforts": EFFORT_LABEL, "windows": WINDOWS,
                 "update": self.app.update.snapshot() if getattr(self, "app", None) else {}, "lang": LANG, "langs": LANGS, "speak": bool(load_prefs().get("speak", False)),
-                "katex": {"js": KATEX_JS[0], "js_sri": KATEX_JS[1], "css": KATEX_CSS[0], "css_sri": KATEX_CSS[1]}}
+                "katex": f"/lib/{KATEX}/"}
 
     def completions(self, text: str) -> list[dict[str, str]]:
         """Saran untuk kolom chat: /perintah di awal baris, @path di mana saja."""
@@ -18910,9 +19056,8 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
             "X-Content-Type-Options": "nosniff", "Cross-Origin-Opener-Policy": "same-origin",
             "Cross-Origin-Resource-Policy": "same-origin",
             "Permissions-Policy": "camera=(), microphone=(self), geolocation=(), payment=(), usb=()",
-            "Content-Security-Policy": (f"default-src 'none'; {scripts.replace('; ', ' ' + KATEX_JS[0] + '; ') if scripts else ''}"
-                                        f"style-src 'unsafe-inline' {KATEX_CSS[0]}; img-src 'self' data: blob:; "
-                                        f"font-src 'self' {KATEX_FONTS}; connect-src 'self'; frame-src 'self'; "
+            "Content-Security-Policy": (f"default-src 'none'; {scripts}style-src 'unsafe-inline' 'self'; img-src 'self' data: blob:; "
+                                        "font-src 'self'; connect-src 'self'; frame-src 'self'; "
                                         "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"),
         }
 
@@ -19049,10 +19194,22 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
         sandboxed frame never sees the token."""
         if not host_ok(request):
             return PlainTextResponse("forbidden", status_code=403)
-        out = preview_response(str(request.path_params.get("pid") or ""))
+        pid, name = str(request.path_params.get("pid") or ""), str(request.path_params.get("name") or "")
+        out = await asyncio.to_thread(preview_response, pid, name, re.sub(r"[^\w.:-]", "", request.headers.get("host") or ""))  # may download Mermaid
         if out is None:
             return PlainTextResponse("not found", status_code=404)
         return Response(out[0], media_type=out[1], headers=out[2])
+
+    async def library(request: Any) -> Any:
+        """KaTeX for the page (03_page_libs). With the page's cookie: another site can't find out that this app runs here."""
+        lib, name = str(request.path_params.get("lib") or ""), str(request.path_params.get("name") or "")
+        ok = host_ok(request) and token_ok(request.cookies.get(cookie))
+        data = await asyncio.to_thread(page_lib, lib, name) if ok else None
+        if data is None:
+            return PlainTextResponse("not found", status_code=404)
+        kind = {"js": "text/javascript", "css": "text/css"}.get(name.rsplit(".", 1)[-1], "font/woff2")
+        return Response(data, media_type=kind, headers={"Cache-Control": "private, max-age=31536000, immutable",
+                                                        "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin"})
 
     async def font(request: Any) -> Any:
         """Huruf GUI (Geist). Tanpa token: isinya publik dan tidak mengandung data user."""
@@ -19065,7 +19222,7 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
         return Response(base64.b64decode(data), media_type="font/woff2", headers={
             "Cache-Control": "public, max-age=604800, immutable", "X-Content-Type-Options": "nosniff"})
 
-    return Starlette(routes=[Route("/", page), Route("/events", events), Route("/upload", upload_file), Route("/font/{name}", font), Route("/preview/{pid}", preview),
+    return Starlette(routes=[Route("/", page), Route("/events", events), Route("/upload", upload_file), Route("/font/{name}", font), Route("/lib/{lib}/{name:path}", library), Route("/preview/{pid}", preview),
                              Route("/preview/{pid}/{name}", preview), Route("/backup/{fid}", backup_download),
                              Route("/restore", restore_upload, methods=["POST"]),
                              Route("/api/{action}", api, methods=["POST"])])
@@ -19974,13 +20131,8 @@ async def gui_extra_api(ui: Any, action: str, body: dict[str, Any]) -> dict[str,
 # ---------- GUI: diagrams, formulas, HTML previews, Markdown and PDF files (ideas from jcode) ----------
 # The main page keeps its strict policy (scripts only with the page's nonce). Anything that runs code of its own (a
 # Mermaid diagram, an HTML preview) is served from /preview/<id> with a sandbox policy: an opaque origin with no access
-# to the page, the token, the API or the network (only the pinned Mermaid script). KaTeX for formulas is loaded into the
-# page itself, from one pinned file with its integrity hash.
-CDN = "https://cdn.jsdelivr.net/npm/"
-KATEX_JS = (CDN + "katex@0.19.1/dist/katex.min.js", "sha384-a1WQdjRj162i159OYq041X6I4K8NenkrI09LlPmiHg0YOb7CR+wJOraXwK9abpnE")
-KATEX_CSS = (CDN + "katex@0.19.1/dist/katex.min.css", "sha384-WwGtaC6ywCHxA5cstpj/3+xIZvTez8dq2IcBQaXRkenHZ7FVVq1ZROtURwfbtTlG")
-KATEX_FONTS = CDN + "katex@0.19.1/dist/fonts/"
-MERMAID_JS = (CDN + "mermaid@13.0.0/dist/mermaid.min.js", "sha384-TxQHtmX41zT7+Usuq2Lc2q3Scx8O5jnvSSzQp9Gc4i6ikEsihcZ8gi3eLehP3b5F")
+# to the page, the token, the API or the network (only the Mermaid script, from this app, under the same random id). KaTeX
+# for formulas is loaded into the page itself, also from this app. Neither needs the internet (03_page_libs.py).
 PREVIEW_MAX, PREVIEW_BYTES_MAX = 80, 96 * 1024 * 1024  # previews kept in memory: how many, and how large together
 PREVIEW_CODE_MAX = 262_144  # bytes of HTML / Mermaid code per preview (the limit jcode uses for inline HTML)
 PDF_MAX = 30 * 1024 * 1024
@@ -20000,8 +20152,9 @@ SIZE_SCRIPT = ("<script>(function(){var s=function(){parent.postMessage({ccmPrev
                "if(window.ResizeObserver)new ResizeObserver(s).observe(document.documentElement);setTimeout(s,50)})()</script>")
 
 
-def preview_response(pid: str) -> tuple[bytes, str, dict[str, str]] | None:
-    """(body, media type, headers) of /preview/<id>, or None when it doesn't exist (any more)."""
+def preview_response(pid: str, name: str = "", host: str = "") -> tuple[bytes, str, dict[str, str]] | None:
+    """(body, media type, headers) of /preview/<id>, or None when it doesn't exist (any more). A diagram's page gets its
+    script from /preview/<id>/mermaid.min.js; host: this server's name, as the browser wrote it."""
     item = PREVIEWS.get(pid)
     if item is None:
         return None
@@ -20013,18 +20166,21 @@ def preview_response(pid: str) -> tuple[bytes, str, dict[str, str]] | None:
                                          "Content-Security-Policy": "frame-ancestors 'self'"}  # more would break the browser's PDF viewer
     sandbox = ("sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; "
                "font-src data:; media-src data: blob:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; ")
+    if kind == "mermaid" and name:
+        script = page_lib(MERMAID, name)
+        return None if script is None else (script, "text/javascript", {**base, "Cross-Origin-Resource-Policy": "cross-origin"})  # the frame has no origin
     if kind == "mermaid":
         code = htmllib.escape(data.decode("utf-8", "replace"))
         theme = "dark" if dark else "default"
-        fail = json.dumps(T("The diagram renderer couldn't be loaded (it comes from cdn.jsdelivr.net; are you offline?). "
+        fail = json.dumps(T("The diagram renderer isn't on this computer yet, and it couldn't be downloaded (are you offline?). "
                             "The code is shown instead.",
-                            "Penggambar diagram tidak bisa dimuat (diambil dari cdn.jsdelivr.net; sedang offline?). "
+                            "Penggambar diagram belum ada di komputer ini dan tidak bisa diunduh (sedang offline?). "
                             "Kodenya ditampilkan."))
         page = (f"<!doctype html><html><head><meta charset='utf-8'>"
                 f"<meta name='color-scheme' content='{'dark' if dark else 'light'}'><style>html{{background:transparent}}body{{margin:8px;background:transparent;"
                 f"color:{'#e8eaf0' if dark else '#1a1a1a'};font:13px system-ui,sans-serif}}pre{{margin:0;white-space:pre-wrap;"
                 f"font:12px ui-monospace,monospace}}.err{{color:#e5484d;margin-bottom:6px}}svg{{max-width:100%;height:auto}}"
-                f"</style><script src='{MERMAID_JS[0]}' integrity='{MERMAID_JS[1]}' crossorigin='anonymous'></script></head>"
+                f"</style><script src='/preview/{pid}/mermaid.min.js'></script></head>"
                 f"<body><pre class='mermaid' id='m'>{code}</pre><script>(async function(){{var m=document.getElementById('m');"
                 f"function bad(t){{var p=document.createElement('div');p.className='err';p.textContent=t;"
                 f"m.classList.remove('mermaid');document.body.insertBefore(p,m)}}"
@@ -20032,7 +20188,7 @@ def preview_response(pid: str) -> tuple[bytes, str, dict[str, str]] | None:
                 f"try{{mermaid.initialize({{startOnLoad:false,securityLevel:'strict',theme:'{theme}'}});"
                 f"await mermaid.run({{nodes:[m]}})}}catch(e){{bad('Mermaid: '+(e&&e.message||e))}}}})()</script>"
                 f"{SIZE_SCRIPT}</body></html>")
-        csp = sandbox + f"script-src 'unsafe-inline' {MERMAID_JS[0]}"
+        csp = sandbox + f"script-src 'unsafe-inline' 'self' http://{host}/preview/{pid}/mermaid.min.js"  # 'self' alone: not in every browser
         return page.encode("utf-8"), "text/html", {**base, "Content-Security-Policy": csp}
     # kind == "html": the code as its own page, no network at all
     body = data.decode("utf-8", "replace")

@@ -661,12 +661,15 @@ def test_jcode2():
         conn = http.client.HTTPConnection("127.0.0.1", g.port, timeout=30)
         conn.request("GET", "/?t=" + g.token)
         r = conn.getresponse(); r.read()
-        csp = r.getheader("Content-Security-Policy") or ""
+        csp, cookie = r.getheader("Content-Security-Policy") or "", (r.getheader("Set-Cookie") or "").split(";")[0]
         conn.close()
         hello = next((e for e in g.replay(1.5) if e["type"] == "hello"), {})
-        check("GJB1 CSP halaman mengizinkan KaTeX yang dipin + bingkai dari server ini saja; hello membawa alamat & hash KaTeX",
-              "katex@" in csp and "frame-src 'self'" in csp and "unsafe-inline" not in csp.split("script-src", 1)[1].split(";")[0]
-              and hello.get("katex", {}).get("js_sri", "").startswith("sha384-"), csp)
+        check("GJB1 the page's policy names no other site, and scripts need the page's nonce; KaTeX comes from the app itself",
+              "http" not in csp and "frame-src 'self'" in csp and re.fullmatch(r"script-src 'nonce-[\w-]+'", csp.split("; ")[1])
+              and re.fullmatch(r"/lib/katex-[\d.]+/", hello.get("katex", "")), csp)
+        st_lib = [g.request("GET", hello.get("katex", "") + f, headers=h)[0] for f, h in (
+            ("katex.min.css", {}), ("../../prefs.json", {"Cookie": cookie}), ("package.json", {"Cookie": cookie}))]
+        check("GJB1b /lib: only with the page's cookie, and only the files it knows", st_lib == [404, 404, 404], repr(st_lib))
 
         pv = g.api("preview", {"kind": "mermaid", "code": "graph TD; A-->B", "dark": True})
         conn = http.client.HTTPConnection("127.0.0.1", g.port, timeout=30)

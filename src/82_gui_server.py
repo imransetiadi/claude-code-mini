@@ -16,9 +16,8 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
             "X-Content-Type-Options": "nosniff", "Cross-Origin-Opener-Policy": "same-origin",
             "Cross-Origin-Resource-Policy": "same-origin",
             "Permissions-Policy": "camera=(), microphone=(self), geolocation=(), payment=(), usb=()",
-            "Content-Security-Policy": (f"default-src 'none'; {scripts.replace('; ', ' ' + KATEX_JS[0] + '; ') if scripts else ''}"
-                                        f"style-src 'unsafe-inline' {KATEX_CSS[0]}; img-src 'self' data: blob:; "
-                                        f"font-src 'self' {KATEX_FONTS}; connect-src 'self'; frame-src 'self'; "
+            "Content-Security-Policy": (f"default-src 'none'; {scripts}style-src 'unsafe-inline' 'self'; img-src 'self' data: blob:; "
+                                        "font-src 'self'; connect-src 'self'; frame-src 'self'; "
                                         "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"),
         }
 
@@ -155,10 +154,22 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
         sandboxed frame never sees the token."""
         if not host_ok(request):
             return PlainTextResponse("forbidden", status_code=403)
-        out = preview_response(str(request.path_params.get("pid") or ""))
+        pid, name = str(request.path_params.get("pid") or ""), str(request.path_params.get("name") or "")
+        out = await asyncio.to_thread(preview_response, pid, name, re.sub(r"[^\w.:-]", "", request.headers.get("host") or ""))  # may download Mermaid
         if out is None:
             return PlainTextResponse("not found", status_code=404)
         return Response(out[0], media_type=out[1], headers=out[2])
+
+    async def library(request: Any) -> Any:
+        """KaTeX for the page (03_page_libs). With the page's cookie: another site can't find out that this app runs here."""
+        lib, name = str(request.path_params.get("lib") or ""), str(request.path_params.get("name") or "")
+        ok = host_ok(request) and token_ok(request.cookies.get(cookie))
+        data = await asyncio.to_thread(page_lib, lib, name) if ok else None
+        if data is None:
+            return PlainTextResponse("not found", status_code=404)
+        kind = {"js": "text/javascript", "css": "text/css"}.get(name.rsplit(".", 1)[-1], "font/woff2")
+        return Response(data, media_type=kind, headers={"Cache-Control": "private, max-age=31536000, immutable",
+                                                        "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin"})
 
     async def font(request: Any) -> Any:
         """Huruf GUI (Geist). Tanpa token: isinya publik dan tidak mengandung data user."""
@@ -171,7 +182,7 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
         return Response(base64.b64decode(data), media_type="font/woff2", headers={
             "Cache-Control": "public, max-age=604800, immutable", "X-Content-Type-Options": "nosniff"})
 
-    return Starlette(routes=[Route("/", page), Route("/events", events), Route("/upload", upload_file), Route("/font/{name}", font), Route("/preview/{pid}", preview),
+    return Starlette(routes=[Route("/", page), Route("/events", events), Route("/upload", upload_file), Route("/font/{name}", font), Route("/lib/{lib}/{name:path}", library), Route("/preview/{pid}", preview),
                              Route("/preview/{pid}/{name}", preview), Route("/backup/{fid}", backup_download),
                              Route("/restore", restore_upload, methods=["POST"]),
                              Route("/api/{action}", api, methods=["POST"])])

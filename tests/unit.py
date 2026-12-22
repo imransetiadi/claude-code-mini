@@ -1879,11 +1879,11 @@ _h2 = ng.md_html("`a_b` dan **tebal** tanpa rumus")
 check("JB2 tanpa rumus: Markdown biasa tidak berubah", "<strong>tebal</strong>" in _h2 and "math" not in _h2, _h2)
 _r = ng.preview_api({"kind": "mermaid", "code": "graph TD; A-->B", "dark": True})
 _pid = _r.get("url", "").rsplit("/", 1)[-1]
-_resp = ng.preview_response(_pid)
+_resp = ng.preview_response(_pid, host="127.0.0.1:8123")
 _csp = _resp[2]["Content-Security-Policy"] if _resp is not None else ""
 check("JB3 pratinjau Mermaid: alamat acak, halaman ber-CSP sandbox (tanpa allow-same-origin), skrip hanya dari mermaid",
       _r["ok"] and len(_pid) >= 24 and "sandbox allow-scripts" in _csp and "allow-same-origin" not in _csp
-      and ng.MERMAID_JS[0] in _csp and b"graph TD" in _resp[0] and _resp[1] == "text/html", _csp)
+      and f"http://127.0.0.1:8123/preview/{_pid}/mermaid.min.js" in _csp and "jsdelivr" not in _csp and b"graph TD" in _resp[0] and _resp[1] == "text/html", _csp)
 _rh = ng.preview_api({"kind": "html", "code": "<script>fetch('/api')</script><b>hi</b>"})
 _resp2 = ng.preview_response(_rh["url"].rsplit("/", 1)[-1])
 _csp2 = _resp2[2]["Content-Security-Policy"]
@@ -3019,5 +3019,45 @@ for _k, _v in (("HOME", _keep[6]), ("USERPROFILE", _keep[7]), ("ANTHROPIC_API_KE
     if _v is not None: os.environ[_k] = _v
 
 print("\nFAILS (backup):", fails[nfails:] or "none")
+
+# --- formulas and diagrams without internet (03_page_libs.py): downloaded once, every file checked against its hash
+nfails = len(fails)
+import tarfile as _tar
+_lk = (ng.LIB_DIR, ng.PAGE_LIBS, ng.http_open); ng.LIB_DIR = Path(_tf.mkdtemp()) / "lib"
+_sri = lambda b: _b64m.b64encode(_hl.sha384(b).digest()).decode()
+import base64 as _b64m, hashlib as _hl
+ng.PAGE_LIBS = {"katex-1.0.0": {"katex.min.js": _sri(b"js"), "fonts/a.woff2": _sri(b"font")}, "mermaid-2.0.0": {"mermaid.min.js": _sri(b"m")}}
+def _tgz(files):
+    buf = io.BytesIO()
+    with _tar.open(fileobj=buf, mode="w:gz") as z:
+        for n, data in files.items():
+            i = _tar.TarInfo(n); i.size = len(data); z.addfile(i, io.BytesIO(data))
+    return buf.getvalue()
+def _web(pages):  # url part -> content; the rest isn't reachable
+    _asked.clear(); ng._LIB_READY.clear(); ng._LIB_FAILED.clear()
+    def _open(req, timeout):
+        _asked.append(req.full_url)
+        for part, data in pages.items():
+            if part in req.full_url: return contextlib.nullcontext(_ty.SimpleNamespace(read=lambda n, data=data: data, geturl=lambda: ""))
+        raise _ue.URLError("no internet")
+    ng.http_open = _open
+_good = {"/katex-1.0.0.tgz": _tgz({"package/dist/katex.min.js": b"js", "package/dist/fonts/a.woff2": b"font", "package/dist/evil.js": b"x", "../../out.txt": b"x"}), "/mermaid-2.0.0.tgz": _tgz({"package/dist/mermaid.min.js": b"m"})}
+_web({}); _out = _io_out = io.StringIO()
+with contextlib.redirect_stdout(_io_out): ng.setup_libs()
+check("PL1 --setup without internet: said, no error, and it doesn't try the other library too", "belum bisa tampil tanpa internet (no internet)" in _out.getvalue() and not any("mermaid" in u for u in _asked) and not ng.LIB_DIR.exists(), _out.getvalue())
+_n = len(_asked); check("PL2 ten formulas after that don't each wait for a download", ng.page_lib("katex-1.0.0", "katex.min.js") is None and len(_asked) == _n)
+_web(_good); (ng.LIB_DIR / "katex-0.9.0").mkdir(parents=True); _io_out = io.StringIO()
+with contextlib.redirect_stdout(_io_out): ng.setup_libs()
+check("PL3 --setup gets both from npm, only the files it knows, and removes an old version", "tampil tanpa internet" in _io_out.getvalue() and len(_asked) == 2
+      and sorted(str(p.relative_to(ng.LIB_DIR).as_posix()) for p in ng.LIB_DIR.rglob("*") if p.is_file()) == ["katex-1.0.0/fonts/a.woff2", "katex-1.0.0/katex.min.js", "mermaid-2.0.0/mermaid.min.js"], _io_out.getvalue())
+_web({}); check("PL4 from then on without internet, and nothing is asked", ng.page_lib("katex-1.0.0", "fonts/a.woff2") == b"font" and ng.missing_libs() == [] and not _asked)
+(ng.LIB_DIR / "mermaid-2.0.0" / "mermaid.min.js").write_bytes(b"changed"); _web({"registry.npmjs.org": b"<html>Sign in to the hotel wifi</html>", "jsdelivr.net/npm/mermaid@2.0.0/dist/mermaid.min.js": b"m"})
+check("PL5 a damaged file is never used: it is downloaded again, from the second place when the first gives something else", ng.page_lib("mermaid-2.0.0", "mermaid.min.js") == b"m" and len(_asked) == 2, repr(_asked))
+(ng.LIB_DIR / "mermaid-2.0.0" / "mermaid.min.js").unlink(); _web({"mermaid": b"alert(1)"})
+check("PL6 a wrong file from both places isn't kept", ng.page_lib("mermaid-2.0.0", "mermaid.min.js") is None and not (ng.LIB_DIR / "mermaid-2.0.0" / "mermaid.min.js").exists())
+check("PL7 other names lead nowhere", ng.page_lib("mermaid-2.0.0", "../katex-1.0.0/katex.min.js") is None and ng.page_lib("..", "x") is None)
+ng.LIB_DIR, ng.PAGE_LIBS, ng.http_open = _lk; ng._LIB_READY.clear(); ng._LIB_FAILED.clear()
+
+print("\nFAILS (offline libraries):", fails[nfails:] or "none")
 
 sys.exit(1 if fails else 0)

@@ -21,6 +21,7 @@ OUT = ROOT / "claude-code-mini.py"
 PARTS = [
     "00_bootstrap.py",
     "02_update.py",  # releases with their checksum: --update, --rollback
+    "03_page_libs.py",  # KaTeX and Mermaid, downloaded once by --setup
     "ICONS",  # APP_ICON_256 / APP_ICON_512: PNG dari src/app/ sebagai base64 (dibuat ulang: python tools/app_icon.py)
     "05_desktop_app.py",  # ikon aplikasi (--setup) + --app; di akhirnya bootstrap() dipanggil
     "10_core.py",
