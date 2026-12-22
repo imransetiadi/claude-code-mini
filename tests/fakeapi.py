@@ -32,6 +32,7 @@ Jalankan: python fakeapi.py PORT LOGFILE
 import json
 import os
 import re
+import socketserver
 import sys
 import threading
 import time
@@ -404,10 +405,18 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
+class Server(ThreadingHTTPServer):
+    def server_bind(self):
+        """Without http.server's search for this computer's full name: on a Mac that takes seconds and makes macOS ask
+        "Allow Python to find devices on local networks?"."""
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def main():
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
     Handler.logfile = sys.argv[2] if len(sys.argv) > 2 else "fakeapi.log"
-    srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    srv = Server(("127.0.0.1", port), Handler)
     print(f"fakeapi listening on {port}", flush=True)
     srv.serve_forever()
 

@@ -16,6 +16,9 @@ It checks that everything is in place and publishes the release with this sectio
 - **On a phone, what you type into a question or permission card stays in view** when the keyboard opens. An own answer to the
   first of several questions was pushed off the screen.
 - **No empty boxes in the list of permission modes on Android**, whose fonts don't have the ⏵⏵ sign.
+- **Installing on a Mac with an Intel processor.** One library no longer has a ready-made package for those Macs, so the
+  installation compiled it: over ten minutes without a word, and impossible without a Rust compiler. Now it takes the newest
+  version that is ready-made.
 - **Error messages on a phone are a readable card below the top bar.** They were half as wide as the screen, up to six lines
   high, and covered the buttons of a permission card. Longer notices use the full width too.
 

@@ -793,7 +793,9 @@ def install_deps() -> bool:
         for left in (VENV_DIR / "Lib" / "site-packages").glob("~*"):
             shutil.rmtree(left, ignore_errors=True)
     print(T(f"→ Installing {', '.join(REQUIREMENTS)} …", f"→ Memasang {', '.join(REQUIREMENTS)} …"), flush=True)
-    r = subprocess.run([str(VENV_PY), "-m", "pip", "install", "-q", "--disable-pip-version-check", "-U",
+    # --prefer-binary: cryptography (a library of the SDK) has no ready-made package for Intel Macs since version 49. Without
+    # this, pip builds the newest one there: a compiler and Rust needed, and over ten minutes without a word.
+    r = subprocess.run([str(VENV_PY), "-m", "pip", "install", "-q", "--disable-pip-version-check", "--prefer-binary", "-U",
                         *REQUIREMENTS])
     if r.returncode != 0:
         print(T("✗ pip install failed (see the messages above). Check your internet connection / proxy and try again.",
@@ -1702,7 +1704,7 @@ def pip_exact(info: dict[str, str]) -> bool:
     if not want:
         return True
     print(T(f"→ Installing {', '.join(want)} …", f"→ Memasang {', '.join(want)} …"), flush=True)
-    return subprocess.run([str(VENV_PY), "-m", "pip", "install", "-q", "--disable-pip-version-check", *want]).returncode == 0
+    return subprocess.run([str(VENV_PY), "-m", "pip", "install", "-q", "--disable-pip-version-check", "--prefer-binary", *want]).returncode == 0
 
 
 def rollback(version: str = "") -> None:

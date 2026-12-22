@@ -317,7 +317,7 @@ def pip_exact(info: dict[str, str]) -> bool:
     if not want:
         return True
     print(T(f"→ Installing {', '.join(want)} …", f"→ Memasang {', '.join(want)} …"), flush=True)
-    return subprocess.run([str(VENV_PY), "-m", "pip", "install", "-q", "--disable-pip-version-check", *want]).returncode == 0
+    return subprocess.run([str(VENV_PY), "-m", "pip", "install", "-q", "--disable-pip-version-check", "--prefer-binary", *want]).returncode == 0
 
 
 def rollback(version: str = "") -> None:

@@ -12,59 +12,48 @@ concurrency:
 
 jobs:
   mac:
-    name: macOS · install, update, rollback, Terminal, Safari
+    name: macOS · Terminal, Safari, iPhone Simulator
     runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.13"}
+      - name: This branch's version
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p shots
+          python -m pip install -q "pyte>=0.8.2" "ptyprocess>=0.7" selenium
+          python tools/build.py && python claude-code-mini.py --setup
+      - name: Who asks for the local network
+        if: ${{ !cancelled() }}
+        run: bash tests/devices/mac_dialogs.sh 2>&1
+        env: {SHOTS: "${{ github.workspace }}/shots"}
+      - name: Terminal and the app icon
+        if: ${{ !cancelled() }}
+        run: bash tests/devices/mac_install.sh 2>&1 | tee "$RUNNER_TEMP/mac_install.log"
+        env: {SHOTS: "${{ github.workspace }}/shots"}
+      - name: Safari
+        if: ${{ !cancelled() }}
+        run: sudo safaridriver --enable; python tests/devices/safari.py mac 2>&1 | tee shots/safari-mac.log; pip install -q pillow; python tests/devices/sheet.py shots mac 3 640; python tests/devices/sheet.py shots terminal 2 960; python tests/devices/sheet.py shots app 1 1200; python tests/devices/sheet.py shots dialog 3 640
+        env: {CCMINI_OUT: "${{ runner.temp }}/out-safari", SHOTS: "${{ github.workspace }}/shots"}
+
+      - name: Mobile Safari in the Simulator
+        if: ${{ !cancelled() }}
+        run: |
+          sw_vers; xcodebuild -version; defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+          export UDID=$(xcrun simctl list devices available -j | python -c "import json,sys;d=json.load(sys.stdin)['devices'];l=[(k,x) for k in sorted(d) if 'iOS' in k for x in d[k] if 'iPhone' in x['name'] and 'Pro' not in x['name'] and 'SE' not in x['name']];print(l[-1][1]['udid']);print(l[-1],file=sys.stderr)")
+          xcrun simctl boot "$UDID"; open -a Simulator --args -CurrentDeviceUDID "$UDID" || true; xcrun simctl bootstatus "$UDID" -b | tail -2
+          perl -e 'alarm 900; exec @ARGV' python tests/devices/safari.py ios 2>&1 | tee shots/safari-ios.log || true
+          python tests/devices/sheet.py shots ios
+        env: {CCMINI_OUT: "${{ runner.temp }}/out-ios", SHOTS: "${{ github.workspace }}/shots"}
+
+  intel:
+    name: Intel Mac · how long an installation takes
+    runs-on: macos-15-intel
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with: {python-version: "3.13"}
-      - name: Install, update, roll back as a user would
-        if: ${{ !cancelled() }}
-        run: bash tests/devices/mac_install.sh 2>&1 | tee "$RUNNER_TEMP/mac_install.log"
-        env: {SHOTS: "${{ github.workspace }}/shots"}
-      - name: This branch's version
-        if: ${{ !cancelled() }}
-        run: |
-          mkdir -p shots; cp "$RUNNER_TEMP/mac_install.log" shots/ || true
-          python -m pip install -q "pyte>=0.8.2" "ptyprocess>=0.7" selenium
-          python tools/build.py && python claude-code-mini.py --setup
-      - name: Safari
-        if: ${{ !cancelled() }}
-        run: sudo safaridriver --enable; python tests/devices/safari.py mac 2>&1 | tee shots/safari-mac.log; pip install -q pillow; python tests/devices/sheet.py shots mac 4 480; python tests/devices/sheet.py shots terminal 2 960; python tests/devices/sheet.py shots app 1 1200
-        env: {CCMINI_OUT: "${{ runner.temp }}/out-safari", SHOTS: "${{ github.workspace }}/shots"}
-
-  iphone:
-    name: iPhone Simulator (Mobile Safari) + WebKit
-    runs-on: macos-15-intel
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with: {python-version: "3.13"}
-      - name: Simulator starts booting
-        run: |
-          mkdir -p shots; sw_vers; xcodebuild -version; xcrun simctl list devices available | grep -i "ios\|iphone" | head -30
-          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
-          UDID=$(xcrun simctl list devices available -j | python -c "import json,sys;d=json.load(sys.stdin)['devices'];l=[(k,x) for k in sorted(d) if 'iOS' in k for x in d[k] if 'iPhone' in x['name'] and 'Pro' not in x['name'] and 'SE' not in x['name']];print(l[-1][1]['udid']);print(l[-1],file=sys.stderr)")
-          echo "UDID=$UDID" >> "$GITHUB_ENV"; xcrun simctl boot "$UDID"; open -a Simulator --args -CurrentDeviceUDID "$UDID" || true
-      - name: This branch's version
-        run: |
-          python -m pip install -q "pyte>=0.8.2" "ptyprocess>=0.7" selenium
-          python tools/build.py && python claude-code-mini.py --setup
-          npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/browser" playwright@1.63.0
-          "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install webkit
-      - name: WebKit as an iPhone, then Mobile Safari in the Simulator; main and then this branch
-        if: ${{ !cancelled() }}
-        run: |
-          export NODE_PATH="$RUNNER_TEMP/browser/node_modules"; pip install -q pillow; sudo safaridriver --enable; xcrun simctl bootstatus "$UDID" -b | tail -2
-          for v in main branch; do
-            mkdir -p shots/$v; [ $v = main ] && curl -fsSL -o /tmp/main.py https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/claude-code-mini.py && python /tmp/main.py --setup > /dev/null
-            [ $v = branch ] && python claude-code-mini.py --setup > /dev/null
-            CCMINI_OUT="$RUNNER_TEMP/out-$v" nohup python tests/devices/serve.py --host 0.0.0.0 > shots/$v/serve.log 2>&1 &
-            for i in $(seq 60); do [ -f "$RUNNER_TEMP/out-$v/url.json" ] && break; sleep 1; done; sleep 3
-            echo "=================== WebKit, $v"; perl -e 'alarm 200; exec @ARGV' node tests/devices/webkit.js "$RUNNER_TEMP/out-$v" shots/$v 2>&1 | tee shots/$v/webkit.log || true
-            python tests/devices/sheet.py shots/$v webkit
-            echo "=================== Mobile Safari, $v"; CCMINI_OUT="$RUNNER_TEMP/out-ios-$v" SHOTS="$PWD/shots/$v" perl -e 'alarm 420; exec @ARGV' python tests/devices/safari.py ios 2>&1 | tee shots/$v/safari.log || true
-            python tests/devices/sheet.py shots/$v ios
-          done
+      - run: python tools/build.py; time python claude-code-mini.py --setup; ~/.local/share/claude-code-mini/venv/bin/python -m pip list | grep -i "crypt\|mcp\|agent"; time ~/.local/bin/claude-code-mini --version

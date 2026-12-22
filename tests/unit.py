@@ -501,6 +501,7 @@ check("V1 gnureadline gagal (mis. Python 3.15 tanpa wheel) -> instalasi tetap be
 check("V2 gnureadline terpisah dari library wajib dan hanya dari wheel (tanpa compile)",
       not any("gnureadline" in x for x in ng.REQUIREMENTS) and len(pips) == 2
       and "--only-binary=:all:" in pips[1] and "gnureadline" in pips[1] and "gnureadline" not in pips[0], repr(pips))
+check("V3 a ready-made package goes before a newer one that has to be compiled (cryptography on Intel Macs)", "--prefer-binary" in pips[0], repr(pips[0]))
 print("\nFAILS (optional deps):", fails or "none")
 
 # ============ W) API key: --set-key / rotate ============
