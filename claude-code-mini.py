@@ -14794,6 +14794,9 @@ footer { padding: 8px 0 0; } .hintkeys { padding: 8px 0 0; } .rows { padding: 0 
    line makes room for the conversation */
 html.kb, html.kb body { height: var(--visible); overflow: hidden; }
 html.kb footer { display: none; }
+/* writing in a card (a reason, an answer of your own): the message box makes room for it. focus-within, not the field's own
+   focus: the card's Send button must not move away under the finger */
+html.kb #pane:has(.ask:focus-within) #dockwrap { display: none; }
 @media (max-height: 300px) { html.kb header { display: none; } }  /* a phone on its side: only the message box and the last lines */
 
 </style>
