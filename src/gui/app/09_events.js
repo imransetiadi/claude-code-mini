@@ -1,7 +1,15 @@
 // ---------- event dari claude-code-mini ----------
+let lastAsk = null;
+function doing() {  // the line above the message box while Claude works
+  const s = st.lastStatus;
+  if (!s || !(s.busy || s.asking)) return;
+  $("workingText").textContent = s.asking ? t("Waiting for your answer…", "Menunggu jawabanmu…") : s.stats ? nowDoing() + "… · " + s.stats
+    : s.working || t("Claude is working…", "Claude bekerja…");
+}
 const H = {
   user(ev) {  // lampiran tampil sebagai label kecil, bukan daftar path
     lastSpeaker = "user"; lastUserText = ev.text || "";
+    if (planOver()) setPlan([]);  // the finished plan belongs to the request before
     chat.querySelectorAll(".retry, .retryrow").forEach(x => x.remove());  // giliran baru: tombol ulangi lama tidak relevan
     const d = mk("div", "user"), text = ev.text || "";
     const i = attIndex(text);
@@ -50,6 +58,7 @@ const H = {
     }
     input.value = ev.text || ""; autosize(); input.focus(); toast(t("Edit the message, then send it", "Ubah pesannya lalu kirim"), "pencil-simple");
   },
+  plan(ev) { setPlan(ev.items); },
   speak(ev) { st.speak = !!ev.on; if (!ev.on) stopSpeaking(); },
   notice(ev) { if (!replaying) { toast(ev.text, "info"); notify(ev.text, st.name || "claude-code-mini"); announce(ev.text); } },
   models(ev) { st.models = ev.models || {}; st.modelInfo = ev.model_info || {}; selects(); },
@@ -65,14 +74,14 @@ const H = {
     draftConv = sessCurrent = ev.session || "";  // the history knows at once too: the conversation just left can be clicked again
     if (!replaying) useDraft(ev.kind !== "resume");  // text typed before "+ New" goes along to the new conversation
     switching(false); stopSpeaking();
-    chat.textContent = ""; tools.clear(); asks.clear(); lastLog = null; steps = null; answers.length = 0; lastSpeaker = ""; lastUserText = "";
+    chat.textContent = ""; tools.clear(); asks.clear(); lastLog = null; steps = null; lastAsk = null; setPlan([]); answers.length = 0; lastSpeaker = ""; lastUserText = "";
     if (ev.kind === "resume") {
       const ct = mk("div", "convtitle"); ct.appendChild(mk("span", null, ev.title || t("Previous conversation", "Percakapan sebelumnya"))); chat.appendChild(ct);
     } else chat.appendChild(emptyState());
     main.scrollTop = lastTop = 0; stuck = true;
     if (chat.animate) chat.animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }],
       { duration: 240, easing: "ease-out" });
-    title();
+    title(); if (!replaying) loadStart();
   },
   assistant(ev) {
     speaker();
@@ -94,55 +103,22 @@ const H = {
   copy(ev) { copyText(ev.text).then(ok => toast(ok ? ev.what + t(" copied", " disalin") : COPY_FAILED(), ok ? "ok" : "err")); },
   thinking(ev) {
     speaker();
-    const d = mk("details", "thinking");
-    d.appendChild(mk("summary", null, t("✻ Thinking…", "✻ Berpikir…")));
-    d.appendChild(mk("div", null, ev.text));
-    add(d);
+    const row = stepRow("Thinking", clipText(ev.text, 160), {});
+    stepDone(row, {}); stepMore(row, mk("div", "think", ev.text));
+    addTool(row);
   },
   tool(ev) {
     if (!ev.nested) speaker();
-    const card = mk("div", "tool run" + (ev.nested ? " nested" : ""));
-    card.dataset.name = ev.name || ""; card.dataset.sum = (ev.summary || "").slice(0, 80);
-    const head = mk("div", "head");
-    head.appendChild(mk("span", "dot", "●"));
-    head.appendChild(mk("span", "name", ev.name));
-    if (ev.summary) head.appendChild(mk("span", "sum", ev.summary));
-    if (ev.copy) head.appendChild(copyBtn(t("Copy command", "Salin command"), () => ev.copy));
-    card.appendChild(head);
-    if (ev.detail) {  // satu baris (mis. keterangan command) = teks biasa; beberapa baris (diff, kode) = monospace
-      const pre = mk("pre", "detail"); pre.innerHTML = ev.detail;
-      if (!pre.textContent.trim().includes("\n")) pre.classList.add("prose");
-      card.appendChild(pre);
-    }
-    tools.set(ev.id, card);
-    addTool(card);
+    const said = chat.lastElementChild;
+    if (said && said.classList.contains("reply")) said.classList.add("mid");  // only the last answer of a turn keeps its buttons in view
+    const row = toolRow(ev);
+    tools.set(ev.id, row);
+    addTool(row); doing();
   },
   tool_result(ev) {
-    const box = mk("div", "result" + (ev.error ? " err" : ""));
-    const out = mk("pre", null, ev.summary || "");
-    if (!(ev.summary || "").includes("\n") && !ev.full) out.classList.add("prose");
-    box.appendChild(out);
-    if (ev.full) {
-      const d = mk("details");
-      d.appendChild(mk("summary", null, t("Show full output", "Lihat output lengkap")));
-      d.appendChild(mk("pre", null, ev.full));
-      box.appendChild(d);
-    }
-    const card = tools.get(ev.id);
-    if (!card) { add(box); return; }
-    const stick = nearBottom();
-    card.classList.remove("run");
-    if (ev.error) card.classList.add("err");
-    card.appendChild(box);
-    const g = card.closest(".steps");
-    if (g) {
-      if (steps && steps.el === g) stepsSummary(steps);
-      else {  // kelompok sudah ditutup (hasil datang belakangan): perbarui ringkasannya
-        const cards = [...g.querySelectorAll(":scope > .steps-body > .tool")];
-        stepsSummary({ el: g, head: g.querySelector(".steps-head"), cards });
-        if (ev.error && !g.dataset.user) { g.classList.add("open"); g.querySelector(".steps-head").setAttribute("aria-expanded", "true"); }
-      }
-    }
+    const row = tools.get(ev.id), stick = nearBottom();
+    if (!row) return;
+    toolResult(row, ev); doing();
     toBottom(stick);
   },
   log(ev) {
@@ -194,7 +170,9 @@ const H = {
     card.appendChild(head);
     card.setAttribute("role", "group"); card.setAttribute("aria-labelledby", head.id);
     if (!replaying) announce((ev.title || "").replace(EMOJI_LEAD, "") + t(". Choose with the up and down arrows, then press Enter.", ". Pilih dengan panah atas bawah lalu Enter."));
-    if (ev.body) {
+    const facts = ev.facts ? askBody(ev) : null;
+    if (facts) card.appendChild(facts);
+    else if (ev.body) {
       const plan = ev.kind === "plan";
       const b = mk(plan ? "div" : "pre", "body" + (plan ? " md" : ""));
       b.innerHTML = ev.body;
@@ -214,7 +192,7 @@ const H = {
     card.appendChild(opts);
     card.appendChild(mk("div", "keyhint", t("↑↓ move · Enter select · or press 1–", "↑↓ pindah · Enter pilih · atau tekan 1–") + ev.options.length));
     asks.set(ev.id, { card, ev });
-    add(card);
+    placeAsk(ev, card);
     if (!input.value) opts.firstChild.focus({ preventScroll: true });
     title();
   },
@@ -239,17 +217,26 @@ const H = {
     // the chosen option stays on the card, highlighted; the "→ answer" line is only added when it says more than that
     // (a typed reason, "Let Claude decide", an answer given in another tab)
     const shown = [...a.card.querySelectorAll(".opts button.chosen")].map(x => x.dataset.label || (x.querySelector("span:not(.tick)") || x).textContent);
-    if (!shown.length || shown.join(" · ") !== ev.label) a.card.appendChild(mk("div", "answer", "→ " + ev.label));
+    if (!shown.length || shown.join(" · ") !== ev.label) {  // "No, and tell Claude …: <what you typed>": what you typed is enough
+      const typed = shown.length === 1 && ev.value === "no" && ev.label.startsWith(shown[0] + " · ") ? t("No: ", "Tidak: ") + ev.label.slice(shown[0].length + 3) : "";
+      a.card.appendChild(mk("div", "answer", typed || "→ " + ev.label));
+    }
     if (document.activeElement === document.body || a.card.contains(document.activeElement)) backToBox();
+    askDone(a.ev, ev.value === "no"); lastAsk = a.card;
     title();
+  },
+  answer_note(ev) {  // "Rule added: Bash(npm test:*)", under the answer that added it
+    if (lastAsk && lastAsk.isConnected) lastAsk.appendChild(mk("div", "answer note", ev.text));
   },
   status(s) {
     // daftar riwayat diperbarui saat percakapan berganti (/clear, lanjutkan) atau giliran selesai (judul & urutan)
     if (s.session !== st.session || (st.busy && !s.busy)) refreshSessions();
     st.lastStatus = s;
     if (st.busy && !s.busy && !s.asking) { notify(t("✓ Claude is done", "✓ Claude selesai"), st.name || "claude-code-mini"); if (!replaying) announce(t("Claude is done", "Claude selesai")); }
+    const turned = st.busy !== s.busy || st.asking !== s.asking;
     chat.setAttribute("aria-busy", s.busy && !s.asking ? "true" : "false");
     st.session = s.session;
+    st.connNote = s.conn || ""; if (connState === "connected") $("conn").title = st.connNote;
     if (s.session && s.session !== draftConv) { draftConv = s.session; if (!replaying) useDraft(true); }  // a new conversation got its id
     const stuck = s.stuck ? s.stuck_n + " " + s.stuck : "";  // only this conversation stopped (e.g. its folder is gone)
     if (stuck !== (st.stuck || "")) {
@@ -257,8 +244,9 @@ const H = {
       if (stuck) banner(s.stuck, "err", [t("Try again", "Coba lagi"), () => post("reopen")]); else banner("");
     }
     st.busy = s.busy; st.asking = s.asking; st.tasks = s.tasks || []; st.mode = s.mode; st.model = s.model; st.effort = s.effort || "";
+    if (turned && plan.length) drawPlan();
     $("working").hidden = !(s.busy || s.asking);
-    $("workingText").textContent = s.working || (s.asking ? t("Waiting for your answer…", "Menunggu jawabanmu…") : t("Claude is working…", "Claude bekerja…"));
+    doing();
     const rows = $("rows");
     rows.textContent = "";
     (s.pending || []).forEach(x => rows.appendChild(mk("div", null, t("⏳ Claude reads this after the current step: ", "⏳ dibaca Claude setelah langkah ini: ") + x)));
@@ -266,14 +254,16 @@ const H = {
     (s.tasks || []).forEach(x => rows.appendChild(mk("div", null, x)));
     selects();
     $("edits").textContent = s.edits || "";
-    $("ctx").textContent = s.ctx == null ? "" : t("context ", "konteks ") + s.ctx + "%";
+    $("ctx").textContent = "";
+    if (s.ctx != null) $("ctx").append(mk("span", "lbl", t("context ", "konteks ")), s.ctx + "%");
     $("ctx").style.setProperty("--pct", s.ctx == null ? 0 : Math.min(100, s.ctx));
     $("ctx").classList.toggle("high", s.ctx != null && s.ctx >= 80);
     st.isGit = !!s.is_git;
     $("ci").innerHTML = s.ci ? icon("eye") : ""; if (s.ci) $("ci").appendChild(document.createTextNode("CI " + s.ci));
     $("ci").classList.toggle("fail", !!s.ci && /gagal|fail/i.test(s.ci));
     $("limit").innerHTML = s.limit ? icon("warning-circle") : ""; if (s.limit) $("limit").appendChild(document.createTextNode(s.limit));
-    $("cost").textContent = (s.cost || "") + (s.cost_all ? t(" · all ", " · semua ") + s.cost_all : "");
+    $("cost").textContent = s.cost || "";
+    if (s.cost_all) $("cost").appendChild(mk("span", "all", t(" · all ", " · semua ") + s.cost_all));
     $("cost").title = s.cost_all ? t("This conversation's cost · total of all open conversations (--budget applies to the total)",
       "Biaya percakapan ini · total semua percakapan yang terbuka (--budget berlaku untuk totalnya)") : t("This conversation's cost", "Biaya percakapan ini");
     $("goal").innerHTML = s.goal ? icon("target") : ""; if (s.goal) $("goal").appendChild(document.createTextNode(s.goal.replace(EMOJI_LEAD, "")));
@@ -321,7 +311,7 @@ function handle(ev) {
     st.langs = ev.langs || st.langs;
     switching(false);
     chat.textContent = ""; chat.appendChild(emptyState());
-    tools.clear(); asks.clear(); lastLog = null; steps = null; answers.length = 0; lastSeq = 0; replaying = true; lastSpeaker = ""; lastUserText = "";
+    tools.clear(); asks.clear(); lastLog = null; steps = null; lastAsk = null; setPlan([]); answers.length = 0; lastSeq = 0; replaying = true; lastSpeaker = ""; lastUserText = "";
     st.modes = ev.modes || {}; st.cycle = ev.cycle || []; st.models = ev.models || {}; st.efforts = ev.efforts || {};
     st.modelInfo = ev.model_info || {};
     st.name = ev.name || "";
@@ -336,7 +326,7 @@ function handle(ev) {
     title();
     return;
   }
-  if (ev.type === "ready") { replaying = false; useDraft(draftKey.startsWith("new:")); backToSpot(); return; }
+  if (ev.type === "ready") { replaying = false; loadStart(); useDraft(draftKey.startsWith("new:")); backToSpot(); return; }
   if (ev.type !== "status") grew = performance.now();
   if (ev.seq) { if (ev.seq <= lastSeq) return; lastSeq = ev.seq; }
   if (!["draft", "status", "update", "copy", "models", "lang"].includes(ev.type)) dropDraft();

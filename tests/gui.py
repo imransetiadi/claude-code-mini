@@ -398,7 +398,7 @@ def test_flow(g):
     g.api("answer", {"id": ask["id"], "value": "0"})
     g.wait(lambda e: e["type"] == "log" and "Percakapan lama dilanjutkan" in e["html"], 60, m)
     check("G10 /resume: pilih percakapan lama lewat tombol", len(ask["options"]) >= 2)
-    g.wait(lambda e: e["type"] == "log" and "Terhubung" in e["html"], 60, m)  # proses baru + cek /goal lokal
+    g.wait(lambda e: e["type"] == "status" and "Terhubung" in (e.get("conn") or ""), 60, m)  # proses baru + cek /goal lokal
     time.sleep(1.5)
     cost_after = [e for e in g.events if e["type"] == "status"][-1]["cost"]
     check("G10b /resume tidak menambah biaya (biaya lama yang dipulihkan mesin bukan pengeluaran baru)",

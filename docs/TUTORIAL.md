@@ -418,7 +418,7 @@ bawaan. Terminalnya tetap terbuka dan menampilkan alamatnya:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/gui-permission-dark.png">
-  <img src="images/gui-permission.png" width="100%" alt="GUI saat minta izin: bar atas dengan folder proyek dan branch git, riwayat obrolan di kiri, kartu Bash berisi python3 -m unittest -v dan kartu 'Claude needs your permission' dengan tiga tombol bernomor, baris status dengan tombol Stop di atas kolom pesan, serta model, mode, dan biaya di bawah.">
+  <img src="images/gui-permission.png" width="100%" alt="GUI saat minta izin: bar atas dengan folder proyek dan branch git, riwayat obrolan di kiri, baris langkah 'Running python3 -m unittest -v' dan di bawahnya kartu 'Claude needs your permission' dengan tiga tombol bernomor, rencana Claude ('1 of 2, Running all tests') dan baris status dengan tombol Stop di atas kolom pesan, serta model, mode, dan biaya di bawah.">
 </picture>
 
 Isinya sama dengan versi terminal, hanya tampilannya berbeda:
@@ -431,33 +431,44 @@ Isinya sama dengan versi terminal, hanya tampilannya berbeda:
   neon hijau), **Kontras tinggi** (hitam, putih, dan kuning, dengan garis fokus lebih tebal), **Terang**, **Kertas**
   (krem hangat), dan **Ikuti sistem**, yang mengikuti setelan terang/gelap komputermu dengan tema terang dan tema
   gelap yang terakhir kamu pilih. ↑ dan ↓ berpindah di menu, Enter mencoba tema, Esc menutup; pilihannya diingat.
-- **Halaman awal.** Percakapan baru dibuka dengan empat saran pembuka yang bisa diklik (jelaskan proyek, cari bug,
-  tulis test, ringkas perubahan); teksnya masuk ke kolom pesan dan bisa kamu ubah dulu.
+- **Halaman awal.** Percakapan baru dibuka dengan tiga percakapan terakhir di proyek ini (**Lanjutkan percakapan**; klik
+  untuk meneruskan) dan perubahan yang belum di-commit, dengan tombol **Lihat perubahan** dan **Commit**. Di bawahnya
+  empat saran pembuka (jelaskan proyek, cari bug, tulis test, ringkas perubahan); teksnya masuk ke kolom pesan dan bisa
+  kamu ubah dulu.
 - **Percakapan.** Pesanmu tampil sebagai gelembung, jawaban Claude dirender sebagai markdown (judul, daftar, tabel,
-  blok kode) dan mengalir sedikit demi sedikit selagi Claude menulisnya. Pikiran Claude (`✻ Berpikir…`) bisa
-  dibuka-tutup. Kalau layar sedang digulir ke atas, tombol panah di kanan bawah membawa ke pesan terbaru.
-- **Kartu tool.** Setiap tool tampil sebagai kartu: `Bash` dengan command-nya, `Update` dengan diff berwarna dan
-  nomor baris, `Read`, `Write`, todo list, sub-agent. Hasilnya muncul di bawah kartunya; output yang panjang bisa
-  dibuka lewat "Lihat output lengkap".
-- **Izin dan rencana.** Pertanyaan izin (bagian 6) dan persetujuan rencana muncul sebagai kartu dengan tombol. Klik
+  blok kode dengan warna sintaks) dan mengalir sedikit demi sedikit selagi Claude menulisnya. Kalau layar sedang digulir
+  ke atas, tombol panah di kanan bawah membawa ke pesan terbaru.
+- **Lompat antar pertanyaan.** Saat jawaban panjang digulir, pertanyaanmu menempel di atas sebagai satu baris. Klik
+  barisnya untuk kembali ke pertanyaan itu; panahnya, atau Alt+↑ dan Alt+↓, pindah ke pertanyaan sebelum dan sesudahnya.
+- **Langkah Claude.** Setiap langkah tampil sebagai satu baris dengan bahasa biasa: `Membaca harga.py 24 baris`,
+  `Mengedit kupon.py +2 −1`, `Menjalankan python3 -m unittest OK`. Selama Claude bekerja, barisnya bertambah satu per
+  satu, dan edit menampilkan diff-nya (warna sintaks, nomor baris, kata yang berubah ditandai). Setelah itu semuanya
+  melipat jadi satu kalimat, misalnya `Membaca 3 file, mengedit 2 file`; klik untuk membukanya lagi. Klik satu baris
+  untuk output atau diff-nya, dan klik baris `Membaca` untuk membuka file itu. Langkah yang gagal tetap terlihat.
+- **Rencana Claude.** Untuk pekerjaan yang terdiri dari beberapa bagian, Claude bisa membuat daftar tugas. Daftarnya
+  tampil di atas kolom pesan: `2 dari 4`, garis progres, dan bagian yang sedang dikerjakan. Klik untuk melihat semuanya.
+  Rencana yang selesai hilang saat kamu mengirim pesan berikutnya. Claude sendiri yang memutuskan perlu tidaknya rencana;
+  tulis "buat rencana dulu, lalu kerjakan" kalau kamu mau.
+- **Izin dan persetujuan rencana.** Pertanyaan izin (bagian 6) muncul tepat di bawah langkah yang memintanya, dengan
+  command atau perubahannya; persetujuan rencana muncul dengan cara yang sama. Setelah dijawab, kartunya menyusut jadi satu baris. Klik
   tombolnya atau tekan 1/2/3. Pilihan "Tidak" membuka kolom untuk memberi tahu Claude harus bagaimana. Judul tab
   berubah menjadi 🔐 selama ada pertanyaan yang menunggu.
-- **Saat Claude bekerja.** Di atas kolom pesan tampil status kerja (seperti spinner di terminal) dengan tombol
-  **■ Stop**. Kolom pesan tetap bisa dipakai, dengan aturan yang sama seperti bagian 7.4: pesan biasa dibaca Claude
+- **Saat Claude bekerja.** Di atas kolom pesan tertulis apa yang sedang dikerjakan (`Menjalankan python3 -m unittest`),
+  berapa lama, dan tombol **■ Stop**. Kolom pesan tetap bisa dipakai, dengan aturan yang sama seperti bagian 7.4: pesan biasa dibaca Claude
   setelah langkah yang sedang jalan, `/perintah` dan `!command` antre, dan antreannya tampil di atas kolom pesan.
 - **Tombol di bawah jawaban.** **Salin**, **Dengar** (dibacakan dengan suara browser; `/speak on` membacakan semua
   jawaban), dan **Ulangi** di bawah jawaban terakhir, yang mengirim ulang permintaan terakhirmu. Tiap blok kode punya
-  tombol salin di pojoknya, dan kartu command (`Bash`) menampilkannya saat kursor diarahkan ke kartu itu. Kode yang
+  tombol salin di pojoknya, dan baris command menampilkannya saat kursor diarahkan ke baris itu. Kode yang
   disalin tanpa Enter di akhir, jadi tidak langsung jalan saat ditempel di terminal.
 - **File yang berubah di giliran itu.** Muncul sebagai kartu, misalnya `1 file berubah +3 −0 test_calculator.py`, dengan
   tombol **Lihat perubahan** (panel **Perubahan**, bagian 20) dan **Commit**.
-- **Sidebar riwayat obrolan.** Di kiri: percakapan di folder proyek ini, terbaru di atas, yang sedang dibuka
-  ditandai. Klik salah satunya untuk melanjutkan, **+ Baru** untuk percakapan baru. Setiap pindah, layar jadi
-  lembar baru: percakapan baru mulai kosong, dan percakapan yang dilanjutkan menampilkan pesan, jawaban, dan kartu
-  tool miliknya sendiri dari awal, di bawah judulnya. Reload halaman hanya menampilkan percakapan yang sedang dibuka.
+- **Sidebar riwayat obrolan.** Di kiri: percakapan di folder proyek ini, satu baris per percakapan, terbaru di atas dan
+  dikelompokkan per hari, yang sedang dibuka ditandai. Klik salah satunya untuk melanjutkan, **+ Baru** untuk percakapan baru. Setiap pindah, layar jadi
+  lembar baru: percakapan baru mulai kosong, dan percakapan yang dilanjutkan menampilkan pesan, jawaban, dan
+  langkah miliknya sendiri dari awal, di bawah judulnya. Reload halaman hanya menampilkan percakapan yang sedang dibuka.
   Yang tampil 60 percakapan terbaru; gulir ke bawah, atau klik **Tampilkan percakapan lama**, untuk sisanya. Kotak
-  `Cari percakapan…` menemukan semuanya menurut judul dan, mulai tiga huruf, menurut isi pesannya (bagian 22). Arahkan kursor ke salah satu percakapan untuk
-  memunculkan ✎ (ganti nama; Enter simpan, Esc batal) dan 🗑 (hapus permanen, setelah konfirmasi; percakapan yang
+  `Cari percakapan…` menemukan semuanya menurut judul dan, mulai tiga huruf, menurut isi pesannya (bagian 22). Arahkan kursor ke salah satu percakapan (di layar
+  sentuh: ketuk **⋯** di barisnya) untuk memunculkan bintang (sematkan di atas), ✎ (ganti nama; Enter simpan, Esc batal) dan 🗑 (hapus permanen, setelah konfirmasi; percakapan yang
   sedang dibuka tidak bisa dihapus). Untuk menyembunyikan sidebar: tombol panel di kiri atas, tombol ‹ di sebelah **+ Baru**, atau Ctrl+B (⌘B di Mac);
   pilihannya diingat. Di jendela sempit, sidebar menggeser masuk menutupi halaman.
 - **Teks yang belum dikirim** tetap menempel di percakapannya: masih ada setelah kamu pindah percakapan, me-reload halaman,
@@ -481,8 +492,6 @@ Isinya sama dengan versi terminal, hanya tampilannya berbeda:
   mode izin, model, dan effort (bagian 10). Di sebelahnya pemakaian konteks, biaya, goal, dan tugas background.
 - **Atas.** Tombol sidebar (tampilkan/sembunyikan riwayat), folder proyek, branch git (`main · 3 berubah`), tombol
   tema, dan menu **⋯** berisi **Percakapan baru** (`/clear`), **Rewind**, **Bantuan**, dan **Keluar**.
-- **Langkah Claude.** Kartu tool yang sudah selesai diciutkan jadi satu baris (`3 langkah · Update ×2 · Bash`);
-  klik untuk melihat rinciannya. Langkah yang gagal atau masih berjalan tetap terbuka.
 - **`!command`.** Command yang dijalankan dengan `!` terlihat sedang berjalan di atas kolom pesan dan bisa
   dihentikan dengan **■ Stop** atau Esc.
 
@@ -493,6 +502,7 @@ Isinya sama dengan versi terminal, hanya tampilannya berbeda:
 | Shift+Tab | ganti mode izin |
 | Tab | pilih saran `/perintah` atau `@path` yang muncul saat mengetik |
 | ↑ (kolom kosong) | pesan yang terakhir dikirim |
+| Alt+↑ / Alt+↓ | lompat ke pertanyaanmu sebelumnya / berikutnya di percakapan itu |
 | Ctrl+B (⌘B di Mac) | tampilkan / sembunyikan sidebar riwayat |
 | Ctrl+K (⌘K di Mac) | buka palet perintah (bagian 22) |
 | Ctrl+Shift+G (⌘⇧G di Mac) | tampilkan / sembunyikan panel **Perubahan** (bagian 20) |
@@ -526,7 +536,7 @@ Opsi tambahan: `--port 9000` memakai port lain (bawaan `8765`; kalau terpakai, d
 | `● Bash(python3 -m unittest -v)` | Claude menjalankan command |
 | `● Update(kalkulator.py)` + diff | Claude mengedit file (`-` dihapus, `+` ditambah, lengkap dengan nomor baris) |
 | `● Write(…)` | Claude membuat atau menimpa file |
-| `● Update Todos` + daftar centang | Claude memperbarui todo list-nya |
+| `● Rencana(1/3 · ☒ …)` | Claude memperbarui rencananya (daftar tugas) |
 | `⎿ …` | hasil tool di atasnya; yang panjang dipotong (`… +27 baris`) |
 | `●` berwarna ungu dan menjorok | aktivitas sub-agent |
 
@@ -604,7 +614,7 @@ Claude); Esc di NORMAL, atau Ctrl+C, menghentikan Claude seperti biasa.
 
 | Jenis tool | Perlakuan |
 |---|---|
-| Membaca dan mencari file di folder proyek (`Read`, `Glob`, `Grep`), `WebSearch`, `TodoWrite` | selalu langsung jalan |
+| Membaca dan mencari file di folder proyek (`Read`, `Glob`, `Grep`), `WebSearch`, rencana Claude | selalu langsung jalan |
 | Membaca file di luar folder proyek (kunci SSH, proyek lain) | ditanya; jawab `2` atau pakai `/add-dir <folder>` untuk mengizinkan satu folder selama sesi ini |
 | Membuka halaman web: `WebFetch` | ditanya per situs; jawab `2` untuk mengizinkan situs itu seterusnya |
 | Edit file: `Edit`, `Write`, … | langsung diterapkan di mode `acceptEdits` (mode awal); ditanya di mode `default` |
@@ -2071,6 +2081,7 @@ Kalau `XDG_DATA_HOME` di-set, folder data pindah ke `$XDG_DATA_HOME/claude-code-
 | `CCMINI_HIBERNATE_MIN=30` | GUI: menit sampai percakapan yang menganggur tidur; `0` = tidak pernah (bagian 21) |
 | `CCMINI_LIMIT_WAIT=60` | detik menunggu setelah rate limit yang tidak menyebut jam reset (bagian 8.5) |
 | `CCMINI_CLIPBOARD=osc52` | menyalin lewat terminal, bukan clipboard sistem; `none` = hanya cetak teksnya (bagian 7.5) |
+| `CLAUDE_CODE_ENABLE_TODO_TOOLS=0` | jangan tawarkan alat rencana (daftar tugas) kepada Claude. Mesin Claude Code sendiri mematikannya untuk model terbaru; claude-code-mini menyalakannya |
 | `CCMINI_NO_ARROWS=1` | pakai prompt ketik biasa, tanpa menu panah |
 | `CCMINI_NO_TURN_DIFF=1` | matikan ringkasan perubahan per giliran (bagian 20) |
 | `CCMINI_BUDGET_DAY`, `CCMINI_BUDGET_MONTH` | batas biaya harian dan bulanan dalam dolar (bagian 22) |

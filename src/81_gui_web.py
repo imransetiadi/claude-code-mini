@@ -158,6 +158,8 @@ class WebUI(UI):
         self.draft_idx: Any = None  # blok teks yang sedang mengalir (streaming)
         self.draft_text = ""
         self.draft_sent, self.draft_wait = 0.0, 0.08  # when the last draft went out, and the pause until the next one
+        self.conn_note = ""
+        self.step_start: dict[str, float] = {}  # tool call -> when it started
         self.slot_id = ""  # percakapan paralel di GUI: id slot ini (lihat GuiApp)
         self.slot_title = ""
 
@@ -212,6 +214,8 @@ class WebUI(UI):
             info = find_session(self.repo, session_id)
             title = clip(session_title(info), 120) if info else ""
         self.slot_title = title
+        self.todos = []  # the plan belongs to the conversation that was left
+        self.conn_note = ""
         self.hub.reset()
         self.hub.emit("reset", {"kind": kind, "session": session_id or "", "title": title})
         if kind == "resume" and session_id:
@@ -252,17 +256,30 @@ class WebUI(UI):
                 elif kind == "tool_use" and m.type == "assistant":
                     name, inp = b.get("name") or "", b.get("input") or {}
                     self.tool_names[b.get("id", "")] = name
+                    if name in PLAN_TOOLS:
+                        plan_use(self, name, b.get("id", ""), inp)
+                        continue
+                    if name in QUIET_TOOLS:
+                        continue
                     summary, _ = self.describe_tool(name, inp)
                     cmd = inp.get("command", "") if name in ("Bash", "PowerShell") else ""
                     self.hub.emit("tool", {"id": b.get("id", ""), "name": TOOL_LABEL.get(name, name), "summary": summary,
-                                           "detail": "", "nested": False, "copy": cmd if isinstance(cmd, str) else ""})
+                                           "detail": "", "nested": False, "copy": cmd if isinstance(cmd, str) else "",
+                                           **step_facts(self, name, inp, history=True)})
                 elif kind == "tool_result" and m.type == "user":
                     block = ToolResultBlock(tool_use_id=b.get("tool_use_id", ""), content=b.get("content"),
                                             is_error=bool(b.get("is_error")))
-                    msg = self.result_summary(block)
+                    name = self.tool_names.get(block.tool_use_id, "")
+                    if name in PLAN_TOOLS:
+                        plan_result(self, name, block.tool_use_id, self.result_text(block), bool(block.is_error))
+                        continue
+                    msg = None if name in QUIET_TOOLS else self.result_summary(block)
                     if msg is not None:
                         self.hub.emit("tool_result", {"id": block.tool_use_id, "summary": msg,
+                                                      "note": step_note(name, self.result_text(block), bool(block.is_error)),
                                                       "error": bool(block.is_error), "full": "", "nested": False})
+        if plan_done(self) < len(self.todos):
+            self.hub.emit("plan", {"items": plan_items(self)})
 
     def show_text(self, text: str) -> None:
         nums = [n for _, n in self.remember_answer(text)]
@@ -274,34 +291,53 @@ class WebUI(UI):
     def show_user(self, text: str, gap: bool = True) -> None:
         self.hub.emit("user", {"text": text})
 
+    def connected_note(self, markup: str) -> None:  # technical: a tooltip on "connected" in the footer, not a line in the chat
+        self.conn_note = Text.from_markup(markup).plain
+
+    def permission_note(self, text: str) -> None:  # joins the answered permission
+        self.hub.emit("answer_note", {"text": text})
+
     def print_tool_use(self, block: ToolUseBlock, nested: bool) -> None:
+        if block.name in QUIET_TOOLS:
+            return
+        if block.name in PLAN_TOOLS and not nested:  # drawn as the plan above the message box, not as a step
+            self.hub.emit("plan", {"items": plan_items(self)})
+            return
+        self.step_start[block.id] = time.monotonic()
         summary, detail = self.describe_tool(block.name, block.input or {})
         cmd = (block.input or {}).get("command", "") if block.name in ("Bash", "PowerShell") else ""
         self.hub.emit("tool", {"id": block.id, "name": TOOL_LABEL.get(block.name, block.name), "summary": summary,
                                "detail": rich_html(detail) if detail is not None else "", "nested": nested,
-                               "copy": cmd if isinstance(cmd, str) else ""})
+                               "copy": cmd if isinstance(cmd, str) else "", **step_facts(self, block.name, block.input or {})})
 
     def print_tool_result(self, block: ToolResultBlock, nested: bool) -> None:
         name = self.tool_names.get(block.tool_use_id, "")
-        msg = self.result_summary(block)
+        if name in PLAN_TOOLS and not nested:
+            self.hub.emit("plan", {"items": plan_items(self)})
+            return
+        msg = None if name in QUIET_TOOLS else self.result_summary(block)
+        secs = time.monotonic() - self.step_start.pop(block.tool_use_id, time.monotonic())
         if msg is None:
             return
         full = "" if name in ("Read", "Edit", "MultiEdit", "Write", "NotebookEdit") else self.result_text(block).strip("\n")
         if full.strip() == msg.strip() or (not block.is_error and len(full.splitlines()) <= 4 and len(full) <= 720):
             full = ""  # ringkasannya sudah memuat semuanya
         self.hub.emit("tool_result", {"id": block.tool_use_id, "summary": msg, "error": bool(block.is_error),
+                                      "note": step_note(name, self.result_text(block), bool(block.is_error)),
+                                      "took": fmt_dur(secs) if secs >= 2 else "",
                                       "full": clip(full, 30000), "nested": nested})
 
     # --- pertanyaan (izin, rencana, pilihan) ---
     async def ask_web(self, kind: str, title: str, body: str = "", options: Any = (),
-                      reason: str | None = None) -> tuple[str | None, str]:
+                      reason: str | None = None, facts: dict[str, Any] | None = None) -> tuple[str | None, str]:
         """Tampilkan pertanyaan di browser dan tunggu jawabannya: (nilai pilihan atau None kalau dibatalkan, alasan)."""
         self.ask_seq += 1
         qid = f"q{self.ask_seq}"
         fut = asyncio.get_running_loop().create_future()
         self.waiters[qid] = fut
         opts = [{"value": o[0], "label": o[1], "note": o[2] if len(o) > 2 else ""} for o in options]
-        self.hub.emit("ask", {"id": qid, "kind": kind, "title": title, "body": body, "options": opts, "reason": reason})
+        self.hub.emit("ask", {"id": qid, "kind": kind, "title": title, "body": body, "options": opts, "reason": reason,
+                              **({"facts": facts} if facts else {})})
         if kind in ("permission", "plan"):
             phone_notify(self, "ask", T("Claude needs your permission.", "Claude butuh izinmu.") if kind == "permission"
                          else T("Claude's plan is waiting for your approval.", "Rencana Claude menunggu persetujuanmu."))
@@ -399,7 +435,9 @@ class WebUI(UI):
              ("always", T(f"Yes, and don't ask again for {rules or tool}", f"Ya, dan jangan tanya lagi untuk {rules or tool}"),
               note),
              ("no", T("No, and tell Claude what to do instead", "Tidak, dan beri tahu Claude harus bagaimana"))],
-            reason=T("Tell Claude what to do instead (optional)", "Kasih tahu Claude harus gimana (opsional)"))
+            reason=T("Tell Claude what to do instead (optional)", "Kasih tahu Claude harus gimana (opsional)"),
+            facts=permission_facts(self, tool, inp, ctx))
+        self.step_start[getattr(ctx, "tool_use_id", None) or ""] = time.monotonic()  # the time you took to answer isn't the step's
         return self.cancelled(T(f"{tool} permission", f"Izin {tool}")) if ans is None else self.permission_answer(tool, ans, suggestions, rules, why)
 
     async def ask_danger(self, cmd: str, why: str) -> tuple[bool, str]:
@@ -459,6 +497,9 @@ class WebUI(UI):
         g = self.goal
         return {
             "busy": self.working(), "working": working, "asking": bool(self.waiters),
+            # nothing special to report: the page then says itself what Claude is doing, from the step that is running
+            "stats": " · ".join(self.turn_stats()) if self.fg_active and not (
+                self.goal or self.waiting_bg or self.retry_text() or self.active_fg_agent()) else "",
             "mode": self.args.mode, "mode_label": MODE_LABEL.get(self.args.mode, self.args.mode), "model": self.args.model, "effort": self.args.effort or "",
             "cost": f"${self.cost_total:.4f}", "ctx": None if self.ctx_pct is None else round(self.ctx_pct),
             "goal": (f"🎯 {clip(oneline(g.condition), 60)} · {g.checks} {T('checks', 'cek')}"
@@ -472,6 +513,7 @@ class WebUI(UI):
             "limit": self.limit_label() if self.limit_at else "",
             "edits": edits_label(self),
             "sleeping": bool(getattr(self, "sleeping", False)), "stuck": self.stuck, "stuck_n": self.stuck_n,
+            "conn": self.conn_note,
         }
 
     async def show_turn_changes(self, files: list[dict[str, Any]]) -> None:

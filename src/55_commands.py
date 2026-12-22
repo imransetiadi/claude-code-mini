@@ -663,6 +663,7 @@ def build_options(ui: UI, resume_id: str | None = None, continue_last: bool = Fa
         # /rewind: simpan snapshot file + kirim balik uuid tiap prompt user
         enable_file_checkpointing=True,
         extra_args={"replay-user-messages": None},
+        env=plan_env(),
         stderr=on_cli_stderr,
     )
     kwargs["add_dirs"] = readable_dirs(ui)

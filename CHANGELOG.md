@@ -9,6 +9,37 @@ To release: bump `VERSION` in `src/00_bootstrap.py`, add a section here, run `py
 **Run workflow** at [Actions > release](https://github.com/imransetiadi/claude-code-mini/actions/workflows/release.yml).
 It checks that everything is in place and publishes the release with this section as its notes.
 
+## [1.8.0] - 2026-12-22
+
+The GUI shows what Claude is doing in plain words, and the pages you see most (the conversation, the history, the start page)
+were redone after using them for whole tasks on a computer and on a phone-sized screen.
+
+### Added
+
+- **Claude's plan** stays in view above the message box: `2 of 4`, a progress line and the part being worked on; click it for
+  the whole list. The Claude Code engine doesn't offer its plan tools to current models unless asked, so until now a plan
+  never appeared. They are switched on now, in the terminal too; `CLAUDE_CODE_ENABLE_TODO_TOOLS=0` switches them off. Claude
+  decides when a plan is useful.
+- **Syntax colors** in answers, in the changes of a step, in the **Changes** panel and in the file viewer, with the changed
+  words of a line marked. They follow the theme, and copying gives the same text as before.
+- **The start page knows your project**: the last three conversations and the changes that are not committed yet, each one
+  click away.
+- **Jumping between questions**: while you scroll through a long answer your question stays at the top; click it, use its
+  arrows, or press Alt+↑ / Alt+↓.
+
+### Changed
+
+- **One line per step instead of a card**: `Read prices.py 24 lines`, `Edited coupons.py +2 −1`, `Ran python3 -m unittest OK`.
+  When Claude goes on, the steps fold into one sentence (`Read 3 files, edited 2 files`). A click on a line shows its output
+  or change, a click on a file that was read opens it, and a step that failed stays in sight.
+- **A permission question stands under the step that needs it**, with the command or the change, and shrinks to one line once
+  you have answered. A step you refused says `not allowed` instead of `failed`.
+- **The line above the message box says what is happening** (`Running python3 -m unittest`) instead of a random word.
+- **The history fits about twice as many conversations**: one line each, with the time at the end. On a touch screen the
+  buttons are under **⋯**.
+- The line "Connected · model …" is no longer part of the conversation; it is under the dot at the bottom right.
+- On phones the bar under the message box takes one row.
+
 ## [1.7.0] - 2026-12-22
 
 Safer updates, an update button, backups that also move you to another computer, and formulas and diagrams without internet.
