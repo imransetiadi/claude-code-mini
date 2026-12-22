@@ -1,5 +1,5 @@
 # ---------- daftar & riwayat sesi lama ----------
-def session_infos(repo: Path, limit: int = 40) -> list[Any]:
+def session_infos(repo: Path, limit: int | None = 40) -> list[Any]:
     """Percakapan di folder ini (terbaru dulu), tanpa mencetak apa pun: [] kalau SDK terlalu lama atau gagal dibaca."""
     if list_sessions is None:
         return []
@@ -9,18 +9,40 @@ def session_infos(repo: Path, limit: int = 40) -> list[Any]:
         return []
 
 
+def find_session(repo: Path, sid: str) -> Any:
+    """One conversation of this folder by its id, however old it is; None when it isn't in this folder."""
+    if get_session_info is None:  # older SDK: only the newest ones can be looked up
+        return next((s for s in session_infos(repo, 500) if s.session_id == sid), None)
+    try:
+        return get_session_info(sid, directory=str(repo))
+    except Exception:
+        return None
+
+
+def history_page(repo: Path, limit: int, pins: list[str]) -> tuple[list[Any], bool]:
+    """The newest `limit` conversations of this folder (0 = all of them) plus every pinned one, however old it is, and
+    whether there are older ones left to load."""
+    infos = session_infos(repo, limit + 1 if limit else None)
+    more = bool(limit) and len(infos) > limit
+    if more:
+        infos = infos[:limit]
+        seen = {s.session_id for s in infos}
+        infos += [s for s in (find_session(repo, sid) for sid in pins if sid not in seen) if s is not None]
+    return infos, more
+
+
 def session_title(s: Any) -> str:
     return oneline(s.custom_title or s.summary or s.first_prompt or T("(untitled)", "(tanpa judul)"))
 
 
-def session_list(repo: Path, exclude: str | None = None) -> list[tuple[str, str]]:
+def session_list(repo: Path, exclude: str | None = None, limit: int = 20) -> list[tuple[str, str]]:
     """Percakapan lama di folder ini: [(session id, keterangan satu baris)], terbaru dulu."""
     if list_sessions is None:
         console.print(T("[red]The SDK is too old for /resume. Run: pip install -U claude-agent-sdk[/]",
                         "[red]SDK terlalu lama untuk /resume. Jalankan: pip install -U claude-agent-sdk[/]"))
         return []
     try:
-        sessions = [s for s in list_sessions(directory=str(repo), limit=20) if s.session_id != exclude]
+        sessions = [s for s in list_sessions(directory=str(repo), limit=limit) if s.session_id != exclude]
     except Exception as e:
         console.print(T(f"[red]Couldn't read the session list: {rich_escape(str(e))}[/]",
                         f"[red]Gagal membaca daftar sesi: {rich_escape(str(e))}[/]"))
@@ -36,7 +58,7 @@ def session_list(repo: Path, exclude: str | None = None) -> list[tuple[str, str]
 
 
 def pick_session(repo: Path, exclude: str | None = None) -> str | None:
-    sessions = session_list(repo, exclude)
+    sessions = session_list(repo, exclude, 200 if arrow_menu_ok() else 20)  # the arrow menu scrolls, a printed list doesn't
     if not sessions:
         return None
     console.print(T("[bold]Earlier conversations in this folder:[/]", "[bold]Percakapan lama di folder ini:[/]"))
@@ -83,7 +105,8 @@ def visible_user_text(text: str) -> str:
 def conversation_markdown(ui: UI, session_id: str) -> str:
     """Percakapan (dari file sesi Claude Code) sebagai Markdown: pesan user, jawaban Claude, dan tool yang dipakai."""
     msgs = get_session_messages(session_id, directory=str(ui.repo)) if get_session_messages else []
-    title = next((session_title(x) for x in session_infos(ui.repo) if x.session_id == session_id), "") or ui.repo.name
+    info = find_session(ui.repo, session_id)
+    title = (session_title(info) if info else "") or ui.repo.name
     out = [f"# {title}", "",
            T(f"*Exported from claude-code-mini · {datetime.now():%Y-%m-%d %H:%M} · folder `{ui.repo}` · "
              f"model {ui.args.model} · session `{session_id}`*",

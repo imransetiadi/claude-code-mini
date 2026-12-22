@@ -6,6 +6,7 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
     if not getattr(ui, "gui", False):
         with contextlib.suppress(ValueError):
             signal.signal(signal.SIGINT, signal.default_int_handler)
+    tell_settings_notes()
     client = ClaudeSDKClient(options=build_options(ui, resume_id, continue_last))
     reader: asyncio.Future | None = None
     watch: asyncio.Future | None = None

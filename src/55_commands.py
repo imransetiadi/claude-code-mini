@@ -188,7 +188,8 @@ async def rename_current(ui: UI, arg: str) -> None:
                         "[yellow]Belum ada percakapan untuk diberi nama: kirim pesan pertama dulu.[/]"))
         return
     if not title:
-        now = next((session_title(s) for s in session_infos(ui.repo, 200) if s.session_id == sid), "")
+        info = find_session(ui.repo, sid)
+        now = session_title(info) if info else ""
         console.print(T(f"This conversation's name: [bold]{rich_escape(now or '(none yet)')}[/]\n[dim]Change it with: "
                         "/rename <new title>[/]",
                         f"Nama percakapan ini: [bold]{rich_escape(now or '(belum ada)')}[/]\n[dim]Ganti dengan: "
@@ -228,6 +229,8 @@ async def handle_command(cmd: str, client: ClaudeSDKClient, ui: UI) -> Any:
     name, _, arg = cmd.partition(" ")
     name = COMMAND_ALIASES.get(name, name)
     handler = COMMANDS.get(name)
+    if handler is not None or name in ui.prompt.commands:
+        command_used(name, arg)
     if handler is not None:
         return await handler(client, ui, arg.strip())
     if name in ui.prompt.commands or (ui.repo / ".claude" / "commands" / f"{name[1:]}.md").exists():
@@ -266,15 +269,20 @@ async def cmd_stop(client: Any, ui: UI, arg: str) -> Any:
 @command("/help")
 async def cmd_help(client: Any, ui: UI, arg: str) -> Any:
     console.print(T("[bold]Commands:[/]", "[bold]Perintah:[/]"))
-    for c, desc in LOCAL_COMMANDS.items():
-        aliases = command_aliases(c)
-        also = T(f" [dim](also {', '.join(aliases)})[/]", f" [dim](juga {', '.join(aliases)})[/]") if aliases else ""
-        console.print(f"  [cyan]{c:<12}[/] {desc}{also}")
-    forwarded = sorted(c for c in ui.prompt.commands if c not in LOCAL_COMMANDS)
+    forwarded = []
+    for title, names in menu_groups(ui.prompt.commands):
+        own = [c for c in names if c in LOCAL_COMMANDS]
+        forwarded += [c for c in names if c not in LOCAL_COMMANDS]
+        if own:
+            console.print(f"  [bold dim]{title}[/]")
+        for c in own:
+            aliases = command_aliases(c)
+            also = T(f" [dim](also {', '.join(aliases)})[/]", f" [dim](juga {', '.join(aliases)})[/]") if aliases else ""
+            console.print(f"  [cyan]{c:<12}[/] {LOCAL_COMMANDS[c]}{also}")
     if forwarded:
         console.print(T("[bold]Claude Code / project commands[/] [dim](passed on to Claude)[/]:",
                         "[bold]Perintah Claude Code / proyek[/] [dim](diteruskan ke Claude)[/]:"))
-        console.print("  " + "  ".join(f"[cyan]{c}[/]" for c in forwarded))
+        console.print("  " + "  ".join(f"[cyan]{c}[/]" for c in sorted(forwarded)))
     console.print(GUI_SHORTCUTS_TEXT if getattr(ui, "gui", False) else SHORTCUTS_TEXT)
 
 
@@ -430,7 +438,7 @@ async def cmd_resume(client: Any, ui: UI, arg: str) -> Any:
         if sid == ui.session_id:
             console.print(T("[dim]That conversation is already open.[/]", "[dim]Percakapan itu sedang dibuka.[/]"))
             sid = None
-        elif sid not in {s.session_id for s in session_infos(ui.repo, 500)}:
+        elif find_session(ui.repo, sid) is None:
             console.print(T(f"[yellow]Conversation {rich_escape(clip(arg, 60))} isn't in this folder.[/]",
                             f"[yellow]Percakapan {rich_escape(clip(arg, 60))} tidak ada di folder ini.[/]"))
             sid = None
@@ -585,8 +593,7 @@ async def load_commands(client: ClaudeSDKClient, ui: UI) -> None:
     for c in info.get("commands", []) or []:
         cmd = command_name(c.get("name") if isinstance(c, dict) else c)
         if cmd:
-            desc = c.get("description", "") if isinstance(c, dict) else ""
-            ui.prompt.commands.setdefault(cmd, str(desc or ""))
+            ui.prompt.commands.from_engine(cmd, c if isinstance(c, dict) else {})
     await load_models(client, ui, info.get("models"))
 
 

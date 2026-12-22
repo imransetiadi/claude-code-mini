@@ -368,22 +368,48 @@ const icon = (name) => ICONS[name] || "";
 const EMOJI_LEAD = /^[\p{Extended_Pictographic}\u2190-\u21FF\u2300-\u23FF\u25A0-\u25FF\u2700-\u27BF\uFE0F\u200D]+\s*/u;  // emoji di awal teks dari server -> diganti ikon SVG
 const ICON_X = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg>';
 const ICON_TRASH = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,48H176V40a24,24,0,0,0-24-24H104A24,24,0,0,0,80,40v8H40a8,8,0,0,0,0,16h8V208a16,16,0,0,0,16,16H192a16,16,0,0,0,16-16V64h8a8,8,0,0,0,0-16ZM96,40a8,8,0,0,1,8-8h48a8,8,0,0,1,8,8v8H96Zm96,168H64V64H192ZM112,104v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Zm48,0v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Z"/></svg>';
-let sessItems = [];
+const SESS_PAGE = 60;
+let sessItems = [], sessLimit = SESS_PAGE, sessMore = false, sessLoading = false;  // sessLimit 0 = every conversation
 async function loadSessions() {
-  if (!sideOpen()) return;
-  const r = await post("sessions");
-  if (!r || !Array.isArray(r.items)) return;
-  sessCurrent = r.current || ""; sessItems = r.items;
+  if (!sideOpen()) return false;
+  const r = await post("sessions", { limit: sessLimit });
+  if (!r || !Array.isArray(r.items)) return false;
+  sessCurrent = r.current || ""; sessItems = r.items; sessMore = !!r.more;
   renderSessions();
+  return true;
+}
+async function olderSessions(all) {  // the bottom of the list, or a title search that must cover every conversation
+  if (sessLoading || !sessMore || !sideOpen()) return;
+  const before = sessLimit, byKey = document.activeElement && document.activeElement.id === "sessolder", shown = sessItems.length;
+  sessLoading = true; sessLimit = all ? 0 : sessLimit + SESS_PAGE;
+  const ok = await loadSessions();
+  sessLoading = false;
+  if (!ok) { sessLimit = before; return; }  // the button stays for another try
+  if (byKey) { const row = $("sessions").querySelectorAll(".sess .open")[shown]; if (row) row.focus({ preventScroll: true }); }
+  watchOlder();
+}
+const olderSeen = new IntersectionObserver((es) => { if (es.some(e => e.isIntersecting)) olderSessions(); }, { root: $("sessions"), rootMargin: "200px" });
+function watchOlder() {  // observing again also fires when the button is still in view after a page was added
+  const b = $("sessolder");
+  olderSeen.disconnect();
+  if (b) olderSeen.observe(b);
 }
 function renderSessions() {
   const nav = $("sessions"), q = $("sesssearch").value.trim().toLowerCase();
   if (nav.querySelector(".rename")) return;  // sedang mengetik nama baru
+  const at = nav.scrollTop, hadFocus = document.activeElement && document.activeElement.id === "sessolder";
+  drawSessions(nav, q);
+  nav.scrollTop = at;  // the list is drawn again after every turn: it stays where you scrolled to
+  if (hadFocus && $("sessolder")) $("sessolder").focus({ preventScroll: true });
+  if (q && sessMore) olderSessions(true);
+  watchOlder();
+}
+function drawSessions(nav, q) {
   nav.textContent = "";
   const items = q ? sessItems.filter(it => it.title.toLowerCase().includes(q)) : sessItems;
   const hits = q && sessHitsFor.toLowerCase() === q ? sessHits : [];  // cocok di isi pesan (dicari server)
   if (!items.length && !hits.length) {
-    nav.appendChild(mk("div", "sess-empty", q ? t("No matching conversations.", "Tidak ada percakapan yang cocok.") : t("No conversations in this folder yet.", "Belum ada percakapan di folder ini.")));
+    nav.appendChild(mk("div", "sess-empty", q && sessMore ? t("Searching…", "Mencari…") : q ? t("No matching conversations.", "Tidak ada percakapan yang cocok.") : t("No conversations in this folder yet.", "Belum ada percakapan di folder ini.")));
     return;
   }
   const pins = q ? [] : items.filter(it => it.pinned);
@@ -395,6 +421,11 @@ function renderSessions() {
     if (g && g !== last) { nav.appendChild(mk("div", "sess-group", g)); last = g; }
     nav.appendChild(sessRow(it));
   });
+  if (sessMore && !q) {
+    const b = mk("button", null, t("Show older conversations", "Tampilkan percakapan lama")); b.id = "sessolder"; b.type = "button";
+    b.onclick = () => olderSessions();
+    nav.appendChild(b);
+  }
   if (hits.length) { nav.appendChild(mk("div", "sess-group", t("In messages", "Di isi pesan"))); hits.forEach(h => nav.appendChild(hitRow(h))); }
 }
 function sessGroup(ts) {  // Hari ini / Kemarin / 7 hari terakhir / Lebih lama
@@ -460,7 +491,7 @@ async function deleteSession(it) {
   if (!confirm(t('Delete conversation "', 'Hapus percakapan "') + it.title
     + t('"?\n\nIt will be deleted permanently and can\'t be restored.', '"?\n\nPercakapan ini dihapus permanen dan tidak bisa dikembalikan.'))) return;
   const r = await post("delete", { id: it.id });
-  if (r.ok) { sessItems = sessItems.filter(x => x.id !== it.id); renderSessions(); toast(t("Conversation deleted", "Percakapan dihapus"), "ok"); }
+  if (r.ok) { draftWrite(it.id, ""); sessItems = sessItems.filter(x => x.id !== it.id); renderSessions(); toast(t("Conversation deleted", "Percakapan dihapus"), "ok"); }
   else toast(r.error || t("Could not delete", "Gagal menghapus"), "err");
 }
 function refreshSessions() { clearTimeout(sessTimer); sessTimer = setTimeout(loadSessions, 300); }
@@ -517,7 +548,7 @@ async function spawnConversation(resume) {
 }
 function goConversation(cmd, item) {
   const resume = cmd.startsWith("/resume ") ? cmd.slice(8).trim() : "";
-  const there = resume && st.slots.find(x => x.session === resume);
+  const there = resume && st.slots.find(x => x.session === resume && x.id !== st.slot);  // (this one's entry can be a second old)
   if (there) { switchSlot(there.id); if (!sideWide()) setSide(false, false); return; }  // sudah terbuka di percakapan lain
   if (st.busy || st.asking || st.tasks.length) {  // Claude sedang bekerja: buka percakapan paralel, jangan hentikan
     if (!sideWide()) setSide(false, false);
@@ -915,7 +946,10 @@ const H = {
     const b = bubbles.reverse().find(x => (x.textContent || "").startsWith((ev.text || "").slice(0, 40))) || bubbles[0];
     attachEdit(b, ev.uuid);
   },
-  prefill(ev) { input.value = ev.text || ""; autosize(); input.focus(); toast(t("Edit the message, then send it", "Ubah pesannya lalu kirim"), "pencil-simple"); },
+  prefill(ev) {  // /edit: the text of the message to change (an unsent one comes back from the drafts, not from the replay)
+    if (replaying) return;
+    input.value = ev.text || ""; autosize(); input.focus(); toast(t("Edit the message, then send it", "Ubah pesannya lalu kirim"), "pencil-simple");
+  },
   speak(ev) { st.speak = !!ev.on; if (!ev.on) stopSpeaking(); },
   notice(ev) { if (!replaying) { toast(ev.text, "info"); notify(ev.text, st.name || "claude-code-mini"); announce(ev.text); } },
   models(ev) { st.models = ev.models || {}; st.modelInfo = ev.model_info || {}; selects(); },
@@ -928,6 +962,8 @@ const H = {
     relabel();
   },
   reset(ev) {  // percakapan berganti: lembar baru, bukan lanjut di bawah percakapan sebelumnya
+    draftConv = sessCurrent = ev.session || "";  // the history knows at once too: the conversation just left can be clicked again
+    if (!replaying) useDraft(ev.kind !== "resume");  // text typed before "+ New" goes along to the new conversation
     switching(false); stopSpeaking();
     chat.textContent = ""; tools.clear(); asks.clear(); lastLog = null; steps = null; answers.length = 0; lastSpeaker = ""; lastUserText = "";
     if (ev.kind === "resume") {
@@ -1114,6 +1150,7 @@ const H = {
     if (st.busy && !s.busy && !s.asking) { notify(t("✓ Claude is done", "✓ Claude selesai"), st.name || "claude-code-mini"); if (!replaying) announce(t("Claude is done", "Claude selesai")); }
     chat.setAttribute("aria-busy", s.busy && !s.asking ? "true" : "false");
     st.session = s.session;
+    if (s.session && s.session !== draftConv) { draftConv = s.session; if (!replaying) useDraft(true); }  // a new conversation got its id
     const stuck = s.stuck ? s.stuck_n + " " + s.stuck : "";  // only this conversation stopped (e.g. its folder is gone)
     if (stuck !== (st.stuck || "")) {
       st.stuck = stuck;
@@ -1160,6 +1197,7 @@ const H = {
 function handle(ev) {
   if (ev.type === "hello") {
     if (ev.slot) st.slot = ev.slot;
+    st.repo = ev.repo || ""; draftConv = "";
     LANG = ev.lang === "id" ? "id" : "en";  // before anything is drawn
     st.langs = ev.langs || st.langs;
     switching(false);
@@ -1175,7 +1213,7 @@ function handle(ev) {
     title();
     return;
   }
-  if (ev.type === "ready") { replaying = false; return; }
+  if (ev.type === "ready") { replaying = false; useDraft(draftKey.startsWith("new:")); return; }
   if (ev.type !== "status") grew = performance.now();
   if (ev.seq) { if (ev.seq <= lastSeq) return; lastSeq = ev.seq; }
   if (!["draft", "status", "update", "copy", "models", "lang"].includes(ev.type)) dropDraft();
@@ -1334,7 +1372,43 @@ function choose(id, o) {
 }
 
 // ---------- kolom chat ----------
+// ---------- drafts: text that isn't sent yet stays with its conversation, also after a reload ----------
+// Kept in this browser only: {conversation id, or "new:<folder>:<slot>" before it has one: {t: text, at: time}}.
+const DRAFT_DAYS = 30, DRAFT_MAX = 40;
+let draftConv = "", draftKey = "", draftTimer = null, draftMem = {};  // draftKey "" = not known yet (page is loading)
+const draftKeyNow = () => draftConv || "new:" + (st.repo || "") + ":" + (st.slot || "");
+function draftsRead() {  // read again each time: another tab may have written its own
+  try {
+    const v = JSON.parse(localStorage.getItem("ccmini.drafts") || "{}");
+    if (v && typeof v === "object" && !Array.isArray(v)) draftMem = v;
+  } catch (e) { /* no storage: only in memory */ }
+  return draftMem;
+}
+function draftWrite(key, text) {
+  const all = draftsRead();
+  if (text.trim()) all[key] = { t: text, at: Date.now() }; else if (key in all) delete all[key]; else return;
+  const kept = Object.entries(all).filter(([, d]) => d && typeof d.t === "string" && d.at > Date.now() - DRAFT_DAYS * 864e5)
+    .sort((a, b) => b[1].at - a[1].at).slice(0, DRAFT_MAX);
+  draftMem = Object.fromEntries(kept);
+  try { localStorage.setItem("ccmini.drafts", JSON.stringify(draftMem)); } catch (e) { /* full or no storage */ }
+}
+function saveDraft() {
+  clearTimeout(draftTimer);
+  if (draftKey) draftWrite(draftKey, histIdx >= 0 ? "" : input.value);  // a sent message called back with ↑ isn't a draft
+}
+function useDraft(carry) {  // the page now shows another conversation; carry = what is in the box goes along
+  const key = draftKeyNow(), old = draftKey;
+  if (key === old) return;
+  saveDraft();
+  draftKey = key;
+  if (input.value.trim() && (carry || !old)) { if (old) draftWrite(old, ""); saveDraft(); return; }
+  const d = draftsRead()[key];
+  input.value = (d && d.t) || ""; histIdx = -1; autosize(); keyHint();
+}
+window.addEventListener("pagehide", saveDraft);
+
 function autosize() {
+  clearTimeout(draftTimer); draftTimer = setTimeout(saveDraft, 250);
   input.style.height = "auto";
   // tinggi pas dengan isi (tanpa +2), supaya tombol 40px di kiri-kanan berjarak sama ke tepi atas dan bawah
   const cap = window.innerHeight * 0.4, h = input.scrollHeight;
@@ -1448,6 +1522,7 @@ function selects() {
 }
 
 // saran /perintah dan @path
+let suggWord = "";  // the word the shown list is for
 let suggSaid = false;  // daftar saran diumumkan ke pembaca layar sekali saat muncul, tidak di tiap ketukan
 function hideSugg() { sugg.hidden = true; suggItems = []; suggSaid = false; input.removeAttribute("aria-activedescendant"); }
 const LASTWORD = /(?<!\S)(?:\\ |\S)*$/;  // the word before the cursor; "\ " is a space inside a file name
@@ -1458,18 +1533,23 @@ async function updateSugg() {
   if (!((word.startsWith("/") && before.trimStart() === word) || word.startsWith("@"))) { hideSugg(); return; }
   const r = await post("complete", { text: before });
   if (input.value.slice(0, input.selectionStart) !== before) return;  // sudah berubah lagi
-  suggItems = r.items || []; suggIdx = 0;
+  suggItems = r.items || []; suggIdx = 0; suggWord = word;
   if (!suggItems.length) { hideSugg(); return; }
   sugg.textContent = "";
+  let group = "";
   suggItems.forEach((it, i) => {
+    if (it.group && it.group !== group) {
+      const h = mk("div", "group", it.group); h.setAttribute("role", "presentation"); sugg.appendChild(h);
+      group = it.group;
+    }
     const d = mk("div", i === 0 ? "on" : null);
     d.id = "sugg-" + i; d.setAttribute("role", "option"); d.setAttribute("aria-selected", i === 0 ? "true" : "false");
     d.appendChild(mk("b", null, it.label));
-    if (it.meta) d.appendChild(mk("span", null, it.meta));
+    if (it.meta) { d.appendChild(mk("span", null, it.meta)); d.title = it.meta; }
     d.onmousedown = (e) => { e.preventDefault(); applySugg(it); };
     sugg.appendChild(d);
   });
-  sugg.hidden = false;
+  sugg.hidden = false; sugg.scrollTop = 0;
   input.setAttribute("aria-activedescendant", "sugg-0");
   if (!suggSaid) announce(t("Suggestions available: up and down arrows to move, Tab to accept, Escape to close",
     "Ada saran: panah atas bawah untuk pindah, Tab untuk memilih, Escape untuk menutup"));
@@ -1477,9 +1557,10 @@ async function updateSugg() {
 }
 function moveSugg(d) {
   suggIdx = (suggIdx + d + suggItems.length) % suggItems.length;
-  [...sugg.children].forEach((c, i) => { c.classList.toggle("on", i === suggIdx); c.setAttribute("aria-selected", i === suggIdx ? "true" : "false"); });
+  const rows = [...sugg.querySelectorAll('[role="option"]')];
+  rows.forEach((c, i) => { c.classList.toggle("on", i === suggIdx); c.setAttribute("aria-selected", i === suggIdx ? "true" : "false"); });
   input.setAttribute("aria-activedescendant", "sugg-" + suggIdx);
-  sugg.children[suggIdx].scrollIntoView({ block: "nearest" });
+  if (suggIdx === 0) sugg.scrollTop = 0; else rows[suggIdx].scrollIntoView({ block: "nearest" });  // the first one with its heading
 }
 function applySugg(it) {
   const pos = input.selectionStart, before = input.value.slice(0, pos), after = input.value.slice(pos);
@@ -1499,8 +1580,8 @@ input.addEventListener("keydown", (e) => {
     if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
       const it = suggItems[suggIdx];
       const word = (input.value.slice(0, input.selectionStart).match(LASTWORD) || [""])[0];
-      if (!it.label.startsWith(word)) hideSugg();  // saran sudah basi (ketikan lebih cepat dari jawabannya)
-      else if (!(e.key === "Enter" && word === it.label)) { e.preventDefault(); applySugg(it); return; }
+      if (word !== suggWord && !it.label.startsWith(word)) hideSugg();  // saran sudah basi (ketikan lebih cepat dari jawabannya)
+      else if (!(e.key === "Enter" && (word === it.label || word === it.alias))) { e.preventDefault(); applySugg(it); return; }
     }
     if (e.key === "Escape") { e.preventDefault(); hideSugg(); return; }
   }
@@ -1898,6 +1979,7 @@ const drafts = {}, slotPrev = {};
 function switchSlot(id) {
   if (!id || id === st.slot) return;
   drafts[st.slot] = input.value;  // ketikan yang belum dikirim tetap milik percakapannya
+  saveDraft(); draftKey = "";
   st.slot = id; closed = false;
   if (es) es.close();
   lastSeq = 0; replaying = true;
@@ -2449,7 +2531,7 @@ function palRoot() {
   Object.keys(THEMES).forEach(id => out.push(E(t("Theme: ", "Tema: ") + THEMES[id][0](), "", () => setTheme(id), "theme tema " + id)));
   (st.prompts || []).forEach(p => out.push(E("Prompt: " + p.name, p.description || clipText(p.prompt, 80), () => fillInput(p.prompt), "prompt saved simpanan")));
   actItems.forEach((a, i) => out.push(E(t("Run: ", "Jalankan: ") + a.name, a.command, () => sendCmd("/run " + (i + 1)), "action aksi run")));
-  pal.cmds.forEach(c => out.push(E(c.label, c.meta, () => fillInput(c.label + " "), "command perintah")));
+  pal.cmds.forEach(c => out.push(E(c.label, c.meta, () => fillInput(c.label + " "), "command perintah " + (c.group || ""))));
   sessItems.forEach(s => out.push(E(s.title, t("conversation · ", "percakapan · ") + s.when, () => goConversation("/resume " + s.id), "conversation percakapan resume")));
   return out;
 }

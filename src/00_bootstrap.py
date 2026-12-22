@@ -311,24 +311,86 @@ LANG_ALIASES = {"en": "en", "english": "en", "inggris": "en", "id": "id", "indon
 CONFIG_FILE = CONFIG_DIR / "config.json"
 
 
-def read_config() -> dict[str, Any]:
-    try:
-        import json
+SETTINGS_NOTES: list[str] = []  # damaged settings files that were set aside in this run (session() tells the user)
 
-        data = json.loads(CONFIG_FILE.read_text(encoding="utf-8-sig"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+
+def read_settings(path: Path) -> tuple[dict[str, Any], str]:
+    """A settings file (prefs.json, config.json) and what is wrong with it: "" (nothing, or no file yet), "damaged"
+    (not valid JSON) or "unreadable" (no permission, a disk error)."""
+    for attempt in range(3):
+        try:
+            raw = path.read_bytes()
+            break
+        except FileNotFoundError:
+            return {}, ""
+        except OSError:  # Windows: another claude-code-mini is replacing the file right now
+            if attempt == 2:
+                return {}, "unreadable"
+            time.sleep(0.02)
+    try:
+        data = json.loads(raw.decode("utf-8-sig"))
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        return data, ""
+    return {}, "damaged" if raw.strip() else ""
+
+
+def set_aside(path: Path) -> Path | None:
+    """Keep a damaged settings file under another name, so that starting over doesn't destroy what was in it."""
+    path = path.resolve()
+    kept = path.with_name(f"{path.stem}.damaged-{time.strftime('%Y%m%d-%H%M%S')}{path.suffix}")
+    try:
+        os.replace(path, kept)
+    except OSError:
+        return None
+    SETTINGS_NOTES.append(T(f"{tilde(path)} was damaged, so your saved settings couldn't be read. The old file is kept as "
+                            f"{kept.name}; fix it and rename it back, or set things again.",
+                            f"{tilde(path)} rusak, jadi setelan tersimpanmu tidak bisa dibaca. File lamanya disimpan sebagai "
+                            f"{kept.name}; perbaiki lalu ganti namanya kembali, atau atur ulang setelannya."))
+    return kept
+
+
+_SETTINGS_LOCK = threading.Lock()
+
+
+def write_settings(path: Path, changes: dict[str, Any]) -> None:
+    """Change some keys of a settings file. The new file replaces the old one in one step, so a crash or a full disk
+    never leaves half a file; a file that can't be read is never overwritten."""
+    with _SETTINGS_LOCK:
+        _write_settings(path, changes)
+
+
+def _write_settings(path: Path, changes: dict[str, Any]) -> None:
+    data, problem = read_settings(path)
+    if problem == "unreadable" or (problem == "damaged" and set_aside(path) is None):
+        raise OSError(T(f"can't read {path}", f"{path} tidak bisa dibaca"))
+    path = path.resolve()  # a link (dotfiles) stays a link
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.new")
+    try:
+        # for this user only: prefs.json can hold a notification address with a token in it
+        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+            f.write(json.dumps({**data, **changes}, indent=2) + "\n")
+        for attempt in range(5):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:  # Windows: another process has the file open for a moment
+                if attempt == 4:
+                    raise
+                time.sleep(0.05)
+    finally:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+
+
+def read_config() -> dict[str, Any]:
+    return read_settings(CONFIG_FILE)[0]
 
 
 def write_config(**changes: Any) -> None:
-    import json
-
-    data = {**read_config(), **changes}
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = CONFIG_FILE.with_name(".config.json.new")
-    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, CONFIG_FILE)
+    write_settings(CONFIG_FILE, changes)
 
 
 def lang_code(value: Any) -> str | None:
@@ -1219,6 +1281,18 @@ def doctor() -> None:
                           "belum terpasang (opsional; /rewind dan info branch butuh git)"),
             "winget install -e --id Git.Git" if WINDOWS else
             ("xcode-select --install" if sys.platform == "darwin" else "sudo apt install -y git"))
+    broken = [p for p in (CONFIG_DIR / "prefs.json", CONFIG_FILE) if read_settings(p)[1]]
+    kept = sorted(CONFIG_DIR.glob("*.damaged-*.json"))
+    if broken:
+        row("!", T("Settings", "Setelan"), T(f"can't read {', '.join(tilde(p) for p in broken)}",
+                                             f"{', '.join(tilde(p) for p in broken)} tidak bisa dibaca"),
+            T("fix the JSON in it; the next start otherwise keeps it under another name and begins with default settings",
+              "perbaiki JSON-nya; kalau tidak, start berikutnya menyimpannya dengan nama lain dan memakai setelan bawaan"))
+    elif kept:
+        row("!", T("Settings", "Setelan"), T(f"a damaged file was set aside: {tilde(kept[-1])}",
+                                             f"ada file rusak yang disisihkan: {tilde(kept[-1])}"),
+            T("copy what you still need from it into the current file, then delete it",
+              "salin yang masih perlu ke file yang sekarang, lalu hapus"))
     logs = sorted(LOG_DIR.glob("claude-code-mini.log*")) if LOG_DIR.is_dir() else []
     if os.environ.get("CCMINI_NO_LOG"):
         row("✓", "Log", T("disabled (CCMINI_NO_LOG)", "dimatikan (CCMINI_NO_LOG)"))

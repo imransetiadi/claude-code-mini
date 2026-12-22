@@ -132,6 +132,8 @@ def choose_menu(lines: list[Any], prompt: str, multi: bool = False, default: int
         for i, line in enumerate(lines):
             t = line.copy() if isinstance(line, Text) else Text.from_markup(str(line))
             chosen = (i in checked) if multi else (str(i + 1) == shown)
+            if n > 20 and not chosen:  # a long list that scrolled: only the choice stays on the screen
+                continue
             console.print(Text.assemble(("❯ " if chosen else "  ", "bold cyan")) + t, style="bold cyan" if chosen else "")
         console.print(Text.from_markup(prompt) + Text(shown, style="bold"))
 
@@ -333,10 +335,8 @@ class Completions(Completer):
         before = document.text_before_cursor
         word = LAST_WORD.search(before).group(0)  # type: ignore[union-attr]
         if word.startswith("/") and before.lstrip() == word:
-            for c in sorted(self.prompt.commands):
-                if c.startswith(word):
-                    yield Completion(c + " ", start_position=-len(word), display=c,
-                                     display_meta=clip(LOCAL_COMMANDS.get(c) or self.prompt.commands.get(c) or "", 70))
+            for it in menu_items(self.prompt.commands, word):
+                yield Completion(it["name"] + " ", start_position=-len(word), display=it["name"], display_meta=clip_words(it["meta"], 90))
         elif word.startswith("@"):
             try:
                 matches = self.prompt.path_matches(word)
@@ -355,7 +355,7 @@ class PromptInput:
     def __init__(self, ui: "UI"):
         self.ui = ui
         self.repo = ui.repo
-        self.commands: dict[str, str] = dict(LOCAL_COMMANDS)
+        self.commands = CommandTable(LOCAL_COMMANDS)
         self.session: PromptSession | None = None
         self.interactive = is_terminal(sys.stdin) and is_terminal(sys.stdout)
         self.queue: deque[str] = deque()  # ketikan saat Claude bekerja yang menunggu giliran selesai (/perintah, !command, …)
@@ -410,8 +410,11 @@ class PromptInput:
                 return
             if state and is_cmd and state.current_completion is None and state.completions:
                 typed = buf.text.strip()
-                if len(state.completions) == 1:
-                    buf.apply_completion(state.completions[0])  # "/cont" + Enter -> /context
+                starts = [c for c in state.completions if c.text.startswith(typed)]  # the rest only contains what was typed
+                if typed in COMMAND_ALIASES:
+                    pass  # another name of a command: runs as it is
+                elif len(starts) == 1:
+                    buf.apply_completion(starts[0])  # "/cont" + Enter -> /context
                 elif typed not in self.commands:
                     return  # "/c" cocok dengan /clear, /compact, /cost, …: pilih dulu dari menunya (Tab)
             if ui.busy():  # Claude sedang bekerja: prompt tetap aktif, pesan dikirim / diantrekan dari sini

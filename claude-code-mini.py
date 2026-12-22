@@ -311,24 +311,86 @@ LANG_ALIASES = {"en": "en", "english": "en", "inggris": "en", "id": "id", "indon
 CONFIG_FILE = CONFIG_DIR / "config.json"
 
 
-def read_config() -> dict[str, Any]:
-    try:
-        import json
+SETTINGS_NOTES: list[str] = []  # damaged settings files that were set aside in this run (session() tells the user)
 
-        data = json.loads(CONFIG_FILE.read_text(encoding="utf-8-sig"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+
+def read_settings(path: Path) -> tuple[dict[str, Any], str]:
+    """A settings file (prefs.json, config.json) and what is wrong with it: "" (nothing, or no file yet), "damaged"
+    (not valid JSON) or "unreadable" (no permission, a disk error)."""
+    for attempt in range(3):
+        try:
+            raw = path.read_bytes()
+            break
+        except FileNotFoundError:
+            return {}, ""
+        except OSError:  # Windows: another claude-code-mini is replacing the file right now
+            if attempt == 2:
+                return {}, "unreadable"
+            time.sleep(0.02)
+    try:
+        data = json.loads(raw.decode("utf-8-sig"))
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        return data, ""
+    return {}, "damaged" if raw.strip() else ""
+
+
+def set_aside(path: Path) -> Path | None:
+    """Keep a damaged settings file under another name, so that starting over doesn't destroy what was in it."""
+    path = path.resolve()
+    kept = path.with_name(f"{path.stem}.damaged-{time.strftime('%Y%m%d-%H%M%S')}{path.suffix}")
+    try:
+        os.replace(path, kept)
+    except OSError:
+        return None
+    SETTINGS_NOTES.append(T(f"{tilde(path)} was damaged, so your saved settings couldn't be read. The old file is kept as "
+                            f"{kept.name}; fix it and rename it back, or set things again.",
+                            f"{tilde(path)} rusak, jadi setelan tersimpanmu tidak bisa dibaca. File lamanya disimpan sebagai "
+                            f"{kept.name}; perbaiki lalu ganti namanya kembali, atau atur ulang setelannya."))
+    return kept
+
+
+_SETTINGS_LOCK = threading.Lock()
+
+
+def write_settings(path: Path, changes: dict[str, Any]) -> None:
+    """Change some keys of a settings file. The new file replaces the old one in one step, so a crash or a full disk
+    never leaves half a file; a file that can't be read is never overwritten."""
+    with _SETTINGS_LOCK:
+        _write_settings(path, changes)
+
+
+def _write_settings(path: Path, changes: dict[str, Any]) -> None:
+    data, problem = read_settings(path)
+    if problem == "unreadable" or (problem == "damaged" and set_aside(path) is None):
+        raise OSError(T(f"can't read {path}", f"{path} tidak bisa dibaca"))
+    path = path.resolve()  # a link (dotfiles) stays a link
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.new")
+    try:
+        # for this user only: prefs.json can hold a notification address with a token in it
+        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+            f.write(json.dumps({**data, **changes}, indent=2) + "\n")
+        for attempt in range(5):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:  # Windows: another process has the file open for a moment
+                if attempt == 4:
+                    raise
+                time.sleep(0.05)
+    finally:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+
+
+def read_config() -> dict[str, Any]:
+    return read_settings(CONFIG_FILE)[0]
 
 
 def write_config(**changes: Any) -> None:
-    import json
-
-    data = {**read_config(), **changes}
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = CONFIG_FILE.with_name(".config.json.new")
-    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, CONFIG_FILE)
+    write_settings(CONFIG_FILE, changes)
 
 
 def lang_code(value: Any) -> str | None:
@@ -1219,6 +1281,18 @@ def doctor() -> None:
                           "belum terpasang (opsional; /rewind dan info branch butuh git)"),
             "winget install -e --id Git.Git" if WINDOWS else
             ("xcode-select --install" if sys.platform == "darwin" else "sudo apt install -y git"))
+    broken = [p for p in (CONFIG_DIR / "prefs.json", CONFIG_FILE) if read_settings(p)[1]]
+    kept = sorted(CONFIG_DIR.glob("*.damaged-*.json"))
+    if broken:
+        row("!", T("Settings", "Setelan"), T(f"can't read {', '.join(tilde(p) for p in broken)}",
+                                             f"{', '.join(tilde(p) for p in broken)} tidak bisa dibaca"),
+            T("fix the JSON in it; the next start otherwise keeps it under another name and begins with default settings",
+              "perbaiki JSON-nya; kalau tidak, start berikutnya menyimpannya dengan nama lain dan memakai setelan bawaan"))
+    elif kept:
+        row("!", T("Settings", "Setelan"), T(f"a damaged file was set aside: {tilde(kept[-1])}",
+                                             f"ada file rusak yang disisihkan: {tilde(kept[-1])}"),
+            T("copy what you still need from it into the current file, then delete it",
+              "salin yang masih perlu ke file yang sekarang, lalu hapus"))
     logs = sorted(LOG_DIR.glob("claude-code-mini.log*")) if LOG_DIR.is_dir() else []
     if os.environ.get("CCMINI_NO_LOG"):
         row("✓", "Log", T("disabled (CCMINI_NO_LOG)", "dimatikan (CCMINI_NO_LOG)"))
@@ -2298,6 +2372,10 @@ try:
 except ImportError:
     get_session_messages = list_sessions = None  # type: ignore[assignment]
 try:
+    from claude_agent_sdk import get_session_info
+except ImportError:
+    get_session_info = None  # type: ignore[assignment]
+try:
     from claude_agent_sdk import delete_session, rename_session
 except ImportError:
     delete_session = rename_session = None  # type: ignore[assignment]
@@ -2748,7 +2826,7 @@ def _texts_commands() -> None:
 
 
 # Nama lain untuk perintah lokal (ditampilkan di /help, tidak ikut di daftar Tab supaya menunya tetap pendek).
-COMMAND_ALIASES = {"/quit": "/exit", "/kill": "/stop", "/parallel": "/paralel", "/bahasa": "/language", "/lang": "/language"}
+COMMAND_ALIASES = {"/quit": "/exit", "/new": "/clear", "/kill": "/stop", "/parallel": "/paralel", "/bahasa": "/language", "/lang": "/language"}
 
 # Kata yang diterima Claude Code untuk membatalkan goal (+ padanan Indonesia yang kita ubah ke "clear").
 GOAL_CLEAR_WORDS = {"clear", "stop", "off", "reset", "none", "cancel"}
@@ -3111,19 +3189,26 @@ PREFS_FILE = CONFIG_DIR / "prefs.json"
 
 
 def load_prefs() -> dict[str, Any]:
-    try:
-        data = json.loads(PREFS_FILE.read_text(encoding="utf-8-sig"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    return read_settings(PREFS_FILE)[0]
 
 
 def save_pref(key: str, value: Any) -> None:
-    data = load_prefs()
-    data[key] = value
-    with contextlib.suppress(OSError):
-        PREFS_FILE.parent.mkdir(parents=True, exist_ok=True)
-        PREFS_FILE.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    try:
+        write_settings(PREFS_FILE, {key: value})
+    except OSError as e:
+        LOG.warning("prefs.json tidak bisa ditulis: %s", e)
+
+
+def check_settings() -> None:
+    """At the start: a damaged settings file is set aside before anything is saved over it."""
+    for path in (PREFS_FILE, CONFIG_FILE):
+        if read_settings(path)[1] == "damaged":
+            set_aside(path)
+
+
+def tell_settings_notes() -> None:
+    while SETTINGS_NOTES:
+        console.print(f"[yellow]⚠ {rich_escape(SETTINGS_NOTES.pop(0))}[/]")
 
 
 # "dontAsk" and "plan" belong to one task, and no-permission mode must be asked for every time: these aren't remembered.
@@ -3620,6 +3705,8 @@ def choose_menu(lines: list[Any], prompt: str, multi: bool = False, default: int
         for i, line in enumerate(lines):
             t = line.copy() if isinstance(line, Text) else Text.from_markup(str(line))
             chosen = (i in checked) if multi else (str(i + 1) == shown)
+            if n > 20 and not chosen:  # a long list that scrolled: only the choice stays on the screen
+                continue
             console.print(Text.assemble(("❯ " if chosen else "  ", "bold cyan")) + t, style="bold cyan" if chosen else "")
         console.print(Text.from_markup(prompt) + Text(shown, style="bold"))
 
@@ -3821,10 +3908,8 @@ class Completions(Completer):
         before = document.text_before_cursor
         word = LAST_WORD.search(before).group(0)  # type: ignore[union-attr]
         if word.startswith("/") and before.lstrip() == word:
-            for c in sorted(self.prompt.commands):
-                if c.startswith(word):
-                    yield Completion(c + " ", start_position=-len(word), display=c,
-                                     display_meta=clip(LOCAL_COMMANDS.get(c) or self.prompt.commands.get(c) or "", 70))
+            for it in menu_items(self.prompt.commands, word):
+                yield Completion(it["name"] + " ", start_position=-len(word), display=it["name"], display_meta=clip_words(it["meta"], 90))
         elif word.startswith("@"):
             try:
                 matches = self.prompt.path_matches(word)
@@ -3843,7 +3928,7 @@ class PromptInput:
     def __init__(self, ui: "UI"):
         self.ui = ui
         self.repo = ui.repo
-        self.commands: dict[str, str] = dict(LOCAL_COMMANDS)
+        self.commands = CommandTable(LOCAL_COMMANDS)
         self.session: PromptSession | None = None
         self.interactive = is_terminal(sys.stdin) and is_terminal(sys.stdout)
         self.queue: deque[str] = deque()  # ketikan saat Claude bekerja yang menunggu giliran selesai (/perintah, !command, …)
@@ -3898,8 +3983,11 @@ class PromptInput:
                 return
             if state and is_cmd and state.current_completion is None and state.completions:
                 typed = buf.text.strip()
-                if len(state.completions) == 1:
-                    buf.apply_completion(state.completions[0])  # "/cont" + Enter -> /context
+                starts = [c for c in state.completions if c.text.startswith(typed)]  # the rest only contains what was typed
+                if typed in COMMAND_ALIASES:
+                    pass  # another name of a command: runs as it is
+                elif len(starts) == 1:
+                    buf.apply_completion(starts[0])  # "/cont" + Enter -> /context
                 elif typed not in self.commands:
                     return  # "/c" cocok dengan /clear, /compact, /cost, …: pilih dulu dari menunya (Tab)
             if ui.busy():  # Claude sedang bekerja: prompt tetap aktif, pesan dikirim / diantrekan dari sini
@@ -4086,6 +4174,137 @@ class PromptInput:
             self.ticker = None
 
 
+# ---------------------------------------------------------------- menu "/": urutan, kelompok, dan yang disembunyikan
+MENU_ORDER: list[tuple[str, tuple[str, ...]]] = [  # every command of LOCAL_COMMANDS is in here once (unit test MN1)
+    ("talk", ("/clear", "/resume", "/btw", "/goal", "/edit", "/rewind", "/fork", "/copy", "/export", "/search", "/rename",
+              "/prompts", "/catchup", "/context", "/compact", "/recap")),
+    ("git", ("/diff", "/commit", "/pr", "/issue", "/autoreview", "/run", "/worktree", "/code-review", "/security-review",
+             "/verify", "/simplify")),
+    ("side", ("/paralel", "/tasks", "/stop", "/queue", "/compare", "/loop", "/batch", "/deep-research")),
+    ("model", ("/model", "/effort", "/mode", "/permissions", "/allow", "/add-dir", "/guard", "/fast", "/advisor",
+               "/fewer-permission-prompts")),
+    ("cost", ("/cost", "/status", "/budget", "/limit", "/wrapped", "/usage", "/insights")),
+    ("settings", ("/help", "/language", "/notify", "/poke", "/memory", "/mcp", "/speak", "/statusline", "/vim", "/init",
+                  "/exit")),
+]
+MENU_COMMON = ("/clear", "/model", "/resume", "/diff", "/commit", "/compact", "/goal", "/help")  # until yours are known
+MENU_HIDDEN = {"/agents", "/heapdump", "/workflow-launch-exec"}  # removed, for its developers, started by a server only
+MENU_HALF_LIFE = 14 * 86400  # what you used two weeks ago counts half
+_SESSION_ID = re.compile(r"[0-9a-fA-F-]{32,}")
+
+
+@localized
+def _texts_menu() -> None:
+    global MENU_TITLES
+    MENU_TITLES = {
+        "often": T("Often used", "Sering dipakai"),
+        "talk": T("Conversation", "Percakapan"),
+        "git": T("Changes and Git", "Perubahan dan Git"),
+        "side": T("Side by side", "Kerja bersamaan"),
+        "model": T("Model and permissions", "Model dan izin"),
+        "cost": T("Cost and status", "Biaya dan status"),
+        "settings": T("Settings", "Pengaturan"),
+        "project": T("Project commands and skills", "Perintah proyek dan skill"),
+        "engine": T("More from Claude Code", "Lainnya dari Claude Code"),
+    }
+
+
+class CommandTable(dict):  # type: ignore[type-arg]
+    """{"/name": description}; also knows which commands come with the Claude Code engine and which stay out of menus."""
+
+    def __init__(self, *args: Any) -> None:
+        super().__init__(*args)
+        self.builtin: set[str] = set()
+        self.hidden: set[str] = set()
+
+    def from_engine(self, name: str, info: dict[str, Any]) -> None:
+        """One entry of the engine's command list. The short menu text wins: some skills describe themselves to Claude in
+        a whole paragraph."""
+        desc = oneline(str(info.get("description") or ""))
+        if info.get("builtin"):
+            self.builtin.add(name)
+        if desc.lower().startswith("(removed)"):
+            self.hidden.add(name)
+        if not self.get(name):
+            self[name] = oneline(str(info.get("menuDescription") or "")) or desc
+
+
+def command_used(name: str, arg: str = "") -> None:
+    """Remember that a command was used, for the order of the menu. A click on a conversation in the GUI is a
+    "/resume <id>" too, that one doesn't count."""
+    if _SESSION_ID.fullmatch(arg.strip()):
+        return
+    now, used = time.time(), command_scores()
+    used[name] = used.get(name, 0.0) + 1.0
+    best = sorted(used.items(), key=lambda kv: -kv[1])[:40]
+    with contextlib.suppress(OSError):
+        save_pref("commands_used", {k: [round(v, 3), int(now)] for k, v in best})
+
+
+def command_scores() -> dict[str, float]:
+    raw, now = load_prefs().get("commands_used"), time.time()
+    out: dict[str, float] = {}
+    for name, v in (raw.items() if isinstance(raw, dict) else ()):
+        with contextlib.suppress(TypeError, ValueError, IndexError, KeyError, OverflowError):
+            out[str(name)] = float(v[0]) * 0.5 ** (max(0.0, now - float(v[1])) / MENU_HALF_LIFE)
+    return out
+
+
+def split_usage(desc: str) -> tuple[str, str]:
+    """"spending limits ( /budget day 5 )" -> ("spending limits", "/budget day 5")."""
+    m = re.search(r"\s*\((?=[ /])\s*([^()]*?)\s*\)$", desc)
+    return (desc[:m.start()], m.group(1)) if m else (desc, "")
+
+
+def clip_words(text: str, width: int) -> str:
+    """clip() that ends at a word."""
+    if len(text) <= width:
+        return text
+    cut = text[: width - 1]
+    head = cut.rsplit(" ", 1)[0].rstrip(" ,;:.·(-") if " " in cut else cut
+    return (head if len(head) > width // 2 else cut) + "…"
+
+
+def menu_groups(commands: dict[str, str]) -> list[tuple[str, list[str]]]:
+    """[(title, [command, ...])]: every command that belongs in a menu, once, in a fixed order."""
+    hidden = MENU_HIDDEN | getattr(commands, "hidden", set())
+    left = {c for c in commands if c not in hidden}
+    out = []
+    for key, names in MENU_ORDER:
+        here = [c for c in names if c in left]
+        left -= set(here)
+        out.append((MENU_TITLES[key], here))
+    builtin = getattr(commands, "builtin", set())
+    out.append((MENU_TITLES["project"], sorted(c for c in left if c not in builtin)))
+    out.append((MENU_TITLES["engine"], sorted(c for c in left if c in builtin)))
+    return [(title, names) for title, names in out if names]
+
+
+def menu_items(commands: dict[str, str], word: str) -> list[dict[str, str]]:
+    """What the "/" menu shows for the typed word: [{name, meta, group, alias}]. Only "/": what you use often, then
+    everything by group. More letters: names that start with them, then names (or other names) that contain them."""
+    groups = menu_groups(commands)
+    order = [c for _, names in groups for c in names]
+    scores = command_scores()
+
+    def item(c: str, group: str = "", alias: str = "", usage: bool = False) -> dict[str, str]:
+        text, how = split_usage(commands.get(c) or "")
+        return {"name": c, "meta": f"{text} · {how}" if usage and how and not text.endswith(how) else text, "group": group, "alias": alias}
+
+    if word == "/":
+        used = sorted((c for c in order if scores.get(c, 0) >= 0.3), key=lambda c: -scores[c])[:8]
+        often = used + [c for c in MENU_COMMON if c in order and c not in used][: 8 - len(used)]
+        return ([item(c, MENU_TITLES["often"]) for c in often]
+                + [item(c, title) for title, names in groups for c in names if c not in often])
+    typed = word.lower()
+    rank = {c: (c != typed, -scores.get(c, 0), i) for i, c in enumerate(order)}
+    starts = sorted((c for c in order if c.lower().startswith(typed)), key=lambda c: rank[c])
+    aliases = {target: a for a, target in COMMAND_ALIASES.items() if a.startswith(typed) and target in rank}
+    if typed in COMMAND_ALIASES:
+        aliases[COMMAND_ALIASES[typed]] = typed
+    inside = [c for c in order if len(typed) > 2 and typed[1:] in c.lower()]
+    names = list(dict.fromkeys(starts + sorted(aliases, key=lambda c: (aliases[c] != typed, rank[c])) + inside))
+    return [item(c, alias=aliases.get(c, ""), usage=len(names) == 1 or c == typed) for c in names]
 class UIViewMixin:
     """Bagian UI: format tampilan tool (diff, todo, ringkasan hasil), tampilan pesan, dan event tugas background.
     Digabung ke class UI (30_ui.py); WebUI menimpa sebagian method-nya untuk browser."""
@@ -6512,7 +6731,7 @@ def vim_insert_mode() -> bool | None:
 
 
 # ---------- daftar & riwayat sesi lama ----------
-def session_infos(repo: Path, limit: int = 40) -> list[Any]:
+def session_infos(repo: Path, limit: int | None = 40) -> list[Any]:
     """Percakapan di folder ini (terbaru dulu), tanpa mencetak apa pun: [] kalau SDK terlalu lama atau gagal dibaca."""
     if list_sessions is None:
         return []
@@ -6522,18 +6741,40 @@ def session_infos(repo: Path, limit: int = 40) -> list[Any]:
         return []
 
 
+def find_session(repo: Path, sid: str) -> Any:
+    """One conversation of this folder by its id, however old it is; None when it isn't in this folder."""
+    if get_session_info is None:  # older SDK: only the newest ones can be looked up
+        return next((s for s in session_infos(repo, 500) if s.session_id == sid), None)
+    try:
+        return get_session_info(sid, directory=str(repo))
+    except Exception:
+        return None
+
+
+def history_page(repo: Path, limit: int, pins: list[str]) -> tuple[list[Any], bool]:
+    """The newest `limit` conversations of this folder (0 = all of them) plus every pinned one, however old it is, and
+    whether there are older ones left to load."""
+    infos = session_infos(repo, limit + 1 if limit else None)
+    more = bool(limit) and len(infos) > limit
+    if more:
+        infos = infos[:limit]
+        seen = {s.session_id for s in infos}
+        infos += [s for s in (find_session(repo, sid) for sid in pins if sid not in seen) if s is not None]
+    return infos, more
+
+
 def session_title(s: Any) -> str:
     return oneline(s.custom_title or s.summary or s.first_prompt or T("(untitled)", "(tanpa judul)"))
 
 
-def session_list(repo: Path, exclude: str | None = None) -> list[tuple[str, str]]:
+def session_list(repo: Path, exclude: str | None = None, limit: int = 20) -> list[tuple[str, str]]:
     """Percakapan lama di folder ini: [(session id, keterangan satu baris)], terbaru dulu."""
     if list_sessions is None:
         console.print(T("[red]The SDK is too old for /resume. Run: pip install -U claude-agent-sdk[/]",
                         "[red]SDK terlalu lama untuk /resume. Jalankan: pip install -U claude-agent-sdk[/]"))
         return []
     try:
-        sessions = [s for s in list_sessions(directory=str(repo), limit=20) if s.session_id != exclude]
+        sessions = [s for s in list_sessions(directory=str(repo), limit=limit) if s.session_id != exclude]
     except Exception as e:
         console.print(T(f"[red]Couldn't read the session list: {rich_escape(str(e))}[/]",
                         f"[red]Gagal membaca daftar sesi: {rich_escape(str(e))}[/]"))
@@ -6549,7 +6790,7 @@ def session_list(repo: Path, exclude: str | None = None) -> list[tuple[str, str]
 
 
 def pick_session(repo: Path, exclude: str | None = None) -> str | None:
-    sessions = session_list(repo, exclude)
+    sessions = session_list(repo, exclude, 200 if arrow_menu_ok() else 20)  # the arrow menu scrolls, a printed list doesn't
     if not sessions:
         return None
     console.print(T("[bold]Earlier conversations in this folder:[/]", "[bold]Percakapan lama di folder ini:[/]"))
@@ -6596,7 +6837,8 @@ def visible_user_text(text: str) -> str:
 def conversation_markdown(ui: UI, session_id: str) -> str:
     """Percakapan (dari file sesi Claude Code) sebagai Markdown: pesan user, jawaban Claude, dan tool yang dipakai."""
     msgs = get_session_messages(session_id, directory=str(ui.repo)) if get_session_messages else []
-    title = next((session_title(x) for x in session_infos(ui.repo) if x.session_id == session_id), "") or ui.repo.name
+    info = find_session(ui.repo, session_id)
+    title = (session_title(info) if info else "") or ui.repo.name
     out = [f"# {title}", "",
            T(f"*Exported from claude-code-mini · {datetime.now():%Y-%m-%d %H:%M} · folder `{ui.repo}` · "
              f"model {ui.args.model} · session `{session_id}`*",
@@ -7864,8 +8106,6 @@ def notify_command(ui: Any, arg: str) -> None:
                         "[yellow]E-mail perlu server SMTP:[/] atur CCMINI_SMTP_URL, mis. "
                         "smtps://kamu%40gmail.com:app-password@smtp.gmail.com:465 [dim](tetap disimpan; /notify test setelah diatur)[/]"))
     save_pref("notify_url", word)
-    with contextlib.suppress(OSError):
-        PREFS_FILE.chmod(0o600)  # alamatnya memuat topik / token: hanya pemiliknya yang boleh membaca
     console.print(T(f"[green]✓ Phone notifications go to {rich_escape(notify_label(word))}.[/] [dim]Try it: /notify test[/]",
                     f"[green]✓ Notifikasi ponsel dikirim ke {rich_escape(notify_label(word))}.[/] [dim]Coba: /notify test[/]"))
     if word.lower().startswith("http://"):
@@ -9503,7 +9743,8 @@ async def rename_current(ui: UI, arg: str) -> None:
                         "[yellow]Belum ada percakapan untuk diberi nama: kirim pesan pertama dulu.[/]"))
         return
     if not title:
-        now = next((session_title(s) for s in session_infos(ui.repo, 200) if s.session_id == sid), "")
+        info = find_session(ui.repo, sid)
+        now = session_title(info) if info else ""
         console.print(T(f"This conversation's name: [bold]{rich_escape(now or '(none yet)')}[/]\n[dim]Change it with: "
                         "/rename <new title>[/]",
                         f"Nama percakapan ini: [bold]{rich_escape(now or '(belum ada)')}[/]\n[dim]Ganti dengan: "
@@ -9543,6 +9784,8 @@ async def handle_command(cmd: str, client: ClaudeSDKClient, ui: UI) -> Any:
     name, _, arg = cmd.partition(" ")
     name = COMMAND_ALIASES.get(name, name)
     handler = COMMANDS.get(name)
+    if handler is not None or name in ui.prompt.commands:
+        command_used(name, arg)
     if handler is not None:
         return await handler(client, ui, arg.strip())
     if name in ui.prompt.commands or (ui.repo / ".claude" / "commands" / f"{name[1:]}.md").exists():
@@ -9581,15 +9824,20 @@ async def cmd_stop(client: Any, ui: UI, arg: str) -> Any:
 @command("/help")
 async def cmd_help(client: Any, ui: UI, arg: str) -> Any:
     console.print(T("[bold]Commands:[/]", "[bold]Perintah:[/]"))
-    for c, desc in LOCAL_COMMANDS.items():
-        aliases = command_aliases(c)
-        also = T(f" [dim](also {', '.join(aliases)})[/]", f" [dim](juga {', '.join(aliases)})[/]") if aliases else ""
-        console.print(f"  [cyan]{c:<12}[/] {desc}{also}")
-    forwarded = sorted(c for c in ui.prompt.commands if c not in LOCAL_COMMANDS)
+    forwarded = []
+    for title, names in menu_groups(ui.prompt.commands):
+        own = [c for c in names if c in LOCAL_COMMANDS]
+        forwarded += [c for c in names if c not in LOCAL_COMMANDS]
+        if own:
+            console.print(f"  [bold dim]{title}[/]")
+        for c in own:
+            aliases = command_aliases(c)
+            also = T(f" [dim](also {', '.join(aliases)})[/]", f" [dim](juga {', '.join(aliases)})[/]") if aliases else ""
+            console.print(f"  [cyan]{c:<12}[/] {LOCAL_COMMANDS[c]}{also}")
     if forwarded:
         console.print(T("[bold]Claude Code / project commands[/] [dim](passed on to Claude)[/]:",
                         "[bold]Perintah Claude Code / proyek[/] [dim](diteruskan ke Claude)[/]:"))
-        console.print("  " + "  ".join(f"[cyan]{c}[/]" for c in forwarded))
+        console.print("  " + "  ".join(f"[cyan]{c}[/]" for c in sorted(forwarded)))
     console.print(GUI_SHORTCUTS_TEXT if getattr(ui, "gui", False) else SHORTCUTS_TEXT)
 
 
@@ -9745,7 +9993,7 @@ async def cmd_resume(client: Any, ui: UI, arg: str) -> Any:
         if sid == ui.session_id:
             console.print(T("[dim]That conversation is already open.[/]", "[dim]Percakapan itu sedang dibuka.[/]"))
             sid = None
-        elif sid not in {s.session_id for s in session_infos(ui.repo, 500)}:
+        elif find_session(ui.repo, sid) is None:
             console.print(T(f"[yellow]Conversation {rich_escape(clip(arg, 60))} isn't in this folder.[/]",
                             f"[yellow]Percakapan {rich_escape(clip(arg, 60))} tidak ada di folder ini.[/]"))
             sid = None
@@ -9900,8 +10148,7 @@ async def load_commands(client: ClaudeSDKClient, ui: UI) -> None:
     for c in info.get("commands", []) or []:
         cmd = command_name(c.get("name") if isinstance(c, dict) else c)
         if cmd:
-            desc = c.get("description", "") if isinstance(c, dict) else ""
-            ui.prompt.commands.setdefault(cmd, str(desc or ""))
+            ui.prompt.commands.from_engine(cmd, c if isinstance(c, dict) else {})
     await load_models(client, ui, info.get("models"))
 
 
@@ -11716,7 +11963,7 @@ def _find_reason(args: list[str], repo: Path | None) -> str:
     return next((why for a in starts or ["."] if (why := _delete_reason(a, repo))), "")
 
 
-def _simple_reason(raw: str, words: list[str], repo: Path | None) -> str:
+def _simple_reason(raw: str, words: list[str], repo: Path | None, own: list[tuple[str, str]]) -> str:
     """Why this one simple command is dangerous, or ""."""
     name, args = os.path.basename(words[0]).lower(), words[1:]
     name = name[:-4] if name.endswith(".exe") else name
@@ -11741,11 +11988,12 @@ def _simple_reason(raw: str, words: list[str], repo: Path | None) -> str:
             return T("changes permissions of the whole system", "mengubah izin seluruh sistem")
     if name not in _INERT and _SQL_DROP.search(raw):
         return T("deletes a database or table", "menghapus database atau tabel")
-    return ""
+    return _cloud_reason(name, args) or _own_reason(raw, words, own)
 
 
-def danger_reason(cmd: Any, repo: Path | None = None, _depth: int = 0) -> str:
-    """Why a shell command is dangerous enough to always ask first, or "" when it isn't. repo: the project folder."""
+def danger_reason(cmd: Any, repo: Path | None = None, own: list[tuple[str, str]] | None = None, _depth: int = 0) -> str:
+    """Why a shell command is dangerous enough to always ask first, or "" when it isn't. repo: the project folder, own:
+    the project's own list (guard_rules)."""
     if not isinstance(cmd, str) or not cmd.strip() or _depth > 5:
         return ""
     if re.search(r":\s*\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:", cmd):
@@ -11761,7 +12009,7 @@ def danger_reason(cmd: Any, repo: Path | None = None, _depth: int = 0) -> str:
             if raw.startswith("("):
                 inner.append(raw[1:].rsplit(")", 1)[0])
             elif words:
-                why = _simple_reason(raw, words, repo)
+                why = _simple_reason(raw, words, repo, own or [])
                 if why:
                     return why
             if name in _SHELLS and any(re.fullmatch(r"-\w*c|-command", w, re.I) for w in words):  # bash -c "…"
@@ -11770,7 +12018,7 @@ def danger_reason(cmd: Any, repo: Path | None = None, _depth: int = 0) -> str:
             elif name == "eval":
                 inner.append(" ".join(words[1:]))
             for sub in inner:
-                why = danger_reason(sub, repo, _depth + 1)
+                why = danger_reason(sub, repo, own, _depth + 1)
                 if why:
                     return why
             runs_text = name in _SHELLS or name in _EVALS
@@ -11791,11 +12039,192 @@ def danger_reason(cmd: Any, repo: Path | None = None, _depth: int = 0) -> str:
         for num in re.findall(re.escape(_HEREDOC_MARK) + r"(\d+)", " ".join(parts)):
             body = bodies[int(num)] if int(num) < len(bodies) else ""
             if any(n in _SHELLS for n in names):
-                why = danger_reason(body, repo, _depth + 1)
+                why = danger_reason(body, repo, own, _depth + 1)
                 if why:
                     return why
             elif not all(n in _INERT for n in names) and _SQL_DROP.search(body):
                 return T("deletes a database or table", "menghapus database atau tabel")
+    return ""
+# ---------- dangerous commands, part 2: cloud, clusters and databases, and a project's own list ----------
+# Same idea as 59_guard.py: only what destroys something that is hard to get back. Deleting a pod or a single object is
+# everyday work and isn't asked about; deleting a namespace, a bucket, a database or all infrastructure is.
+_VALUE_OPTIONS = {  # options whose next word is their value, so that word isn't mistaken for the action
+    "-n", "--namespace", "--context", "--kubeconfig", "--cluster", "--user", "-s", "--server", "--kube-context", "--profile",
+    "--region", "-o", "--output", "--endpoint-url", "--query", "--project", "--account", "--subscription",
+    "--resource-group", "-g", "--zone", "-R", "--repo", "-H", "--host", "--hostname", "--log-level", "-l", "--selector",
+    "-C", "--cwd", "-f", "--file", "--filename", "-p", "--project-name", "--env-file", "--stack", "--app", "-u", "--db",
+    "--schema", "--config", "--port", "--password", "--terragrunt-working-dir", "--working-dir", "-X", "--method"}
+_RUNNERS = {"npx": 0, "bunx": 0, "pnpx": 0, "pnpm": 1, "yarn": 1, "bundle": 1, "poetry": 1, "uv": 1, "uvx": 0, "pipenv": 1,
+            "composer": 1}  # program -> 1: "exec", "dlx" or "run" may follow it
+_CREDENTIAL_RUNNERS = {"aws-vault", "doppler", "dotenv", "op", "infisical", "chamber", "envchain"}  # … -- command
+_K8S_KINDS = re.compile(r"(?:ns|namespaces?|pv|pvc|persistentvolume(?:claim)?s?|crds?|customresourcedefinitions?(?:\..*)?|sts|"
+                        r"statefulsets?(?:\..*)?|secrets?|nodes?|no|all)", re.I)
+_AWS_HARMLESS = {"delete-tags", "delete-message", "delete-message-batch", "delete-object-tagging", "delete-item",
+                 "delete-object", "delete-metric-filter"}
+_DELETES = {"delete", "destroy", "rm", "remove", "del"}
+_HOSTS = {"doctl", "heroku", "fly", "flyctl", "vercel", "netlify", "firebase", "wrangler", "supabase", "railway", "linode-cli",
+          "hcloud", "scw", "ibmcloud", "oci", "eksctl", "kops", "vagrant", "planetscale", "pscale", "neonctl", "neon", "turso"}
+
+
+class OwnRule(str):
+    """A reason that comes from the project's own list, not from knowing that the command destroys something."""
+
+
+def _positional(args: list[str]) -> list[str]:
+    out, skip = [], False
+    for a in args:
+        if skip and not a.startswith("-"):
+            skip = False
+            continue
+        skip = a in _VALUE_OPTIONS
+        if not a.startswith("-"):
+            out.append(a)
+    return out
+
+
+def _unwrap_runner(name: str, args: list[str]) -> tuple[str, list[str]]:
+    """npx prisma …, bundle exec rails …, aws-vault exec prod -- terraform …: the program that really runs."""
+    for _ in range(3):
+        if name in _CREDENTIAL_RUNNERS and "--" in args:
+            rest = args[args.index("--") + 1:]
+        elif name in _RUNNERS:
+            rest = args
+            while rest and rest[0].startswith("-"):
+                rest = rest[1:]
+            if _RUNNERS[name] and rest and rest[0] in ("exec", "dlx", "run", "x"):
+                rest = rest[1:]
+            while rest and rest[0].startswith("-"):
+                rest = rest[1:]
+        else:
+            break
+        if not rest:
+            break
+        name, args = os.path.basename(rest[0]).lower(), rest[1:]
+    if re.fullmatch(r"python[\d.]*|php|ruby|node", name) and args and re.search(r"manage\.py$|artisan$|/(?:rails|rake)$", args[0]):
+        name, args = os.path.basename(args[0]).lower(), args[1:]
+    return name.removesuffix(".exe").removesuffix(".cmd"), args
+
+
+def _cloud_reason(name: str, args: list[str]) -> str:
+    """Why this program with these arguments destroys something in a cloud, a cluster or a database, or ""."""
+    name, args = _unwrap_runner(name, args)
+    host = name in ("redis-cli", "valkey-cli", "dropdb", "mysqladmin", "mongo", "mongosh")  # there -h is the server
+    if any(re.fullmatch(r"--dry-?run(?:=.*)?|--help|-h|--what-if|-WhatIf", a) and a not in ("--dry-run=none", "--dry-run=false")
+           and not (host and a == "-h") for a in args):
+        return ""
+    pos = _positional(args)
+    verb, rest = (pos[0].lower() if pos else ""), [p.lower() for p in pos[1:]]
+    flags = {a.split("=", 1)[0] for a in args if a.startswith("-")}
+    short = "".join(a[1:] for a in args if re.fullmatch(r"-[A-Za-z]+", a))
+    infra = T("destroys the infrastructure it manages", "menghancurkan infrastruktur yang dikelolanya")
+    data = T("deletes a database or its contents", "menghapus database atau isinya")
+    volumes = T("deletes Docker volumes and the data in them", "menghapus volume Docker beserta datanya")
+
+    def cloud(what: str) -> str:
+        return T(f"deletes something in the cloud ({what})", f"menghapus sesuatu di cloud ({what})")
+
+    if name in ("terraform", "tofu", "terragrunt"):
+        if verb == "destroy" or (verb in ("run-all", "run") and "destroy" in rest) \
+                or (verb == "apply" and flags & {"-destroy", "--destroy"}):
+            return infra
+        if (verb, *rest[:1]) in (("state", "rm"), ("workspace", "delete")):
+            return T("makes Terraform forget what it manages", "membuat Terraform lupa apa yang dikelolanya")
+    elif name in ("pulumi", "cdk", "cdktf", "sam", "sls", "serverless", "copilot"):
+        if verb in ("destroy", "delete", "remove") or (name == "pulumi" and verb == "stack" and "rm" in rest):
+            return infra
+    elif name in ("kubectl", "oc", "k", "kubecolor") and verb == "delete":
+        kinds = [k for r in rest[:1] for k in r.split("/")[0].split(",")] + [r.split("/")[0] for r in rest if "/" in r]
+        if any(_K8S_KINDS.fullmatch(k) for k in kinds) or "--all" in flags:
+            return T("deletes a whole part of the cluster", "menghapus satu bagian utuh dari cluster")
+    elif name == "helm" and verb in ("uninstall", "delete", "del", "un"):
+        return T("removes a release from the cluster", "menghapus sebuah release dari cluster")
+    elif name in ("gh", "glab"):
+        method = " ".join(args).upper()
+        if (rest[:1] == ["delete"] and verb in ("repo", "release", "issue", "secret", "project", "org")) \
+                or (verb == "api" and re.search(r"(?:-X|--METHOD)[ =]?DELETE\b", method)):
+            where = "GitHub" if name == "gh" else "GitLab"
+            return T(f"deletes something on {where}", f"menghapus sesuatu di {where}")
+    elif name == "aws":
+        action = rest[0] if rest else ""
+        if verb == "s3" and ((action == "rm" and "--recursive" in flags) or (action == "rb" and "--force" in flags)):
+            return T("deletes everything in an S3 bucket or folder", "menghapus semua isi bucket atau folder S3")
+        if re.match(r"(?:delete|terminate|purge|deregister)-", action) and action not in _AWS_HARMLESS:
+            return cloud(f"aws {verb} {action}")
+    elif name in ("gcloud", "az"):
+        if any(w in ("delete", "purge", "delete-batch") for w in rest) or (name == "gcloud" and verb == "storage" and "rm" in rest and ("r" in short.lower() or "--recursive" in flags)):
+            return cloud(" ".join([name, *pos[:4]]))
+    elif name == "gsutil" and ((verb == "rm" and "r" in short.lower()) or verb == "rb" or (verb == "-m" and "rm" in rest)):
+        return cloud("gsutil " + verb)
+    elif name == "bq" and verb == "rm":
+        return data
+    elif name in _HOSTS:
+        words = [w for p in [verb, *rest] for w in p.split(":")]
+        if any(w in _DELETES for w in words) or (name == "heroku" and "reset" in words):
+            return cloud(" ".join([name, *pos[:3]]))
+        if name == "supabase" and "reset" in words and "--linked" in flags:
+            return data
+    elif name.startswith("remove-az") or re.match(r"remove-(?:s3bucket|rdsdbinstance|cfnstack|ec2instance)", name):
+        return cloud(name)
+    elif name in ("docker", "podman", "nerdctl", "docker-compose", "podman-compose"):
+        if name.endswith("-compose") or verb == "compose":
+            if "down" in [verb, *rest] and ("--volumes" in flags or "v" in short):
+                return volumes
+        elif (verb == "volume" and rest[:1] and rest[0] in ("rm", "remove", "prune")) \
+                or (verb == "system" and "prune" in rest and "--volumes" in flags):
+            return volumes
+    elif name in ("dropdb", "mongo", "mongosh"):
+        if name == "dropdb" or re.search(r"dropDatabase\s*\(|\.drop\s*\(|deleteMany\s*\(\s*\{\s*\}\s*\)", " ".join(args)):
+            return data
+    elif (name == "mysqladmin" and "drop" in [verb, *rest]) or (name in ("redis-cli", "valkey-cli") and {verb, *rest} & {"flushall", "flushdb"}):
+        return data
+    elif name == "prisma" and ((verb == "migrate" and "reset" in rest) or (verb == "db" and "--force-reset" in flags)):
+        return data
+    elif name in ("rails", "rake", "sequelize", "sequelize-cli", "artisan", "manage.py"):
+        if verb in ("db:drop", "db:drop:all", "db:reset", "db:migrate:reset", "db:wipe", "migrate:fresh", "migrate:reset", "flush", "reset_db"):
+            return data
+    elif name in ("npm", "pnpm") and verb == "unpublish":
+        return T("takes a published package offline", "menarik paket yang sudah dipublikasikan")
+    elif name == "crontab" and "r" in short:
+        return T("deletes all your scheduled jobs (cron)", "menghapus semua jadwal cron-mu")
+    return ""
+
+
+def guard_rules(repo: Path) -> tuple[list[tuple[str, str]], str]:
+    """The project's own list from "guard" in .claude-code-mini.json: [(command, reason or "")], and a warning when the
+    file is there but can't be used. The list only adds commands to ask about; it can't switch anything off."""
+    data, fname = project_config(repo)
+    if not data:
+        for f in (repo / name for name in ACTION_FILES):
+            if f.is_file():
+                try:
+                    if not isinstance(json.loads(f.read_text(encoding="utf-8-sig")), dict):
+                        raise ValueError("not an object")
+                except (OSError, ValueError):
+                    return [], T(f"{f.name} can't be read, so this project's own guard list is not used.",
+                                 f"{f.name} tidak bisa dibaca, jadi daftar penjaga milik proyek ini tidak dipakai.")
+        return [], ""
+    raw = data.get("guard")
+    if raw is None:
+        return [], ""
+    rules = []
+    for x in raw if isinstance(raw, list) else [None]:
+        cmd, why = (x.get("command"), x.get("why")) if isinstance(x, dict) else (x, "")
+        if not isinstance(cmd, str) or not cmd.strip() or not isinstance(why or "", str):
+            return rules, T(f'"guard" in {fname} must be a list of commands, e.g. ["./deploy.sh prod", "npm run release*"].',
+                            f'"guard" di {fname} harus berupa daftar command, mis. ["./deploy.sh prod", "npm run release*"].')
+        rules.append((oneline(cmd), oneline(why or "")))
+    return rules[:200], ""
+
+
+def _own_reason(raw: str, words: list[str], own: list[tuple[str, str]]) -> str:
+    """The first rule of the project's own list this command starts with (* = anything)."""
+    if not own:
+        return ""
+    text = " ".join(words)
+    for cmd, why in own:
+        rx = ".*".join(re.escape(p) for p in cmd.split("*")) + ("" if cmd.endswith("*") else r"(?=\s|$)")
+        if re.match(rx, text) or re.match(rx, oneline(raw)):
+            return OwnRule(why or T(f'is on this project\'s own guard list ("{cmd}")', f'ada di daftar penjaga milik proyek ini ("{cmd}")'))
     return ""
 
 # ---------- ideas adopted from jcode (https://github.com/1jehuang/jcode) ----------
@@ -11874,7 +12303,11 @@ def guard_hooks(ui: Any) -> dict[str, Any] | None:
         if not guard_enabled(ui.args):
             return {}
         cmd = (data.get("tool_input") or {}).get("command") if isinstance(data, dict) else None
-        why = danger_reason(cmd, ui.repo)
+        own, problem = await asyncio.to_thread(guard_rules, ui.repo)
+        if problem and problem != getattr(ui, "guard_problem", ""):
+            console.print(f"[yellow]⚠ {rich_escape(problem)}[/]")
+        ui.guard_problem = problem
+        why = danger_reason(cmd, ui.repo, own)
         if not why:
             return {}
         LOG.info("guard: %s: %s", why, clip(oneline(str(cmd)), 200))
@@ -11895,7 +12328,8 @@ def guard_hooks(ui: Any) -> dict[str, Any] | None:
 
 def danger_panel(cmd: str, why: str) -> Any:
     return Panel(Group(Text(clip(cmd, 2000), style="bold"),
-                       Text(T(f"This command {why}. It can't be undone.", f"Command ini {why}. Tidak bisa dibatalkan."),
+                       Text(T(f"This command {why}.", f"Command ini {why}.") if isinstance(why, OwnRule) else
+                            T(f"This command {why}. It can't be undone.", f"Command ini {why}. Tidak bisa dibatalkan."),
                             style="red")),
                  title=T("⚠ Dangerous command: check it before it runs", "⚠ Command berbahaya: periksa dulu sebelum jalan"),
                  title_align="left", border_style="red")
@@ -11909,10 +12343,21 @@ async def cmd_guard(client: Any, ui: UI, arg: str) -> Any:
     state = guard_enabled(ui.args)
     console.print(T(f"🛡 Dangerous command guard: [bold]{'on' if state else 'off'}[/]",
                     f"🛡 Penjaga command berbahaya: [bold]{'nyala' if state else 'mati'}[/]")
-                  + T(" [dim]· asks before commands like rm -rf ~, git reset --hard or git push --force, in every "
-                      "mode including --yolo · /guard on|off (saved)[/]",
-                      " [dim]· bertanya dulu sebelum command seperti rm -rf ~, git reset --hard atau git push --force, "
-                      "di semua mode termasuk --yolo · /guard on|off (tersimpan)[/]"))
+                  + T(" [dim]· asks before commands like rm -rf ~, git reset --hard, git push --force or terraform destroy, "
+                      "in every mode including --yolo · /guard on|off (saved)[/]",
+                      " [dim]· bertanya dulu sebelum command seperti rm -rf ~, git reset --hard, git push --force atau "
+                      "terraform destroy, di semua mode termasuk --yolo · /guard on|off (tersimpan)[/]"))
+    own, problem = await asyncio.to_thread(guard_rules, ui.repo)
+    if problem:
+        console.print(f"[yellow]⚠ {rich_escape(problem)}[/]")
+    elif own:
+        console.print(T("[dim]This project also asks before:[/] ", "[dim]Proyek ini juga bertanya sebelum:[/] ")
+                      + " · ".join(f"[cyan]{rich_escape(c)}[/]" for c, _ in own))
+    else:
+        console.print(T('[dim]Commands of your own to ask about, for everyone in this project: "guard": ["./deploy.sh prod"] in '
+                        ".claude-code-mini.json (* = anything).[/]",
+                        '[dim]Command milikmu sendiri yang harus ditanya dulu, untuk semua orang di proyek ini: "guard": '
+                        '["./deploy.sh prod"] di .claude-code-mini.json (* = apa saja).[/]'))
     if HookMatcher is None:
         console.print(T("[yellow]The installed SDK has no hooks; run claude-code-mini --update.[/]",
                         "[yellow]SDK yang terpasang belum punya hook; jalankan claude-code-mini --update.[/]"))
@@ -12569,6 +13014,7 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
     if not getattr(ui, "gui", False):
         with contextlib.suppress(ValueError):
             signal.signal(signal.SIGINT, signal.default_int_handler)
+    tell_settings_notes()
     client = ClaudeSDKClient(options=build_options(ui, resume_id, continue_last))
     reader: asyncio.Future | None = None
     watch: asyncio.Future | None = None
@@ -13233,6 +13679,7 @@ body.side-open .side-inner { animation: slidein var(--t-move) both; }
 .sess .t { font: 400 14px/20px var(--sans); color: var(--text); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
   line-clamp: 2; overflow-wrap: anywhere; }
 .sess .w { font: 400 12px/16px var(--sans); color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#sessolder { align-self: center; flex: none; margin: 8px 0; font: 600 12px/16px var(--sans); padding: 4px 12px; }
 .sess-empty { color: var(--faint); font: 400 14px/20px var(--sans); padding: 8px 12px; }
 #running { padding: 0 8px 8px; margin-bottom: 4px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 2px; }
 #running .sess-group { padding-top: 4px; }
@@ -13461,10 +13908,12 @@ textarea::placeholder, input::placeholder { color: var(--faint); }
 #send { height: 40px; width: 40px; padding: 0; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; }
 #send svg { width: 20px; height: 20px; }
 #sugg { position: absolute; left: 0; right: 0; bottom: 100%; margin-bottom: 8px; background: var(--panel); border: 1px solid var(--border2);
-  border-radius: 12px; box-shadow: var(--shadow); max-height: 280px; overflow: auto; z-index: 5; padding: 4px; }
+  border-radius: 12px; box-shadow: var(--shadow); max-height: min(400px, 50vh); overflow: auto; z-index: 5; padding: 4px; }
 #sugg div { padding: 8px 12px; font: 400 14px/20px var(--mono); cursor: pointer; display: flex; gap: 16px; border-radius: 8px; }
 #sugg div span { color: var(--muted); font-family: var(--sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #sugg div.on { background: var(--hover); color: var(--text); }
+#sugg .group { font: 500 12px/16px var(--sans); color: var(--faint); padding: 12px 12px 4px; cursor: default; scroll-margin: 0; }
+#sugg .group:first-child { padding-top: 8px; }
 /* Caption 5: 12/16 */
 footer { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; font: 400 12px/16px var(--sans); color: var(--muted); padding: 8px 2px 0; }
 #setbtn { display: inline-flex; align-items: center; gap: 4px; font: 500 12px/16px var(--sans); padding: 4px 8px 4px 12px; border-radius: 9999px;
@@ -13727,7 +14176,7 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
 #stop kbd { opacity: 1; border-color: color-mix(in srgb, currentColor 55%, transparent); }
 /* "/" and "@" suggestions: a name never breaks in the middle ("/add-" + "dir"); the description gives way instead */
 #sugg div { white-space: nowrap; overflow: hidden; }
-#sugg div b { font-weight: 400; flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+#sugg div b { font-weight: 400; flex: none; min-width: 13ch; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 #sugg div span { min-width: 0; }
 /* Touch screens: small controls get a comfortable hit area. Icon buttons keep their size and grow an invisible
    margin (the layout does not move); text buttons get taller. */
@@ -14392,22 +14841,48 @@ const icon = (name) => ICONS[name] || "";
 const EMOJI_LEAD = /^[\p{Extended_Pictographic}\u2190-\u21FF\u2300-\u23FF\u25A0-\u25FF\u2700-\u27BF\uFE0F\u200D]+\s*/u;  // emoji di awal teks dari server -> diganti ikon SVG
 const ICON_X = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg>';
 const ICON_TRASH = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,48H176V40a24,24,0,0,0-24-24H104A24,24,0,0,0,80,40v8H40a8,8,0,0,0,0,16h8V208a16,16,0,0,0,16,16H192a16,16,0,0,0,16-16V64h8a8,8,0,0,0,0-16ZM96,40a8,8,0,0,1,8-8h48a8,8,0,0,1,8,8v8H96Zm96,168H64V64H192ZM112,104v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Zm48,0v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Z"/></svg>';
-let sessItems = [];
+const SESS_PAGE = 60;
+let sessItems = [], sessLimit = SESS_PAGE, sessMore = false, sessLoading = false;  // sessLimit 0 = every conversation
 async function loadSessions() {
-  if (!sideOpen()) return;
-  const r = await post("sessions");
-  if (!r || !Array.isArray(r.items)) return;
-  sessCurrent = r.current || ""; sessItems = r.items;
+  if (!sideOpen()) return false;
+  const r = await post("sessions", { limit: sessLimit });
+  if (!r || !Array.isArray(r.items)) return false;
+  sessCurrent = r.current || ""; sessItems = r.items; sessMore = !!r.more;
   renderSessions();
+  return true;
+}
+async function olderSessions(all) {  // the bottom of the list, or a title search that must cover every conversation
+  if (sessLoading || !sessMore || !sideOpen()) return;
+  const before = sessLimit, byKey = document.activeElement && document.activeElement.id === "sessolder", shown = sessItems.length;
+  sessLoading = true; sessLimit = all ? 0 : sessLimit + SESS_PAGE;
+  const ok = await loadSessions();
+  sessLoading = false;
+  if (!ok) { sessLimit = before; return; }  // the button stays for another try
+  if (byKey) { const row = $("sessions").querySelectorAll(".sess .open")[shown]; if (row) row.focus({ preventScroll: true }); }
+  watchOlder();
+}
+const olderSeen = new IntersectionObserver((es) => { if (es.some(e => e.isIntersecting)) olderSessions(); }, { root: $("sessions"), rootMargin: "200px" });
+function watchOlder() {  // observing again also fires when the button is still in view after a page was added
+  const b = $("sessolder");
+  olderSeen.disconnect();
+  if (b) olderSeen.observe(b);
 }
 function renderSessions() {
   const nav = $("sessions"), q = $("sesssearch").value.trim().toLowerCase();
   if (nav.querySelector(".rename")) return;  // sedang mengetik nama baru
+  const at = nav.scrollTop, hadFocus = document.activeElement && document.activeElement.id === "sessolder";
+  drawSessions(nav, q);
+  nav.scrollTop = at;  // the list is drawn again after every turn: it stays where you scrolled to
+  if (hadFocus && $("sessolder")) $("sessolder").focus({ preventScroll: true });
+  if (q && sessMore) olderSessions(true);
+  watchOlder();
+}
+function drawSessions(nav, q) {
   nav.textContent = "";
   const items = q ? sessItems.filter(it => it.title.toLowerCase().includes(q)) : sessItems;
   const hits = q && sessHitsFor.toLowerCase() === q ? sessHits : [];  // cocok di isi pesan (dicari server)
   if (!items.length && !hits.length) {
-    nav.appendChild(mk("div", "sess-empty", q ? t("No matching conversations.", "Tidak ada percakapan yang cocok.") : t("No conversations in this folder yet.", "Belum ada percakapan di folder ini.")));
+    nav.appendChild(mk("div", "sess-empty", q && sessMore ? t("Searching…", "Mencari…") : q ? t("No matching conversations.", "Tidak ada percakapan yang cocok.") : t("No conversations in this folder yet.", "Belum ada percakapan di folder ini.")));
     return;
   }
   const pins = q ? [] : items.filter(it => it.pinned);
@@ -14419,6 +14894,11 @@ function renderSessions() {
     if (g && g !== last) { nav.appendChild(mk("div", "sess-group", g)); last = g; }
     nav.appendChild(sessRow(it));
   });
+  if (sessMore && !q) {
+    const b = mk("button", null, t("Show older conversations", "Tampilkan percakapan lama")); b.id = "sessolder"; b.type = "button";
+    b.onclick = () => olderSessions();
+    nav.appendChild(b);
+  }
   if (hits.length) { nav.appendChild(mk("div", "sess-group", t("In messages", "Di isi pesan"))); hits.forEach(h => nav.appendChild(hitRow(h))); }
 }
 function sessGroup(ts) {  // Hari ini / Kemarin / 7 hari terakhir / Lebih lama
@@ -14484,7 +14964,7 @@ async function deleteSession(it) {
   if (!confirm(t('Delete conversation "', 'Hapus percakapan "') + it.title
     + t('"?\n\nIt will be deleted permanently and can\'t be restored.', '"?\n\nPercakapan ini dihapus permanen dan tidak bisa dikembalikan.'))) return;
   const r = await post("delete", { id: it.id });
-  if (r.ok) { sessItems = sessItems.filter(x => x.id !== it.id); renderSessions(); toast(t("Conversation deleted", "Percakapan dihapus"), "ok"); }
+  if (r.ok) { draftWrite(it.id, ""); sessItems = sessItems.filter(x => x.id !== it.id); renderSessions(); toast(t("Conversation deleted", "Percakapan dihapus"), "ok"); }
   else toast(r.error || t("Could not delete", "Gagal menghapus"), "err");
 }
 function refreshSessions() { clearTimeout(sessTimer); sessTimer = setTimeout(loadSessions, 300); }
@@ -14541,7 +15021,7 @@ async function spawnConversation(resume) {
 }
 function goConversation(cmd, item) {
   const resume = cmd.startsWith("/resume ") ? cmd.slice(8).trim() : "";
-  const there = resume && st.slots.find(x => x.session === resume);
+  const there = resume && st.slots.find(x => x.session === resume && x.id !== st.slot);  // (this one's entry can be a second old)
   if (there) { switchSlot(there.id); if (!sideWide()) setSide(false, false); return; }  // sudah terbuka di percakapan lain
   if (st.busy || st.asking || st.tasks.length) {  // Claude sedang bekerja: buka percakapan paralel, jangan hentikan
     if (!sideWide()) setSide(false, false);
@@ -14939,7 +15419,10 @@ const H = {
     const b = bubbles.reverse().find(x => (x.textContent || "").startsWith((ev.text || "").slice(0, 40))) || bubbles[0];
     attachEdit(b, ev.uuid);
   },
-  prefill(ev) { input.value = ev.text || ""; autosize(); input.focus(); toast(t("Edit the message, then send it", "Ubah pesannya lalu kirim"), "pencil-simple"); },
+  prefill(ev) {  // /edit: the text of the message to change (an unsent one comes back from the drafts, not from the replay)
+    if (replaying) return;
+    input.value = ev.text || ""; autosize(); input.focus(); toast(t("Edit the message, then send it", "Ubah pesannya lalu kirim"), "pencil-simple");
+  },
   speak(ev) { st.speak = !!ev.on; if (!ev.on) stopSpeaking(); },
   notice(ev) { if (!replaying) { toast(ev.text, "info"); notify(ev.text, st.name || "claude-code-mini"); announce(ev.text); } },
   models(ev) { st.models = ev.models || {}; st.modelInfo = ev.model_info || {}; selects(); },
@@ -14952,6 +15435,8 @@ const H = {
     relabel();
   },
   reset(ev) {  // percakapan berganti: lembar baru, bukan lanjut di bawah percakapan sebelumnya
+    draftConv = sessCurrent = ev.session || "";  // the history knows at once too: the conversation just left can be clicked again
+    if (!replaying) useDraft(ev.kind !== "resume");  // text typed before "+ New" goes along to the new conversation
     switching(false); stopSpeaking();
     chat.textContent = ""; tools.clear(); asks.clear(); lastLog = null; steps = null; answers.length = 0; lastSpeaker = ""; lastUserText = "";
     if (ev.kind === "resume") {
@@ -15138,6 +15623,7 @@ const H = {
     if (st.busy && !s.busy && !s.asking) { notify(t("✓ Claude is done", "✓ Claude selesai"), st.name || "claude-code-mini"); if (!replaying) announce(t("Claude is done", "Claude selesai")); }
     chat.setAttribute("aria-busy", s.busy && !s.asking ? "true" : "false");
     st.session = s.session;
+    if (s.session && s.session !== draftConv) { draftConv = s.session; if (!replaying) useDraft(true); }  // a new conversation got its id
     const stuck = s.stuck ? s.stuck_n + " " + s.stuck : "";  // only this conversation stopped (e.g. its folder is gone)
     if (stuck !== (st.stuck || "")) {
       st.stuck = stuck;
@@ -15184,6 +15670,7 @@ const H = {
 function handle(ev) {
   if (ev.type === "hello") {
     if (ev.slot) st.slot = ev.slot;
+    st.repo = ev.repo || ""; draftConv = "";
     LANG = ev.lang === "id" ? "id" : "en";  // before anything is drawn
     st.langs = ev.langs || st.langs;
     switching(false);
@@ -15199,7 +15686,7 @@ function handle(ev) {
     title();
     return;
   }
-  if (ev.type === "ready") { replaying = false; return; }
+  if (ev.type === "ready") { replaying = false; useDraft(draftKey.startsWith("new:")); return; }
   if (ev.type !== "status") grew = performance.now();
   if (ev.seq) { if (ev.seq <= lastSeq) return; lastSeq = ev.seq; }
   if (!["draft", "status", "update", "copy", "models", "lang"].includes(ev.type)) dropDraft();
@@ -15358,7 +15845,43 @@ function choose(id, o) {
 }
 
 // ---------- kolom chat ----------
+// ---------- drafts: text that isn't sent yet stays with its conversation, also after a reload ----------
+// Kept in this browser only: {conversation id, or "new:<folder>:<slot>" before it has one: {t: text, at: time}}.
+const DRAFT_DAYS = 30, DRAFT_MAX = 40;
+let draftConv = "", draftKey = "", draftTimer = null, draftMem = {};  // draftKey "" = not known yet (page is loading)
+const draftKeyNow = () => draftConv || "new:" + (st.repo || "") + ":" + (st.slot || "");
+function draftsRead() {  // read again each time: another tab may have written its own
+  try {
+    const v = JSON.parse(localStorage.getItem("ccmini.drafts") || "{}");
+    if (v && typeof v === "object" && !Array.isArray(v)) draftMem = v;
+  } catch (e) { /* no storage: only in memory */ }
+  return draftMem;
+}
+function draftWrite(key, text) {
+  const all = draftsRead();
+  if (text.trim()) all[key] = { t: text, at: Date.now() }; else if (key in all) delete all[key]; else return;
+  const kept = Object.entries(all).filter(([, d]) => d && typeof d.t === "string" && d.at > Date.now() - DRAFT_DAYS * 864e5)
+    .sort((a, b) => b[1].at - a[1].at).slice(0, DRAFT_MAX);
+  draftMem = Object.fromEntries(kept);
+  try { localStorage.setItem("ccmini.drafts", JSON.stringify(draftMem)); } catch (e) { /* full or no storage */ }
+}
+function saveDraft() {
+  clearTimeout(draftTimer);
+  if (draftKey) draftWrite(draftKey, histIdx >= 0 ? "" : input.value);  // a sent message called back with ↑ isn't a draft
+}
+function useDraft(carry) {  // the page now shows another conversation; carry = what is in the box goes along
+  const key = draftKeyNow(), old = draftKey;
+  if (key === old) return;
+  saveDraft();
+  draftKey = key;
+  if (input.value.trim() && (carry || !old)) { if (old) draftWrite(old, ""); saveDraft(); return; }
+  const d = draftsRead()[key];
+  input.value = (d && d.t) || ""; histIdx = -1; autosize(); keyHint();
+}
+window.addEventListener("pagehide", saveDraft);
+
 function autosize() {
+  clearTimeout(draftTimer); draftTimer = setTimeout(saveDraft, 250);
   input.style.height = "auto";
   // tinggi pas dengan isi (tanpa +2), supaya tombol 40px di kiri-kanan berjarak sama ke tepi atas dan bawah
   const cap = window.innerHeight * 0.4, h = input.scrollHeight;
@@ -15472,6 +15995,7 @@ function selects() {
 }
 
 // saran /perintah dan @path
+let suggWord = "";  // the word the shown list is for
 let suggSaid = false;  // daftar saran diumumkan ke pembaca layar sekali saat muncul, tidak di tiap ketukan
 function hideSugg() { sugg.hidden = true; suggItems = []; suggSaid = false; input.removeAttribute("aria-activedescendant"); }
 const LASTWORD = /(?<!\S)(?:\\ |\S)*$/;  // the word before the cursor; "\ " is a space inside a file name
@@ -15482,18 +16006,23 @@ async function updateSugg() {
   if (!((word.startsWith("/") && before.trimStart() === word) || word.startsWith("@"))) { hideSugg(); return; }
   const r = await post("complete", { text: before });
   if (input.value.slice(0, input.selectionStart) !== before) return;  // sudah berubah lagi
-  suggItems = r.items || []; suggIdx = 0;
+  suggItems = r.items || []; suggIdx = 0; suggWord = word;
   if (!suggItems.length) { hideSugg(); return; }
   sugg.textContent = "";
+  let group = "";
   suggItems.forEach((it, i) => {
+    if (it.group && it.group !== group) {
+      const h = mk("div", "group", it.group); h.setAttribute("role", "presentation"); sugg.appendChild(h);
+      group = it.group;
+    }
     const d = mk("div", i === 0 ? "on" : null);
     d.id = "sugg-" + i; d.setAttribute("role", "option"); d.setAttribute("aria-selected", i === 0 ? "true" : "false");
     d.appendChild(mk("b", null, it.label));
-    if (it.meta) d.appendChild(mk("span", null, it.meta));
+    if (it.meta) { d.appendChild(mk("span", null, it.meta)); d.title = it.meta; }
     d.onmousedown = (e) => { e.preventDefault(); applySugg(it); };
     sugg.appendChild(d);
   });
-  sugg.hidden = false;
+  sugg.hidden = false; sugg.scrollTop = 0;
   input.setAttribute("aria-activedescendant", "sugg-0");
   if (!suggSaid) announce(t("Suggestions available: up and down arrows to move, Tab to accept, Escape to close",
     "Ada saran: panah atas bawah untuk pindah, Tab untuk memilih, Escape untuk menutup"));
@@ -15501,9 +16030,10 @@ async function updateSugg() {
 }
 function moveSugg(d) {
   suggIdx = (suggIdx + d + suggItems.length) % suggItems.length;
-  [...sugg.children].forEach((c, i) => { c.classList.toggle("on", i === suggIdx); c.setAttribute("aria-selected", i === suggIdx ? "true" : "false"); });
+  const rows = [...sugg.querySelectorAll('[role="option"]')];
+  rows.forEach((c, i) => { c.classList.toggle("on", i === suggIdx); c.setAttribute("aria-selected", i === suggIdx ? "true" : "false"); });
   input.setAttribute("aria-activedescendant", "sugg-" + suggIdx);
-  sugg.children[suggIdx].scrollIntoView({ block: "nearest" });
+  if (suggIdx === 0) sugg.scrollTop = 0; else rows[suggIdx].scrollIntoView({ block: "nearest" });  // the first one with its heading
 }
 function applySugg(it) {
   const pos = input.selectionStart, before = input.value.slice(0, pos), after = input.value.slice(pos);
@@ -15523,8 +16053,8 @@ input.addEventListener("keydown", (e) => {
     if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
       const it = suggItems[suggIdx];
       const word = (input.value.slice(0, input.selectionStart).match(LASTWORD) || [""])[0];
-      if (!it.label.startsWith(word)) hideSugg();  // saran sudah basi (ketikan lebih cepat dari jawabannya)
-      else if (!(e.key === "Enter" && word === it.label)) { e.preventDefault(); applySugg(it); return; }
+      if (word !== suggWord && !it.label.startsWith(word)) hideSugg();  // saran sudah basi (ketikan lebih cepat dari jawabannya)
+      else if (!(e.key === "Enter" && (word === it.label || word === it.alias))) { e.preventDefault(); applySugg(it); return; }
     }
     if (e.key === "Escape") { e.preventDefault(); hideSugg(); return; }
   }
@@ -15922,6 +16452,7 @@ const drafts = {}, slotPrev = {};
 function switchSlot(id) {
   if (!id || id === st.slot) return;
   drafts[st.slot] = input.value;  // ketikan yang belum dikirim tetap milik percakapannya
+  saveDraft(); draftKey = "";
   st.slot = id; closed = false;
   if (es) es.close();
   lastSeq = 0; replaying = true;
@@ -16473,7 +17004,7 @@ function palRoot() {
   Object.keys(THEMES).forEach(id => out.push(E(t("Theme: ", "Tema: ") + THEMES[id][0](), "", () => setTheme(id), "theme tema " + id)));
   (st.prompts || []).forEach(p => out.push(E("Prompt: " + p.name, p.description || clipText(p.prompt, 80), () => fillInput(p.prompt), "prompt saved simpanan")));
   actItems.forEach((a, i) => out.push(E(t("Run: ", "Jalankan: ") + a.name, a.command, () => sendCmd("/run " + (i + 1)), "action aksi run")));
-  pal.cmds.forEach(c => out.push(E(c.label, c.meta, () => fillInput(c.label + " "), "command perintah")));
+  pal.cmds.forEach(c => out.push(E(c.label, c.meta, () => fillInput(c.label + " "), "command perintah " + (c.group || ""))));
   sessItems.forEach(s => out.push(E(s.title, t("conversation · ", "percakapan · ") + s.when, () => goConversation("/resume " + s.id), "conversation percakapan resume")));
   return out;
 }
@@ -16994,7 +17525,7 @@ class WebPrompt:
     def __init__(self, ui: "WebUI"):
         self.ui = ui
         self.repo = ui.repo
-        self.commands: dict[str, str] = dict(LOCAL_COMMANDS)
+        self.commands = CommandTable(LOCAL_COMMANDS)
         self.interactive = True  # giliran jalan sebagai task: browser tetap bisa mengirim pesan susulan
         self.queue: deque[str] = deque()  # ketikan saat Claude bekerja yang menunggu giliran selesai
         self.inbox: asyncio.Queue | None = None
@@ -17085,9 +17616,9 @@ class WebUI(UI):
         if rename_session is None or delete_session is None:
             return T("The SDK is too old for this feature. Run: claude-code-mini --update",
                      "SDK terlalu lama untuk fitur ini. Jalankan: claude-code-mini --update")
-        infos = await asyncio.to_thread(session_infos, self.repo, 500)
-        return "" if any(s.session_id == sid for s in infos) else T("That conversation isn't in this folder.",
-                                                                 "Percakapan itu tidak ada di folder ini.")
+        if await asyncio.to_thread(find_session, self.repo, sid) is None:
+            return T("That conversation isn't in this folder.", "Percakapan itu tidak ada di folder ini.")
+        return ""
 
     def on_stream(self, msg: Any) -> None:
         """Teks jawaban yang sedang ditulis -> event "draft" (paling sering ~12x per detik). Jawaban finalnya tetap
@@ -17128,7 +17659,7 @@ class WebUI(UI):
         dilanjutkan dikirim ulang dari transkripnya: pesan, jawaban (dengan tombol salin) dan kartu tool."""
         title = ""
         if session_id:
-            info = next((s for s in session_infos(self.repo, 500) if s.session_id == session_id), None)
+            info = find_session(self.repo, session_id)
             title = clip(session_title(info), 120) if info else ""
         self.slot_title = title
         self.hub.reset()
@@ -17418,8 +17949,8 @@ class WebUI(UI):
         word = LAST_WORD.search(text).group(0)  # type: ignore[union-attr]
         if word.startswith("/") and text.lstrip() == word:
             # every match (the list scrolls): a cut at 60 in alphabetical order hid the commands from /t… on
-            return [{"value": c + " ", "label": c, "meta": clip(self.prompt.commands.get(c) or "", 70)}
-                    for c in sorted(self.prompt.commands) if c.startswith(word)][:300]
+            return [{"value": it["name"] + " ", "label": it["name"], "meta": clip_words(it["meta"], 240), "group": it["group"],
+                     "alias": it["alias"]} for it in menu_items(self.prompt.commands, word)][:300]
         if word.startswith("@"):
             with contextlib.suppress(OSError, RuntimeError):
                 return [{"value": m, "label": m.strip(), "meta": ""} for m in self.prompt.path_matches(word)][:60]
@@ -17510,10 +18041,12 @@ class WebUI(UI):
                               for a in acts]}
         elif action == "upload":  # lampiran dari browser -> file di UPLOAD_DIR, dibaca Claude dengan Read
             return await asyncio.to_thread(save_upload, str(body.get("name") or ""), str(body.get("data") or ""))
-        elif action == "sessions":  # sidebar riwayat: percakapan di folder ini, terbaru dulu
-            infos = await asyncio.to_thread(session_infos, self.repo, 60)
-            pins = set(await asyncio.to_thread(pinned_sessions))
-            return {"current": self.session_id or "", "items": [
+        elif action == "sessions":  # sidebar riwayat: percakapan di folder ini, terbaru dulu (limit 0 = semuanya)
+            limit = body.get("limit", 60)
+            limit = max(0, limit) if isinstance(limit, int) else 60
+            pins = await asyncio.to_thread(pinned_sessions)
+            infos, more = await asyncio.to_thread(history_page, self.repo, limit, pins)
+            return {"current": self.session_id or "", "more": more, "items": [
                 {"id": s.session_id, "title": clip(session_title(s), 120), "when": ago(s.last_modified),
                  "ts": epoch_seconds(s.last_modified), "branch": s.git_branch or "", "pinned": s.session_id in pins}
                 for s in infos]}
@@ -18061,7 +18594,7 @@ class GuiApp:
                 open_in = next((sl for sl in self.slots.values() if sl.ui.session_id == sid), None)
                 if open_in is not None:  # sudah terbuka di percakapan lain: pindah ke sana saja
                     return {"ok": True, "slot": open_in.id}
-                if sid not in {x.session_id for x in await asyncio.to_thread(session_infos, from_slot.ui.repo, 500)}:
+                if await asyncio.to_thread(find_session, from_slot.ui.repo, sid) is None:
                     return {"ok": False, "error": T("That conversation isn't in this folder.", "Percakapan itu tidak ada di folder ini.")}
             if len(self.slots) >= MAX_SLOTS:
                 return {"ok": False, "error": T(f"At most {MAX_SLOTS} parallel conversations. Close one first.",
@@ -18955,6 +19488,7 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
         p.error(T("--host and --allow-host only work with --gui", "--host dan --allow-host hanya untuk --gui"))
     if args.yolo:
         args.mode = "bypassPermissions"
+    check_settings()
     start_choices(args)
     args.model, args.model_alias = resolve_model(args.model)
 
@@ -19039,7 +19573,7 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
         rid = args.resume
         if rid and args.repo == "." and Path(rid).expanduser().is_dir():  # `-r ~/proyek`: itu folder, bukan ID
             repo, rid = Path(rid).expanduser().resolve(), ""
-        if rid and list_sessions is not None and rid not in {s.session_id for s in session_infos(repo, 500)}:
+        if rid and list_sessions is not None and find_session(repo, rid) is None:
             sys.exit(T(f"✗ Conversation {rid} isn't in this folder ({repo}).\n"
                        f"  Pick from the list with: {self_command()} {quote_arg(str(repo))} --resume",
                        f"✗ Percakapan {rid} tidak ada di folder ini ({repo}).\n"

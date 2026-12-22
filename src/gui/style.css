@@ -310,6 +310,7 @@ body.side-open .side-inner { animation: slidein var(--t-move) both; }
 .sess .t { font: 400 14px/20px var(--sans); color: var(--text); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
   line-clamp: 2; overflow-wrap: anywhere; }
 .sess .w { font: 400 12px/16px var(--sans); color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#sessolder { align-self: center; flex: none; margin: 8px 0; font: 600 12px/16px var(--sans); padding: 4px 12px; }
 .sess-empty { color: var(--faint); font: 400 14px/20px var(--sans); padding: 8px 12px; }
 #running { padding: 0 8px 8px; margin-bottom: 4px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 2px; }
 #running .sess-group { padding-top: 4px; }
@@ -538,10 +539,12 @@ textarea::placeholder, input::placeholder { color: var(--faint); }
 #send { height: 40px; width: 40px; padding: 0; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; }
 #send svg { width: 20px; height: 20px; }
 #sugg { position: absolute; left: 0; right: 0; bottom: 100%; margin-bottom: 8px; background: var(--panel); border: 1px solid var(--border2);
-  border-radius: 12px; box-shadow: var(--shadow); max-height: 280px; overflow: auto; z-index: 5; padding: 4px; }
+  border-radius: 12px; box-shadow: var(--shadow); max-height: min(400px, 50vh); overflow: auto; z-index: 5; padding: 4px; }
 #sugg div { padding: 8px 12px; font: 400 14px/20px var(--mono); cursor: pointer; display: flex; gap: 16px; border-radius: 8px; }
 #sugg div span { color: var(--muted); font-family: var(--sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #sugg div.on { background: var(--hover); color: var(--text); }
+#sugg .group { font: 500 12px/16px var(--sans); color: var(--faint); padding: 12px 12px 4px; cursor: default; scroll-margin: 0; }
+#sugg .group:first-child { padding-top: 8px; }
 /* Caption 5: 12/16 */
 footer { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; font: 400 12px/16px var(--sans); color: var(--muted); padding: 8px 2px 0; }
 #setbtn { display: inline-flex; align-items: center; gap: 4px; font: 500 12px/16px var(--sans); padding: 4px 8px 4px 12px; border-radius: 9999px;
@@ -804,7 +807,7 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
 #stop kbd { opacity: 1; border-color: color-mix(in srgb, currentColor 55%, transparent); }
 /* "/" and "@" suggestions: a name never breaks in the middle ("/add-" + "dir"); the description gives way instead */
 #sugg div { white-space: nowrap; overflow: hidden; }
-#sugg div b { font-weight: 400; flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+#sugg div b { font-weight: 400; flex: none; min-width: 13ch; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 #sugg div span { min-width: 0; }
 /* Touch screens: small controls get a comfortable hit area. Icon buttons keep their size and grow an invisible
    margin (the layout does not move); text buttons get taller. */

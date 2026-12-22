@@ -75,7 +75,11 @@ def guard_hooks(ui: Any) -> dict[str, Any] | None:
         if not guard_enabled(ui.args):
             return {}
         cmd = (data.get("tool_input") or {}).get("command") if isinstance(data, dict) else None
-        why = danger_reason(cmd, ui.repo)
+        own, problem = await asyncio.to_thread(guard_rules, ui.repo)
+        if problem and problem != getattr(ui, "guard_problem", ""):
+            console.print(f"[yellow]⚠ {rich_escape(problem)}[/]")
+        ui.guard_problem = problem
+        why = danger_reason(cmd, ui.repo, own)
         if not why:
             return {}
         LOG.info("guard: %s: %s", why, clip(oneline(str(cmd)), 200))
@@ -96,7 +100,8 @@ def guard_hooks(ui: Any) -> dict[str, Any] | None:
 
 def danger_panel(cmd: str, why: str) -> Any:
     return Panel(Group(Text(clip(cmd, 2000), style="bold"),
-                       Text(T(f"This command {why}. It can't be undone.", f"Command ini {why}. Tidak bisa dibatalkan."),
+                       Text(T(f"This command {why}.", f"Command ini {why}.") if isinstance(why, OwnRule) else
+                            T(f"This command {why}. It can't be undone.", f"Command ini {why}. Tidak bisa dibatalkan."),
                             style="red")),
                  title=T("⚠ Dangerous command: check it before it runs", "⚠ Command berbahaya: periksa dulu sebelum jalan"),
                  title_align="left", border_style="red")
@@ -110,10 +115,21 @@ async def cmd_guard(client: Any, ui: UI, arg: str) -> Any:
     state = guard_enabled(ui.args)
     console.print(T(f"🛡 Dangerous command guard: [bold]{'on' if state else 'off'}[/]",
                     f"🛡 Penjaga command berbahaya: [bold]{'nyala' if state else 'mati'}[/]")
-                  + T(" [dim]· asks before commands like rm -rf ~, git reset --hard or git push --force, in every "
-                      "mode including --yolo · /guard on|off (saved)[/]",
-                      " [dim]· bertanya dulu sebelum command seperti rm -rf ~, git reset --hard atau git push --force, "
-                      "di semua mode termasuk --yolo · /guard on|off (tersimpan)[/]"))
+                  + T(" [dim]· asks before commands like rm -rf ~, git reset --hard, git push --force or terraform destroy, "
+                      "in every mode including --yolo · /guard on|off (saved)[/]",
+                      " [dim]· bertanya dulu sebelum command seperti rm -rf ~, git reset --hard, git push --force atau "
+                      "terraform destroy, di semua mode termasuk --yolo · /guard on|off (tersimpan)[/]"))
+    own, problem = await asyncio.to_thread(guard_rules, ui.repo)
+    if problem:
+        console.print(f"[yellow]⚠ {rich_escape(problem)}[/]")
+    elif own:
+        console.print(T("[dim]This project also asks before:[/] ", "[dim]Proyek ini juga bertanya sebelum:[/] ")
+                      + " · ".join(f"[cyan]{rich_escape(c)}[/]" for c, _ in own))
+    else:
+        console.print(T('[dim]Commands of your own to ask about, for everyone in this project: "guard": ["./deploy.sh prod"] in '
+                        ".claude-code-mini.json (* = anything).[/]",
+                        '[dim]Command milikmu sendiri yang harus ditanya dulu, untuk semua orang di proyek ini: "guard": '
+                        '["./deploy.sh prod"] di .claude-code-mini.json (* = apa saja).[/]'))
     if HookMatcher is None:
         console.print(T("[yellow]The installed SDK has no hooks; run claude-code-mini --update.[/]",
                         "[yellow]SDK yang terpasang belum punya hook; jalankan claude-code-mini --update.[/]"))

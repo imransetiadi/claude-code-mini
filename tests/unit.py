@@ -2284,4 +2284,120 @@ check("P25 Ctrl+C saat semua percakapan tidur menutup GUI", run(_hib_close()) ==
 
 print("\nFAILS (perbaikan sesudah audit 1.4.0):", fails[nfails:] or "none")
 
+# ---------- findings 6-13 of the 1.4.0 audit ----------
+nfails = len(fails)
+
+# 9. settings files: never overwritten when damaged
+_sd = Path(_tf.mkdtemp()); _sf = _sd / "prefs.json"
+_sf.write_text('{"budget_day": 5, "prompts": [', encoding="utf-8")
+ng.SETTINGS_NOTES.clear()
+ng.write_settings(_sf, {"mode": "plan"})
+_kept = list(_sd.glob("prefs.damaged-*.json"))
+check("S1 a damaged settings file is kept under another name before anything is saved, and the user is told",
+      len(_kept) == 1 and _kept[0].read_text(encoding="utf-8").startswith('{"budget_day": 5') and ng.read_settings(_sf) == ({"mode": "plan"}, "")
+      and len(ng.SETTINGS_NOTES) == 1 and _kept[0].name in ng.SETTINGS_NOTES[0], repr((_kept, ng.SETTINGS_NOTES)))
+ng.SETTINGS_NOTES.clear()
+ng.write_settings(_sf, {"effort": "high"})
+check("S2 a normal save keeps the other settings, leaves no temporary file, and nobody else can read it",
+      ng.read_settings(_sf)[0] == {"mode": "plan", "effort": "high"} and not [p for p in _sd.iterdir() if p.name.endswith(".new")]
+      and (ng.WINDOWS or _sf.stat().st_mode & 0o777 == 0o600), repr(list(_sd.iterdir())))
+_rp, ng.os.replace = ng.os.replace, lambda *a, **k: (_ for _ in ()).throw(OSError("disk full"))
+try: ng.write_settings(_sf, {"mode": "default"}); _full = False
+except OSError: _full = True
+finally: ng.os.replace = _rp
+check("S3 a save that fails halfway leaves the old file as it was", _full and ng.read_settings(_sf)[0]["mode"] == "plan"
+      and not [p for p in _sd.iterdir() if p.name.endswith(".new")])
+if not ng.WINDOWS:
+    _real = _sd / "dotfiles.json"; _real.write_text('{"a": 1}', encoding="utf-8"); _link = _sd / "link.json"; _link.symlink_to(_real)
+    ng.write_settings(_link, {"b": 2})
+    check("S4 a settings file that is a link stays a link", _link.is_symlink() and ng.read_settings(_real)[0] == {"a": 1, "b": 2})
+_thr = [ng.threading.Thread(target=ng.write_settings, args=(_sf, {f"k{i}": i})) for i in range(20)]
+[t.start() for t in _thr]; [t.join() for t in _thr]
+check("S5 saves from several threads at once all arrive", all(ng.read_settings(_sf)[0].get(f"k{i}") == i for i in range(20)))
+
+# 6. the whole history
+_infos = [_types.SimpleNamespace(session_id=f"s{i}", last_modified=0) for i in range(70)]
+_ls, ng.list_sessions = ng.list_sessions, lambda directory=None, limit=None, offset=0: _infos[:limit]
+_gi, ng.get_session_info = ng.get_session_info, lambda sid, directory=None: next((s for s in _infos if s.session_id == sid), None)
+_ids6 = lambda r: [s.session_id for s in r[0]]
+_pg = ng.history_page(Path("."), 60, ["s69", "s3", "gone"])
+check("H1 history: the newest 60 plus every pinned one however old, and it says there is more",
+      _ids6(_pg) == [f"s{i}" for i in range(60)] + ["s69"] and _pg[1] is True, repr(_ids6(_pg)[-3:]))
+check("H2 history: the last page and 'everything' say there is nothing more",
+      ng.history_page(Path("."), 70, [])[1] is False and len(ng.history_page(Path("."), 0, ["s1"])[0]) == 70
+      and ng.history_page(Path("."), 0, [])[1] is False)
+check("H3 a conversation is found by its id however old it is", ng.find_session(Path("."), "s69") is _infos[69] and ng.find_session(Path("."), "x") is None)
+ng.list_sessions, ng.get_session_info = _ls, _gi
+
+# 8. the "/" menu
+_order = [c for _, names in ng.MENU_ORDER for c in names]
+check("MN1 every command has one place in the menu", len(_order) == len(set(_order)) and set(ng.LOCAL_COMMANDS) <= set(_order),
+      repr(set(ng.LOCAL_COMMANDS) - set(_order)))
+_ct = ng.CommandTable(ng.LOCAL_COMMANDS)
+for _n, _d in (("/code-review", {"builtin": True, "description": "Review the current diff in a very long text", "menuDescription": "Review the diff"}),
+               ("/agents", {"builtin": True, "description": "(removed) Ask Claude"}), ("/old", {"builtin": True, "description": "(removed) x"}),
+               ("/heapdump", {"builtin": True, "description": "Dump the heap"}), ("/dataviz", {"builtin": True, "description": "Charts"}),
+               ("/deploy", {"description": "Our own command"}), ("/diff", {"builtin": True, "description": "engine text"})):
+    _ct.from_engine(_n, _d)
+ng.save_pref("commands_used", None)
+_mi8 = ng.menu_items(_ct, "/"); _nm = [i["name"] for i in _mi8]
+check("MN2 '/' shows each command once, the common ones first, removed and internal ones not at all",
+      len(_nm) == len(set(_nm)) and tuple(_nm[:7]) == tuple(c for c in ng.MENU_COMMON if c in _ct)[:7]
+      and not {"/agents", "/old", "/heapdump"} & set(_nm) and {"/deploy", "/dataviz", "/code-review"} <= set(_nm), repr(_nm[:9]))
+_gr = {i["name"]: i["group"] for i in _mi8}
+check("MN3 project commands and the engine's own get their own groups; the short menu text wins",
+      _gr["/deploy"] == ng.MENU_TITLES["project"] and _gr["/dataviz"] == ng.MENU_TITLES["engine"] and _ct["/code-review"] == "Review the diff"
+      and _ct["/diff"] == ng.LOCAL_COMMANDS["/diff"])
+for _ in range(3): ng.command_used("/wrapped")
+ng.command_used("/tasks"); ng.command_used("/resume", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+_nm = [i["name"] for i in ng.menu_items(_ct, "/")]
+check("MN4 what you use often comes first; a click in the history doesn't count as /resume",
+      _nm[:2] == ["/wrapped", "/tasks"] and "/resume" not in ng.command_scores(), repr(_nm[:4]))
+ng.save_pref("commands_used", {"/wrapped": [3, _time.time() - 90 * 86400], "/cost": [1, _time.time()], "/x": "bad", "/y": [None]})
+check("MN5 old habits fade, odd saved values are ignored", [i["name"] for i in ng.menu_items(_ct, "/")][0] == "/cost"
+      and "/wrapped" not in [i["name"] for i in ng.menu_items(_ct, "/")][:8])
+_nm = lambda w: [i["name"] for i in ng.menu_items(_ct, w)]
+check("MN6 typed letters: names that start with them first, then names that contain them, another name finds its command",
+      _nm("/co")[0] == "/cost" and set(_nm("/re")[:3]) <= {"/resume", "/rename", "/rewind"} and "/code-review" in _nm("/review")
+      and _nm("/parallel") == ["/paralel"] and _nm("/new")[0] == "/clear" and _nm("/zzz") == [], repr((_nm("/co"), _nm("/re"), _nm("/new"))))
+check("MN7 an exact name is always first", all(_nm(c)[0] == c for c in _nm("/")), [c for c in _nm("/") if _nm(c)[0] != c])
+check("MN8 how to use it is shown when one command is left; texts end at a word",
+      "/budget day 5" in ng.menu_items(_ct, "/budget")[0]["meta"] and "/budget day" not in next(i["meta"] for i in _mi8 if i["name"] == "/budget")
+      and ng.clip_words("satu dua tiga empat", 12) == "satu dua…" and ng.clip_words("pendek", 12) == "pendek")
+ng.save_pref("commands_used", None)
+
+# 12. the guard: cloud, clusters, databases, and a project's own list
+_bad = ["terraform destroy", "terraform -chdir=infra destroy -auto-approve", "tofu apply -destroy", "terragrunt run-all destroy",
+        "terraform state rm aws_x.y", "pulumi destroy --yes", "npx cdk destroy", "kubectl delete namespace prod", "kubectl -n x delete pvc data",
+        "kubectl delete ns/prod", "kubectl --context prod delete pods --all", "kubectl delete deploy,pvc x", "kubectl delete ns x --dry-run=none",
+        "helm -n prod uninstall web", "gh repo delete me/x --yes", "gh api -X DELETE repos/a/b", "aws s3 rm s3://b --recursive",
+        "aws --profile prod s3 rb s3://b --force", "aws ec2 terminate-instances --instance-ids i-1", "gcloud projects delete x", "gsutil -m rm -r gs://b",
+        "az group delete -n rg", "sudo -u postgres dropdb -h db app", "redis-cli -h x flushall", "docker volume prune -f",
+        "docker compose -f a.yml down --volumes", "docker-compose down -v", "docker system prune -af --volumes", "npx prisma migrate reset",
+        "bundle exec rails db:drop", "python manage.py flush", "php artisan migrate:fresh", "mongosh app --eval 'db.dropDatabase()'",
+        "aws-vault exec prod -- terraform destroy", "heroku pg:reset", "fly apps destroy x", "npm unpublish x", "crontab -r",
+        'bash -c "kubectl delete ns prod"', "cd infra && terraform destroy"]
+_ok = ["terraform plan -destroy", "terraform apply", "kubectl delete pod web-1", "kubectl delete ns x --dry-run=client", "kubectl get ns",
+       "helm upgrade web .", "gh pr merge --delete-branch", "gh pr create --title 'delete repo'", "aws s3 rm s3://b/x", "aws s3 sync --delete dist s3://b",
+       "aws s3 rm s3://b --recursive --dryrun", "aws ec2 delete-tags --resources x", "gcloud compute instances list", "docker compose down",
+       "docker system prune -f", "docker rm -v x", "npx prisma migrate dev", "rails db:migrate", "python manage.py migrate", "terraform destroy --help",
+       "git commit -m 'terraform destroy'", "echo terraform destroy", "grep -rn 'kubectl delete ns' .", "crontab -l", "npm run destroy-cache",
+       "yarn remove lodash", "poetry remove z", "kubectl logs delete"]
+check("GC1 guard: cloud, cluster and database commands that destroy something are asked about", all(_dr(c) for c in _bad), [c for c in _bad if not _dr(c)])
+check("GC2 guard: everyday cloud commands, dry runs and texts that mention them are not", not any(_dr(c) for c in _ok), [(c, _dr(c)) for c in _ok if _dr(c)])
+_gp = Path(_tf.mkdtemp()); _gj = _gp / ".claude-code-mini.json"
+_gj.write_text(ng.json.dumps({"guard": ["./deploy.sh prod", {"command": "npm run release*", "why": "publishes to everyone"}]}), encoding="utf-8")
+_own, _prob = ng.guard_rules(_gp)
+_or = lambda c: ng.danger_reason(c, _gp, _own)
+check("GC3 guard: a project's own list, with * and a reason, also inside bash -c",
+      _prob == "" and all(isinstance(_or(c), ng.OwnRule) for c in ("./deploy.sh prod --now", "npm run release:beta", "bash -c './deploy.sh prod'", "FOO=1 ./deploy.sh prod"))
+      and _or("npm run release") == "publishes to everyone" and not any(_or(c) for c in ("./deploy.sh staging", "./deploy.sh production", "echo ./deploy.sh prod"))
+      and _or("rm -rf ~") and not isinstance(_or("rm -rf ~"), ng.OwnRule), repr((_own, _prob)))
+_res = []
+for _t in ('{"guard": "rm"}', '{"guard": [5]}', "{broken", '{"scripts": []}'):
+    _gj.write_text(_t, encoding="utf-8"); _res.append(ng.guard_rules(_gp))
+check("GC4 guard: a list that can't be used is reported, not skipped in silence", all(r[0] == [] and r[1] for r in _res[:3]) and _res[3] == ([], ""), repr(_res))
+
+print("\nFAILS (findings 6-13):", fails[nfails:] or "none")
+
 sys.exit(1 if fails else 0)

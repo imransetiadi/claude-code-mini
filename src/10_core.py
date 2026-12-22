@@ -69,6 +69,10 @@ try:
 except ImportError:
     get_session_messages = list_sessions = None  # type: ignore[assignment]
 try:
+    from claude_agent_sdk import get_session_info
+except ImportError:
+    get_session_info = None  # type: ignore[assignment]
+try:
     from claude_agent_sdk import delete_session, rename_session
 except ImportError:
     delete_session = rename_session = None  # type: ignore[assignment]
@@ -519,7 +523,7 @@ def _texts_commands() -> None:
 
 
 # Nama lain untuk perintah lokal (ditampilkan di /help, tidak ikut di daftar Tab supaya menunya tetap pendek).
-COMMAND_ALIASES = {"/quit": "/exit", "/kill": "/stop", "/parallel": "/paralel", "/bahasa": "/language", "/lang": "/language"}
+COMMAND_ALIASES = {"/quit": "/exit", "/new": "/clear", "/kill": "/stop", "/parallel": "/paralel", "/bahasa": "/language", "/lang": "/language"}
 
 # Kata yang diterima Claude Code untuk membatalkan goal (+ padanan Indonesia yang kita ubah ke "clear").
 GOAL_CLEAR_WORDS = {"clear", "stop", "off", "reset", "none", "cancel"}
@@ -882,19 +886,26 @@ PREFS_FILE = CONFIG_DIR / "prefs.json"
 
 
 def load_prefs() -> dict[str, Any]:
-    try:
-        data = json.loads(PREFS_FILE.read_text(encoding="utf-8-sig"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    return read_settings(PREFS_FILE)[0]
 
 
 def save_pref(key: str, value: Any) -> None:
-    data = load_prefs()
-    data[key] = value
-    with contextlib.suppress(OSError):
-        PREFS_FILE.parent.mkdir(parents=True, exist_ok=True)
-        PREFS_FILE.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    try:
+        write_settings(PREFS_FILE, {key: value})
+    except OSError as e:
+        LOG.warning("prefs.json tidak bisa ditulis: %s", e)
+
+
+def check_settings() -> None:
+    """At the start: a damaged settings file is set aside before anything is saved over it."""
+    for path in (PREFS_FILE, CONFIG_FILE):
+        if read_settings(path)[1] == "damaged":
+            set_aside(path)
+
+
+def tell_settings_notes() -> None:
+    while SETTINGS_NOTES:
+        console.print(f"[yellow]⚠ {rich_escape(SETTINGS_NOTES.pop(0))}[/]")
 
 
 # "dontAsk" and "plan" belong to one task, and no-permission mode must be asked for every time: these aren't remembered.
