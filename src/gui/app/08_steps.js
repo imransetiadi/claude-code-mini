@@ -188,8 +188,10 @@ function toolRow(ev) {  // event "tool" -> its line
 function toolResult(card, ev) {
   const quiet = card.dataset.kind === "read" || card.dataset.kind === "edit" || card.dataset.kind === "write";
   const text = ev.full || ev.summary || "";
-  stepDone(card, ev);
-  if (ev.error || (!quiet && text)) {
+  const denied = ev.error && card.dataset.denied === "1";
+  stepDone(card, denied ? { error: true, note: t("not allowed", "tidak diizinkan") } : ev);
+  if (denied) card.querySelector(".verb").textContent = stepVerb(card.dataset.tool, true) || card.dataset.name;  // it was never run
+  else if (ev.error || (!quiet && text)) {
     const lines = text.split("\n"), long = ev.error && lines.length > 14;
     const out = mk("pre", "out" + (ev.error ? " err" : ""), long ? "…\n" + lines.slice(-12).join("\n") : text);
     if (long) {
@@ -201,7 +203,7 @@ function toolResult(card, ev) {
     stepMore(card, out);
   }
   const g = groupOf(card);
-  if (ev.error && !replaying && g && g.el.classList.contains("live")) stepShow(card, true);
+  if (ev.error && !denied && !replaying && g && g.el.classList.contains("live")) stepShow(card, true);
   if (g) stepsSummary(g);
 }
 function askCall(ev) { return ev.facts && ev.facts.call ? tools.get(ev.facts.call) : null; }
@@ -213,12 +215,13 @@ function placeAsk(ev, card) {  // a permission belongs to its step: under that l
   row.classList.add("asking"); row.after(card);
   toBottom(stick);
 }
-function askDone(ev) {
+function askDone(ev, no) {
   const row = askCall(ev);
   if (!row) return;
   row.classList.remove("asking");
+  if (no) row.dataset.denied = "1";
   const g = groupOf(row);
-  if (g && g.el.classList.contains("live") && ev.facts.diff) stepShow(row, true);
+  if (!no && g && g.el.classList.contains("live") && ev.facts.diff) stepShow(row, true);
 }
 function askBody(ev) {  // what the permission is about: the command, or the change itself
   const f = ev.facts, box = mk("div", "body facts");

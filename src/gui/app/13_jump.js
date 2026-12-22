@@ -37,5 +37,5 @@ $("qnext").onclick = () => stepQuestion(1);
 document.addEventListener("keydown", (e) => {  // Alt+↑ / Alt+↓, also while typing
   if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown") || dialogOpen()) return;
   if (!questions().length) return;
-  e.preventDefault(); stepQuestion(e.key === "ArrowUp" ? -1 : 1);
-});
+  e.preventDefault(); e.stopPropagation(); stepQuestion(e.key === "ArrowUp" ? -1 : 1);
+}, true);  // before the message box, where ↑ alone brings back an earlier message

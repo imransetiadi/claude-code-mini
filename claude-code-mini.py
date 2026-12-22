@@ -14365,6 +14365,7 @@ body.chg-open .chg-inner { animation: slideleft var(--t-move) both; }
 .tool .cmd, .tool .out, .tool .detail { padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--code); max-height: 360px; overflow: auto; }
 .tool .cmd { font-size: 13px; line-height: 20px; }
 .tool .out { color: var(--muted); } .tool .out.err { border-color: color-mix(in srgb, var(--err) 40%, transparent); color: var(--text); }
+.tool.show[data-kind="think"] .what { visibility: hidden; }  /* its whole text is open right below */
 .tool .think { white-space: pre-wrap; overflow-wrap: anywhere; font: 400 14px/20px var(--sans); color: var(--muted); max-width: 72ch; max-height: 480px; overflow: auto; }
 pre.log { padding: 0 2px; color: var(--muted); }
 .morerows { align-self: flex-start; font: 500 12px/16px var(--sans); padding: 4px 8px; color: var(--accent); border-color: transparent; background: none; }
@@ -14382,18 +14383,21 @@ pre.log { padding: 0 2px; color: var(--muted); }
 :root:is([data-theme="light"], [data-theme="paper"]) { --mark: 20%; }
 /* colours in code */
 .xc { color: var(--faint); } .xs { color: var(--c2); } .xn { color: var(--c3); } .xk { color: var(--c5); } .xf { color: var(--c4); } .xt, .xa { color: var(--c6); }
+/* light themes: darker colours on the tinted rows, so they keep 4.5:1 there too */
+:root:is([data-theme="light"], [data-theme="paper"]) .dl :is(.a, .r) :is(.xc, .xs, .xn, .xk, .xf, .xt, .xa) { filter: brightness(.66); }
+:root .dl .c .ch { color: var(--text); filter: none; }  /* changed words sit on the stronger tint: plain text colour stays readable */
 .dline { display: block; } .dline.a { background: color-mix(in srgb, var(--ok) 14%, transparent); } .dline.r { background: color-mix(in srgb, var(--err) 14%, transparent); }
 .dline.h { color: var(--muted); }
 /* an answered permission is one quiet line under its step */
 .steps .ask { margin: 4px 0 12px 32px; }
-:root .steps .ask.done { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin: -2px 0 4px 32px; padding: 0; border: 0; background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none;
+:root .steps .ask.done { display: flex; align-items: center; gap: 0 8px; margin: -2px 0 4px 32px; padding: 0; border: 0; background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none;
   font: 400 12px/16px var(--sans); color: var(--faint); }
 .steps .ask.done .body, .steps .ask.done .chosen kbd, .steps .ask.done .chosen small { display: none; }
 .steps .ask.done .title { margin: 0; font-size: 0; } .steps .ask.done .title .ic { width: 14px; height: 14px; color: var(--faint); }
 .steps .ask.done .opts { display: contents; }
-:root .steps .ask.done:has(.note) .opts button.chosen { display: none; }
+:root .steps .ask.done:has(.answer) .opts button.chosen { display: none; }
 :root .steps .ask.done .opts button.chosen { padding: 0; border: 0; background: none; box-shadow: none; color: inherit; font: inherit; display: inline; }
-.steps .ask.done .answer { margin: 0; font: inherit; color: inherit; }
+.steps .ask.done .answer { flex: 0 1 auto; min-width: 0; margin: 0; font: inherit; color: inherit; overflow-wrap: anywhere; }
 .ask .body.facts { display: flex; flex-direction: column; gap: 8px; background: none; border: 0; padding: 0; }
 .ask .body .cmd { padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--code); font-size: 13px; line-height: 20px; }
 .ask .body .fhead { display: flex; align-items: center; gap: 12px; font: 400 13px/20px var(--mono); }
@@ -14564,7 +14568,7 @@ footer .fstat { display: inline-flex; align-items: center; gap: 8px; flex-wrap: 
   header .actions button { padding: 4px; min-width: 32px; min-height: 32px; justify-content: center; }
   #changes .chg-foot button span { display: inline; }
   footer { gap: 8px; flex-wrap: nowrap; } footer .fstat { flex-wrap: nowrap; min-width: 0; }  /* one row: what does not fit is in the menu and the tooltips */
-  #setbtn { flex: 0 1 auto; min-width: 0; } #edits, #ctx .lbl { display: none; } #conn:not(.lost) { font-size: 0; gap: 0; }
+  #setbtn { flex: 0 1 auto; min-width: 0; } #edits, #ctx .lbl, #cost .all { display: none; } #cost { white-space: nowrap; } #conn:not(.lost) { font-size: 0; gap: 0; }
   #limit, #goal, #ci { max-width: 30vw; overflow: hidden; }
 }
 @media (max-width: 460px) { .brand .name { display: none; } }
@@ -15600,13 +15604,12 @@ function sessRow(it) {
   const row = mk("div", "sess" + (cur ? " on" : ""));
   const open = mk("button", "open"); open.type = "button";
   open.title = it.title + "\n" + it.when + (it.branch ? " · " + it.branch : "");
-  const live = !cur && st.slots.find(x => x.session === it.id), other = it.branch && chg.branch && it.branch !== chg.branch;
+  const other = it.branch && chg.branch && it.branch !== chg.branch;
   const first = mk("span", "l"); first.append(mk("span", "t", it.title), mk("span", "w", shortAgo(it.ts) || it.when));
   open.appendChild(first);
-  if (other || live) {  // a second line only for what is not true of every row
+  if (other) {  // a second line only for what is not true of every row (the open ones are listed above, under "Running")
     const more = mk("span", "w m");
-    if (live) { const [kind, what] = slotState(live); more.append(mk("span", "rdot " + kind), document.createTextNode(what)); }
-    else { more.insertAdjacentHTML("beforeend", ICON_BRANCH); more.appendChild(document.createTextNode(it.branch)); }
+    more.insertAdjacentHTML("beforeend", ICON_BRANCH); more.appendChild(document.createTextNode(it.branch));
     open.appendChild(more);
   }
   if (cur) open.setAttribute("aria-current", "true");
@@ -16407,8 +16410,10 @@ function toolRow(ev) {  // event "tool" -> its line
 function toolResult(card, ev) {
   const quiet = card.dataset.kind === "read" || card.dataset.kind === "edit" || card.dataset.kind === "write";
   const text = ev.full || ev.summary || "";
-  stepDone(card, ev);
-  if (ev.error || (!quiet && text)) {
+  const denied = ev.error && card.dataset.denied === "1";
+  stepDone(card, denied ? { error: true, note: t("not allowed", "tidak diizinkan") } : ev);
+  if (denied) card.querySelector(".verb").textContent = stepVerb(card.dataset.tool, true) || card.dataset.name;  // it was never run
+  else if (ev.error || (!quiet && text)) {
     const lines = text.split("\n"), long = ev.error && lines.length > 14;
     const out = mk("pre", "out" + (ev.error ? " err" : ""), long ? "…\n" + lines.slice(-12).join("\n") : text);
     if (long) {
@@ -16420,7 +16425,7 @@ function toolResult(card, ev) {
     stepMore(card, out);
   }
   const g = groupOf(card);
-  if (ev.error && !replaying && g && g.el.classList.contains("live")) stepShow(card, true);
+  if (ev.error && !denied && !replaying && g && g.el.classList.contains("live")) stepShow(card, true);
   if (g) stepsSummary(g);
 }
 function askCall(ev) { return ev.facts && ev.facts.call ? tools.get(ev.facts.call) : null; }
@@ -16432,12 +16437,13 @@ function placeAsk(ev, card) {  // a permission belongs to its step: under that l
   row.classList.add("asking"); row.after(card);
   toBottom(stick);
 }
-function askDone(ev) {
+function askDone(ev, no) {
   const row = askCall(ev);
   if (!row) return;
   row.classList.remove("asking");
+  if (no) row.dataset.denied = "1";
   const g = groupOf(row);
-  if (g && g.el.classList.contains("live") && ev.facts.diff) stepShow(row, true);
+  if (!no && g && g.el.classList.contains("live") && ev.facts.diff) stepShow(row, true);
 }
 function askBody(ev) {  // what the permission is about: the command, or the change itself
   const f = ev.facts, box = mk("div", "body facts");
@@ -16670,9 +16676,12 @@ const H = {
     // the chosen option stays on the card, highlighted; the "→ answer" line is only added when it says more than that
     // (a typed reason, "Let Claude decide", an answer given in another tab)
     const shown = [...a.card.querySelectorAll(".opts button.chosen")].map(x => x.dataset.label || (x.querySelector("span:not(.tick)") || x).textContent);
-    if (!shown.length || shown.join(" · ") !== ev.label) a.card.appendChild(mk("div", "answer", "→ " + ev.label));
+    if (!shown.length || shown.join(" · ") !== ev.label) {  // "No, and tell Claude …: <what you typed>": what you typed is enough
+      const typed = shown.length === 1 && ev.value === "no" && ev.label.startsWith(shown[0] + " · ") ? t("No: ", "Tidak: ") + ev.label.slice(shown[0].length + 3) : "";
+      a.card.appendChild(mk("div", "answer", typed || "→ " + ev.label));
+    }
     if (document.activeElement === document.body || a.card.contains(document.activeElement)) input.focus({ preventScroll: true });
-    askDone(a.ev); lastAsk = a.card;
+    askDone(a.ev, ev.value === "no"); lastAsk = a.card;
     title();
   },
   answer_note(ev) {  // "Rule added: Bash(npm test:*)", under the answer that added it
@@ -16712,7 +16721,8 @@ const H = {
     $("ci").innerHTML = s.ci ? icon("eye") : ""; if (s.ci) $("ci").appendChild(document.createTextNode("CI " + s.ci));
     $("ci").classList.toggle("fail", !!s.ci && /gagal|fail/i.test(s.ci));
     $("limit").innerHTML = s.limit ? icon("warning-circle") : ""; if (s.limit) $("limit").appendChild(document.createTextNode(s.limit));
-    $("cost").textContent = (s.cost || "") + (s.cost_all ? t(" · all ", " · semua ") + s.cost_all : "");
+    $("cost").textContent = s.cost || "";
+    if (s.cost_all) $("cost").appendChild(mk("span", "all", t(" · all ", " · semua ") + s.cost_all));
     $("cost").title = s.cost_all ? t("This conversation's cost · total of all open conversations (--budget applies to the total)",
       "Biaya percakapan ini · total semua percakapan yang terbuka (--budget berlaku untuk totalnya)") : t("This conversation's cost", "Biaya percakapan ini");
     $("goal").innerHTML = s.goal ? icon("target") : ""; if (s.goal) $("goal").appendChild(document.createTextNode(s.goal.replace(EMOJI_LEAD, "")));
@@ -17562,8 +17572,8 @@ $("qnext").onclick = () => stepQuestion(1);
 document.addEventListener("keydown", (e) => {  // Alt+↑ / Alt+↓, also while typing
   if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown") || dialogOpen()) return;
   if (!questions().length) return;
-  e.preventDefault(); stepQuestion(e.key === "ArrowUp" ? -1 : 1);
-});
+  e.preventDefault(); e.stopPropagation(); stepQuestion(e.key === "ArrowUp" ? -1 : 1);
+}, true);  // before the message box, where ↑ alone brings back an earlier message
 // ---------- percakapan paralel: beberapa percakapan jalan bersamaan, pindah tanpa menghentikan ----------
 const drafts = {}, slotPrev = {};
 function switchSlot(id) {
@@ -19087,6 +19097,7 @@ class WebUI(UI):
              ("no", T("No, and tell Claude what to do instead", "Tidak, dan beri tahu Claude harus bagaimana"))],
             reason=T("Tell Claude what to do instead (optional)", "Kasih tahu Claude harus gimana (opsional)"),
             facts=permission_facts(self, tool, inp, ctx))
+        self.step_start[getattr(ctx, "tool_use_id", None) or ""] = time.monotonic()  # the time you took to answer isn't the step's
         return self.cancelled(T(f"{tool} permission", f"Izin {tool}")) if ans is None else self.permission_answer(tool, ans, suggestions, rules, why)
 
     async def ask_danger(self, cmd: str, why: str) -> tuple[bool, str]:
@@ -20306,9 +20317,9 @@ def start_facts(ui: Any) -> dict[str, Any]:
 
 
 async def gui_extra_api(ui: Any, action: str, body: dict[str, Any]) -> dict[str, Any] | None:
+    """Aksi GUI tambahan untuk satu percakapan. None = aksi tidak dikenal."""
     if action == "start":
         return await asyncio.to_thread(start_facts, ui)
-    """Aksi GUI tambahan untuk satu percakapan. None = aksi tidak dikenal."""
     if action == "file":
         return await asyncio.to_thread(view_file, ui.repo, str(body.get("path") or ""))
     if action == "discard":

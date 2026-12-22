@@ -122,13 +122,12 @@ function sessRow(it) {
   const row = mk("div", "sess" + (cur ? " on" : ""));
   const open = mk("button", "open"); open.type = "button";
   open.title = it.title + "\n" + it.when + (it.branch ? " · " + it.branch : "");
-  const live = !cur && st.slots.find(x => x.session === it.id), other = it.branch && chg.branch && it.branch !== chg.branch;
+  const other = it.branch && chg.branch && it.branch !== chg.branch;
   const first = mk("span", "l"); first.append(mk("span", "t", it.title), mk("span", "w", shortAgo(it.ts) || it.when));
   open.appendChild(first);
-  if (other || live) {  // a second line only for what is not true of every row
+  if (other) {  // a second line only for what is not true of every row (the open ones are listed above, under "Running")
     const more = mk("span", "w m");
-    if (live) { const [kind, what] = slotState(live); more.append(mk("span", "rdot " + kind), document.createTextNode(what)); }
-    else { more.insertAdjacentHTML("beforeend", ICON_BRANCH); more.appendChild(document.createTextNode(it.branch)); }
+    more.insertAdjacentHTML("beforeend", ICON_BRANCH); more.appendChild(document.createTextNode(it.branch));
     open.appendChild(more);
   }
   if (cur) open.setAttribute("aria-current", "true");

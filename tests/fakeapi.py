@@ -25,7 +25,8 @@ Mesin Claude Code yang asli diarahkan ke sini lewat ANTHROPIC_BASE_URL. Skenario
 Mode skrip (untuk demo/screenshot, lihat tests/screenshots.py): FAKEAPI_SCRIPT=<file.json> berisi daftar
   {"match": "potongan pesan user", "steps": [{"tool": "Read", "input": {...}}, {"text": "jawaban"}, ...]}
 Pesan user tanpa penanda dicocokkan dengan "match"; langkah ke-N dipakai setelah N tool dipanggil. Langkah boleh
-punya "delay": detik menunggu sebelum menjawab (supaya ada waktu mengirim pesan susulan di tengah giliran).
+punya "delay": detik menunggu sebelum menjawab (supaya ada waktu mengirim pesan susulan di tengah giliran), "think": isi
+blok berpikir, dan "say": teks sebelum tool-nya; keduanya dikirim lebih dulu di balasan yang sama.
 
 Jalankan: python fakeapi.py PORT LOGFILE
 """
@@ -151,6 +152,8 @@ def scripted(msgs):
                 done = sum(len(tool_uses_of(m)) for m in msgs[i + 1:] if m.get("role") == "assistant")
                 step = entry["steps"][min(done, len(entry["steps"]) - 1)]
                 WAIT.seconds = float(step.get("delay") or 0)
+                WAIT.first = ([{"type": "thinking", "thinking": step["think"], "signature": "ZmFrZQ=="}] if step.get("think") else []) + \
+                    ([{"type": "text", "text": step["say"]}] if step.get("say") else [])
                 if "tool" in step:
                     return ("tool", step["tool"], step.get("input") or {})
                 return ("text", step.get("text", "OK"))
@@ -347,6 +350,8 @@ class Handler(BaseHTTPRequestHandler):
         else:
             content = [{"type": "tool_use", "id": f"toolu_fake{RUN}{seq:04d}", "name": decision[1], "input": decision[2]}]
             stop = "tool_use"
+        content = getattr(WAIT, "first", []) + content
+        WAIT.first = []
         # cukup besar supaya biaya per giliran terlihat di tampilan 4 desimal (± $0.002)
         usage = {"input_tokens": 12000, "output_tokens": 1200, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
         if not body.get("stream"):
@@ -360,21 +365,23 @@ class Handler(BaseHTTPRequestHandler):
         sse(self, "message_start", {"type": "message_start", "message": {
             "id": msg_id, "type": "message", "role": "assistant", "model": model, "content": [],
             "stop_reason": None, "stop_sequence": None, "usage": {**usage, "output_tokens": 1}}})
-        block = content[0]
-        if block["type"] == "text":
-            sse(self, "content_block_start", {"type": "content_block_start", "index": 0,
-                                              "content_block": {"type": "text", "text": ""}})
-            text = block["text"]
-            for i in range(0, len(text), 24):
-                sse(self, "content_block_delta", {"type": "content_block_delta", "index": 0,
-                                                  "delta": {"type": "text_delta", "text": text[i:i + 24]}})
-                time.sleep(0.02)
-        else:
-            sse(self, "content_block_start", {"type": "content_block_start", "index": 0, "content_block": {
-                "type": "tool_use", "id": block["id"], "name": block["name"], "input": {}}})
-            sse(self, "content_block_delta", {"type": "content_block_delta", "index": 0,
-                                              "delta": {"type": "input_json_delta", "partial_json": json.dumps(block["input"])}})
-        sse(self, "content_block_stop", {"type": "content_block_stop", "index": 0})
+        for n, block in enumerate(content):
+            if block["type"] == "text":
+                empty, field, text = {"type": "text", "text": ""}, "text", block["text"]
+            elif block["type"] == "thinking":
+                empty, field, text = {"type": "thinking", "thinking": "", "signature": ""}, "thinking", block["thinking"]
+            else:
+                empty, field, text = {"type": "tool_use", "id": block["id"], "name": block["name"], "input": {}}, "", json.dumps(block["input"])
+            sse(self, "content_block_start", {"type": "content_block_start", "index": n, "content_block": empty})
+            for i in range(0, len(text), 24 if field else len(text)):
+                delta = {"type": field + "_delta", field: text[i:i + 24]} if field else {"type": "input_json_delta", "partial_json": text}
+                sse(self, "content_block_delta", {"type": "content_block_delta", "index": n, "delta": delta})
+                if field:
+                    time.sleep(0.02)
+            if block["type"] == "thinking":
+                sse(self, "content_block_delta", {"type": "content_block_delta", "index": n,
+                                                  "delta": {"type": "signature_delta", "signature": block["signature"]}})
+            sse(self, "content_block_stop", {"type": "content_block_stop", "index": n})
         sse(self, "message_delta", {"type": "message_delta", "delta": {"stop_reason": stop, "stop_sequence": None},
                                     "usage": {"output_tokens": 1200}})
         sse(self, "message_stop", {"type": "message_stop"})

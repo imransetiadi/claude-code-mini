@@ -192,9 +192,9 @@ def start_facts(ui: Any) -> dict[str, Any]:
 
 
 async def gui_extra_api(ui: Any, action: str, body: dict[str, Any]) -> dict[str, Any] | None:
+    """Aksi GUI tambahan untuk satu percakapan. None = aksi tidak dikenal."""
     if action == "start":
         return await asyncio.to_thread(start_facts, ui)
-    """Aksi GUI tambahan untuk satu percakapan. None = aksi tidak dikenal."""
     if action == "file":
         return await asyncio.to_thread(view_file, ui.repo, str(body.get("path") or ""))
     if action == "discard":

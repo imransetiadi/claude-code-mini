@@ -213,9 +213,12 @@ const H = {
     // the chosen option stays on the card, highlighted; the "→ answer" line is only added when it says more than that
     // (a typed reason, "Let Claude decide", an answer given in another tab)
     const shown = [...a.card.querySelectorAll(".opts button.chosen")].map(x => x.dataset.label || (x.querySelector("span:not(.tick)") || x).textContent);
-    if (!shown.length || shown.join(" · ") !== ev.label) a.card.appendChild(mk("div", "answer", "→ " + ev.label));
+    if (!shown.length || shown.join(" · ") !== ev.label) {  // "No, and tell Claude …: <what you typed>": what you typed is enough
+      const typed = shown.length === 1 && ev.value === "no" && ev.label.startsWith(shown[0] + " · ") ? t("No: ", "Tidak: ") + ev.label.slice(shown[0].length + 3) : "";
+      a.card.appendChild(mk("div", "answer", typed || "→ " + ev.label));
+    }
     if (document.activeElement === document.body || a.card.contains(document.activeElement)) input.focus({ preventScroll: true });
-    askDone(a.ev); lastAsk = a.card;
+    askDone(a.ev, ev.value === "no"); lastAsk = a.card;
     title();
   },
   answer_note(ev) {  // "Rule added: Bash(npm test:*)", under the answer that added it
@@ -255,7 +258,8 @@ const H = {
     $("ci").innerHTML = s.ci ? icon("eye") : ""; if (s.ci) $("ci").appendChild(document.createTextNode("CI " + s.ci));
     $("ci").classList.toggle("fail", !!s.ci && /gagal|fail/i.test(s.ci));
     $("limit").innerHTML = s.limit ? icon("warning-circle") : ""; if (s.limit) $("limit").appendChild(document.createTextNode(s.limit));
-    $("cost").textContent = (s.cost || "") + (s.cost_all ? t(" · all ", " · semua ") + s.cost_all : "");
+    $("cost").textContent = s.cost || "";
+    if (s.cost_all) $("cost").appendChild(mk("span", "all", t(" · all ", " · semua ") + s.cost_all));
     $("cost").title = s.cost_all ? t("This conversation's cost · total of all open conversations (--budget applies to the total)",
       "Biaya percakapan ini · total semua percakapan yang terbuka (--budget berlaku untuk totalnya)") : t("This conversation's cost", "Biaya percakapan ini");
     $("goal").innerHTML = s.goal ? icon("target") : ""; if (s.goal) $("goal").appendChild(document.createTextNode(s.goal.replace(EMOJI_LEAD, "")));

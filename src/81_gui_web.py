@@ -437,6 +437,7 @@ class WebUI(UI):
              ("no", T("No, and tell Claude what to do instead", "Tidak, dan beri tahu Claude harus bagaimana"))],
             reason=T("Tell Claude what to do instead (optional)", "Kasih tahu Claude harus gimana (opsional)"),
             facts=permission_facts(self, tool, inp, ctx))
+        self.step_start[getattr(ctx, "tool_use_id", None) or ""] = time.monotonic()  # the time you took to answer isn't the step's
         return self.cancelled(T(f"{tool} permission", f"Izin {tool}")) if ans is None else self.permission_answer(tool, ans, suggestions, rules, why)
 
     async def ask_danger(self, cmd: str, why: str) -> tuple[bool, str]:
