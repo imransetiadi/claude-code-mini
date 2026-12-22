@@ -24,6 +24,7 @@ PARTS = [
     "05_desktop_app.py",  # ikon aplikasi (--setup) + --app; di akhirnya bootstrap() dipanggil
     "10_core.py",
     "20_input.py",
+    "22_menu.py",  # the "/" menu: order, groups, what stays out of it (terminal, GUI and /help)
     "24_ui_view.py",  # class UI dibagi ke beberapa mixin, digabung di 30_ui.py
     "26_ui_goal.py",
     "27_ui_perms.py",
@@ -39,6 +40,7 @@ PARTS = [
     "57_commands_extra.py",  # /budget, /notify, /search, /prompts, /mcp add, /export .html
     "58_workflows.py",  # GitHub or GitLab, /issue, /pr review, /queue, /compare
     "59_guard.py",  # which shell commands /guard asks about (danger_reason)
+    "59_guard_cloud.py",  # the same for cloud, cluster and database tools, and the project's own list
     "59_jcode.py",  # from jcode: cache notice, /guard, /poke, /btw, edit & token stats, /catchup, conflict notices
     "59_jcode_more.py",  # from jcode: /fork, /autoreview, /wrapped, /speak, idle hibernation in the GUI
     "60_session.py",

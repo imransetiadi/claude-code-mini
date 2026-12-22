@@ -248,7 +248,7 @@ def _find_reason(args: list[str], repo: Path | None) -> str:
     return next((why for a in starts or ["."] if (why := _delete_reason(a, repo))), "")
 
 
-def _simple_reason(raw: str, words: list[str], repo: Path | None) -> str:
+def _simple_reason(raw: str, words: list[str], repo: Path | None, own: list[tuple[str, str]]) -> str:
     """Why this one simple command is dangerous, or ""."""
     name, args = os.path.basename(words[0]).lower(), words[1:]
     name = name[:-4] if name.endswith(".exe") else name
@@ -273,11 +273,12 @@ def _simple_reason(raw: str, words: list[str], repo: Path | None) -> str:
             return T("changes permissions of the whole system", "mengubah izin seluruh sistem")
     if name not in _INERT and _SQL_DROP.search(raw):
         return T("deletes a database or table", "menghapus database atau tabel")
-    return ""
+    return _cloud_reason(name, args) or _own_reason(raw, words, own)
 
 
-def danger_reason(cmd: Any, repo: Path | None = None, _depth: int = 0) -> str:
-    """Why a shell command is dangerous enough to always ask first, or "" when it isn't. repo: the project folder."""
+def danger_reason(cmd: Any, repo: Path | None = None, own: list[tuple[str, str]] | None = None, _depth: int = 0) -> str:
+    """Why a shell command is dangerous enough to always ask first, or "" when it isn't. repo: the project folder, own:
+    the project's own list (guard_rules)."""
     if not isinstance(cmd, str) or not cmd.strip() or _depth > 5:
         return ""
     if re.search(r":\s*\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:", cmd):
@@ -293,7 +294,7 @@ def danger_reason(cmd: Any, repo: Path | None = None, _depth: int = 0) -> str:
             if raw.startswith("("):
                 inner.append(raw[1:].rsplit(")", 1)[0])
             elif words:
-                why = _simple_reason(raw, words, repo)
+                why = _simple_reason(raw, words, repo, own or [])
                 if why:
                     return why
             if name in _SHELLS and any(re.fullmatch(r"-\w*c|-command", w, re.I) for w in words):  # bash -c "…"
@@ -302,7 +303,7 @@ def danger_reason(cmd: Any, repo: Path | None = None, _depth: int = 0) -> str:
             elif name == "eval":
                 inner.append(" ".join(words[1:]))
             for sub in inner:
-                why = danger_reason(sub, repo, _depth + 1)
+                why = danger_reason(sub, repo, own, _depth + 1)
                 if why:
                     return why
             runs_text = name in _SHELLS or name in _EVALS
@@ -323,7 +324,7 @@ def danger_reason(cmd: Any, repo: Path | None = None, _depth: int = 0) -> str:
         for num in re.findall(re.escape(_HEREDOC_MARK) + r"(\d+)", " ".join(parts)):
             body = bodies[int(num)] if int(num) < len(bodies) else ""
             if any(n in _SHELLS for n in names):
-                why = danger_reason(body, repo, _depth + 1)
+                why = danger_reason(body, repo, own, _depth + 1)
                 if why:
                     return why
             elif not all(n in _INERT for n in names) and _SQL_DROP.search(body):

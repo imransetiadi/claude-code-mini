@@ -537,8 +537,6 @@ def notify_command(ui: Any, arg: str) -> None:
                         "[yellow]E-mail perlu server SMTP:[/] atur CCMINI_SMTP_URL, mis. "
                         "smtps://kamu%40gmail.com:app-password@smtp.gmail.com:465 [dim](tetap disimpan; /notify test setelah diatur)[/]"))
     save_pref("notify_url", word)
-    with contextlib.suppress(OSError):
-        PREFS_FILE.chmod(0o600)  # alamatnya memuat topik / token: hanya pemiliknya yang boleh membaca
     console.print(T(f"[green]✓ Phone notifications go to {rich_escape(notify_label(word))}.[/] [dim]Try it: /notify test[/]",
                     f"[green]✓ Notifikasi ponsel dikirim ke {rich_escape(notify_label(word))}.[/] [dim]Coba: /notify test[/]"))
     if word.lower().startswith("http://"):
@@ -592,7 +590,7 @@ def _qr_ec(data: list[int], n: int) -> list[int]:
 
 def _qr_penalty(m: list[list[bool]]) -> int:
     n, score = len(m), 0
-    for rows in (m, [list(col) for col in zip(*m)]):
+    for rows in (m, [list(col) for col in zip(*m, strict=True)]):
         for row in rows:
             run, prev = 0, None
             for v in row:

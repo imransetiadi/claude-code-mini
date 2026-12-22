@@ -159,6 +159,9 @@ def main() -> None:
     p.add_argument("--update", action="store_true",
                    help=T("update to the latest version from GitHub (script + libraries)",
                           "update ke versi terbaru dari GitHub (script + library)"))
+    p.add_argument("--rollback", nargs="?", const="", metavar="VERSION",
+                   help=T("go back to the version from before the last update, or to one release (--rollback 1.5.0)",
+                          "kembali ke versi sebelum update terakhir, atau ke satu rilis (--rollback 1.5.0)"))
     p.add_argument("--set-key", action="store_true",
                    help=T("save / replace the API key (rotate); the key is checked with Anthropic first and never "
                           "shown on screen",
@@ -266,6 +269,7 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
         p.error(T("--host and --allow-host only work with --gui", "--host dan --allow-host hanya untuk --gui"))
     if args.yolo:
         args.mode = "bypassPermissions"
+    check_settings()
     start_choices(args)
     args.model, args.model_alias = resolve_model(args.model)
 
@@ -350,7 +354,7 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
         rid = args.resume
         if rid and args.repo == "." and Path(rid).expanduser().is_dir():  # `-r ~/proyek`: itu folder, bukan ID
             repo, rid = Path(rid).expanduser().resolve(), ""
-        if rid and list_sessions is not None and rid not in {s.session_id for s in session_infos(repo, 500)}:
+        if rid and list_sessions is not None and find_session(repo, rid) is None:
             sys.exit(T(f"✗ Conversation {rid} isn't in this folder ({repo}).\n"
                        f"  Pick from the list with: {self_command()} {quote_arg(str(repo))} --resume",
                        f"✗ Percakapan {rid} tidak ada di folder ini ({repo}).\n"

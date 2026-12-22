@@ -1,0 +1,147 @@
+# Developing claude-code-mini
+
+How it is built, tested and released. To use it, see the [guide](TUTORIAL.en.md).
+
+- [How it works](#how-it-works)
+- [The source](#the-source)
+- [Tests](#tests)
+- [Screenshots](#screenshots)
+- [Releases](#releases)
+- [Design rules](#design-rules)
+
+## How it works
+
+claude-code-mini is a user interface and control layer on top of the Python
+[`claude-agent-sdk`](https://pypi.org/project/claude-agent-sdk/), which bundles the Claude Code engine:
+
+```text
+you ─▶ claude-code-mini ─▶ Claude Agent SDK ─▶ Claude Code engine ─▶ Anthropic API
+       (UI, permissions,   (Python library)    (bundled with the SDK)
+        status, cost)
+```
+
+It reads project-level settings only (`CLAUDE.md`, `.claude/settings.json`, `.claude/settings.local.json` and
+`.claude/commands/`), unless you start it with `--user-settings`. Claude Code stores the conversations in
+`~/.claude/projects/`.
+
+The libraries are pinned to a range in `REQUIREMENTS` (`src/00_bootstrap.py`). `claude-agent-sdk` stays below 0.3,
+because a new minor version of a 0.x library may change its interface: raise the upper bound together with a test run.
+
+## The source
+
+`claude-code-mini.py` is one file, the one that the installer and `--update` download, but it is **built** from `src/`:
+numbered Python parts that are joined in order, and the GUI as plain `src/gui/page.html`, `style.css` and `app.js` that
+are inlined into the page. Edit the files in `src/`, then rebuild and commit both:
+
+```bash
+python tools/build.py           # writes claude-code-mini.py from src/
+python tools/build.py --check   # what CI runs: fails when claude-code-mini.py and src/ differ
+```
+
+All parts share one namespace: a function in any part can use names from the others, as long as they exist when the code
+*runs*. `00_bootstrap.py` runs before the libraries are installed, so it only uses Python's own.
+
+| Part | Contents |
+|---|---|
+| `00_bootstrap.py` | `VERSION`, the languages (`T("English", "Indonesian")`), reading and writing the settings files, installing the libraries, `--setup`, `--update`, `--rollback`, `--set-key`, `--doctor` |
+| `05_desktop_app.py`, `app/` | the app icon (`.app`, `.desktop`, Start menu shortcuts) and `--app`; the icon pictures come from `tools/app_icon.py` and are embedded by the build |
+| `10_core.py`, `20_input.py` | imports and constants, the update check, copying, `/goal`, background tasks; arrow-key menus and the prompt |
+| `22_menu.py` | the "/" menu and `/help`: groups, and the order by how often you use each command |
+| `24_ui_view.py`, `26_ui_goal.py`, `27_ui_perms.py`, `28_ui_input.py`, `30_ui.py` | the terminal UI: `class UI` in `30_ui.py` (drawing SDK messages, the toolbar, typing while Claude works), built from mixins for tool views, `/goal`, permissions and questions, and input features |
+| `32_settings.py` | `--user-settings`, the memory files for `/memory`, the custom status line, vim mode |
+| `40_sessions.py`, `45_turns.py`, `60_session.py` | saved conversations, turns and costs, the session loop |
+| `46_extras.py` | spending limits, prompt cache savings, phone and e-mail notifications, the QR code for `--host` |
+| `50_git.py`, `55_commands.py`, `56_commands_more.py` | git, `/pr`, `/paralel`, `/edit`, worktrees, project actions; the slash command registry (one `@command` handler per command) and engine options; `/language`, `/memory`, `/statusline`, `/vim` |
+| `57_commands_extra.py`, `58_workflows.py` | `/budget`, `/notify`, `/search`, `/prompts`, `/mcp`, export to HTML; GitHub and GitLab, `/issue`, `/pr review`, `/queue`, `/compare` |
+| `59_guard.py`, `59_guard_cloud.py` | what counts as a dangerous command: on this computer and in git; in the cloud, clusters and databases, plus the project's own list |
+| `59_jcode.py`, `59_jcode_more.py` | the guard's question, `/poke`, `/btw`, statistics, `/catchup`; `/fork`, `/autoreview`, `/wrapped`, `/speak`, sleeping GUI conversations |
+| `70_gui_head.py`, `71_gui_fonts.py`, `gui/` | the GUI's fonts, page, styles and script |
+| `80_gui_render.py`, `81_gui_web.py`, `82_gui_server.py` | the GUI in Python: HTML rendering, attachments and clipboard; `WebUI` and the event stream; the HTTP server, parallel conversations and `run_gui` |
+| `83_gui_extra.py`, `84_gui_preview.py` | the command palette, file viewer, discarding changes, pinned conversations, project switcher, MCP panel; formulas, Mermaid diagrams, HTML previews, Markdown and PDF files |
+| `90_main.py` | command-line options and `main()` |
+
+A new slash command needs its description in `LOCAL_COMMANDS` (`10_core.py`), a handler with `@command("/name")`, and a
+place in `MENU_ORDER` (`22_menu.py`); the unit tests check that these agree. Every text is written in English and
+Indonesian.
+
+## Tests
+
+Every pull request and every push to `main` runs the tests in [GitHub Actions](../.github/workflows/tests.yml) on
+Windows, Ubuntu and macOS, plus the oldest supported Python (3.10). They also run every Monday, because a new
+`claude-agent-sdk` can break something without a change here.
+
+| File | What it tests |
+|---|---|
+| `tests/unit.py` | functions, and the git commands against throwaway repositories |
+| `tests/e2e.py` | the terminal in a pseudo-terminal: permission questions, menus with real key presses, typing while Claude works, `-p` and its exit codes |
+| `tests/gui.py` | the GUI's server over HTTP: the event stream, changes panel, parallel conversations |
+| `tests/browser.py`, `browser.js` | the GUI's page in a real browser (Playwright): sending, permission cards, the "/" menu, the history, drafts after a reload, a narrow window |
+| `tests/install.py` | both installers, `--set-key`, `--update` and `--rollback` |
+
+The end-to-end tests run the real Claude Code engine against a small local fake of the Messages API
+([`tests/fakeapi.py`](../tests/fakeapi.py)), so they need no API key and cost nothing. `install.sh` is also run on fresh
+Ubuntu 22.04 and 26.04 containers without Python.
+
+To run them yourself. They test the installed copy, so run `--setup` again after each build:
+
+```bash
+python tools/build.py && python3 claude-code-mini.py --setup
+python3 -m venv .venv && .venv/bin/pip install pyte ptyprocess
+.venv/bin/python tests/e2e.py
+.venv/bin/python tests/gui.py
+.venv/bin/python tests/install.py
+~/.local/share/claude-code-mini/venv/bin/python tests/unit.py
+```
+
+The browser tests need Node.js and Playwright:
+
+```bash
+npm install -g playwright@1.63.0 && npx playwright install chromium
+NODE_PATH=$(npm root -g) .venv/bin/python tests/browser.py
+```
+
+Two linters look for mistakes, not for style: `pipx run ruff check` ([`ruff.toml`](../ruff.toml)) and
+`npx eslint src/gui/app.js tests/browser.js` ([`eslint.config.mjs`](../eslint.config.mjs)).
+
+- The tests give the app its own home folder inside `test-out/`, so your history and conversations are left alone. To run
+  several at once, give each its own folder with `CCMINI_OUT`.
+- On Windows, install `pyte pywinpty` instead, and use `.venv\Scripts\python` and
+  `%USERPROFILE%\.local\share\claude-code-mini\venv\Scripts\python.exe`. `tests/install.py` only runs in CI there (or with
+  `--force`), because the installer writes to your user environment variables.
+- Most checks read Indonesian text, so the tests set `CCMINI_LANG=id`; separate checks cover English.
+
+## Screenshots
+
+The GUI pictures in `docs/images/` are generated: `.venv/bin/python tests/screenshots.py` runs a scripted demo session
+against the fake API and photographs it in a dark and a light theme, plus one picture of the other themes side by side.
+The terminal pictures come from a real session, recorded with `tests/terminal_screenshots.py --real`, which needs an API
+key and costs a few cents; only the project folder's path was replaced. When you redraw them, update the alt texts and
+the numbers quoted next to them in the README and in both guides.
+
+## Releases
+
+Versions are [GitHub releases](https://github.com/imransetiadi/claude-code-mini/releases) with the notes from
+[CHANGELOG.md](../CHANGELOG.md). Bump `VERSION` in `src/00_bootstrap.py`, add a `## [X.Y.Z]` section to the changelog,
+rebuild, merge, then tag `main`:
+
+```bash
+python tools/release_notes.py vX.Y.Z --check      # tag = VERSION, section present
+git tag vX.Y.Z && git push origin vX.Y.Z          # .github/workflows/release.yml publishes the release
+```
+
+Keep each release's tag: `claude-code-mini --rollback X.Y.Z` downloads `claude-code-mini.py` from it.
+
+## Design rules
+
+- The GUI follows the visual rules (Part B) of [ai-design-skills](https://github.com/imransetiadi/ai-design-skills): one
+  spacing and type scale, the [Geist and Geist Mono](https://github.com/vercel/geist-font) typefaces (SIL Open Font
+  License 1.1, a subset served by the local server, so it works offline) and [Phosphor](https://phosphoricons.com) icons
+  (MIT).
+- It was audited against [UI/UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill): text contrast of at
+  least 4.5:1 in every theme, a status region for screen readers, focus that moves into and back out of menus, Enter that
+  is safe with Japanese, Korean and Chinese input, errors that stay until you close them, and no sideways scrolling at
+  390 px.
+- KaTeX and Mermaid are pinned versions from cdn.jsdelivr.net, checked against their hash and loaded only when an answer
+  needs them.
+- The logo is one solid nucleus held between two bold angle brackets. [`tools/logo.py`](../tools/logo.py) draws every
+  copy.

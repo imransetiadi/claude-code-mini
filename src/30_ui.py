@@ -409,7 +409,17 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         self.args.mode = new
         remember_choice(self, "mode", new)
         if self.client:
-            asyncio.ensure_future(self._call(self.client.set_permission_mode(new)))
+            asyncio.ensure_future(self.push_mode(new, cur))
+
+    async def push_mode(self, mode: str, before: str) -> None:
+        """Tell the engine about a new permission mode. When it doesn't take it, the screen must not keep showing it."""
+        try:
+            await self.client.set_permission_mode(mode)  # type: ignore[union-attr]
+        except Exception as e:
+            if self.args.mode == mode:
+                self.args.mode = before
+            await self.say(T(f"[red]✗ Couldn't switch the mode to {mode}; it is still {before}: {rich_escape(str(e) or type(e).__name__)}[/]",
+                             f"[red]✗ Mode tidak bisa diganti ke {mode}; masih {before}: {rich_escape(str(e) or type(e).__name__)}[/]"))
 
     @staticmethod
     async def _call(coro: Any) -> None:
@@ -445,6 +455,12 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
     def busy(self) -> bool:
         """Giliran user (yang kita kirim) sedang jalan -> Enter di prompt = pesan susulan / antrean."""
         return self.turn_task is not None or self.fg_active
+
+    def working(self) -> bool:
+        """busy() as the GUI shows it: the short goal check (e.g. right after opening an old conversation) isn't Claude
+        working. It must not announce "Claude is done", nor make a click on another conversation open it in parallel."""
+        checking = self.fg_active and self.quiet_turn and getattr(self, "shell_proc", None) is None
+        return (self.busy() and not checking) or self.auto_running()
 
     def can_steer(self) -> bool:
         """Pesan susulan bisa langsung dikirim: giliran kita jalan dengan prompt aktif (bukan cek status goal)."""

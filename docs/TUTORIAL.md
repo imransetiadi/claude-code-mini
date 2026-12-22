@@ -210,7 +210,7 @@ Contoh output di Ubuntu 26.04 yang masih bersih:
 
 ```text
 → Membuat virtualenv di /home/dev/.local/share/claude-code-mini/venv …
-→ Memasang claude-agent-sdk>=0.2.178, rich>=13, prompt_toolkit>=3.0.40 …
+→ Memasang claude-agent-sdk>=0.2.178,<0.3, rich>=13,<16, prompt_toolkit>=3.0.40,<4 …
 ✓ Library terpasang (/home/dev/.local/share/claude-code-mini/venv)
 ✓ Perintah claude-code-mini dibuat (/home/dev/.local/bin/claude-code-mini → /home/dev/.local/share/claude-code-mini/claude-code-mini.py)
 ! ~/.local/bin belum ada di PATH. Jalankan ini (sekali saja):
@@ -221,6 +221,8 @@ Contoh output di Ubuntu 26.04 yang masih bersih:
 Coba: claude-code-mini /path/ke/repo
 Versi baru (setelah git pull / edit claude-code-mini.py) dipasang dengan: python3 /home/dev/claude-code-mini/claude-code-mini.py --setup
 ```
+
+`✓` berarti beres, `!` berarti masih ada yang perlu kamu kerjakan (perintahnya ada di bawahnya), dan `✗` berarti error.
 
 ### 3.2 Tambahkan `~/.local/bin` ke PATH (kalau diminta)
 
@@ -280,26 +282,8 @@ py claude-code-mini.py --setup
 
 `--setup` mengerjakan hal yang sama seperti di bagian 3.1, dengan lokasi Windows: library dan salinan script di
 `%USERPROFILE%\.local\share\claude-code-mini`, dan perintah `claude-code-mini.exe` di `%USERPROFILE%\.local\bin`.
-Perintahnya berupa `.exe` (bukan `.cmd`), jadi Ctrl+C tidak memunculkan pertanyaan "Terminate batch job". Setup juga
-mengecek mesin Claude Code dan Git Bash. Contoh output di Windows yang masih bersih:
-
-```text
-→ Membuat virtualenv di C:\Users\budi\.local\share\claude-code-mini\venv …
-→ Memasang claude-agent-sdk>=0.2.178, rich>=13, prompt_toolkit>=3.0.40 …
-✓ Library terpasang (C:\Users\budi\.local\share\claude-code-mini\venv)
-✓ Perintah claude-code-mini dibuat (C:\Users\budi\.local\bin\claude-code-mini.exe → C:\Users\budi\.local\share\claude-code-mini\claude-code-mini.py)
-✓ Mesin Claude Code: claude.exe bawaan claude-agent-sdk
-✓ Git Bash: C:\Program Files\Git\bin\bash.exe (Claude menjalankan command lewat Bash)
-! C:\Users\budi\.local\bin belum ada di PATH. Jalankan ini di PowerShell (sekali saja):
-    $p = [Environment]::GetEnvironmentVariable("Path", "User"); [Environment]::SetEnvironmentVariable("Path", "$p;$HOME\.local\bin", "User"); $env:Path += ";$HOME\.local\bin"
-! ANTHROPIC_API_KEY belum di-set. Simpan sekali dengan (key tidak tampil di layar):
-    C:\Users\budi\.local\bin\claude-code-mini.exe --set-key
-
-Coba: claude-code-mini C:\path\ke\repo
-Versi baru (setelah git pull / edit claude-code-mini.py) dipasang dengan: py C:\Users\budi\claude-code-mini\claude-code-mini.py --setup
-```
-
-Lalu jalankan perintah yang ditampilkan, sekali saja. Yang pertama menambahkan `.local\bin` ke PATH user:
+Setup juga mengecek mesin Claude Code dan Git Bash, lalu mencetak perintah untuk yang masih kurang. Jalankan sekali saja.
+Yang pertama menambahkan `.local\bin` ke PATH user-mu:
 
 ```powershell
 $p = [Environment]::GetEnvironmentVariable("Path", "User"); [Environment]::SetEnvironmentVariable("Path", "$p;$HOME\.local\bin", "User"); $env:Path += ";$HOME\.local\bin"
@@ -382,73 +366,35 @@ claude-code-mini
 ```
 
 Bisa juga `claude-code-mini ~/proyek/kalkulator` dari folder mana saja. Folder itu menjadi wilayah kerja Claude:
-isinya bebas dibaca, sedangkan akses ke luar folder ditanyakan dulu.
+isinya bebas dibaca, sedangkan akses ke luar folder ditanyakan dulu. Tanpa `--model`, modelnya Opus; gambar di bawah
+memakai `--model sonnet`, yang lebih murah.
 
-Contoh sesi nyata di Ubuntu 26.04, pada proyek kecil berisi `kalkulator.py` dan file test-nya (sebagian baris
-dipotong):
+Gambarnya dari sesi nyata di proyek Python kecil yang punya bug: fungsi `divide` di `calculator.py` malah mengalikan, dan
+`test_calculator.py` mengetesnya. Tampilannya di sini berbahasa Inggris; setelah `/language id`, semuanya berbahasa
+Indonesia. Tulis saja maumu dengan kata-kata biasa, dalam bahasa apa pun; Claude menjawab dalam bahasa yang kamu pakai.
 
-```text
-$ cd ~/proyek/kalkulator && claude-code-mini --model sonnet --budget 0.5
-╭───────────────────────────────────────────────────────────────────╮
-│ ⚛ claude-code-mini (Claude Code via API key)                      │
-│ 📂 /home/dev/proyek/kalkulator                                    │
-│ 🤖 claude-sonnet-5-6 · mode: acceptEdits · budget: $0.5           │
-│ ? bantuan · ! shell · @ file · # memori · Esc menghentikan Claude │
-╰───────────────────────────────────────────────────────────────────╯
+<img src="images/terminal-permission.svg" width="100%" alt="claude-code-mini di terminal: banner pembuka, pesan 'run the tests with python3 -m unittest -v, then fix anything that fails', baris Connected, dan panel izin 'Claude needs your permission' untuk sebuah command Bash dengan pilihan 1, 2, dan 3.">
 
-› jalankan test-nya, lalu perbaiki kalau ada yang gagal
-✓ Terhubung · model claude-sonnet-5-6 · mode acceptEdits · auth: ANTHROPIC_API_KEY · 32 tool tersedia
-  … (2 percobaan dipotong: python & pytest belum terpasang di mesin ini)
-● Bash(python3 -m unittest -v 2>&1 | tail -40; head -20 test_kalkulator.py)
-╭─ 🔐 Claude minta izin ──────────────────────────────────────────────╮
-│ Bash                                                                │
-│ python3 -m unittest -v 2>&1 | tail -40; head -20 test_kalkulator.py │
-╰─────────────────────────────────────────────────────────────────────╯
-  1 Ya
-  2 Ya, dan jangan tanya lagi untuk Bash(python3 -m unittest -v) (disimpan di .claude/settings.local.json)
-  3 Tidak, dan beri tahu Claude harus bagaimana
-Pilih [1/2/3, Enter=1] › 2
-✓ Aturan ditambahkan: Bash(python3 -m unittest -v)
-  ⎿  test_bagi (test_kalkulator.TesKalkulator.test_bagi) ... FAIL
-     test_tambah (test_kalkulator.TesKalkulator.test_tambah) ... ok
-     … +27 baris
-● Read(kalkulator.py)
-  ⎿  Membaca 7 baris
+1. **Banner** menampilkan folder proyek (📂), model dan mode izin (🤖), serta shortcut-nya.
+2. **`›` adalah pesanmu**, dan `✓ Connected` (`✓ Terhubung`) memastikan model, mode, dan bahwa API key-mu yang dipakai.
+3. **`🔐 Claude needs your permission`** (`Claude minta izin`) muncul sebelum Claude menjalankan command. Pindahkan tanda
+   `❯` dengan ↑/↓ lalu Enter, atau ketik nomornya. `2` berarti "ya, dan jangan tanya lagi untuk command ini"; aturannya
+   disimpan di `.claude/settings.local.json`.
 
-Bug-nya ketemu: bagi memakai *, padahal seharusnya /. Saya perbaiki sekarang.
+<img src="images/terminal-result.svg" width="100%" alt="Lanjutan giliran itu: aturan ditambahkan, test dijalankan dan test_divide gagal, Claude mencari def divide, sebuah Update dengan diff bernomor baris mengganti 'return a * b' dengan 'return a / b', test lulus, Claude menjelaskan perbaikannya, baris Done menampilkan 5 langkah, 15,3 detik, 454 token dan $0.0297, disusul baris '1 file changed', dan toolbar menampilkan mode, model, konteks, biaya, dan branch git.">
 
-● Update(kalkulator.py)
-    Ditambah 1 baris, dihapus 1 baris
-    6 -     return a * b
-    6 +     return a / b
-  ⎿  Tersimpan
-● Bash(python3 -m unittest -v 2>&1 | tail -10)
-  ⎿  test_bagi (test_kalkulator.TesKalkulator.test_bagi) ... ok
-     test_tambah (test_kalkulator.TesKalkulator.test_tambah) ... ok
-     … +3 baris
-
-Semua test sekarang lulus (2 dari 2).
-
-Sebelumnya test_bagi gagal karena fungsi bagi di kalkulator.py memakai a * b, jadi bagi(10, 2)
-menghasilkan 20. Saya ganti menjadi a / b. …
-
-✓ Selesai  ·  8 langkah · 14.6 detik · ↓ 818 token · biaya: $0.0379 · total sesi: $0.0379
-```
-
-Yang terjadi:
-
-1. Claude menjalankan test. Karena itu command Bash, kamu ditanya dulu. Jawaban `2` berarti izinkan dan jangan
-   tanya lagi untuk command itu; aturannya disimpan di `.claude/settings.local.json`.
-2. Test gagal. Claude membaca `kalkulator.py`, menemukan bug, lalu mengeditnya. Mode awalnya `acceptEdits`, jadi
-   edit langsung diterapkan, tapi diff-nya tetap ditampilkan.
-3. Claude menjalankan test lagi tanpa bertanya (sudah diizinkan), dan kali ini lulus.
-4. Baris `✓ Selesai` merangkum giliran itu: jumlah langkah, durasi, token, biaya giliran, dan total biaya sesi.
+4. **Output tiap command** muncul di bawahnya, setelah `⎿`. Di sini `test_divide` gagal.
+5. **Edit tampil sebagai diff.** Mode awalnya `acceptEdits`, jadi edit di dalam proyek langsung diterapkan. Semua
+   perubahannya tetap kamu lihat, dan `/rewind` mengembalikannya.
+6. **Claude memeriksa hasilnya**: test dijalankan lagi, kali ini tanpa bertanya, dan lulus.
+7. **`✓ Done`** (`✓ Selesai`) merangkum giliran itu: jumlah langkah, durasi, token, biaya giliran, dan biaya sesi. Baris
+   `📝` di bawahnya menyebut file yang berubah (bagian 20).
 
 Untuk keluar, tekan **Ctrl+D**, ketik `/exit`, atau tekan **Ctrl+C dua kali**. claude-code-mini lalu menampilkan
 total biaya dan perintah untuk melanjutkan percakapan ini nanti:
 
 ```text
-Total biaya: $0.0379 · Lanjutkan nanti dengan:
+Total biaya: $0.0410 · Lanjutkan nanti dengan:
   claude-code-mini /home/dev/proyek/kalkulator --resume 93d57805-c135-45ea-88ae-2744df32bf27
 ```
 
@@ -469,6 +415,11 @@ bawaan. Terminalnya tetap terbuka dan menampilkan alamatnya:
   http://127.0.0.1:8765/?t=…
   Browser sudah dibuka. Biarkan terminal ini terbuka; Ctrl+C (atau /exit di GUI) untuk berhenti.
 ```
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/gui-permission-dark.png">
+  <img src="images/gui-permission.png" width="100%" alt="GUI saat minta izin: bar atas dengan folder proyek dan branch git, riwayat obrolan di kiri, kartu Bash berisi python3 -m unittest -v dan kartu 'Claude needs your permission' dengan tiga tombol bernomor, baris status dengan tombol Stop di atas kolom pesan, serta model, mode, dan biaya di bawah.">
+</picture>
 
 Isinya sama dengan versi terminal, hanya tampilannya berbeda:
 
@@ -494,18 +445,23 @@ Isinya sama dengan versi terminal, hanya tampilannya berbeda:
 - **Saat Claude bekerja.** Di atas kolom pesan tampil status kerja (seperti spinner di terminal) dengan tombol
   **■ Stop**. Kolom pesan tetap bisa dipakai, dengan aturan yang sama seperti bagian 7.4: pesan biasa dibaca Claude
   setelah langkah yang sedang jalan, `/perintah` dan `!command` antre, dan antreannya tampil di atas kolom pesan.
-- **Tombol salin.** Tiap blok kode di jawaban Claude punya tombol salin di pojok kanan atas (tooltip
-  `Salin kode · /copy 2`), tiap jawaban punya satu di bawahnya (`Salin jawaban`), dan kartu command (`Bash`)
-  menampilkannya saat kursor diarahkan ke kartu itu. Kode yang disalin tanpa Enter di akhir, jadi tidak langsung jalan
-  saat ditempel di terminal. `/copy` dan `/copy 2` di kolom pesan juga bisa (bagian 7.5).
+- **Tombol di bawah jawaban.** **Salin**, **Dengar** (dibacakan dengan suara browser; `/speak on` membacakan semua
+  jawaban), dan **Ulangi** di bawah jawaban terakhir, yang mengirim ulang permintaan terakhirmu. Tiap blok kode punya
+  tombol salin di pojoknya, dan kartu command (`Bash`) menampilkannya saat kursor diarahkan ke kartu itu. Kode yang
+  disalin tanpa Enter di akhir, jadi tidak langsung jalan saat ditempel di terminal.
+- **File yang berubah di giliran itu.** Muncul sebagai kartu, misalnya `1 file berubah +3 −0 test_calculator.py`, dengan
+  tombol **Lihat perubahan** (panel **Perubahan**, bagian 20) dan **Commit**.
 - **Sidebar riwayat obrolan.** Di kiri: percakapan di folder proyek ini, terbaru di atas, yang sedang dibuka
   ditandai. Klik salah satunya untuk melanjutkan, **+ Baru** untuk percakapan baru. Setiap pindah, layar jadi
   lembar baru: percakapan baru mulai kosong, dan percakapan yang dilanjutkan menampilkan pesan, jawaban, dan kartu
   tool miliknya sendiri dari awal, di bawah judulnya. Reload halaman hanya menampilkan percakapan yang sedang dibuka.
-  Kotak `Cari percakapan…` di atas daftar menyaringnya menurut judul. Arahkan kursor ke salah satu percakapan untuk
+  Yang tampil 60 percakapan terbaru; gulir ke bawah, atau klik **Tampilkan percakapan lama**, untuk sisanya. Kotak
+  `Cari percakapan…` menemukan semuanya menurut judul dan, mulai tiga huruf, menurut isi pesannya (bagian 22). Arahkan kursor ke salah satu percakapan untuk
   memunculkan ✎ (ganti nama; Enter simpan, Esc batal) dan 🗑 (hapus permanen, setelah konfirmasi; percakapan yang
   sedang dibuka tidak bisa dihapus). Untuk menyembunyikan sidebar: tombol panel di kiri atas, tombol ‹ di sebelah **+ Baru**, atau Ctrl+B (⌘B di Mac);
   pilihannya diingat. Di jendela sempit, sidebar menggeser masuk menutupi halaman.
+- **Teks yang belum dikirim** tetap menempel di percakapannya: masih ada setelah kamu pindah percakapan, me-reload halaman,
+  atau menutup browser.
 - **Lampiran.** Klik 📎 di kiri kolom pesan, seret file ke halaman, atau tempel gambar/screenshot dengan Ctrl+V
   (di mana pun kursor berada, tidak harus di kolom pesan). Tiap file tampil sebagai chip di atas kolom pesan (×
   untuk membatalkan), gambar dengan thumbnail-nya. Saat dikirim, file disimpan di
@@ -538,18 +494,23 @@ Isinya sama dengan versi terminal, hanya tampilannya berbeda:
 | Tab | pilih saran `/perintah` atau `@path` yang muncul saat mengetik |
 | ↑ (kolom kosong) | pesan yang terakhir dikirim |
 | Ctrl+B (⌘B di Mac) | tampilkan / sembunyikan sidebar riwayat |
-| Ctrl+V (ada gambar/file di clipboard) | lampirkan |
-| 1 / 2 / 3 | jawab pertanyaan izin yang sedang tampil, atau pilih opsi di kartu pertanyaan Claude |
+| Ctrl+K (⌘K di Mac) | buka palet perintah (bagian 22) |
+| Ctrl+Shift+G (⌘⇧G di Mac) | tampilkan / sembunyikan panel **Perubahan** (bagian 20) |
+| Ctrl+V (ada gambar/file di clipboard) | lampirkan, di mana pun kursor berada |
+| Ctrl+Shift+V | tempel teks panjang sebagai teks; kalau tidak, tempelan 32 KB ke atas menjadi lampiran `.txt` |
+| 1 / 2 / 3, atau ↑ / ↓ lalu Enter | jawab pertanyaan izin yang sedang tampil, atau pilih opsi di kartu pertanyaan Claude |
 
 Semua perintah dan shortcut lain (`!command`, `@file`, `# catatan`, `/goal`, `/tasks`, `/model`, …) diketik di
 kolom pesan, sama seperti di terminal. Percakapan dari GUI dan terminal tersimpan di tempat yang sama, jadi bisa
 dilanjutkan dari mana saja (`--resume`, `-c`, atau sidebar riwayat).
 
+<img src="images/gui-themes.png" width="100%" alt="Enam gambar kecil dari kartu izin yang sama, masing-masing dengan tema lain: Neon luar angkasa (biru tua dengan pendar biru), Tengah malam (hampir hitam, datar), Synthwave (ungu dengan neon merah muda), Aurora (toska gelap dengan neon hijau), Kontras tinggi (hitam dengan garis putih dan aksen kuning), dan Kertas (krem dengan teks cokelat).">
+
 Untuk berhenti, pilih **⋯ → Keluar**, ketik `/exit`, atau tekan **Ctrl+C** di terminalnya. Me-reload atau membuka tab
 baru tidak memutus apa pun: percakapan yang sedang berjalan langsung tampil lagi.
 
-> **Keamanan.** Bawaannya, server GUI hanya menerima koneksi dari komputer itu sendiri (lihat bagian 16.2 untuk HP), dan setiap permintaan harus membawa
-> token acak yang dicetak di terminal (bagian `?t=…` di alamatnya). Halaman web lain yang kamu buka tidak bisa
+> **Keamanan.** Bawaannya, server GUI hanya menerima koneksi dari komputer itu sendiri (lihat bagian 16.2
+> untuk HP), dan setiap permintaan harus membawa token acak yang dicetak di terminal (bagian `?t=…` di alamatnya). Halaman web lain yang kamu buka tidak bisa
 > mengirim perintah ke Claude lewat GUI ini. Jangan bagikan alamat lengkapnya.
 
 Opsi tambahan: `--port 9000` memakai port lain (bawaan `8765`; kalau terpakai, dipilih port berikutnya), dan
@@ -628,7 +589,7 @@ Claude); Esc di NORMAL, atau Ctrl+C, menghentikan Claude seperti biasa.
 
 | Baris | Arti |
 |---|---|
-| `✓ Selesai · 8 langkah · 14.6 detik · ↓ 818 token · biaya: $0.0379 · total sesi: $0.0379` | giliran selesai normal |
+| `✓ Selesai · 5 langkah · 15.3 detik · ↑ 41.2k · ↓ 454 token · biaya: $0.0297 · total sesi: $0.0297` | giliran selesai normal: langkah, durasi, token yang dibaca (↑) dan ditulis (↓), biaya, total sesi |
 | `⏹ Dihentikan oleh user · ketik instruksi baru, atau 'lanjutkan'` | kamu menekan Esc atau Ctrl+C |
 | `⏹ Dihentikan oleh user · lanjut ke pesan susulan` | kamu menekan Esc saat ada pesan susulan yang belum dibaca; Claude langsung mengerjakan pesan itu (7.4) |
 | `✗ Berhenti: batas budget $5 tercapai.` | batas `--budget` tercapai |
@@ -716,8 +677,9 @@ Contoh: `claude-code-mini ~/proyek --mode plan`, lalu ketik `rancang fitur ekspo
 
 ### 6.5 Mode YOLO
 
-`--yolo` membuat semua tool jalan tanpa bertanya, termasuk `rm`, `git push`, dan sejenisnya. Pakai hanya di
-container/VM sekali pakai, atau di repo yang aman di-reset.
+`--yolo` membuat semua tool jalan tanpa bertanya, termasuk `rm`, `git push`, dan sejenisnya. Hanya command yang ditangkap
+penjaga yang tetap menunggu persetujuanmu (bagian 6.8). Pakai hanya di container/VM sekali pakai, atau di repo yang aman
+di-reset.
 
 Claude Code menolak mode YOLO kalau dijalankan sebagai root/sudo. Jalankan sebagai user biasa. Khusus untuk
 container/VM sekali pakai, ada jalan pintas: `IS_SANDBOX=1 claude-code-mini . --yolo`.
@@ -766,6 +728,32 @@ Jawab [1-3, Enter=1, atau langsung ketik jawabanmu] › 2
 
 Di GUI, pertanyaannya tampil sebagai kartu dengan tombol (bagian 4.1).
 
+### 6.8 Penjaga command berbahaya
+
+Ada command yang merusak pekerjaan dan tidak bisa dibatalkan. claude-code-mini menampilkannya di kartu merah dan menunggu
+persetujuanmu, di semua mode izin, termasuk `auto` dan `--yolo`, juga kalau aturan yang tersimpan sebenarnya
+mengizinkannya:
+
+- **Di komputer ini:** `rm -rf ~`, `mkfs`, `curl … | sh`, dan sejenisnya.
+- **Di git:** `git reset --hard`, `git push --force`, `git clean -f`, …
+- **Di cloud dan cluster:** `terraform destroy`, `kubectl delete namespace`, `helm uninstall`, serta menghapus bucket,
+  database, atau seluruh proyek lewat `aws`, `gcloud`, `az`, dan alat serupa.
+- **Di database:** `DROP TABLE`, `prisma migrate reset`, `redis-cli flushall`, …
+
+Kalau tidak ada yang bisa ditanya (`-p` di dalam script), command itu diblokir dan Claude diberi tahu alasannya. Penjaga
+ini berupa daftar, bukan sandbox: ia tidak mengenal semua cara untuk merusak sesuatu.
+
+**Daftar milik proyekmu.** Tambahkan command yang ingin ditanyakan dulu oleh timmu di `.claude-code-mini.json` di folder
+proyek. `*` berarti apa saja, dan `why` melanjutkan kalimat "Command ini …":
+
+```json
+{ "guard": [ "./deploy.sh prod", { "command": "npm run release*", "why": "menerbitkan paketnya untuk semua orang" } ] }
+```
+
+Daftar ini hanya bisa menambah command yang ditanyakan, jadi sebuah repo tidak bisa memakainya untuk mematikan penjaga.
+`/guard` menampilkan statusnya dan daftar milik proyek. `/guard off` mematikan penjaga dan diingat; `--no-guard` atau
+`CCMINI_GUARD=off` hanya untuk satu kali jalan.
+
 ## 7. Cara mengetik pesan
 
 | Ketik | Fungsi |
@@ -773,6 +761,7 @@ Di GUI, pertanyaannya tampil sebagai kartu dengan tombol (bagian 4.1).
 | Enter | kirim pesan |
 | `\` di akhir baris lalu Enter, atau Alt+Enter | baris baru (pesan multi-baris) |
 | ↑ / ↓ | riwayat pesan (tersimpan di `~/.claude-code-mini_history`) |
+| `/` | buka menu perintah; Tab memilih salah satunya (lihat di bawah) |
 | Tab | lengkapi `/perintah` dan `@path` |
 | Ctrl+V (Windows Terminal: Alt+V) | tempel gambar dari clipboard sebagai lampiran (bagian 7.2) |
 | `?` | sama dengan `/help` |
@@ -783,6 +772,10 @@ Di GUI, pertanyaannya tampil sebagai kartu dengan tombol (bagian 4.1).
 Teks multi-baris yang di-paste otomatis jadi satu pesan. Di Terminal macOS, Alt (Option)+Enter baru berfungsi
 setelah opsi "Use Option as Meta key" diaktifkan (di iTerm2: Option key → Esc+). Kalau tidak, pakai `\` lalu
 Enter. Di Windows Terminal, Alt+Enter dipakai untuk layar penuh, jadi pakai `\` lalu Enter.
+
+**Menu "/"** dikelompokkan menurut keperluan: percakapan, perubahan dan Git, model, biaya, dan seterusnya. Perintah yang
+paling sering kamu pakai ada di atas. Ketik beberapa huruf untuk menyaringnya: yang namanya diawali huruf itu muncul dulu,
+lalu yang memuatnya. `/new` sama dengan `/clear`.
 
 ### 7.1 `!command`: jalankan command sendiri
 
@@ -857,6 +850,8 @@ editor teks bawaan komputer.
 
 ### 7.4 Mengetik saat Claude bekerja
 
+<img src="images/terminal-typing.svg" width="100%" alt="Claude sedang mengerjakan permintaan berikutnya. Prompt tetap bisa dipakai, baris spinner menampilkan 'Tinkering… (2s · ↓ 16 tokens · esc to interrupt)', dan sebuah pesan susulan menunggu di bawahnya: 'read by Claude after this step: use assertRaises please'.">
+
 Kolom chat tidak pernah terkunci. Selagi Claude bekerja, prompt tetap ada di bawah layar, dan apa yang kamu
 ketik di situ diperlakukan seperti di Claude Code:
 
@@ -883,9 +878,9 @@ seolah-olah baru kamu ketik. Begitu ada yang antre, pesan biasa yang kamu ketik 
 belakangnya, supaya urutannya tetap seperti yang kamu ketik. Salah antre? Tekan **↑** di kolom kosong untuk
 mengambil kembali ketikan terakhir dari antrean ke prompt, lalu edit atau hapus.
 
-**Beberapa perintah langsung jalan.** `/tasks`, `/help` (atau `?`), `/status`, `/cost`, `/allow`, `/stop`, dan
-`/mode` cuma membaca atau mengubah pengaturan, jadi dijalankan saat itu juga, outputnya dicetak di atas prompt,
-dan Claude terus bekerja.
+**Sebagian perintah langsung jalan**, karena hanya membaca sesuatu atau mengubah setelan: `/tasks`, `/stop`, `/help` (atau
+`?`), `/status`, `/cost`, `/wrapped`, `/copy`, `/mode`, `/allow`, `/guard`, `/limit`, `/poke`, `/autoreview`, `/speak`,
+`/btw`, dan `/catchup`. Outputnya dicetak di atas prompt, dan Claude terus bekerja.
 
 **Yang lain tetap seperti biasa.** Ketikan yang belum kamu kirim tidak pernah hilang: pertanyaan izin (bagian 6)
 muncul di atas prompt dan ketikanmu kembali setelah dijawab, begitu juga saat antrean diproses. Esc menghentikan
@@ -1000,6 +995,17 @@ bisa diberikan lewat `--on-limit otomatis|manual|tanya` atau environment variabl
 
 Catatan: kredit yang habis ("credit balance is too low") bukan limit dengan jam reset. Isi saldo dulu di Console.
 
+### 8.6 Pertanyaan sampingan, dorongan, dan mengejar ketinggalan
+
+- **`/btw <pertanyaan>`** menanyakan sesuatu sementara Claude terus bekerja, misalnya `/btw parse_limit itu ngapain?`.
+  Jawabannya datang dari proses terpisah yang tahu isi percakapan tapi hanya bisa membaca file. Jawaban itu tampil di
+  panelnya sendiri dan tidak masuk ke percakapan.
+- **Dorongan saat Claude berhenti di tengah jalan.** Kalau giliran selesai padahal todo list Claude masih ada yang terbuka,
+  Claude diminta melanjutkan: paling banyak dua kali per pesan, dan tidak saat ia bertanya kepadamu atau saat goal atau
+  tugas background sedang berjalan. `/poke off` mematikannya.
+- **`/catchup`** menceritakan apa yang terjadi selagi kamu melihat ke tempat lain: di GUI, status, jawaban terakhir, dan
+  file yang diedit di tiap percakapan lain; di terminal, tugas background dan `/paralel` yang sudah selesai.
+
 ## 9. Mengelola percakapan
 
 Setiap percakapan tersimpan otomatis per folder oleh Claude Code, di `~/.claude/projects/`.
@@ -1010,7 +1016,8 @@ Setiap percakapan tersimpan otomatis per folder oleh Claude Code, di `~/.claude/
 | `claude-code-mini -r` | pilih dari daftar percakapan lama |
 | `claude-code-mini --resume <ID>` | lanjutkan percakapan tertentu (ID-nya ditampilkan saat keluar) |
 | `/resume` | pindah ke percakapan lama tanpa keluar |
-| `/clear` | mulai percakapan baru (konteks lama dibuang) |
+| `/clear` (atau `/new`) | mulai percakapan baru (konteks lama dibuang) |
+| `/fork` | lanjut di salinan percakapan ini untuk mencoba arah lain; aslinya tetap di riwayat |
 | `/compact [instruksi]` | ringkas percakapan supaya konteks lega (perintah Claude Code) |
 | `/context` | lihat pemakaian konteks dan rinciannya per kategori |
 | `/export` / `/export catatan.md` | simpan percakapan ini sebagai file Markdown di folder proyek |
@@ -1023,6 +1030,9 @@ Percakapan lama di folder ini:
    2      2 jam lalu  tambahkan fitur ekspor CSV ⎇ fitur/csv
 Pilih (↑↓ lalu Enter, atau nomor · Esc batal) ›
 ```
+
+Daftarnya berisi 20 percakapan terbaru, atau 200 kalau bisa dijelajahi dengan ↑/↓. `/search` menemukan yang lebih lama dari
+isinya (bagian 22), dan `/resume ID` membuka yang mana pun.
 
 Saat percakapan dilanjutkan, beberapa pesan terakhirnya ditampilkan sebagai pengingat. Auto-compact Claude Code
 tetap aktif: kalau konteks hampir penuh, percakapan diringkas otomatis.
@@ -1062,10 +1072,17 @@ memilih (Sonnet 5.5 memakai `high`): naikkan dengan `/effort high` untuk pekerja
 - `--budget 5` membatasi biaya sesi ini sampai $5. Kalau tercapai, Claude berhenti dengan pesan
   `✗ Berhenti: batas budget $5 tercapai.`
 - `/cost` menampilkan total biaya sesi ini, lalu rangkuman dari catatan di komputermu: hari ini, 7 hari, dan 30 hari
-  terakhir, serta per model. Catatannya ada di `~/.local/share/claude-code-mini/usage.jsonl` (hanya waktu, biaya,
-  model, dan nama folder; bukan isi percakapan).
-- Baris pertama `/cost` tetap total sesi. `/status` merangkum sesi: folder, model, mode, sumber auth, session ID, versi
+  terakhir, serta per model. Catatannya ada di `~/.local/share/claude-code-mini/usage.jsonl` (waktu, biaya,
+  token, model, dan folder; bukan isi percakapan).
+- `/wrapped` merangkum pemakaianmu: jumlah giliran, biaya, hari tersibuk, hari berturut-turut terpanjang, model dan proyek
+  favorit (`/wrapped year`, `/wrapped all`; tambahkan `save` untuk menyimpannya sebagai file Markdown).
+- `/status` merangkum sesi: folder, model, mode, sumber auth, session ID, versi
   Claude Code, tugas background, goal, dan biaya.
+
+**Saat cache sudah dingin.** Anthropic menyimpan konteks percakapan di cache selama kira-kira 5 menit, sehingga pesan
+berikutnya jauh lebih murah. Kalau kamu kembali setelah lebih lama dari itu, seluruh konteks dibaca lagi dengan harga
+penuh; claude-code-mini memberi tahu, lengkap dengan jumlah token dan biaya tambahannya. `CCMINI_NO_CACHE_NOTICE=1`
+menyembunyikan pemberitahuannya.
 
 Tips hemat:
 
@@ -1076,8 +1093,8 @@ Tips hemat:
 
 **Dashboard biaya (GUI).** Klik angka biaya di bar bawah (atau ketik `/cost`): biaya hari ini, 7 hari, 30 hari, dan
 jumlah giliran, grafik per hari (arahkan kursor atau Tab ke harinya untuk melihat angkanya), plus rincian per model
-dan per folder proyek, dengan tampilan tabel. Datanya dari catatan lokal `usage.jsonl`; tagihan resminya tetap di
-console Anthropic.
+dan per folder proyek, dengan tampilan tabel. Batas harian dan bulananmu serta penghematan dari cache prompt juga ada di
+sana. Datanya dari catatan lokal `usage.jsonl`; tagihan resminya tetap di console Anthropic.
 
 ## 11. Agent dan command di background
 
@@ -1265,6 +1282,7 @@ Bawaan claude-code-mini hanya membaca pengaturan **tingkat proyek**:
 | `.claude/settings.json` | aturan izin bersama (boleh di-commit) |
 | `.claude/settings.local.json` | aturan izin pribadi; jawaban "2 (jangan tanya lagi)" disimpan di sini. Sebaiknya dimasukkan ke `.gitignore`. |
 | `.claude/commands/*.md` | perintah custom (bagian 14) |
+| `.claude-code-mini.json` | aksi proyek untuk `/run` (bagian 20), prompt siap pakai (bagian 22), dan command yang ditanyakan penjaga (bagian 6.8) |
 
 Pengaturan tingkat user (`~/.claude/settings.json`, `~/.claude/CLAUDE.md`, skill, agent, perintah dan plugin di
 `~/.claude/`) tidak dipakai, supaya hook atau plugin dari instalasi Claude Code biasa tidak ikut jalan (dan memakan
@@ -1343,6 +1361,9 @@ di HP. Siapa pun yang memegang alamat itu bisa mengendalikan Claude di komputer 
 jangan dibagikan, dan jangan dipakai bersama `--yolo`. Nama host selain milik komputer ini ditolak (perlindungan DNS
 rebinding); tambahkan nama MagicDNS Tailscale dengan `--allow-host nama.tailnet.ts.net` kalau mau memakainya.
 
+Alamatnya juga ditampilkan sebagai kode QR untuk dipindai HP, di terminal (`CCMINI_NO_QR=1` menyembunyikannya) dan di
+menu **⋯ → Buka di ponsel**.
+
 ## 17. Update dan uninstall
 
 Update ke versi terbaru cukup dengan satu perintah:
@@ -1353,6 +1374,17 @@ claude-code-mini --update
 
 Perintah ini mengunduh `claude-code-mini.py` terbaru dari GitHub ke folder instalasi, lalu memperbarui library
 (termasuk mesin Claude Code) seperti `--setup`. Di Windows, tutup dulu jendela claude-code-mini yang lain.
+
+**Kembali ke versi sebelumnya.** Setiap update menyimpan versi yang digantikannya, lengkap dengan versi library yang persis
+sama. Kalau versi barunya bermasalah:
+
+```bash
+claude-code-mini --rollback          # versi sebelum update terakhir
+claude-code-mini --rollback 1.5.0    # atau satu rilis tertentu
+```
+
+Menjalankan `--rollback` sekali lagi mengembalikan versi yang lebih baru. Percakapan, setelan, dan API key-mu tidak
+disentuh. `claude-code-mini --doctor` menunjukkan versi yang disimpan.
 
 Tidak perlu rajin mengecek sendiri: kira-kira dua kali sehari claude-code-mini melihat GitHub di background. Kalau
 ada versi baru, saat mulai muncul `⬆ Versi baru claude-code-mini tersedia. Update dengan:  claude-code-mini --update`,
@@ -1376,9 +1408,10 @@ Kalau hanya ingin memperbarui library (mis. `claude-agent-sdk` yang membawa mesi
 claude-code-mini --setup
 ```
 
-Uninstall:
+Untuk uninstall, hapus dulu ikon aplikasinya (bagian 3.7), lalu file-filenya:
 
 ```bash
+claude-code-mini --remove-app
 rm -f ~/.local/bin/claude-code-mini ~/.claude-code-mini_history
 rm -rf ~/.local/share/claude-code-mini ~/.config/claude-code-mini
 ```
@@ -1399,6 +1432,7 @@ Tutup dulu jendela claude-code-mini lain yang masih jalan sebelum update, karena
 tidak bisa ditimpa. Uninstall:
 
 ```powershell
+claude-code-mini --remove-app
 Remove-Item "$HOME\.local\bin\claude-code-mini.exe*", "$HOME\.claude-code-mini_history" -ErrorAction SilentlyContinue
 Remove-Item -Recurse -Force "$HOME\.local\share\claude-code-mini"
 [Environment]::SetEnvironmentVariable("ANTHROPIC_API_KEY", $null, "User")    # kalau key-nya tidak dipakai lagi
@@ -1455,13 +1489,14 @@ claude-code-mini --doctor
 
 ```text
 ⚛ claude-code-mini --doctor
-✓ Versi      5d6dbc3 (~/.local/share/claude-code-mini/claude-code-mini.py) · sama dengan GitHub
-✓ Sistem     Darwin 25.6.0 · arm64 · Python 3.13.5 (…/venv/bin/python)
-✓ Library    claude-agent-sdk 0.2.189 · rich 15.0.0 · prompt_toolkit 3.0.53
-✓ Mesin      Claude Code 2.1.332 (bawaan claude-agent-sdk)
-✓ Perintah   ~/.local/bin/claude-code-mini (ada di PATH)
-✓ API key    sk-ant-…a1b2 (tersimpan) · diterima Anthropic
-✓ Git        terpasang
+✓ Versi       1.6.0 (5d6dbc3, ~/.local/share/claude-code-mini/claude-code-mini.py) · sama dengan GitHub
+✓ Sistem      Darwin 25.6.0 · arm64 · Python 3.13.5 (…/venv/bin/python)
+✓ Library     claude-agent-sdk 0.2.201 · rich 15.0.0 · prompt_toolkit 3.0.53
+✓ Sebelumnya  1.5.0, claude-agent-sdk 0.2.189 disimpan (claude-code-mini --rollback untuk kembali)
+✓ Mesin       Claude Code 2.1.354 (bawaan claude-agent-sdk)
+✓ Perintah    ~/.local/bin/claude-code-mini (ada di PATH)
+✓ API key     sk-ant-…a1b2 (tersimpan) · diterima Anthropic
+✓ Git         terpasang
 
 ✓ Semua beres.
 ```
@@ -1491,7 +1526,11 @@ ke satu file zip di folder sekarang, siap dilampirkan ke laporan bug. Matikan lo
 | `Binary Claude Code tidak ditemukan.` | Instalasi library tidak lengkap. Jalankan `python3 claude-code-mini.py --setup`. |
 | `✗ Mesin Claude Code gagal start` | Cek internet/proxy ke `api.anthropic.com` dan keabsahan API key, lalu update dengan `--setup`. Detail error dari mesin Claude tampil di atas pesan ini. |
 | `Output tool terlalu besar untuk buffer (64 MB)` | Jalankan dengan `--buffer-mb 128`, atau minta Claude membaca file per bagian. |
-| `⚠ Rate limit: …` | Batas pemakaian API akunmu tercapai. Tunggu sebentar, atau cek limit di Claude Console. |
+| `✗ Berhenti (error API)` | Baris sesudah `→` menjelaskan langkahnya: simpan key yang benar, [isi saldo](https://platform.claude.com/settings/billing), pilih model lain dengan `/model`, atau cek koneksi dengan `claude-code-mini --doctor`. |
+| `⚠ Rate limit: …`, atau pertanyaan `Lanjutkan bagaimana?` | Batas pemakaian API akunmu tercapai. Lanjut otomatis saat reset, atau nanti sendiri (bagian 8.5), dan cek limit di Claude Console. |
+| GUI: `Percakapan ini berhenti: …` | Hanya percakapan ini yang berhenti. Bereskan yang disebut pesannya (misalnya kembalikan folder proyeknya) lalu tekan **Coba lagi**. |
+| `⚠ … rusak` saat mulai | File setelan (`prefs.json` atau `config.json`) tidak bisa dibaca, misalnya setelah listrik mati. File itu disimpan di sebelah yang baru dengan nama `….damaged-….json`: salin yang masih kamu perlukan, lalu hapus. |
+| Ada yang rusak setelah update | `claude-code-mini --rollback` kembali ke versi sebelumnya (bagian 17). |
 | `Claude Code menolak mode YOLO kalau dijalankan sebagai root/sudo` | Jalankan sebagai user biasa. Khusus container/VM sekali pakai: `IS_SANDBOX=1`. |
 | Alt+Enter tidak membuat baris baru (macOS) | Aktifkan "Use Option as Meta key" di Terminal, atau akhiri baris dengan `\`. |
 | Alt+Enter membuat layar penuh (Windows Terminal) | Itu tombol bawaan Windows Terminal. Akhiri baris dengan `\` lalu Enter. |
@@ -1507,8 +1546,8 @@ ke satu file zip di folder sekarang, siap dilampirkan ke laporan bug. Matikan lo
 
 **Berapa biayanya?**
 Tergantung model dan panjang pekerjaan; Anthropic menghitungnya per token. Biaya per giliran dan total sesi selalu
-tampil (di toolbar, di baris `✓ Selesai`, dan lewat `/cost`). Contoh di bagian 4 (Sonnet, 8 langkah) menghabiskan
-sekitar $0.04. Batasi dengan `--budget`.
+tampil (di toolbar, di baris `✓ Selesai`, dan lewat `/cost`). Contoh di bagian 4 (Sonnet, 5 langkah) menghabiskan
+sekitar $0.03. Batasi dengan `--budget`.
 
 **Apakah memakai kuota langganan Claude Pro/Max?**
 Tidak. claude-code-mini hanya mau berjalan dengan `ANTHROPIC_API_KEY`; kalau terdeteksi sumber login lain, ia
@@ -1520,7 +1559,7 @@ Ada: `claude-code-mini --gui` membuka tampilan di browser, dengan fitur yang sam
 **Apa bedanya dengan Claude Code resmi?**
 Mesinnya sama. claude-code-mini menambahkan tampilan berbahasa Inggris atau Indonesia, info biaya dan token yang live,
 pemantauan tugas background di toolbar, dan pengaman API key. Sebaliknya, beberapa hal tidak tersedia: integrasi
-IDE, login langganan, dan pengaturan tingkat user.
+IDE dan login langganan. Setelan tingkat user hanya dimuat dengan `--user-settings` (bagian 15).
 
 **Apakah bisa di Windows?**
 Bisa, di Windows 11 (bagian 2.3 dan 3.5). Git for Windows disarankan supaya Claude bisa memakai Bash. Lewat WSL
@@ -1531,8 +1570,8 @@ Di `~/.claude/projects/`, dalam format Claude Code. Riwayat ketikanmu ada di `~/
 
 ## 20. Git: perubahan, commit, pull request, worktree
 
-claude-code-mini mencatat apa yang diubah tiap giliran (lewat git, tanpa menyentuh staging dan riwayat commit-mu). Kalau
-ada file yang berubah, giliran itu ditutup dengan baris seperti:
+claude-code-mini mencatat apa yang diubah tiap giliran (lewat git, tanpa menyentuh staging dan riwayat commit-mu;
+file di `.gitignore` dilewati). Kalau ada file yang berubah, giliran itu ditutup dengan baris seperti:
 
 ```text
 📝 2 file berubah +6 −1 · kalkulator.py, test_kalkulator.py · /diff turn untuk detail · /commit untuk commit
@@ -1551,6 +1590,13 @@ ada file yang berubah, giliran itu ditutup dengan baris seperti:
 Setelah `/pr` membuat branch baru dari main, **main lokal dikembalikan ke `origin/main`** (commit-nya sudah pindah ke
 branch baru), jadi `git pull` berikutnya tetap bersih. Kalau branch itu **sudah punya pull request terbuka**, `/pr`
 cukup mem-push commit baru ke PR tersebut.
+
+Di folder yang sangat besar, kalau pencatatannya lebih dari 3 detik, baris di akhir giliran mati sendiri untuk sesi itu;
+`/diff` tetap jalan. `CCMINI_NO_TURN_DIFF=1` mematikannya seterusnya.
+
+**Sepasang mata kedua (`/autoreview`).** Setelah tiap giliran yang mengubah file, model kedua yang lebih murah (Haiku)
+membaca diff-nya di latar dan menyebutkan bug nyata yang dilihatnya, atau mengatakan tidak ada. `/autoreview on` diingat,
+`/autoreview now` meninjau giliran terakhir sekali saja. Ada sedikit biaya per giliran, jadi bawaannya mati.
 
 **Pantau CI (`/pr watch`).** Memantau check pull request branch ini (atau `/pr watch 12` untuk PR nomor 12) setiap 30
 detik. Kalau ada yang gagal, log kegagalannya dikirim ke Claude dengan permintaan untuk memperbaiki lalu push ke branch
@@ -1580,7 +1626,7 @@ dibaca):
 ```
 
 `/run` menampilkan daftarnya, `/run test` atau `/run 2` menjalankannya (output-nya ikut dikirim ke Claude). Aksi dengan
-`runOnWorktreeCreate` jalan sekali saat worktree baru dibuat. Di GUI, aksinya ada di menu **▶ Aksi**, dan perubahannya
+`runOnWorktreeCreate` jalan sekali saat worktree baru dibuat, setelah kamu setujui (bagian 22). Di GUI, aksinya ada di menu **▶ Aksi**, dan perubahannya
 ada di panel **Perubahan** (tombol branch di bar atas, atau Ctrl+Shift+G).
 
 ## 21. Percakapan paralel (GUI dan terminal)
@@ -1609,6 +1655,13 @@ dashboard biaya dan `/cost`, tidak di total sesi pada toolbar.
 alasannya ditampilkan beserta tombol **Coba lagi**, dan percakapan lain tetap jalan. Pesannya yang belum terkirim kembali
 ke kolom pesan.
 
+**Tidak saling menimpa.** Kalau satu percakapan mengubah file yang sudah dibaca percakapan lain yang terbuka, percakapan
+lain itu menampilkan pemberitahuan, dan Claude di sana diminta membaca ulang file itu bersama pesanmu berikutnya.
+
+**Percakapan yang menganggur tidur.** Setelah 30 menit tanpa kegiatan, percakapan menghentikan proses Claude-nya supaya
+memori lega. Ia bangun lagi, dengan semua yang diketahuinya, saat kamu mengirim pesan berikutnya (beberapa detik).
+`CCMINI_HIBERNATE_MIN` mengatur menitnya; `0` mematikannya.
+
 **Budget berlaku untuk semuanya.** `--budget 5` di GUI adalah batas *total* semua percakapan, termasuk yang sudah
 ditutup. Bar bawah menampilkan `biaya percakapan ini · semua $…`. Begitu totalnya habis, giliran yang sedang jalan
 dihentikan dan pesan baru ditolak.
@@ -1628,8 +1681,7 @@ semua sesi di komputer ini:
 Kamu diberi peringatan di 80%. Di 100%, giliran yang sedang jalan dihentikan setelah langkah yang sedang dikerjakan
 (termasuk agent background), lalu pesan baru ditolak sampai hari atau bulan berikutnya, atau sampai batasnya kamu
 naikkan; ketikanmu dikembalikan ke kolom pesan. Langkah yang melewati batas tetap dibayar, jadi totalnya bisa sedikit di
-atas batas. Angkanya dari
-catatan biaya lokal, jadi sifatnya perkiraan, dan tagihan resmi ada di Anthropic Console. `CCMINI_BUDGET_DAY` dan
+atas batas. Angkanya dari catatan biaya lokal, jadi sifatnya perkiraan, dan tagihan resmi ada di Anthropic Console. `CCMINI_BUDGET_DAY` dan
 `CCMINI_BUDGET_MONTH` memasang batas yang sama lewat environment, cocok untuk skrip dan CI.
 
 **Notifikasi ke ponsel.** `/notify` mengirim pesan singkat saat Claude selesai mengerjakan giliran yang lama, butuh
@@ -1639,6 +1691,7 @@ jawabanmu, atau batas biaya tercapai:
 /notify ntfy:topik-rahasiaku                    aplikasi ntfy gratis (langganan topik yang sama di ponsel)
 /notify telegram:<token bot>/<chat id>          bot Telegram
 /notify https://hooks.slack.com/services/...    Slack, Discord, atau URL webhook apa pun (menerima JSON)
+/notify email:kamu@contoh.com                   e-mail, lewat server di CCMINI_SMTP_URL
 /notify test                                    kirim satu sekarang
 /notify off
 ```
@@ -1647,6 +1700,10 @@ Isinya hanya nama folder proyek, lama giliran, dan biayanya: tidak pernah prompt
 bersifat rahasia (siapa pun yang tahu topik ntfy bisa membacanya), jadi disimpan di file yang hanya bisa kamu baca dan
 disamarkan di `--doctor --bundle`. `CCMINI_NOTIFY_URL` memasangnya lewat environment dan `CCMINI_NO_NOTIFY=1`
 mematikannya.
+
+E-mail butuh server mail, yang diberikan lewat environment supaya password-nya tidak masuk ke file claude-code-mini:
+`CCMINI_SMTP_URL=smtps://kamu%40gmail.com:app-password@smtp.gmail.com:465` (atau `smtp://…:587`, yang harus menawarkan
+STARTTLS sebelum password dikirim). `CCMINI_SMTP_FROM` mengatur pengirimnya; bawaannya nama user itu.
 
 **Cari percakapan lama dari isinya.** `/search bug login` menampilkan percakapan di folder ini yang memuat semua kata
 itu, lengkap dengan barisnya; `/search --all bug login` mencari di semua folder proyek. Buka salah satunya dengan
@@ -1714,7 +1771,7 @@ yang bisa ditanya (`-p`, `--queue`), command itu tidak dijalankan. `CCMINI_TRUST
 otomasi di repo yang kamu percaya.
 
 **Catatan biaya tetap kecil.** `usage.jsonl` dipangkas otomatis begitu melewati 2 MB: entri yang lebih tua dari 400
-hari dibuang dulu. Sekarang jumlah token juga dicatat, jadi `/cost` dan dashboard GUI menunjukkan berapa banyak input
+hari dibuang dulu. Jumlah token juga dicatat, jadi `/cost` dan dashboard GUI menunjukkan berapa banyak input
 yang dibaca dari cache prompt dan kira-kira penghematannya.
 
 **Tambahan di GUI.**
@@ -1729,6 +1786,11 @@ yang dibaca dari cache prompt dan kira-kira penghematannya.
 - **Penampil file**: klik nama file di jawaban Claude (misalnya `src/app.py:42`) untuk membaca file itu dengan nomor
   baris, langsung di baris tersebut. Klik nomor baris untuk merujuknya di pesan. Hanya file di dalam folder proyek
   yang bisa dibuka.
+- **File Markdown dan PDF**: file `.md` dibuka dalam bentuk jadi, dengan tombol untuk melihat sumbernya; `.pdf` dibuka
+  dengan penampil bawaan browser.
+- **Rumus, diagram, dan pratinjau HTML**: `$E=mc^2$` dan `$$…$$` di jawaban digambar sebagai rumus, blok ` ```mermaid `
+  sebagai diagram, dan blok ` ```html ` mendapat tombol **Pratinjau** yang menampilkan halamannya di bingkai tertutup tanpa
+  akses jaringan. Library rumus dan diagramnya diambil dari cdn.jsdelivr.net; saat offline, yang tampil kodenya.
 - **Nomor baris lewat keyboard**: di diff atau penampil file, Tab ke nomor baris, pindah dengan ↑/↓ (Page Up/Down,
   Home, End), lalu Enter untuk merujuk baris itu.
 - **Input suara**: tombol mikrofon mendikte ke kolom pesan, dalam bahasa antarmuka. Yang dipakai adalah pengenalan
@@ -1740,7 +1802,6 @@ yang dibaca dari cache prompt dan kira-kira penghematannya.
 - **Server MCP** dan **Buka di ponsel** di menu **⋯**: tambah, matikan, atau hapus server MCP; dan dengan `--host`,
   kode QR alamatnya untuk dipindai ponsel. Kode QR yang sama dicetak di terminal saat mulai (`CCMINI_NO_QR=1`
   mematikannya).
-- **Dashboard biaya**: juga menampilkan batas harian dan bulananmu serta penghematan dari cache prompt.
 
 ---
 
@@ -1751,14 +1812,14 @@ yang dibaca dari cache prompt dan kira-kira penghematannya.
 ```text
 usage: claude-code-mini [-h] [--model MODEL]
                         [--mode {default,acceptEdits,plan,auto,bypassPermissions,dontAsk}]
-                        [--effort {low,medium,high,xhigh,max,auto}]
-                        [--budget BUDGET] [--on-limit {otomatis,manual,tanya}]
-                        [--yolo] [-c] [-r [SESSION_ID]] [-p PROMPT]
-                        [--output-format {text,json}] [--buffer-mb BUFFER_MB]
-                        [--setup] [--update] [--set-key] [--doctor] [--bundle]
-                        [--user-settings] [--version] [--gui] [--port PORT]
-                        [--no-browser] [--host ALAMAT] [--allow-host NAMA]
-                        [-w [NAMA]] [--queue FILE]
+                        [--effort {low,medium,high,xhigh,max,auto}] [--budget BUDGET]
+                        [--on-limit {otomatis,manual,tanya}] [--lang {en,id}] [--yolo]
+                        [--no-guard] [-c] [-r [SESSION_ID]] [-p PROMPT] [--queue FILE]
+                        [--output-format {text,json}] [--buffer-mb BUFFER_MB] [--setup]
+                        [--update] [--rollback [VERSI]] [--set-key] [--doctor]
+                        [--bundle] [--user-settings] [--version] [--app] [--remove-app]
+                        [--gui] [--port PORT] [--no-browser] [--host ALAMAT]
+                        [--allow-host NAMA] [-w [NAMA]]
                         [repo]
 ```
 
@@ -1770,7 +1831,8 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `--effort LEVEL` | `low`, `medium`, `high`, `xhigh`, `max`, atau `auto` untuk bawaan model (bawaan: pilihan terakhirmu, awalnya `auto`) |
 | `--budget USD` | batas biaya, misalnya `5` (di GUI: total semua percakapan, bagian 21) |
 | `--on-limit otomatis\|manual\|tanya` | kalau kena limit API: lanjut otomatis saat reset, manual, atau tanya (bagian 8.5) |
-| `--yolo` | semua tool tanpa tanya (`bypassPermissions`) |
+| `--yolo` | semua tool tanpa tanya (`bypassPermissions`), kecuali yang ditangkap penjaga |
+| `--no-guard` | jangan bertanya sebelum command berbahaya, untuk jalan ini (bagian 6.8) |
 | `-c`, `--continue` | lanjutkan percakapan terakhir |
 | `-r`, `--resume [ID]` | lanjutkan percakapan lama (tanpa ID: pilih dari daftar) |
 | `-p`, `--print PROMPT` | sekali jalan lalu keluar (exit code di bagian 13); `-p -` = prompt dari pipe |
@@ -1778,6 +1840,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `--buffer-mb MB` | batas ukuran output tool (bawaan: 64) |
 | `--setup` | pasang/update library dan perintah `claude-code-mini` |
 | `--update` | unduh versi terbaru dari GitHub, lalu perbarui library (bagian 17) |
+| `--rollback [VERSI]` | kembali ke versi sebelum update terakhir, atau ke satu rilis (bagian 17) |
 | `--set-key` | simpan atau ganti API key; dicek dulu ke Anthropic, tidak tampil di layar (bagian 17.1) |
 | `--doctor` | periksa instalasi dari ujung ke ujung dan tunjukkan cara memperbaikinya (bagian 18) |
 | `--doctor --bundle` | sama, lalu simpan hasilnya + log ke file zip untuk laporan bug (bagian 18) |
@@ -1801,11 +1864,10 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `/help` (atau `?`) | bantuan |
 | `/status` | info sesi: model, mode, folder, session ID, auth, versi Claude Code, background, goal, biaya |
 | `/cost` | total biaya sesi, plus hari ini / 7 hari / 30 hari |
-| `/mcp` | server MCP proyek ini (dari `.mcp.json`) dan statusnya |
 | `/context` | pemakaian context window |
 | `/model [alias atau ID]` | lihat daftar model + harga, atau ganti model |
 | `/effort [level]` | lihat atau ganti effort: low, medium, high, xhigh, max, auto (bagian 10) |
-| `/export [file]` | simpan percakapan ke file Markdown (bagian 9) |
+| `/export [file]` | simpan percakapan ke file Markdown, atau halaman web kalau namanya berakhiran `.html` (bagian 9 dan 22) |
 | `/mode [nama]` | lihat atau ganti mode izin |
 | `/allow` / `/allow reset` | lihat izin / hapus izin sesi |
 | `/permissions` / `/permissions hapus N` | aturan izin tersimpan, bernomor / cabut aturan nomor N (bagian 6.6) |
@@ -1829,7 +1891,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `/run [nama\|nomor]` | daftar / jalankan aksi proyek |
 | `/worktree [remove <nama>\|prune]` | daftar / hapus / bersihkan worktree |
 | `/limit [otomatis\|manual\|tanya\|batal\|sekarang]` | apa yang terjadi saat kena limit API (bagian 8.5) |
-| `/paralel <tugas>` / `/paralel` / `/paralel 2` | tugas lain di latar / daftar / hasil (bagian 21) |
+| `/paralel <tugas>` / `/paralel` / `/paralel 2` | tugas lain di latar / daftar / hasil (alias `/parallel`; bagian 21) |
 | `/budget [day\|month <jumlah\|off>]` | batas biaya harian dan bulanan (bagian 22) |
 | `/notify [<alamat>\|test\|off]` | notifikasi ke ponsel (bagian 22) |
 | `/search [--all] <kata>` | cari percakapan lama dari isinya (bagian 22) |
@@ -1839,7 +1901,15 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `/queue [add <tugas>\|load <file>\|run\|stop\|clear]` | tugas dijalankan satu per satu di latar (bagian 22) |
 | `/compare <model> <model> <tugas>` / `/compare diff <n>` / `/compare pick <n>` | satu tugas, dua model (bagian 22) |
 | `/mcp [add\|remove\|on\|off\|reconnect] …` | server MCP dan statusnya (bagian 22) |
-| `/clear` | mulai percakapan baru |
+| `/clear` (alias `/new`) | mulai percakapan baru |
+| `/fork` | lanjut di salinan percakapan ini (bagian 9) |
+| `/btw <pertanyaan>` | pertanyaan sampingan selagi Claude terus bekerja (bagian 8.6) |
+| `/catchup` | apa yang terjadi di tempat lain sejak terakhir kamu lihat (bagian 8.6) |
+| `/poke [on\|off]` | dorong Claude kalau berhenti saat todo belum selesai (bagian 8.6) |
+| `/guard [on\|off]` | bertanya sebelum command berbahaya (bagian 6.8) |
+| `/autoreview [on\|off\|now]` | model kedua meninjau perubahan tiap giliran (bagian 20) |
+| `/wrapped [year\|all] [save]` | ringkasan pemakaianmu (bagian 10) |
+| `/speak [on\|off]` | GUI: bacakan setiap jawaban |
 | `/exit` (atau `/quit`) | keluar |
 
 ### C. Tombol
@@ -1867,12 +1937,13 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `~/.local/share/claude-code-mini/venv/` | library: claude-agent-sdk (dengan mesin Claude Code), rich, prompt_toolkit |
 | `~/.local/share/claude-code-mini/uploads/` | lampiran dari GUI (dihapus otomatis setelah 14 hari) |
 | `~/.local/share/claude-code-mini/update-check.json` | hasil pengecekan versi terakhir |
-| `~/.local/share/claude-code-mini/usage.jsonl` | catatan biaya per giliran untuk `/cost` (waktu, biaya, model, nama folder) |
+| `~/.local/share/claude-code-mini/previous/` | versi sebelum update terakhir, untuk `--rollback` (bagian 17) |
+| `~/.local/share/claude-code-mini/usage.jsonl` | catatan biaya per giliran untuk `/cost` (waktu, biaya, token, model, folder) |
 | `~/.local/share/claude-code-mini/logs/` | log kejadian (tanpa isi pesan; API key disensor) untuk melacak masalah (bagian 18) |
 | `~/.config/claude-code-mini/config.json` | bahasa tampilan pilihanmu (bagian 3.6) |
-| `~/.config/claude-code-mini/prefs.json` | pilihan yang diingat: `/limit`, `/statusline`, `/vim` |
+| `~/.config/claude-code-mini/prefs.json` | pilihan yang diingat: model, effort, mode, `/limit`, `/budget`, `/notify`, `/prompts`, `/guard`, `/statusline`, percakapan yang disematkan, … (hanya bisa dibaca akunmu) |
 | `~/.local/share/claude-code-mini/worktrees/` | worktree dari `--worktree` dan percakapan paralel (bagian 20) |
-| `<proyek>/.claude-code-mini.json` | aksi proyek untuk `/run` (bagian 20) |
+| `<proyek>/.claude-code-mini.json` | aksi, prompt, dan daftar penjaga milik proyek (bagian 15) |
 | `~/.config/claude-code-mini/api_key` | API key (macOS/Linux; hanya bisa dibaca akunmu) |
 | `~/.config/claude-code-mini/rotated_keys` | sidik jari SHA-256 key lama yang sudah diganti (bukan key-nya) |
 | `~/.claude-code-mini_history` | riwayat ketikan |
@@ -1888,7 +1959,7 @@ Kalau `XDG_DATA_HOME` di-set, folder data pindah ke `$XDG_DATA_HOME/claude-code-
 |---|---|
 | `ANTHROPIC_API_KEY` | API key (wajib) |
 | `CCMINI_LANG=id` | bahasa tampilan (`en` atau `id`); juga dipakai installer (bagian 3.6) |
-| `CCMINI_NO_APP=1` | `--setup` / installer tidak memasang ikon aplikasi (bagian 3.7) |
+| `CCMINI_NO_APP=1` | `--setup` / installer tidak memasang ikon aplikasi (bagian 3.7); di Windows, `CCMINI_NO_DESKTOP_ICON=1` hanya meniadakan yang di desktop |
 | `CCMINI_NO_CAFFEINATE=1` | macOS/Windows: jangan cegah komputer tidur |
 | `CCMINI_NO_BELL=1` | jangan bunyikan bel terminal saat Claude selesai / bertanya (bagian 8.4) |
 | `CCMINI_ON_LIMIT=otomatis` | pilihan bawaan saat kena limit API: `otomatis`, `manual`, atau `tanya` (bagian 8.5) |
@@ -1900,13 +1971,30 @@ Kalau `XDG_DATA_HOME` di-set, folder data pindah ke `$XDG_DATA_HOME/claude-code-
 | `IS_SANDBOX=1` | izinkan mode YOLO sebagai root (hanya untuk container/VM sekali pakai) |
 | `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` | batas penolakan beruntun `/goal` (bawaan Claude Code: 8) |
 | `XDG_DATA_HOME` | lokasi folder data (bawaan: `~/.local/share`) |
+| `CCMINI_GUARD=off` | jangan bertanya sebelum command berbahaya (bagian 6.8) |
+| `CCMINI_AUTOREVIEW=on` | tinjau perubahan tiap giliran, atau tidak pernah dengan `off`, apa pun pilihan `/autoreview` (bagian 20) |
+| `CCMINI_NO_CACHE_NOTICE=1` | jangan beri tahu saat cache prompt sudah dingin (bagian 10) |
+| `CCMINI_HIBERNATE_MIN=30` | GUI: menit sampai percakapan yang menganggur tidur; `0` = tidak pernah (bagian 21) |
+| `CCMINI_LIMIT_WAIT=60` | detik menunggu setelah rate limit yang tidak menyebut jam reset (bagian 8.5) |
+| `CCMINI_CLIPBOARD=osc52` | menyalin lewat terminal, bukan clipboard sistem; `none` = hanya cetak teksnya (bagian 7.5) |
 | `CCMINI_NO_ARROWS=1` | pakai prompt ketik biasa, tanpa menu panah |
 | `CCMINI_NO_TURN_DIFF=1` | matikan ringkasan perubahan per giliran (bagian 20) |
 | `CCMINI_BUDGET_DAY`, `CCMINI_BUDGET_MONTH` | batas biaya harian dan bulanan dalam dolar (bagian 22) |
 | `CCMINI_NOTIFY_URL` | tujuan notifikasi ponsel; `CCMINI_NO_NOTIFY=1` mematikannya (bagian 22) |
+| `CCMINI_SMTP_URL`, `CCMINI_SMTP_FROM` | server mail dan pengirim untuk notifikasi lewat e-mail (bagian 22) |
 | `CCMINI_FORGE=gitlab` | pakai GitLab (`glab`) atau `github` (`gh`) untuk `/pr` dan `/issue`, apa pun bentuk remote-nya |
 | `CCMINI_TRUST_SETUP=1` | jalankan command `runOnWorktreeCreate` tanpa bertanya (bagian 22) |
 | `CCMINI_NO_QR=1` | jangan cetak kode QR di terminal saat `--gui --host` |
+
+Untuk installer dan `--update`:
+
+| Variabel | Fungsi |
+|---|---|
+| `CCMINI_REF` | branch, tag, atau commit yang diunduh (bawaan: `main`) |
+| `CCMINI_REPO` | repositori GitHub sumbernya, untuk fork (bawaan: `imransetiadi/claude-code-mini`) |
+| `CCMINI_PYTHON` | hanya installer: Python yang dipakai (path lengkap), tanpa mencari |
+| `CCMINI_NEW_KEY=1` | hanya installer: tanyakan API key walaupun sudah ada yang tersimpan |
+| `CCMINI_SOURCE` | hanya installer: pasang `claude-code-mini.py` lokal ini, tidak mengunduh |
 
 ## Lisensi
 

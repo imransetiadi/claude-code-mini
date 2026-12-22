@@ -75,7 +75,7 @@ class WebPrompt:
     def __init__(self, ui: "WebUI"):
         self.ui = ui
         self.repo = ui.repo
-        self.commands: dict[str, str] = dict(LOCAL_COMMANDS)
+        self.commands = CommandTable(LOCAL_COMMANDS)
         self.interactive = True  # giliran jalan sebagai task: browser tetap bisa mengirim pesan susulan
         self.queue: deque[str] = deque()  # ketikan saat Claude bekerja yang menunggu giliran selesai
         self.inbox: asyncio.Queue | None = None
@@ -166,9 +166,9 @@ class WebUI(UI):
         if rename_session is None or delete_session is None:
             return T("The SDK is too old for this feature. Run: claude-code-mini --update",
                      "SDK terlalu lama untuk fitur ini. Jalankan: claude-code-mini --update")
-        infos = await asyncio.to_thread(session_infos, self.repo, 500)
-        return "" if any(s.session_id == sid for s in infos) else T("That conversation isn't in this folder.",
-                                                                 "Percakapan itu tidak ada di folder ini.")
+        if await asyncio.to_thread(find_session, self.repo, sid) is None:
+            return T("That conversation isn't in this folder.", "Percakapan itu tidak ada di folder ini.")
+        return ""
 
     def on_stream(self, msg: Any) -> None:
         """Teks jawaban yang sedang ditulis -> event "draft" (paling sering ~12x per detik). Jawaban finalnya tetap
@@ -209,7 +209,7 @@ class WebUI(UI):
         dilanjutkan dikirim ulang dari transkripnya: pesan, jawaban (dengan tombol salin) dan kartu tool."""
         title = ""
         if session_id:
-            info = next((s for s in session_infos(self.repo, 500) if s.session_id == session_id), None)
+            info = find_session(self.repo, session_id)
             title = clip(session_title(info), 120) if info else ""
         self.slot_title = title
         self.hub.reset()
@@ -460,7 +460,7 @@ class WebUI(UI):
         working = re.sub(rf"\s*·\s*{esc}(?=\))|\s*\({esc}\)", "", working)
         g = self.goal
         return {
-            "busy": self.busy() or auto, "working": working, "asking": bool(self.waiters),
+            "busy": self.working(), "working": working, "asking": bool(self.waiters),
             "mode": self.args.mode, "mode_label": MODE_LABEL.get(self.args.mode, self.args.mode), "model": self.args.model, "effort": self.args.effort or "",
             "cost": f"${self.cost_total:.4f}", "ctx": None if self.ctx_pct is None else round(self.ctx_pct),
             "goal": (f"🎯 {clip(oneline(g.condition), 60)} · {g.checks} {T('checks', 'cek')}"
@@ -499,8 +499,8 @@ class WebUI(UI):
         word = LAST_WORD.search(text).group(0)  # type: ignore[union-attr]
         if word.startswith("/") and text.lstrip() == word:
             # every match (the list scrolls): a cut at 60 in alphabetical order hid the commands from /t… on
-            return [{"value": c + " ", "label": c, "meta": clip(self.prompt.commands.get(c) or "", 70)}
-                    for c in sorted(self.prompt.commands) if c.startswith(word)][:300]
+            return [{"value": it["name"] + " ", "label": it["name"], "meta": clip_words(it["meta"], 240), "group": it["group"],
+                     "alias": it["alias"]} for it in menu_items(self.prompt.commands, word)][:300]
         if word.startswith("@"):
             with contextlib.suppress(OSError, RuntimeError):
                 return [{"value": m, "label": m.strip(), "meta": ""} for m in self.prompt.path_matches(word)][:60]
@@ -524,10 +524,10 @@ class WebUI(UI):
             if mode == "cycle":
                 self.cycle_mode()
             elif mode in MODES:
-                self.args.mode = mode
+                before, self.args.mode = self.args.mode, mode
                 remember_choice(self, "mode", mode)
                 if self.client:
-                    asyncio.ensure_future(self._call(self.client.set_permission_mode(mode)))
+                    asyncio.ensure_future(self.push_mode(mode, before))
         elif action == "model":
             model = str(body.get("model") or "")
             model, alias = resolve_model(model)
@@ -591,10 +591,12 @@ class WebUI(UI):
                               for a in acts]}
         elif action == "upload":  # lampiran dari browser -> file di UPLOAD_DIR, dibaca Claude dengan Read
             return await asyncio.to_thread(save_upload, str(body.get("name") or ""), str(body.get("data") or ""))
-        elif action == "sessions":  # sidebar riwayat: percakapan di folder ini, terbaru dulu
-            infos = await asyncio.to_thread(session_infos, self.repo, 60)
-            pins = set(await asyncio.to_thread(pinned_sessions))
-            return {"current": self.session_id or "", "items": [
+        elif action == "sessions":  # sidebar riwayat: percakapan di folder ini, terbaru dulu (limit 0 = semuanya)
+            limit = body.get("limit", 60)
+            limit = max(0, limit) if isinstance(limit, int) else 60
+            pins = await asyncio.to_thread(pinned_sessions)
+            infos, more = await asyncio.to_thread(history_page, self.repo, limit, pins)
+            return {"current": self.session_id or "", "more": more, "items": [
                 {"id": s.session_id, "title": clip(session_title(s), 120), "when": ago(s.last_modified),
                  "ts": epoch_seconds(s.last_modified), "branch": s.git_branch or "", "pinned": s.session_id in pins}
                 for s in infos]}

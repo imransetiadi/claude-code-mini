@@ -1,0 +1,223 @@
+// The page itself in a real browser (Chromium through Playwright), started by tests/browser.py:
+//   node browser.js <url> <output folder> <facts as JSON>
+// Prints "ok   name" / "FAIL name" lines, like the other suites. A failed check also leaves a screenshot.
+"use strict";
+const path = require("path");
+const { chromium } = require("playwright");
+
+const [url, out, factsJson] = process.argv.slice(2);
+const facts = JSON.parse(factsJson);  // what browser.py prepared: {old: number of older conversations, pinned: id, ...}
+let page, failed = 0, shots = 0;
+
+async function check(name, test) {  // test: async function; it passes unless it throws or returns false
+  let why = "";
+  try { if (await test() === false) why = "not true"; } catch (e) { why = String((e && e.message) || e).split("\n").slice(0, 6).join(" | "); }
+  console.log((why ? "FAIL " : "ok   ") + name + (why ? "  [" + why + "]" : ""));
+  if (why) {
+    failed += 1;
+    await page.screenshot({ path: path.join(out, "browser-fail-" + (shots += 1) + ".png") }).catch(() => {});
+  }
+}
+function same(got, want, what) {
+  if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error((what || "value") + ": " + JSON.stringify(got) + ", expected " + JSON.stringify(want));
+}
+const box = () => page.locator("#input");
+const idle = () => page.waitForFunction(() => document.getElementById("working").hidden, null, { timeout: 60000 });
+async function say(text) {
+  await box().fill(text);
+  await box().press("Enter");
+}
+async function answered(text) {
+  await page.locator("#chat .reply .md", { hasText: text }).last().waitFor({ timeout: 60000 });
+  await idle();
+}
+async function openPage() {
+  await page.goto(url);
+  await page.locator("#conn", { hasText: "connected" }).waitFor({ timeout: 30000 });
+}
+async function reload() {
+  await page.reload();
+  await page.locator("#conn", { hasText: "connected" }).waitFor({ timeout: 30000 });
+  await page.waitForTimeout(300);  // the replay of the conversation
+}
+const rows = () => page.locator("#sessions .sess").count();
+const row = (title) => page.locator("#sessions .sess .open", { hasText: title }).first();
+
+(async () => {
+  const browser = await chromium.launch().catch(() => chromium.launch({ channel: "chrome" }));  // CI: the installed Chrome also does
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "en-US" });
+  page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+  page.on("dialog", (d) => d.accept());
+
+  await openPage();
+  await check("B1 the page connects and shows the start page", async () => {
+    await page.locator("#chat .empty").waitFor();
+    same(await box().inputValue(), "", "message box");
+  });
+
+  // ---- send a message, answer a permission, look at the changes
+  await check("B2 a typed message gets its answer, and the box is empty again", async () => {
+    await say("[[say:Hello **world**]]");
+    await answered("Hello world");
+    same(await page.locator("#chat .reply .md strong").last().innerText(), "world", "markdown");
+    same(await box().inputValue(), "", "message box");
+  });
+  await check("B3 a permission card is answered with the keyboard, and the command runs", async () => {
+    await say("[[sh:echo one > from-browser.txt]]");
+    const card = page.locator(".ask:not(.done)");
+    await card.waitFor({ timeout: 60000 });
+    if (!(await card.innerText()).includes("from-browser.txt")) throw new Error("the card doesn't show the command");
+    await page.keyboard.press("Enter");  // the focus is on "Yes"
+    await answered("SELESAI");
+    same(await page.locator(".ask.done .chosen").count(), 1, "chosen answers");
+  });
+  await check("B4 No with a reason: the reason field opens and is sent", async () => {
+    await say("[[sh:echo two > refused.txt]]");
+    const card = page.locator(".ask:not(.done)");
+    await card.waitFor({ timeout: 60000 });
+    await card.locator('.opts button[data-value="no"]').click();
+    await card.locator(".reason input").fill("not that file");
+    await card.locator(".reason input").press("Enter");
+    await page.locator(".ask.done .answer", { hasText: "not that file" }).waitFor({ timeout: 30000 });
+    await idle();
+  });
+  await check("B5 an edit shows up in the Changes panel with its diff", async () => {
+    await say("[[edit:" + facts.file + '|"halo"|"hello there"]]');
+    await page.locator(".ask:not(.done)").waitFor({ timeout: 60000 });
+    await page.keyboard.press("Enter");
+    await answered("SELESAI");
+    await page.locator("#gitbtn").click();
+    await page.locator("#changes", { hasText: "hello there" }).waitFor({ timeout: 30000 });
+    await page.locator("#chgclose").click();
+  });
+
+  // ---- history and switching conversations
+  await check("B6 a conversation gets another name in the history", async () => {
+    const cur = page.locator("#sessions .sess.on");
+    await cur.hover();
+    await cur.locator('.acts button[title="Rename"]').click();
+    await page.locator("#sessions .rename").fill("First chat");
+    await page.locator("#sessions .rename").press("Enter");
+    await row("First chat").waitFor({ timeout: 30000 });
+  });
+  await check("B6b + New starts an empty conversation, the history opens the old one again", async () => {
+    await page.locator("#sidenew").click();
+    await page.locator("#chat .empty").waitFor({ timeout: 60000 });
+    await row("First chat").click();
+    await page.locator("#chat .reply .md", { hasText: "Hello world" }).waitFor({ timeout: 60000 });
+    await page.locator("#chat .empty").waitFor({ state: "detached" });
+  });
+  await check("B7 the history lists the newest conversations plus the pinned old one", async () => {
+    await page.locator("#sessions .sess-group", { hasText: "Pinned" }).waitFor();
+    await page.locator("#sessions .sess .open", { hasText: facts.pinnedTitle }).waitFor();
+    if (await rows() >= facts.old) throw new Error("everything was loaded at once: " + await rows());
+  });
+  await check("B8 scrolling to the bottom loads the older ones, and the list stays where it was", async () => {
+    const top = await page.evaluate(() => { const n = document.getElementById("sessions"); n.scrollTop = n.scrollHeight; return n.scrollTop; });
+    await page.waitForFunction((n) => document.querySelectorAll("#sessions .sess").length >= n, facts.old, { timeout: 30000 });
+    const now = await page.evaluate(() => document.getElementById("sessions").scrollTop);
+    if (Math.abs(now - top) > 5) throw new Error("scrolled from " + top + " to " + now);
+    await row(facts.oldestTitle).waitFor();
+    same(await page.locator("#sessolder").count(), 0, "buttons for older conversations");
+  });
+  await check("B9 searching covers conversations that aren't loaded yet", async () => {
+    await reload();
+    await page.locator("#sessolder").waitFor({ state: "attached" });
+    await page.locator("#sesssearch").fill(facts.oldestTitle);
+    await row(facts.oldestTitle).waitFor({ timeout: 30000 });
+    await page.locator("#sesssearch").fill("");
+  });
+
+  // ---- text that isn't sent yet
+  await check("B10 unsent text survives a reload", async () => {
+    await box().fill("draft one\nsecond line");
+    await reload();
+    same(await box().inputValue(), "draft one\nsecond line", "message box");
+  });
+  await check("B11 every conversation keeps its own unsent text", async () => {
+    await row(facts.pinnedTitle).click();
+    await page.locator("#chat .convtitle", { hasText: facts.pinnedTitle }).waitFor({ timeout: 60000 });
+    same(await box().inputValue(), "", "message box of the other conversation");
+    await box().fill("draft two");
+    await row("First chat").click();
+    await page.locator("#chat .reply .md", { hasText: "Hello world" }).waitFor({ timeout: 60000 });
+    same(await box().inputValue(), "draft one\nsecond line", "message box after going back");
+    same(await page.locator("#runlist .sess").count(), 0, "conversations opened in parallel by quick clicks");
+  });
+  await check("B12 text that was sent doesn't come back", async () => {
+    await box().press("End");
+    await say("[[say:sent now]]");
+    await answered("sent now");
+    await reload();
+    same(await box().inputValue(), "", "message box");
+  });
+
+  // ---- the "/" menu
+  const menu = () => page.locator('#sugg [role="option"]');
+  const chosen = () => page.locator('#sugg [aria-selected="true"] b').innerText();
+  await check("B13 / shows what is used often first, then groups; removed commands stay out", async () => {
+    await box().pressSequentially("/");
+    await menu().first().waitFor();
+    const heads = await page.locator("#sugg .group").allInnerTexts(), names = await page.locator('#sugg [role="option"] b').allInnerTexts();
+    same(heads.slice(0, 3), ["Often used", "Conversation", "Changes and Git"], "headings");
+    same(names.length, new Set(names).size, "every command once");
+    for (const gone of ["/agents", "/heapdump"]) if (names.includes(gone)) throw new Error(gone + " is in the menu");
+    for (const there of ["/clear", "/model", "/wrapped", "/code-review"]) if (!names.includes(there)) throw new Error(there + " is missing");
+  });
+  await check("B14 the arrows walk over the headings, Enter picks", async () => {
+    for (let i = 0; i < 8; i++) await box().press("ArrowDown");  // eight often used ones, then the next group
+    const name = await chosen();
+    await box().press("Enter");
+    same(await box().inputValue(), name + " ", "message box");
+    same(await page.locator("#sugg").isHidden(), true, "menu closed");
+    await box().fill("");
+  });
+  await check("B15 letters narrow the list down: names that start with them first", async () => {
+    await box().pressSequentially("/rev");
+    await page.waitForFunction(() => { const b = document.querySelectorAll('#sugg [role="option"] b'); return b.length && [...b].every(x => x.textContent.includes("rev")); });
+    await box().fill("");
+    await box().pressSequentially("/mod");
+    await page.waitForFunction(() => { const b = document.querySelector('#sugg [aria-selected="true"] b'); return b && b.textContent.startsWith("/mod"); });
+    await box().press("Escape");
+    same(await page.locator("#sugg").isHidden(), true, "menu closed");
+    await box().fill("");
+  });
+  await check("B16 another name of a command runs with one Enter", async () => {
+    await box().pressSequentially("/new");
+    await menu().first().waitFor();
+    same(await chosen(), "/clear", "suggested command");
+    await box().press("Enter");
+    await page.locator("#chat .empty").waitFor({ timeout: 60000 });
+  });
+
+  // ---- two conversations at the same time
+  await check("B17 a new conversation while Claude waits for an answer runs next to it, and a reload stays in it", async () => {
+    await say("[[sh:echo three > parallel.txt]]");
+    await page.locator(".ask:not(.done)").waitFor({ timeout: 60000 });
+    await page.locator("#sidenew").click();
+    await page.locator('#choiceopts button[value="same"]').click();
+    await page.locator("#runlist .sess").nth(1).waitFor({ timeout: 30000 });
+    await page.locator("#chat .empty").waitFor({ timeout: 60000 });
+    await reload();
+    same(await page.locator("#chat .empty").count(), 1, "start page after the reload");
+    await page.locator("#runlist .sess:not(.on) .open").click();
+    await page.locator(".ask:not(.done)").waitFor({ timeout: 30000 });
+    await page.keyboard.press("1");
+    await answered("SELESAI");
+  });
+
+  // ---- a phone-sized window
+  await check("B20 nothing sticks out sideways on a phone", async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await reload();
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    same(wide, 0, "pixels too wide");
+    await page.setViewportSize({ width: 1280, height: 800 });
+  });
+  await check("B21 no script errors or blocked resources along the way", async () => { same(errors, [], "errors"); });
+  await browser.close();
+  process.exit(failed ? 1 : 0);
+})().catch((e) => { console.log("FAIL browser (exception)  [" + e + "]"); process.exit(1); });

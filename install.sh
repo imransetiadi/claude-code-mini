@@ -242,6 +242,8 @@ fetch_script() {
         fail "$(t 'The downloaded claude-code-mini.py is incomplete. Try running this installer again.' \
             'File claude-code-mini.py yang didapat tidak utuh. Coba jalankan installer ini lagi.')"
     fi
+    # the version that is replaced: --setup keeps it for claude-code-mini --rollback
+    [ ! -f "$DATA_DIR/claude-code-mini.py" ] || cp -f "$DATA_DIR/claude-code-mini.py" "$DATA_DIR/.claude-code-mini.py.old" || true
     mv -f "$new" "$DATA_DIR/claude-code-mini.py" ||
         fail "$(t "Could not install $DATA_DIR/claude-code-mini.py" "Gagal memasang $DATA_DIR/claude-code-mini.py")"
 }

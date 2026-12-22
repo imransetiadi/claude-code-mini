@@ -209,6 +209,9 @@ def test_again(download):
             else:
                 cmd = ["bash", "-c", f"curl -fsSL {base}/install.sh | bash"]
     # tanpa terminal (start_new_session: tidak ada /dev/tty) -> installer tidak boleh bertanya apa pun
+    data_dir = HOMEDIR / ".local" / "share" / "claude-code-mini"
+    with (data_dir / "claude-code-mini.py").open("ab") as f:
+        f.write(b"\n# versi lama\n")  # so the installer replaces a different version
     r = subprocess.run(cmd, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=900, cwd=str(HOMEDIR),
                        **({} if WIN else {"start_new_session": True}))
     out = (r.stdout + r.stderr).decode("utf-8", "replace")
@@ -216,6 +219,10 @@ def test_again(download):
     check("N8 installer lagi tanpa terminal (update): selesai, key tidak ditanya lagi",
           r.returncode == 0 and "siap dipakai" in out and "sudah tersimpan" in out and "Tempel API key" not in out,
           out[-1500:])
+    kept = data_dir / "previous" / "claude-code-mini.py"
+    check("N8b versi yang diganti installer disimpan untuk --rollback",
+          kept.is_file() and kept.read_bytes().endswith(b"# versi lama\n") and not (data_dir / ".claude-code-mini.py.old").exists(),
+          str(sorted(p.name for p in data_dir.iterdir())))
     if download:
         check("N9 lewat perintah README: claude-code-mini.py diunduh dari GitHub", "Mengunduh claude-code-mini.py" in out,
               out[-800:])
@@ -239,6 +246,14 @@ def test_again(download):
         check("N13 claude-code-mini --update: versi GitHub dipasang, lalu 'sudah versi terbaru'",
               upd.returncode == 0 and "diperbarui" in out and same and again.returncode == 0
               and "Sudah versi terbaru" in out2, (out + out2)[-1200:])
+        back = subprocess.run([str(LAUNCHER), "--rollback"], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=900)
+        changed = installed.read_bytes().endswith(b"# diubah tes\n")
+        rc, said = run_installed("[[say:jalan setelah rollback]]")
+        there = subprocess.run([str(LAUNCHER), "--rollback"], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=900)
+        check("N13b --rollback: kembali ke versi sebelum update dan tetap jalan; sekali lagi = versi yang baru",
+              back.returncode == 0 and changed and rc == 0 and "jalan setelah rollback" in said and there.returncode == 0
+              and not installed.read_bytes().endswith(b"# diubah tes\n"),
+              (back.stdout + back.stderr + there.stdout + there.stderr).decode("utf-8", "replace")[-1200:] + said[-300:])
 
 
 def stored_key():

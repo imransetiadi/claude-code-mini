@@ -195,7 +195,7 @@ except Exception as e:
 check("R6a ganti goal: kondisi dengan [/tag] aman", ok, out)
 try:
     row = ng.goal_status_row(ui); capture(lambda: ng.console.print(f"  🎯 Goal {row}")); ok = "[/api/health]" in row or "\\[" in row
-except Exception as e:
+except Exception:
     ok = False
 check("R6b /status: kondisi dengan [/tag] aman", ok)
 # R7: hasil lokal dengan biaya (mis. /compact, setelah ada giliran di proses ini) tetap menampilkan ✓ Selesai + biaya;
@@ -951,7 +951,9 @@ try:
         await ui.limit_task
         return status
     status = None
-    out = capture(lambda: globals().__setitem__("_st", run(_auto())))
+    _got = []
+    out = capture(lambda: _got.append(run(_auto())))
+    _st = _got[0]
     check("Z29 kena limit + mode otomatis: toolbar menghitung mundur, lalu 'lanjutkan' dikirim sendiri saat reset",
           list(ui.prompt.queue) == ["lanjutkan"] and "lanjut otomatis" in _st and ui.limit_at == 0 and ui.limit_streak == 1
           and rang and "melanjutkan" in out, repr((list(ui.prompt.queue), _st, out[-300:], rang)))
@@ -989,8 +991,9 @@ check("M3 /help menampilkan alias", "(juga /quit)" in out and "(juga /parallel)"
 ui.tasks = {}
 res = run(ng.handle_command("/quit", None, ui))
 check("M4 alias /quit = /exit", res == "exit", repr(res))
-out = capture(lambda: globals().__setitem__("_r", run(ng.handle_command("/tidakada", None, ui))))
-check("M5 perintah tak dikenal", _r is None and "Perintah tidak dikenal" in out, out)
+_got = []
+out = capture(lambda: _got.append(run(ng.handle_command("/tidakada", None, ui))))
+check("M5 perintah tak dikenal", _got == [None] and "Perintah tidak dikenal" in out, out)
 check("M6 path di awal pesan dikirim sebagai pesan biasa", run(ng.handle_command("/Users/x/gambar.png", None, ui)) == "prompt")
 
 # --user-settings: bawaan hanya setelan proyek
@@ -1007,7 +1010,7 @@ opts = ng.build_options(ui)
 check("M10 build_options memakai setting_sources", opts.setting_sources == ["user", "project", "local"], repr(opts.setting_sources))
 
 # /memory
-import shutil as _sh, subprocess as _sp
+import shutil as _sh
 mem = Path(_tf.mkdtemp()).resolve()
 try:
     ng.USER_CLAUDE_DIR = mem / "home-claude"
@@ -2283,5 +2286,187 @@ async def _hib_close():
 check("P25 Ctrl+C saat semua percakapan tidur menutup GUI", run(_hib_close()) == (False, None))
 
 print("\nFAILS (perbaikan sesudah audit 1.4.0):", fails[nfails:] or "none")
+
+# ---------- findings 6-13 of the 1.4.0 audit ----------
+nfails = len(fails)
+
+# 9. settings files: never overwritten when damaged
+_sd = Path(_tf.mkdtemp()); _sf = _sd / "prefs.json"
+_sf.write_text('{"budget_day": 5, "prompts": [', encoding="utf-8")
+ng.SETTINGS_NOTES.clear()
+ng.write_settings(_sf, {"mode": "plan"})
+_kept = list(_sd.glob("prefs.damaged-*.json"))
+check("S1 a damaged settings file is kept under another name before anything is saved, and the user is told",
+      len(_kept) == 1 and _kept[0].read_text(encoding="utf-8").startswith('{"budget_day": 5') and ng.read_settings(_sf) == ({"mode": "plan"}, "")
+      and len(ng.SETTINGS_NOTES) == 1 and _kept[0].name in ng.SETTINGS_NOTES[0], repr((_kept, ng.SETTINGS_NOTES)))
+ng.SETTINGS_NOTES.clear()
+ng.write_settings(_sf, {"effort": "high"})
+check("S2 a normal save keeps the other settings, leaves no temporary file, and nobody else can read it",
+      ng.read_settings(_sf)[0] == {"mode": "plan", "effort": "high"} and not [p for p in _sd.iterdir() if p.name.endswith(".new")]
+      and (ng.WINDOWS or _sf.stat().st_mode & 0o777 == 0o600), repr(list(_sd.iterdir())))
+_rp, ng.os.replace = ng.os.replace, lambda *a, **k: (_ for _ in ()).throw(OSError("disk full"))
+try: ng.write_settings(_sf, {"mode": "default"}); _full = False
+except OSError: _full = True
+finally: ng.os.replace = _rp
+check("S3 a save that fails halfway leaves the old file as it was", _full and ng.read_settings(_sf)[0]["mode"] == "plan"
+      and not [p for p in _sd.iterdir() if p.name.endswith(".new")])
+if not ng.WINDOWS:
+    _real = _sd / "dotfiles.json"; _real.write_text('{"a": 1}', encoding="utf-8"); _link = _sd / "link.json"; _link.symlink_to(_real)
+    ng.write_settings(_link, {"b": 2})
+    check("S4 a settings file that is a link stays a link", _link.is_symlink() and ng.read_settings(_real)[0] == {"a": 1, "b": 2})
+_thr = [ng.threading.Thread(target=ng.write_settings, args=(_sf, {f"k{i}": i})) for i in range(20)]
+[t.start() for t in _thr]; [t.join() for t in _thr]
+check("S5 saves from several threads at once all arrive", all(ng.read_settings(_sf)[0].get(f"k{i}") == i for i in range(20)))
+
+# 6. the whole history
+_infos = [_types.SimpleNamespace(session_id=f"s{i}", last_modified=0) for i in range(70)]
+_ls, ng.list_sessions = ng.list_sessions, lambda directory=None, limit=None, offset=0: _infos[:limit]
+_gi, ng.get_session_info = ng.get_session_info, lambda sid, directory=None: next((s for s in _infos if s.session_id == sid), None)
+_ids6 = lambda r: [s.session_id for s in r[0]]
+_pg = ng.history_page(Path("."), 60, ["s69", "s3", "gone"])
+check("H1 history: the newest 60 plus every pinned one however old, and it says there is more",
+      _ids6(_pg) == [f"s{i}" for i in range(60)] + ["s69"] and _pg[1] is True, repr(_ids6(_pg)[-3:]))
+check("H2 history: the last page and 'everything' say there is nothing more",
+      ng.history_page(Path("."), 70, [])[1] is False and len(ng.history_page(Path("."), 0, ["s1"])[0]) == 70
+      and ng.history_page(Path("."), 0, [])[1] is False)
+check("H3 a conversation is found by its id however old it is", ng.find_session(Path("."), "s69") is _infos[69] and ng.find_session(Path("."), "x") is None)
+ng.list_sessions, ng.get_session_info = _ls, _gi
+
+# 8. the "/" menu
+_order = [c for _, names in ng.MENU_ORDER for c in names]
+check("MN1 every command has one place in the menu", len(_order) == len(set(_order)) and set(ng.LOCAL_COMMANDS) <= set(_order),
+      repr(set(ng.LOCAL_COMMANDS) - set(_order)))
+_ct = ng.CommandTable(ng.LOCAL_COMMANDS)
+for _n, _d in (("/code-review", {"builtin": True, "description": "Review the current diff in a very long text", "menuDescription": "Review the diff"}),
+               ("/agents", {"builtin": True, "description": "(removed) Ask Claude"}), ("/old", {"builtin": True, "description": "(removed) x"}),
+               ("/heapdump", {"builtin": True, "description": "Dump the heap"}), ("/dataviz", {"builtin": True, "description": "Charts"}),
+               ("/deploy", {"description": "Our own command"}), ("/diff", {"builtin": True, "description": "engine text"})):
+    _ct.from_engine(_n, _d)
+ng.save_pref("commands_used", None)
+_mi8 = ng.menu_items(_ct, "/"); _nm = [i["name"] for i in _mi8]
+check("MN2 '/' shows each command once, the common ones first, removed and internal ones not at all",
+      len(_nm) == len(set(_nm)) and tuple(_nm[:7]) == tuple(c for c in ng.MENU_COMMON if c in _ct)[:7]
+      and not {"/agents", "/old", "/heapdump"} & set(_nm) and {"/deploy", "/dataviz", "/code-review"} <= set(_nm), repr(_nm[:9]))
+_gr = {i["name"]: i["group"] for i in _mi8}
+check("MN3 project commands and the engine's own get their own groups; the short menu text wins",
+      _gr["/deploy"] == ng.MENU_TITLES["project"] and _gr["/dataviz"] == ng.MENU_TITLES["engine"] and _ct["/code-review"] == "Review the diff"
+      and _ct["/diff"] == ng.LOCAL_COMMANDS["/diff"])
+for _ in range(3): ng.command_used("/wrapped")
+ng.command_used("/tasks"); ng.command_used("/resume", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+_nm = [i["name"] for i in ng.menu_items(_ct, "/")]
+check("MN4 what you use often comes first; a click in the history doesn't count as /resume",
+      _nm[:2] == ["/wrapped", "/tasks"] and "/resume" not in ng.command_scores(), repr(_nm[:4]))
+ng.save_pref("commands_used", {"/wrapped": [3, _time.time() - 90 * 86400], "/cost": [1, _time.time()], "/x": "bad", "/y": [None]})
+check("MN5 old habits fade, odd saved values are ignored", [i["name"] for i in ng.menu_items(_ct, "/")][0] == "/cost"
+      and "/wrapped" not in [i["name"] for i in ng.menu_items(_ct, "/")][:8])
+_nm = lambda w: [i["name"] for i in ng.menu_items(_ct, w)]
+check("MN6 typed letters: names that start with them first, then names that contain them, another name finds its command",
+      _nm("/co")[0] == "/cost" and set(_nm("/re")[:3]) <= {"/resume", "/rename", "/rewind"} and "/code-review" in _nm("/review")
+      and _nm("/parallel") == ["/paralel"] and _nm("/new")[0] == "/clear" and _nm("/zzz") == [], repr((_nm("/co"), _nm("/re"), _nm("/new"))))
+check("MN7 an exact name is always first", all(_nm(c)[0] == c for c in _nm("/")), [c for c in _nm("/") if _nm(c)[0] != c])
+check("MN8 how to use it is shown when one command is left; texts end at a word",
+      "/budget day 5" in ng.menu_items(_ct, "/budget")[0]["meta"] and "/budget day" not in next(i["meta"] for i in _mi8 if i["name"] == "/budget")
+      and ng.clip_words("satu dua tiga empat", 12) == "satu dua…" and ng.clip_words("pendek", 12) == "pendek")
+ng.save_pref("commands_used", None)
+
+# 12. the guard: cloud, clusters, databases, and a project's own list
+_bad = ["terraform destroy", "terraform -chdir=infra destroy -auto-approve", "tofu apply -destroy", "terragrunt run-all destroy",
+        "terraform state rm aws_x.y", "pulumi destroy --yes", "npx cdk destroy", "kubectl delete namespace prod", "kubectl -n x delete pvc data",
+        "kubectl delete ns/prod", "kubectl --context prod delete pods --all", "kubectl delete deploy,pvc x", "kubectl delete ns x --dry-run=none",
+        "helm -n prod uninstall web", "gh repo delete me/x --yes", "gh api -X DELETE repos/a/b", "aws s3 rm s3://b --recursive",
+        "aws --profile prod s3 rb s3://b --force", "aws ec2 terminate-instances --instance-ids i-1", "gcloud projects delete x", "gsutil -m rm -r gs://b",
+        "az group delete -n rg", "sudo -u postgres dropdb -h db app", "redis-cli -h x flushall", "docker volume prune -f",
+        "docker compose -f a.yml down --volumes", "docker-compose down -v", "docker system prune -af --volumes", "npx prisma migrate reset",
+        "bundle exec rails db:drop", "python manage.py flush", "php artisan migrate:fresh", "mongosh app --eval 'db.dropDatabase()'",
+        "aws-vault exec prod -- terraform destroy", "heroku pg:reset", "fly apps destroy x", "npm unpublish x", "crontab -r",
+        'bash -c "kubectl delete ns prod"', "cd infra && terraform destroy"]
+_ok = ["terraform plan -destroy", "terraform apply", "kubectl delete pod web-1", "kubectl delete ns x --dry-run=client", "kubectl get ns",
+       "helm upgrade web .", "gh pr merge --delete-branch", "gh pr create --title 'delete repo'", "aws s3 rm s3://b/x", "aws s3 sync --delete dist s3://b",
+       "aws s3 rm s3://b --recursive --dryrun", "aws ec2 delete-tags --resources x", "gcloud compute instances list", "docker compose down",
+       "docker system prune -f", "docker rm -v x", "npx prisma migrate dev", "rails db:migrate", "python manage.py migrate", "terraform destroy --help",
+       "git commit -m 'terraform destroy'", "echo terraform destroy", "grep -rn 'kubectl delete ns' .", "crontab -l", "npm run destroy-cache",
+       "yarn remove lodash", "poetry remove z", "kubectl logs delete"]
+check("GC1 guard: cloud, cluster and database commands that destroy something are asked about", all(_dr(c) for c in _bad), [c for c in _bad if not _dr(c)])
+check("GC2 guard: everyday cloud commands, dry runs and texts that mention them are not", not any(_dr(c) for c in _ok), [(c, _dr(c)) for c in _ok if _dr(c)])
+_gp = Path(_tf.mkdtemp()); _gj = _gp / ".claude-code-mini.json"
+_gj.write_text(ng.json.dumps({"guard": ["./deploy.sh prod", {"command": "npm run release*", "why": "publishes to everyone"}]}), encoding="utf-8")
+_own, _prob = ng.guard_rules(_gp)
+_or = lambda c: ng.danger_reason(c, _gp, _own)
+check("GC3 guard: a project's own list, with * and a reason, also inside bash -c",
+      _prob == "" and all(isinstance(_or(c), ng.OwnRule) for c in ("./deploy.sh prod --now", "npm run release:beta", "bash -c './deploy.sh prod'", "FOO=1 ./deploy.sh prod"))
+      and _or("npm run release") == "publishes to everyone" and not any(_or(c) for c in ("./deploy.sh staging", "./deploy.sh production", "echo ./deploy.sh prod"))
+      and _or("rm -rf ~") and not isinstance(_or("rm -rf ~"), ng.OwnRule), repr((_own, _prob)))
+_res = []
+for _t in ('{"guard": "rm"}', '{"guard": [5]}', "{broken", '{"scripts": []}'):
+    _gj.write_text(_t, encoding="utf-8"); _res.append(ng.guard_rules(_gp))
+check("GC4 guard: a list that can't be used is reported, not skipped in silence", all(r[0] == [] and r[1] for r in _res[:3]) and _res[3] == ([], ""), repr(_res))
+
+# 10. the version before the last update (--rollback)
+_pd = Path(_tf.mkdtemp()); _old10 = (ng.DATA_DIR, ng.PREVIOUS_DIR, ng.PREVIOUS_NEXT, ng.REPLACED_FILE, ng.install_facts)
+ng.DATA_DIR, ng.PREVIOUS_DIR, ng.PREVIOUS_NEXT, ng.REPLACED_FILE = _pd, _pd / "previous", _pd / "previous-next", _pd / "replaced.py"
+_libs = {"sdk": "0.2.189", "rich": "15.0.0", "prompt_toolkit": "3.0.53", "script": "x", "engine": "y"}
+ng.install_facts = lambda: dict(_libs)
+_ver = lambda v: f'VERSION = "{v}"\ndef bootstrap(): pass\n'.encode()
+ng.stage_previous(); _none = not ng.PREVIOUS_NEXT.exists()
+(_pd / "claude-code-mini.py").write_bytes(_ver("1.0.0")); ng.stage_previous(); _same = ng.commit_previous()
+check("RB1 nothing installed or nothing changed: no version is kept", _none and _same == "" and not ng.PREVIOUS_DIR.exists() and not ng.PREVIOUS_NEXT.exists())
+ng.stage_previous(); (_pd / "claude-code-mini.py").write_bytes(_ver("1.1.0")); ng.stage_previous(); _libs["sdk"] = "0.2.201"
+_said = ng.commit_previous(); _kept10 = ng.read_state(ng.PREVIOUS_DIR)
+check("RB2 after an update the old app file and its exact library versions are kept, also when the update needed two tries",
+      _kept10[0] == _ver("1.0.0") and _kept10[1]["sdk"] == "0.2.189" and _kept10[1]["version"] == "1.0.0" and "1.0.0" in _said, repr((_said, _kept10[1])))
+ng.stage_previous(); ng.commit_previous()
+check("RB3 checking for updates again doesn't replace the kept version", ng.read_state(ng.PREVIOUS_DIR) == _kept10)
+ng.REPLACED_FILE.write_bytes(_ver("0.9.0")); ng.stage_previous(); ng.commit_previous()
+check("RB6 an installer replaces the app before --setup: the version it replaced is the one that is kept",
+      ng.read_state(ng.PREVIOUS_DIR)[1].get("version") == "0.9.0" and not ng.REPLACED_FILE.exists(), repr(ng.read_state(ng.PREVIOUS_DIR)[1]))
+(ng.PREVIOUS_DIR / "claude-code-mini.py").write_bytes(b"half")
+check("RB4 a damaged copy is never installed", ng.read_state(ng.PREVIOUS_DIR) == (b"", {}))
+ng.DATA_DIR, ng.PREVIOUS_DIR, ng.PREVIOUS_NEXT, ng.REPLACED_FILE, ng.install_facts = _old10
+check("RB5 the SDK stays within the tested series", any(r.startswith("claude-agent-sdk") and "<0.3" in r for r in ng.REQUIREMENTS))
+
+# found by the browser tests: a mode picked while the engine is still starting
+class _Engine:
+    def __init__(self, fail=False): self.calls, self.fail = [], fail
+    async def set_permission_mode(self, m):
+        if self.fail: raise RuntimeError("no")
+        self.calls.append(("mode", m))
+    async def set_model(self, m): self.calls.append(("model", m))
+_mo = mkui("acceptEdits"); _start = (_mo.args.mode, _mo.args.model, _mo.args.effort); _mo.client = _Engine()
+_mo.args.mode, _mo.args.model = "default", "claude-x"
+run(ng.catch_up_choices(_mo.client, _mo, *_start))
+check("MO1 a mode or model picked while the engine starts still reaches it", _mo.client.calls == [("mode", "default"), ("model", "claude-x")], repr(_mo.client.calls))
+_mo.client = _Engine(fail=True); _mo.args.mode = "default"
+_out = capture(lambda: run(_mo.push_mode("default", "acceptEdits")))
+check("MO2 a mode the engine refuses isn't shown as if it were on", _mo.args.mode == "acceptEdits" and "acceptEdits" in _out and "no" in _out, _out)
+
+# finding 13: the documentation can't silently fall behind the app
+_root = Path(__file__).resolve().parent.parent
+_docs = {n: (_root / n).read_text(encoding="utf-8") for n in ("README.md", "docs/DEVELOPING.md", "docs/TUTORIAL.en.md", "docs/TUTORIAL.md")}
+_guides = {n: t for n, t in _docs.items() if "TUTORIAL" in n}
+def _prose(text): return _re.sub(r"^```.*?^```", "", text, flags=_re.S | _re.M)
+def _anchors(text):  # the way GitHub makes them
+    return {_re.sub(r"[^\w\- ]", "", h.strip().lower()).replace(" ", "-") for h in _re.findall(r"^#{1,6} (.+)$", _prose(text), _re.M)}
+_bad = []
+for _n, _t in _docs.items():
+    for _link in _re.findall(r"\]\(([^)\s]+)\)", _prose(_t)) + _re.findall(r'(?:src|srcset)="([^"]+)"', _t):
+        if _link.startswith(("http:", "https:")): continue
+        _file, _, _anchor = _link.partition("#")
+        _to = (_root / _n).parent / _file if _file else _root / _n
+        if not _to.exists() or (_anchor and _anchor not in _anchors(_to.read_text(encoding="utf-8"))): _bad.append(f"{_n}: {_link}")
+check("DOC1 every link and picture in the documentation exists", not _bad, _bad)
+_missing = [(n, c) for n, t in _guides.items() for c in (*ng.LOCAL_COMMANDS, *ng.COMMAND_ALIASES) if not _re.search(r"`" + _re.escape(c) + r"[ `]", t.split("### B. ")[1].split("### C. ")[0])]
+check("DOC2 both guides list every command", not _missing, _missing)
+_opts = set(_re.findall(r'add_argument\((?:"-\w", )?"(--[a-z-]+)"', (_root / "src/90_main.py").read_text(encoding="utf-8")))
+_missing = [(n, o) for n, t in _guides.items() for o in _opts if not _re.search(r"^\| .*`(?:-\w`, `)?(?:--doctor )?" + o + r"[ `]", t.split("### A. ")[1].split("### B. ")[0], _re.M)]
+check("DOC3 both guides list every command-line option", len(_opts) > 25 and not _missing, _missing)
+_internal = {"CCMINI_BOOTSTRAPPED", "CCMINI_INSTALLER", "CCMINI_LAUNCHER", "CCMINI_PASTE_OUT", "CCMINI_SESSION_FILE", "CCMINI_CLIPBOARD_IMAGE"}
+_vars = set().union(*(_re.findall(r'"(CCMINI_[A-Z_]+)"', f.read_text(encoding="utf-8")) for f in (_root / "src").glob("*.py"))) - _internal
+_missing = [(n, v) for n, t in _guides.items() for v in _vars if v not in t.split("### E. ")[1]]
+check("DOC4 both guides list every CCMINI_ variable", len(_vars) > 25 and not _missing, _missing)
+check("DOC5 the guides show the library versions --setup installs", all(t.count(", ".join(ng.REQUIREMENTS)) == 1 for t in _guides.values()))
+_nums = [_re.findall(r"^#{2,3} (\d+(?:\.\d+)?|[A-E])\.? ", _prose(t), _re.M) for t in _guides.values()]
+check("DOC6 both languages have the same sections", _nums[0] == _nums[1] and len(_nums[0]) > 50, repr(set(_nums[0]) ^ set(_nums[1])))
+
+print("\nFAILS (findings 6-13):", fails[nfails:] or "none")
 
 sys.exit(1 if fails else 0)

@@ -467,7 +467,7 @@ class GuiApp:
             out.append({"id": sl.id, "title": ui.slot_title or T("New conversation", "Percakapan baru"), "session": ui.session_id or "",
                         "worktree": (ui.worktree or {}).get("name", ""),
                         "folder": "" if ui.repo == self.repo or ui.worktree else ui.repo.name,  # another project
-                        "busy": bool(ui.busy() or ui.auto_running()), "asking": bool(ui.waiters),
+                        "busy": bool(ui.working()), "asking": bool(ui.waiters),
                         "sleeping": bool(getattr(ui, "sleeping", False)), "stuck": getattr(ui, "stuck", ""),
                         "tasks": len(ui.running_bg()), "cost": f"${ui.cost_total:.4f}"})
         return out
@@ -536,7 +536,7 @@ class GuiApp:
                 open_in = next((sl for sl in self.slots.values() if sl.ui.session_id == sid), None)
                 if open_in is not None:  # sudah terbuka di percakapan lain: pindah ke sana saja
                     return {"ok": True, "slot": open_in.id}
-                if sid not in {x.session_id for x in await asyncio.to_thread(session_infos, from_slot.ui.repo, 500)}:
+                if await asyncio.to_thread(find_session, from_slot.ui.repo, sid) is None:
                     return {"ok": False, "error": T("That conversation isn't in this folder.", "Percakapan itu tidak ada di folder ini.")}
             if len(self.slots) >= MAX_SLOTS:
                 return {"ok": False, "error": T(f"At most {MAX_SLOTS} parallel conversations. Close one first.",

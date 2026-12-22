@@ -9,6 +9,50 @@ To release: bump `VERSION` in `src/00_bootstrap.py`, add a section here, run `py
 tag `vX.Y.Z` on `main`. The release workflow checks that the tag matches `VERSION` and publishes the release with this
 section as its notes.
 
+## [1.6.0] - 2026-12-22
+
+A way back after an update, a history that shows everything, drafts that survive a reload, and a guard that knows cloud
+commands.
+
+### New
+
+- **`--rollback` goes back to the version you had before an update**, with the exact library versions it used;
+  `--rollback 1.5.0` installs one release. Updates made from 1.6.0 on keep the version they replace, and `--doctor` shows
+  which one that is. To go from 1.6.0 back to 1.5.0, use `claude-code-mini --rollback 1.5.0`.
+- **The guard knows cloud, cluster and database commands**: `terraform destroy`, `kubectl delete namespace`, deleting
+  buckets, databases or projects with `aws`, `gcloud`, `az` and similar tools, `prisma migrate reset`,
+  `redis-cli flushall`, and more.
+- **Your project's own guard list**: `"guard": ["./deploy.sh prod"]` in `.claude-code-mini.json` makes Claude ask before
+  those commands too. It can only add to the guard, never switch it off.
+- `/new` does the same as `/clear`.
+
+### Changed
+
+- **The GUI's history has no end**: it loads older conversations when you scroll down, and the title search covers all of
+  them (it stopped at the newest 60). `/resume` and `-r` list 200 conversations instead of 20.
+- **The "/" menu is grouped**, in the terminal and the GUI, with the commands you use most on top. `/help` uses the same
+  groups.
+- **Shorter documentation**: the README is now one page. The details moved to the guides (English and Indonesian), which
+  now also cover the guard, `/btw`, `/catchup`, `/fork`, `/autoreview`, `/wrapped` and every environment variable, and to
+  [docs/DEVELOPING.md](docs/DEVELOPING.md).
+- `claude-agent-sdk` stays below 0.3, so an update can't bring in a version that claude-code-mini wasn't made for.
+
+### Fixed
+
+- **Text you haven't sent stays** when you reload the page, close the browser or switch conversations.
+- **A damaged settings file is no longer overwritten.** `prefs.json` or `config.json` that can't be read is kept under
+  another name, and claude-code-mini says so when it starts. Settings are now written in one step, so a crash can't leave
+  half a file.
+- **A permission mode, model or effort picked while Claude is still starting** was shown but not used: the screen could say
+  "ask before edits" while edits were accepted. It is now passed on, and a mode that is refused is not shown as on.
+- GUI: clicking the conversation you just left opens it again; clicking through old conversations quickly doesn't open
+  parallel ones or say "Claude is done"; a reload stays in the conversation you were in.
+
+### Behind the scenes
+
+- The tests now also use the GUI in a real browser, run every Monday against the newest libraries, and check that both
+  guides list every command, option and variable. Two linters look for mistakes in the Python and JavaScript code.
+
 ## [1.5.0] - 2026-12-22
 
 Claude asks before it looks outside your project, spending limits hold during long turns, and one failing conversation no

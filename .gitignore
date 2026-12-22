@@ -5,3 +5,4 @@ venv/
 .DS_Store
 .claude/settings.local.json
 test-out/
+node_modules/
