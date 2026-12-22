@@ -707,11 +707,45 @@ def explain_error(e: Exception, buffer_mb: int) -> str:
 
 KEYS_URL = "https://platform.claude.com/settings/keys"
 BILLING_URL = "https://platform.claude.com/settings/billing"
+SPEND_LIMITS_URL = "https://platform.claude.com/spending/spend-limits"
+RATE_LIMITS_URL = "https://platform.claude.com/spending/rate-limits"
+WORKSPACES_URL = "https://platform.claude.com/settings/workspaces"
+RETENTION_URL = "https://platform.claude.com/data-controls/retention"
 
 
 def stop_word(msg: Any) -> str:
     """Why a turn failed, for "✗ Stopped (…)": the engine reports API errors with subtype "success"."""
     return T("API error", "error API") if msg.subtype == "success" else str(msg.subtype)
+
+
+def api_error_text(text: str) -> str:
+    """The API's own words, without the engine's prefix (the line already says that it is an API error)."""
+    return re.sub(r"^API Error:\s*", "", (text or "").strip())
+
+
+def api_failure(text: str, kind: str = "") -> str:
+    """For a side job that failed (/btw, a commit message): the error on one line, and what to do about it."""
+    text = clip(oneline(api_error_text(text)), 300)
+    hint = limit_hint(text) if parse_limit(text, kind) else api_error_hint(f"API Error: {text}", kind)
+    return f"{text} → {hint}" if hint else text
+
+
+def limit_hint(text: str) -> str:
+    """How to go on before a spending limit resets; "" for the limits per minute, which only need a short wait. The engine
+    passes on the message but not the error code, so the message has to tell the three limits apart."""
+    low = (text or "").lower()
+    if "regain access on" not in low:
+        return ""
+    if "workspace" in low:
+        return T(f"The spending limit of this key's workspace is used up. To go on sooner, raise it at {WORKSPACES_URL}",
+                 f"Batas biaya workspace untuk key ini sudah habis. Untuk lanjut lebih cepat, naikkan di {WORKSPACES_URL}")
+    if "tier" in low:
+        return T(f"The monthly maximum of your organization's usage tier is used up. To go on sooner, ask for a higher tier at "
+                 f"{RATE_LIMITS_URL}",
+                 f"Batas bulanan dari usage tier organisasimu sudah habis. Untuk lanjut lebih cepat, minta tier yang lebih "
+                 f"tinggi di {RATE_LIMITS_URL}")
+    return T(f"The spending limit set for your organization is used up. To go on sooner, raise it at {SPEND_LIMITS_URL}",
+             f"Batas biaya yang dipasang untuk organisasimu sudah habis. Untuk lanjut lebih cepat, naikkan di {SPEND_LIMITS_URL}")
 
 
 def api_error_hint(text: str, kind: str = "") -> str:
@@ -720,9 +754,19 @@ def api_error_hint(text: str, kind: str = "") -> str:
     low = (text or "").lower()
     code = re.search(r"api error: (\d{3})\b", low)
     status = code[1] if code else ""
-    if kind == "billing_error" or "credit balance is too low" in low:
+    if "credit balance is too low" in low:
         return T(f"Your Anthropic account has no credit left. Add credit at {BILLING_URL} and send the message again.",
                  f"Saldo akun Anthropic-mu habis. Isi saldo di {BILLING_URL}, lalu kirim lagi pesannya.")
+    if status == "402" or kind == "billing_error":
+        return T(f"There is a problem with the payment for your Anthropic account. Check your credit and payment details at "
+                 f"{BILLING_URL} and send the message again.",
+                 f"Ada masalah pembayaran di akun Anthropic-mu. Cek saldo dan data pembayarannya di {BILLING_URL}, lalu kirim "
+                 f"lagi pesannya.")
+    if status == "403" and "model" in low:
+        return T(f"Your API key isn't allowed to use this model. Pick another one with /model (e.g. /model sonnet), or check "
+                 f"what the key's workspace may use at {WORKSPACES_URL}",
+                 f"API key-mu tidak punya izin untuk model ini. Pilih yang lain dengan /model (mis. /model sonnet), atau cek "
+                 f"model yang boleh dipakai workspace key itu di {WORKSPACES_URL}")
     if status == "403" or "permission_error" in low:  # before the 401 check: the engine calls both "authentication_failed"
         return T(f"Your API key isn't allowed to do this. Check its workspace and limits at {KEYS_URL}, or save another key "
                  f"with: {key_hint()}",
@@ -745,10 +789,12 @@ def api_error_hint(text: str, kind: str = "") -> str:
                  "Tidak bisa menghubungi api.anthropic.com. Cek koneksi internet atau proxy; claude-code-mini --doctor "
                  "menguji koneksinya.")
     if "retention" in low:  # Opus 5.6 / Fable 5.x: ditolak untuk organisasi dengan zero data retention
-        return T("This model needs 30-day data retention, which your organization has switched off. "
-                 "Use the previous version: /model opus 5.5",
-                 "Model ini butuh retensi data 30 hari, dan organisasimu mematikannya. "
-                 "Pakai versi sebelumnya: /model opus 5.5")
+        return T("This model only works with 30-day data retention, which is switched off for your organization or workspace. "
+                 "Use Opus 5.5, which doesn't need it: /model opus 5.5 (or start with --model opus-5.5). An admin can switch "
+                 f"retention on for a workspace at {RETENTION_URL}",
+                 "Model ini hanya bisa dipakai dengan retensi data 30 hari, dan itu dimatikan untuk organisasi atau workspace-mu. "
+                 "Pakai Opus 5.5 yang tidak membutuhkannya: /model opus 5.5 (atau mulai dengan --model opus-5.5). Admin bisa "
+                 f"menyalakan retensi untuk satu workspace di {RETENTION_URL}")
     return ""
 
 

@@ -188,8 +188,8 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         self.api_error: tuple[str, str] | None = None  # (jenis, teks) error API terakhir di giliran ini
         self.retrying: tuple[int, int, float, str] | None = None  # the engine waits to call the API again (on_api_retry)
         self.retry_noted = False  # this turn's "trying again" line has been printed
-        self.limit_event: tuple[float, str] | None = None  # rate_limit_event "rejected": (jam reset, jenis)
-        self.limit_hit: tuple[float, str] | None = None  # giliran ini berhenti karena limit: (jam reset, jenis)
+        self.limit_event: LimitHit | None = None  # rate_limit_event "rejected"
+        self.limit_hit: LimitHit | None = None  # giliran ini berhenti karena limit
         # (goal.paused sengaja TIDAK di-reset di sini: giliran "/goal" (status) harus tetap melihatnya;
         #  jeda dicabut di classify() begitu prompt user benar-benar diproses Claude)
 
@@ -656,12 +656,16 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             return
 
         if isinstance(msg, AssistantMessage):
-            if msg.error:
-                console.print(T(f"[red]⚠ API error: {msg.error}[/]", f"[red]⚠ Error dari API: {msg.error}[/]"))
+            failed = False
             if msg.error or getattr(msg, "model", "") == "<synthetic>":  # pesan error buatan mesin ("API Error: ...")
-                text = " ".join(b.text for b in msg.content if isinstance(b, TextBlock))
-                if msg.error or text.startswith("API Error"):
+                text = " ".join(b.text for b in msg.content if isinstance(b, TextBlock)).strip()
+                failed = bool(msg.error) or text.startswith("API Error")
+                if failed:
                     self.api_error = (str(msg.error or ""), text)
+                    self.spin_stop()
+                    self.printed_text = True
+                    console.print(Padding(Text(T("⚠ API error: ", "⚠ Error dari API: ")
+                                               + (api_error_text(text) or str(msg.error)), style="red"), (0, 0, 0, 4 if nested else 0)))
             usage = getattr(msg, "usage", None) or {}
             if usage.get("output_tokens"):
                 key = getattr(msg, "message_id", None) or str(id(msg))
@@ -673,6 +677,8 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
                 self.goal_note = T("🎯 checker is evaluating the goal…", "🎯 pemeriksa menilai goal…")  # Claude selesai bicara -> Stop hook (pemeriksa) jalan
             for b in msg.content:
                 if isinstance(b, TextBlock) and b.text.strip():
+                    if failed:
+                        continue  # shown above: it isn't Claude's answer
                     self.spin_stop()
                     if nested:
                         console.print(Padding(Text(clip(b.text, 400), style="dim"), (0, 0, 0, 4)))
@@ -782,7 +788,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             getattr(info, "rate_limit_type", None) or "", T("usage limit", "batas pemakaian"))
         if status == "rejected":
             LOG.warning("kena %s, reset %s", kind, reset)
-            self.limit_event = (float(reset), kind) if reset else (time.time() + LIMIT_DEFAULT_WAIT, kind)
+            self.limit_event = LimitHit(float(reset), kind) if reset else LimitHit(time.time() + LIMIT_DEFAULT_WAIT, kind, guess=True)
         elif status == "allowed_warning" and reset and float(reset) != self.limit_warned:
             self.limit_warned = float(reset)
             used = getattr(info, "utilization", None)
@@ -791,6 +797,14 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
                             f"if hit: {LIMIT_MODES[self.limit_mode]} (/limit)[/]",
                             f"[yellow]⚠ Mendekati {kind}{pct}[/] [dim]· reset {fmt_clock(float(reset))} · "
                             f"kalau kena: {LIMIT_MODES[self.limit_mode]} (/limit)[/]"))
+
+    def show_next_step(self, msg: ResultMessage, limited: bool) -> None:
+        """After a turn that failed because of the API: what the user can do about it, when that is known."""
+        kind, text = self.api_error or ("", "")
+        text = f"{msg.result or ''}\n{text}"
+        hint = limit_hint(text) if limited else api_error_hint(text, kind)
+        if hint:
+            console.print(f"[yellow]→ {rich_escape(hint)}[/]")
 
     def note_limit(self, msg: ResultMessage) -> bool:
         """Giliran gagal: kalau penyebabnya limit, catat jam reset-nya dan (mode interaktif) mulai menunggu."""
@@ -842,6 +856,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         self.auto_header = not self.goal_late  # jawaban /goal yang terlambat bukan giliran baru
         self.auto_interrupted = False
         self.budget_stop = ""
+        self.api_error = None
         self.printed_text = False
         self.turn_checks = 0
         self.turn_capped = False
@@ -1009,6 +1024,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             if local:
                 self.auto_interrupted = False
                 return
+            failed = limited = False
             if self.budget_stop:
                 self.auto_failed = True
                 head = T("[red]✗ Auto-response stopped: spending limit used up[/]",
@@ -1018,11 +1034,13 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             elif msg.is_error or msg.subtype != "success":
                 why = stop_word(msg)
                 head = T(f"[red]✗ Auto-response stopped ({why})[/]", f"[red]✗ Respons otomatis berhenti ({why})[/]")
-                self.auto_failed = True
-                self.note_limit(msg)
+                self.auto_failed = failed = True
+                limited = self.note_limit(msg)
             else:
                 head = T("[green]✓ Auto-response done[/]", "[green]✓ Respons otomatis selesai[/]")
             console.print(f"{head}[dim]  ·  {stats}[/]")
+            if failed:
+                self.show_next_step(msg, limited)
             if g:  # tidak bisa tanya Claude Code dari sini (jalur pembaca pesan) -> simpulkan dari alurnya
                 if self.auto_interrupted or msg.is_error or msg.subtype != "success":
                     g.paused, g.pause_cause = True, (stop_cause(self) if self.auto_interrupted else "error")
@@ -1044,6 +1062,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             if turn_cost > 0 or msg.duration_ms >= 1000:  # mis. /compact: ada biaya/waktu -> tetap tampilkan
                 console.print(T("[green]✓ Done[/]", "[green]✓ Selesai[/]") + f"[dim]  ·  {stats}[/]")
             return  # jawaban seketika (/goal status, dll): tanpa "✓ Selesai · 0 langkah"
+        failed = limited = False
         if self.interrupted and self.perm_unanswerable:
             console.print(T("[yellow]⏹ Turn stopped: a permission couldn't be asked (no terminal)[/]",
                             "[yellow]⏹ Giliran dihentikan: ada izin yang tidak bisa ditanyakan (tanpa terminal)[/]"), end="")
@@ -1059,15 +1078,9 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             console.print(T(f"[red]✗ Stopped: budget limit ${self.args.budget} reached.[/]",
                             f"[red]✗ Berhenti: batas budget ${self.args.budget} tercapai.[/]"))
         elif msg.is_error or msg.subtype != "success":
-            limited = self.note_limit(msg)
+            failed, limited = True, self.note_limit(msg)
             console.print(T(f"[red]✗ Stopped ({'hit a usage limit' if limited else stop_word(msg)})[/]",
-                            f"[red]✗ Berhenti ({'kena limit' if limited else stop_word(msg)})[/]"))
-            if msg.result and not (self.api_error and msg.result.strip() == self.api_error[1].strip()):
-                console.print(f"[red]{rich_escape(clip(msg.result, 500))}[/]")
-            kind, text = self.api_error or ("", "")
-            hint = "" if limited else api_error_hint(f"{msg.result or ''}\n{text}", kind)
-            if hint:
-                console.print(f"[yellow]→ {rich_escape(hint)}[/]")
+                            f"[red]✗ Berhenti ({'kena limit' if limited else stop_word(msg)})[/]"), end="")
         elif g and self.turn_capped:
             console.print(T("[yellow]⏹ Turn force-ended — goal paused[/]", "[yellow]⏹ Giliran diakhiri paksa — goal dijeda[/]"), end="")
         else:
@@ -1077,6 +1090,10 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
                 self.show_text(msg.result)
             console.print(T("[green]✓ Done[/]", "[green]✓ Selesai[/]"), end="")
         console.print(f"[dim]  ·  {stats}[/]")
+        if failed:
+            if msg.result and not (self.api_error and msg.result.strip() == self.api_error[1].strip()):
+                console.print(f"[red]{rich_escape(clip(msg.result, 500))}[/]")
+            self.show_next_step(msg, limited)
         self.bell()
         n = len(self.running_bg())
         if n:

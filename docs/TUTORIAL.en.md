@@ -987,7 +987,7 @@ regain access on …"), or an overloaded server (529), claude-code-mini works ou
 
 ```text
 ✗ Stopped (hit a usage limit)
-⏸ Hit the API rate limit · resets 14:05:30 (in 58s)
+⏸ Hit the API rate limit · resets around 14:05:30 (in 58s)
 How should we continue?
 ❯ 1 Continue automatically when the limit resets (14:05:30)
   2 Always continue automatically after a limit (don't ask again)
@@ -1012,6 +1012,16 @@ In the GUI the question is a choice card and the countdown shows in the bottom b
 also come from `--on-limit auto|manual|ask` or the `CCMINI_ON_LIMIT` environment variable. In `-p` mode,
 `--on-limit auto` waits for the reset and continues by itself (at most 5 times); without it, the reset time and
 the `--resume` command to continue are printed.
+
+"Resets around" means that the API didn't say when: limits per minute are over after about a minute. When a spending limit
+from the Console is used up, the exact time is shown, often the first of next month, and the line after `→` says where to
+raise it if you don't want to wait:
+
+| What is used up | Where to raise it |
+|---|---|
+| your organization's own spending limit | [Spend limits](https://platform.claude.com/spending/spend-limits) |
+| the spending limit of the key's workspace | [Workspaces](https://platform.claude.com/settings/workspaces) |
+| the monthly maximum of your usage tier | [Rate limits](https://platform.claude.com/spending/rate-limits) |
 
 Note: an empty credit balance ("credit balance is too low") is not a limit with a reset time. Top up in the Console.
 
@@ -1078,7 +1088,8 @@ model known to the engine or to claude-code-mini. Any other version can be typed
 `--model sonnet-5.5`.
 
 **Opus 5.6 needs 30-day data retention.** If your organization has zero data retention, Anthropic refuses it with an
-error; use `opus-5.5`, which costs the same. Opus 5.6 and Sonnet 5.6 also use `medium` effort when you don't choose
+error; use `opus-5.5`, which costs the same, or let an admin switch [data
+retention](https://platform.claude.com/data-controls/retention) on for a workspace. Opus 5.6 and Sonnet 5.6 also use `medium` effort when you don't choose
 one (Sonnet 5.5 used `high`): raise it with `/effort high` for difficult work.
 
 - At startup: `claude-code-mini --model sonnet` (or the full ID of any other model).
@@ -1550,7 +1561,7 @@ zip file in the current folder, ready to attach to a bug report. Turn logging of
 | `Claude Code binary not found.` | The library install is incomplete. Run `python3 claude-code-mini.py --setup`. |
 | `✗ The Claude Code engine failed to start` | Check internet/proxy access to `api.anthropic.com` and that the API key is valid, then update with `--setup`. Details from the engine appear above this message. |
 | `Tool output is too large for the buffer (64 MB)` | Start with `--buffer-mb 128`, or ask Claude to read files in parts. |
-| `✗ Stopped (API error)` | The line after `→` says what to do: save a working key, [add credit](https://platform.claude.com/settings/billing), pick another model with `/model`, or check your connection with `claude-code-mini --doctor`. |
+| `✗ Stopped (API error)` | The line after `→` says what to do: save a working key, [add credit or check your payment](https://platform.claude.com/settings/billing), pick another model with `/model`, or check your connection with `claude-code-mini --doctor`. The line that starts with `⚠ API error:` has the API's own words. |
 | `⚠ Rate limit: …`, or `API limit reached. How should we continue?` | Your account's API limit was reached. Continue automatically when it resets, or later yourself (section 8.5), and check your limits in the Claude Console. |
 | GUI: `This conversation stopped: …` | Only this conversation stopped. Fix what the message says (for example, put the project folder back) and press **Try again**. |
 | `⚠ … was damaged` when it starts | A settings file (`prefs.json` or `config.json`) couldn't be read, for example after a power cut. It is kept next to the new one as `….damaged-….json`: copy what you still need from it, then delete it. |

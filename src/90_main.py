@@ -61,6 +61,9 @@ def json_error_reason(ui: Any, code: int) -> str:
     if getattr(ui, "bg_timed_out", False):
         return T("background tasks didn't finish before the time limit (CCMINI_BG_TIMEOUT)",
                  "tugas background belum selesai saat batas waktu (CCMINI_BG_TIMEOUT) habis")
+    if getattr(ui, "api_error", None):
+        kind, text = ui.api_error
+        return api_failure(text or kind, kind)
     res = getattr(ui, "last_result", None)
     if res is not None and getattr(res, "subtype", "success") != "success":
         return T(f"turn stopped: {res.subtype}", f"giliran berhenti: {res.subtype}")

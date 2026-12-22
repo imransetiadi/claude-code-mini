@@ -929,9 +929,9 @@ r5 = ng.parse_limit("Credit balance is too low", "billing_error", now)
 r6 = ng.parse_limit("rate limit hit, try again in 3 minutes", None, now)
 import datetime as _dt
 check("Z27 parse_limit: 429 (+60 dtk), batas bulanan (jam UTC), format Claude Code |epoch, 529, 'try again in'; kredit habis bukan limit",
-      r1 == (now + 60, "rate limit API") and r2 is not None
-      and r2[0] == _dt.datetime(2027, 2, 15, 3, 30, tzinfo=_dt.timezone.utc).timestamp() and r3 == (1800003600.0, "batas pemakaian")
-      and r4 == (now + 60, "server Anthropic sedang penuh") and r5 is None and r6 is not None and r6[0] == now + 180,
+      r1 == (now + 60, "rate limit API", True) and r2 is not None and not r2.guess
+      and r2.at == _dt.datetime(2027, 2, 15, 3, 30, tzinfo=_dt.timezone.utc).timestamp() and r3 == (1800003600.0, "batas pemakaian", False)
+      and r4 == (now + 60, "server Anthropic sedang penuh", True) and r5 is None and r6 == (now + 180, "rate limit API", False),
       repr((r1, r2, r3, r4, r5, r6)))
 saved_l = ng.save_pref
 check("Z28 pilihan /limit: bawaan 'tanya', tersimpan di prefs, --on-limit menang",
@@ -2204,6 +2204,7 @@ async def _watch(client, seconds=0.4, **attrs):
     u = mkui(); u.client = client; u.begin_turn("x"); u.fg_active = u.cli_busy = True
     u.running_bg = lambda: []; u.stopped = []; u.interrupt_turn = lambda: u.stopped.append(1)
     for k, v in attrs.items(): setattr(u, k, v)
+    if "app" in attrs: u.app.slots["s1"] = argparse.Namespace(ui=u)
     keep, ng.BUDGET_CHECK_EVERY = ng.BUDGET_CHECK_EVERY, 0.02
     job = _aio.ensure_future(ng.budget_watch(u))
     try: await _aio.wait({job}, timeout=seconds)
@@ -2551,5 +2552,315 @@ if ng.WINDOWS:  # the folder dialog at 125%, 150%, … scaling
     check("DPI1 windows of the app are drawn at the screen's own scaling", _aw.value >= 1, str(_aw.value))
 
 print("\nFAILS (real Windows test of 1.6.0):", fails[nfails:] or "none")
+
+# ---------------------------------------------------------------- 1.6.2: the release button, --update, limits, API errors
+nfails = len(fails)
+import http.server as _hs, json as _js, threading as _th, types as _ty, urllib.error as _ue, urllib.request as _ur
+
+# --- tools/release.py: what the "Run workflow" button does. `gh` is replaced; nothing reaches GitHub.
+_rspec = importlib.util.spec_from_file_location("ccm_release", str(Path(__file__).resolve().parents[1] / "tools" / "release.py"))
+rel = importlib.util.module_from_spec(_rspec); _rspec.loader.exec_module(rel)
+_RELV = f"v{rel.release_notes.script_version()}"
+_green = {"status": "completed", "conclusion": "success", "html_url": "https://run/1"}
+def _release(ref="refs/heads/main", tags=(), runs=(_green,), files_ok=True, refused=""):
+    """rel.main() with this state on GitHub: (exit code, the calls that publish something, output, seconds waited).
+    runs: the newest test run at each look (None: there is none yet); the last one stays."""
+    calls, clock, looks = [], [0.0], list(runs)
+    def gh(*a, stdin=None):
+        if a[0] == "release":
+            if refused: raise RuntimeError(refused)
+            calls.append((a, stdin)); return "https://github.com/o/r/releases/tag/x\n"
+        if "matching-refs" in a[1]: return _js.dumps([{"ref": f"refs/tags/{t}"} for t in tags])
+        assert "head_sha=abc123" in a[1], a
+        run_ = looks.pop(0) if len(looks) > 1 else looks[0]
+        return _js.dumps({"workflow_runs": [run_] if run_ else []})
+    def files(tag):
+        if not files_ok: raise rel.Refused("CHANGELOG.md has no section")
+    keep = (rel.gh, rel.time, rel.check_files, sys.argv, dict(os.environ)); buf = io.StringIO()
+    summary = Path(_tf.mkdtemp()) / "summary.md"
+    rel.gh, rel.check_files, sys.argv = gh, files, ["release.py"]
+    rel.time = _ty.SimpleNamespace(monotonic=lambda: clock[0], sleep=lambda s: clock.__setitem__(0, clock[0] + s))
+    os.environ.update(GITHUB_REPOSITORY="o/r", GITHUB_SHA="abc123", GITHUB_REF=ref, GITHUB_STEP_SUMMARY=str(summary))
+    code = 0
+    try:
+        with contextlib.redirect_stdout(buf): rel.main()
+    except SystemExit as e: code = e.code
+    finally:
+        rel.gh, rel.time, rel.check_files, sys.argv = keep[:4]; os.environ.clear(); os.environ.update(keep[4])
+    return code, calls, summary.read_text(encoding="utf-8") if summary.exists() else buf.getvalue(), clock[0]
+_c, _calls, _t, _ = _release()
+_a = _calls[0][0] if _calls else ()
+check("RL1 the button on main: one release for VERSION, on exactly the tested commit, with the three files and the notes", _c == 0
+      and len(_calls) == 1 and _a[:3] == ("release", "create", _RELV) and _a[_a.index("--target") + 1] == "abc123" and "--verify-tag" not in _a
+      and [Path(x).name for x in _a[3:6]] == ["claude-code-mini.py", "install.sh", "install.ps1"] and "releases/tag" in _t, repr((_c, _calls, _t))[:600])
+_c, _calls, _t, _ = _release(tags=(_RELV,))
+_c2, _calls2, _, _ = _release(tags=(_RELV + "0", _RELV + "-rc1"))
+check("RL2 a version that is already released is refused; a longer tag that starts the same isn't mistaken for it",
+      _c == 1 and _calls == [] and "Nothing was released" in _t and "already exists" in _t and _c2 == 0 and len(_calls2) == 1, _t)
+_bad = [_release(ref="refs/heads/other"), _release(files_ok=False),
+        _release(runs=({**_green, "conclusion": "failure"},)), _release(runs=({**_green, "conclusion": "cancelled"},))]
+check("RL3 another branch, a changelog without the version, failed or cancelled tests: nothing is published and the reason is given",
+      all(c == 1 and calls == [] for c, calls, _, _ in _bad) and "Branch: main" in _bad[0][2] and "CHANGELOG" in _bad[1][2]
+      and "https://run/1" in _bad[2][2] and "cancelled" in _bad[3][2], repr([b[2] for b in _bad]))
+_going = {**_green, "status": "in_progress", "conclusion": None}
+_c, _calls, _t, _s = _release(runs=(None, _going, _going, _green))
+check("RL4 right after a merge: it waits for the tests, then publishes", _c == 0 and len(_calls) == 1 and _s == 3 * rel.POLL
+      and _t.count("Waiting for the tests") == 1, repr((_c, _s, _t)))
+_n1, _n2 = _release(runs=(None,)), _release(runs=(_going,))
+check("RL5 tests that never start or never end: it gives up and publishes nothing", _n1[0] == _n2[0] == 1 and _n1[1] == _n2[1] == []
+      and "haven't run" in _n1[2] and "not finished" in _n2[2] and _n1[3] < 300 and _n2[3] < 45 * 60, repr((_n1, _n2)))
+_c, _calls, _t, _ = _release(ref=f"refs/tags/{_RELV}", tags=(_RELV,), runs=(None,))
+check("RL6 a pushed tag still releases that tag, without making a new one", _c == 0 and "--verify-tag" in _calls[0][0] and "--target" not in _calls[0][0], repr(_calls)[:300])
+_c, _calls, _t, _ = _release(refused="gh release create: HTTP 403")
+check("RL8 GitHub refuses the release itself: its reason is on the run's page, not only a traceback in the log", _c == 1 and "HTTP 403" in _t and "run this again" in _t, _t)
+_why = ""
+try: rel.check_files("v0.0.1")
+except rel.Refused as e: _why = str(e)
+check("RL7 the real check refuses a version that isn't the one in the code", bool(_why), _why)
+
+# --- --update: the download comes from a server on this computer
+class _Site(_hs.BaseHTTPRequestHandler):
+    body, cut = b"", False
+    def do_GET(self):
+        self.send_response(200); self.send_header("Content-Length", str(len(self.body))); self.end_headers()
+        self.wfile.write(self.body[:len(self.body) // 2] if self.cut else self.body)
+    def log_message(self, *a): pass
+_srv = _hs.ThreadingHTTPServer(("127.0.0.1", 0), _Site); _th.Thread(target=_srv.serve_forever, daemon=True).start()
+_ud = Path(_tf.mkdtemp()); _uapp = _ud / "claude-code-mini.py"
+_names = ("DATA_DIR", "PREVIOUS_DIR", "PREVIOUS_NEXT", "REPLACED_FILE", "ROLLED_BACK", "UPDATE_FILE", "install_facts", "http_open")
+_keep = {k: getattr(ng, k) for k in _names}
+ng.DATA_DIR, ng.PREVIOUS_DIR, ng.PREVIOUS_NEXT = _ud, _ud / "previous", _ud / "previous-next"
+ng.REPLACED_FILE, ng.ROLLED_BACK, ng.UPDATE_FILE = _ud / "replaced.py", _ud / "rolled-back", _ud / "update-check.json"
+ng.install_facts = lambda: dict(_libs)
+_libs["sdk"] = "0.2.201"
+_asked = []
+def _local(req, timeout):
+    _asked.append(req.full_url)
+    return _ur.build_opener(_ur.ProxyHandler({})).open(f"http://127.0.0.1:{_srv.server_port}/", timeout=10)
+ng.http_open = _local
+def _update(body=b"", cut=False, setup=0, http=None, broken_disk=False):
+    """--update with this file on GitHub: (exit code, output, how --setup was started)."""
+    _Site.body, _Site.cut = body, cut; started, buf = [], io.StringIO()
+    call, move = ng.subprocess.call, ng.os.replace
+    def _full(*a): raise OSError(28, "No space left on device")
+    ng.subprocess.call = lambda argv, **k: (started.append((argv, _uapp.read_bytes())), setup)[1]
+    ng.http_open = http or _local
+    if broken_disk: ng.os.replace = _full
+    try:
+        with contextlib.redirect_stdout(buf): ng.update_self()
+    except SystemExit as e: return e.code, buf.getvalue(), started
+    finally: ng.subprocess.call, ng.os.replace, ng.http_open = call, move, _local
+def _left(): return sorted(p.name for p in _ud.iterdir())
+_uapp.write_bytes(_ver("1.6.0"))
+def _offline(req, timeout): raise _ue.URLError("getaddrinfo failed")
+_new17 = _ver("1.7.0") + b"# x\n" * 5000
+_bad = {"offline": _update(http=_offline), "cut off": _update(_new17, cut=True), "a web page": _update(b"<html>Sign in to the hotel Wi-Fi</html>"),
+        "another script": _update(b"print('hello')\n"), "half a line": _update(_new17 + b"def (")}
+check("UP1 --update when the download fails, stops halfway or isn't the app: the installed app stays exactly as it was and --setup isn't run",
+      all(c == 1 and "Gagal mengambil versi terbaru" in t and s == [] for c, t, s in _bad.values())
+      and _uapp.read_bytes() == _ver("1.6.0") and _left() == ["claude-code-mini.py"], repr((_bad, _left()))[:900])
+_c, _t, _s = _update(_new17, broken_disk=True)
+check("UP2 a full disk: said in plain words, the old app is still there and complete, no half file is left",
+      _c == 1 and "No space left" in _t and "tidak berubah" in _t and _s == [] and _uapp.read_bytes() == _ver("1.6.0")
+      and ".claude-code-mini.py.new" not in _left(), repr((_c, _t, _left())))
+_c, _t, _s = _update(_new17, setup=3)
+check("UP3 a new version: installed, --setup is run with the new file and its exit code is passed on", _c == 3 and "diperbarui ke versi terbaru" in _t
+      and len(_s) == 1 and _s[0][0][1:] == [str(_uapp), "--setup"] and _s[0][1] == _new17 and "/main/claude-code-mini.py" in _asked[-1], repr((_c, _t, _asked[-1:])))
+check("UP4 ... the version before it is kept, and the next start knows that there is nothing newer",
+      ng.read_state(ng.PREVIOUS_NEXT)[1].get("version") == "1.6.0" and _js.loads(ng.UPDATE_FILE.read_text())["remote"] == ng.blob_sha(_new17))
+_c, _t = _rollback()  # the --setup above failed (exit 3), so this is what --setup itself tells the user to do
+check("UP5 the update's --setup failed: --rollback brings back the version that worked", _c == 0 and "kembali ke versi 1.6.0" in _t
+      and _uapp.read_bytes() == _ver("1.6.0") and not ng.PREVIOUS_NEXT.exists(), _t)
+ng.shutil.rmtree(ng.PREVIOUS_DIR, ignore_errors=True)
+_c, _t, _s = _update(_ver("1.6.0").replace(b"\n", b"\r\n"))
+check("UP6 already the newest version, also with Windows line ends: said so, the file isn't touched, the libraries are still updated",
+      _c == 0 and "Sudah versi terbaru" in _t and len(_s) == 1 and _uapp.read_bytes() == _ver("1.6.0") and not ng.PREVIOUS_NEXT.exists(), _t)
+
+# --- --rollback: the libraries, and what happens when a step fails
+ng.write_state(ng.PREVIOUS_DIR, _ver("1.5.0"), {"version": "1.5.0", "sha": ng.blob_sha(_ver("1.5.0")), "sdk": "0.2.189", "rich": "15.0.0", "prompt_toolkit": "3.0.53"})
+def _back(pip=0, broken_disk=False):
+    """--rollback with the real pip command line: (exit code, output, pip's arguments)."""
+    seen, buf, run_, move = [], io.StringIO(), ng.subprocess.run, ng.os.replace
+    def _full(*a): raise PermissionError(13, "Permission denied")
+    ng.subprocess.run = lambda argv, **k: (seen.append(argv), _ty.SimpleNamespace(returncode=pip))[1]
+    if broken_disk: ng.os.replace = _full
+    try:
+        with contextlib.redirect_stdout(buf): ng.rollback()
+    except SystemExit as e: return e.code, buf.getvalue(), seen
+    finally: ng.subprocess.run, ng.os.replace = run_, move
+_c, _t, _s = _back(pip=1)
+check("RB11 --rollback installs exactly the libraries that differ, in the app's own venv; when pip fails the app isn't touched",
+      _c == 1 and [a[0] for a in _s] == [str(ng.VENV_PY)] and [x for x in _s[0] if "==" in x] == ["claude-agent-sdk==0.2.189"]
+      and "Library-nya tidak bisa dipasang" in _t and _uapp.read_bytes() == _ver("1.6.0") and ng.read_state(ng.PREVIOUS_DIR)[1]["version"] == "1.5.0", repr((_c, _s, _t)))
+_c, _t, _ = _back(broken_disk=True)
+check("RB12 --rollback can't write the app: says so instead of claiming it went back, and the kept version stays",
+      _c == 1 and "Permission denied" in _t and "kembali ke versi" not in _t and _uapp.read_bytes() == _ver("1.6.0")
+      and ng.read_state(ng.PREVIOUS_DIR)[1]["version"] == "1.5.0", _t)
+_hs_old, ng.http_open = ng.http_open, _offline
+_buf = io.StringIO()
+try:
+    with contextlib.redirect_stdout(_buf): ng.rollback("1.4.0"); _c = None
+except SystemExit as e: _c = e.code
+ng.http_open = _hs_old
+check("RB13 --rollback 1.4.0 without internet: nothing changes, and where to find the versions",
+      _c == 1 and "/releases" in _buf.getvalue() and _uapp.read_bytes() == _ver("1.6.0"), _buf.getvalue())
+_deps, ng.install_deps = ng.install_deps, lambda: False
+_uapp.write_bytes(_ver("1.6.5")); ng.shutil.rmtree(ng.PREVIOUS_NEXT, ignore_errors=True); _buf = io.StringIO(); _file, ng.__file__ = ng.__file__, str(_uapp)
+ng.REPLACED_FILE.write_bytes(_ver("1.6.0"))
+try:
+    with contextlib.redirect_stdout(_buf): ng.setup(); _c = None
+except SystemExit as e: _c = e.code
+ng.install_deps, ng.__file__ = _deps, _file
+check("RB14 --setup that can't install the libraries: exit 1, and it names the way back to the version that worked",
+      _c == 1 and "claude-code-mini --rollback" in _buf.getvalue() and ng.read_state(ng.PREVIOUS_NEXT)[1]["version"] == "1.6.0", _buf.getvalue())
+_srv.shutdown(); _srv.server_close()
+for k, v in _keep.items(): setattr(ng, k, v)
+def _args_rollback(*argv):
+    keep, back, got = sys.argv, ng.rollback, []
+    def _stop(v=""): got.append(v); raise SystemExit(0)
+    sys.argv, ng.rollback = ["claude-code-mini", *argv], _stop
+    try: ng.bootstrap()
+    except SystemExit as e: return got[0] if got else e.code
+    finally: sys.argv, ng.rollback = keep, back
+_got = [_args_rollback(*a) for a in (["--rollback"], ["--rollback", "1.5.0"], ["--rollback=v1.5.0"], ["--rollback", "--lang", "en"], ["--lang", "en", "--rollback"])]
+check("RB15 --rollback with and without a version, and next to another option", _got == ["", "1.5.0", "1.5.0", "", ""]
+      and "'../x'" in str(_args_rollback("--rollback", "../x")), repr(_got))
+
+# --- /budget: a new day or month, other windows, background agents, the GUI's shared --budget
+import datetime as _dtm
+_at = lambda *a: _dtm.datetime(*a).timestamp()
+def _spend(*rows): ng.COST_LOG.write_text("".join(_js.dumps({"t": t, "cost": c, "model": "claude-opus-5-5", "repo": "a"}) + "\n" for t, c in rows), encoding="utf-8")
+_spend((_at(2026, 12, 31, 0, 5), 0.5), (_at(2026, 12, 31, 23, 50), 1.0)); ng.save_pref("budget_day", 1); ng.save_pref("budget_month", 2)
+_before, _after = ng.budget_over(_at(2026, 12, 31, 23, 59)), ng.budget_over(_at(2027, 1, 1, 0, 1))
+_month = [round(x["spent"], 2) for x in ng.budget_status(_at(2026, 12, 31, 23, 59))], [x["spent"] for x in ng.budget_status(_at(2027, 1, 1, 0, 1))]
+check("BU1 the daily limit is used up until midnight and starts again after it; at New Year the monthly one too",
+      "hari ini" in _before and _after == "" and _month == ([1.5, 1.5], [0, 0]), repr((_before, _after, _month)))
+_nowt = time.time(); _spend((_nowt, 0.6)); _b1 = ng.budget_over()
+with open(ng.COST_LOG, "a", encoding="utf-8") as _f: _f.write(_js.dumps({"t": _nowt, "cost": 0.5}) + "\n{half a li")
+check("BU2 what another window spends counts at the next message, also when its last line is only half written", _b1 == "" and "$1.10" in ng.budget_over(), ng.budget_over())
+class _Agent:
+    def __init__(self, id_, kind="agent"): self.id, self.kind, self.num = id_, kind, 1
+class _BgClient(CostClient):
+    def __init__(self, *t): super().__init__(*t); self.stopped = []
+    async def stop_task(self, id_): self.stopped.append(id_)
+_spend(); _bc = _BgClient(0.3, 1.4)
+_said = []
+async def _hear(text): _said.append(str(text))
+_w, _ = run(_watch(_bc, cli_busy=False, fg_active=False, running_bg=lambda: [_Agent("a1"), _Agent("sh", "shell")], say=_hear))
+check("BU3 background agents over the limit are stopped once, with the reason; shell commands go on (they cost nothing)",
+      _bc.stopped == ["a1"] and len(_said) == 1 and "Agent background dihentikan" in _said[0] and not _w.budget_stop, repr((_bc.stopped, _said)))
+_stops = []
+_w, _ = run(_watch(CostClient(1.4), fg_active=False, interrupt_auto=lambda: _stops.append("auto")))
+check("BU4 over the limit while Claude works on its own: that is stopped too", _stops == ["auto"] and _w.stopped == [] and _w.budget_stop, repr(_stops))
+_app4 = _ty.SimpleNamespace(args=_ty.SimpleNamespace(budget=None), slots={"s2": _ty.SimpleNamespace(ui=_ty.SimpleNamespace(cost_live=0.8))})
+_w, _ = run(_watch(CostClient(0.3), app=_app4))
+check("BU5 GUI: conversations that run at the same time share the daily limit ($0.80 + $0.30 > $1)", _w.stopped == [1] and "$1.10" in _w.budget_stop, repr((_w.stopped, _w.budget_stop)))
+for k in ("budget_day", "budget_month"): ng.save_pref(k, None)
+class _GuardUI:
+    def __init__(self, cost, busy): self.cost_total, self.cost_live, self._b, self.stops = cost, 0.0, busy, 0
+    def busy(self): return self._b
+    def auto_running(self): return False
+    def interrupt_turn(self): self.stops += 1
+    def interrupt_auto(self): pass
+_g5 = ng.GuiApp(Path("."), argparse.Namespace(budget=1.0), loop); _heard = [io.StringIO(), io.StringIO()]
+_g5.slots = {f"s{i}": _ty.SimpleNamespace(ui=_GuardUI(0.6, i == 0), console=Console(file=_heard[i], width=200)) for i in range(2)}
+async def _guard():
+    old, ng.console = ng.console, ng._SlotConsole(ng.console)  # as in the GUI: every conversation prints in its own tab
+    job, sl = _aio.ensure_future(_g5.budget_guard()), _aio.sleep
+    _aio.sleep = lambda s: sl(0.01)
+    try: await sl(0.2)
+    finally: _aio.sleep, ng.console = sl, old; job.cancel()
+run(_guard())
+_left5 = run(_g5.handle_api("spawn", {}))
+check("BU6 GUI --budget used up by all conversations together: the running one is stopped once, all say why, and no new one starts",
+      [s.ui.stops for s in _g5.slots.values()] == [1, 0] and all(h.getvalue().count("Budget $1.0") == 1 for h in _heard)
+      and _left5.get("ok") is False and "sudah habis" in _left5["error"], repr(([h.getvalue() for h in _heard], _left5)))
+
+# --- /limit while it waits, -p, and the engine's own limit events
+def _limit(words, mode="tanya", busy=False):
+    """`words` typed one after another while the app waits for a reset in an hour: (ui, outputs, was the wait cancelled)."""
+    u = mkui(); u.limit_mode = mode; u.busy = lambda: busy
+    async def go():
+        u.limit_task, u.limit_at, u.limit_kind = _aio.ensure_future(_aio.sleep(30)), time.time() + 3600, "limit 5 jam"
+        task, outs = u.limit_task, []
+        for w in words:
+            buf = io.StringIO(); old, ng.console = ng.console, Console(file=buf, width=200)
+            try: await ng.limit_command(u, w)
+            finally: ng.console = old
+            outs.append(buf.getvalue())
+        await _aio.sleep(0); gone = task.cancelled() or task.cancelling() > 0 if hasattr(task, "cancelling") else task.cancelled()
+        task.cancel(); return outs, gone
+    outs, gone = run(go()); return u, outs, gone
+_u6, _o6, _g6 = _limit(["", "auto", ""])
+check("LM1 /limit while waiting: what for, how long, and what happens then; /limit auto switches it on without starting over",
+      "Menunggu limit 5 jam reset" in _o6[0] and "dilanjutkan manual" in _o6[0] and "lanjut otomatis saat reset" in _o6[1]
+      and "lanjut otomatis saat reset" in _o6[2] and _u6.limit_auto and not _g6, repr(_o6))
+_u6, _o6, _g6 = _limit(["batal", "batal", "apa"])
+check("LM2 /limit cancel stops waiting (once), and an unknown word lists the choices", _g6 and _u6.limit_at == 0 and not _u6.prompt.queue
+      and "Berhenti menunggu" in _o6[0] and "Tidak sedang menunggu" in _o6[1] and "Pilihan /limit" in _o6[2], repr(_o6))
+_u6, _o6, _g6 = _limit(["now"]); _u6b, _o6b, _ = _limit(["now"], busy=True)
+check("LM3 /limit now: Claude is asked to go on right away, not when it is already working", _g6 and list(_u6.prompt.queue) == ["lanjutkan"]
+      and not _u6b.prompt.queue and "sedang bekerja" in _o6b[0], repr((list(_u6.prompt.queue), _o6b)))
+ng.save_pref("on_limit", None)
+def _headless(mode, hits):
+    """print_limit_retry for a -p run that was limited: `hits` is what each following try ends with."""
+    u = mkui(); u.limit_mode, u.session_id, sent, slept = mode, "sess-1", [], []
+    u.limit_hit = ng.LimitHit(time.time() + 120, "limit 5 jam"); left = list(hits); turn, sl = ng.run_turn, _aio.sleep
+    async def _turn(client, ui, text, label=None, **k): sent.append(text); ui.limit_hit = left.pop(0) if left else None
+    async def _sleep(s): slept.append(s)
+    ng.run_turn, _aio.sleep = _turn, _sleep
+    try: out = capture(lambda: loop.run_until_complete(ng.print_limit_retry(None, u)))
+    finally: ng.run_turn, _aio.sleep = turn, sl
+    return out, sent, slept
+_out, _sent, _slept = _headless("tanya", [])
+check("LM4 -p without --on-limit auto: when it resets and the command to go on, and it doesn't wait", _sent == _slept == [] and "limit 5 jam" in _out
+      and "--resume sess-1" in _out and "--on-limit otomatis" in _out, _out)
+_out, _sent, _slept = _headless("otomatis", [ng.LimitHit(time.time() + 60, "rate limit API", True)])
+check("LM5 -p --on-limit auto: waits until the reset, goes on, and does that again when it is limited again", _sent == ["lanjutkan"] * 2
+      and 120 <= _slept[0] <= 126 and _slept[1] <= 66 and "reset sekitar" in _out and "(2/5)" in _out, repr((_sent, _slept, _out)))
+_out, _sent, _ = _headless("otomatis", [ng.LimitHit(time.time(), "rate limit API", True)] * 20)
+check("LM6 ... but not for ever", len(_sent) == ng.LIMIT_MAX_AUTO and "--resume sess-1" in _out, repr(len(_sent)))
+_ev = lambda **k: _ty.SimpleNamespace(**{"status": "allowed_warning", "resets_at": _nowt + 7200, "rate_limit_type": "five_hour", "utilization": 0.91, **k})
+_u7 = mkui(); _out = capture(lambda: (_u7.on_rate_limit(_ev()), _u7.on_rate_limit(_ev()), _u7.on_rate_limit(_ev(status="allowed", resets_at=1))))
+_u7.on_rate_limit(_ev(status="rejected")); _e1 = _u7.limit_event
+_u7.on_rate_limit(_ev(status="rejected", resets_at=None, rate_limit_type="new_kind")); _e2 = _u7.limit_event
+check("LM7 close to a limit: said once, with how much is used; limited: when it resets, or that this is a guess",
+      _out.count("Mendekati limit 5 jam (91% terpakai)") == 1 and _e1 == (_nowt + 7200, "limit 5 jam", False) and _e2.guess and _e2.kind == "batas pemakaian", repr((_out, _e1, _e2)))
+
+# --- errors from the API, in the words of https://platform.claude.com/docs/en/api/errors
+_own = "You have reached your specified API usage limits. You will regain access on 2099-01-01 at 00:00 UTC."
+_lh = [ng.limit_hint(t) for t in (_own, _own.replace("specified", "specified workspace"),
+       "You have reached the monthly spend limit for your usage tier. You will regain access on 2099-01-01 at 00:00 UTC.", "This request would exceed your organization's rate limit")]
+check("AE1 the three spending limits lead to three different pages; a limit per minute only needs a short wait",
+      "spend-limits" in _lh[0] and "settings/workspaces" in _lh[1] and "rate-limits" in _lh[2] and _lh[3] == "", repr(_lh))
+_h = lambda t, k="unknown": ng.api_error_hint(f"API Error: {t}", k)
+check("AE2 payment, a model the key may not use, data retention", "pembayaran" in _h("402 Your payment method was declined")
+      and "/model sonnet" in _h("403 Your API key does not have access to this model", "authentication_failed")
+      and "/model opus 5.5" in _h("400 In order to access this model, your organization or workspace must have data retention enabled.")
+      and "--model opus-5.5" in _h("400 In order to access this model, your organization or workspace must have data retention enabled."))
+_af = ng.api_failure("API Error: 400 Your credit balance is too low to access the Anthropic API.\nMore", "billing_error")
+check("AE3 a side job (/btw, a commit message) says the same on one line", _af.startswith("400 Your credit") and "\n" not in _af and "settings/billing" in _af
+      and "spend-limits" in ng.api_failure(f"API Error: 400 {_own}") and ng.api_failure("something odd") == "something odd", _af)
+def _failed_turn(text, kind="unknown", auto=False, before=None):
+    u = mkui(); u.limit_mode = "manual"; u.args.print = True
+    if before: u.api_error = before
+    if auto: u.begin_auto_turn()
+    else: u.begin_turn("x"); u.fg_active = u.result_ours = True
+    m = asst(f"API Error: {text}"); m.error = kind
+    return u, capture(lambda: (u.render(m), u.on_result(result(1, is_error=True, text=f"API Error: {text}"))))
+_u8, _out = _failed_turn("403 Your API key does not have permission to use the specified resource.", "authentication_failed")
+check("AE4 the error is one line with the way out under it, not repeated as Claude's answer", _out.count("does not have permission") == 1
+      and re.search(r"^⚠ Error dari API: 403.*\n✗ Berhenti \(error API\) .*langkah.*\n→ ", _out, re.M), _out)
+check("AE5 --output-format json: \"error\" has the reason", "does not have permission" in ng.json_error_reason(_u8, 1), ng.json_error_reason(_u8, 1))
+_u9, _out = _failed_turn("400 Your credit balance is too low", "billing_error", auto=True)
+_u9b = mkui(); _u9b.api_error = ("billing_error", "old"); _u9b.begin_auto_turn()
+check("AE6 the same when Claude was working on its own, and an old error isn't blamed for a new one", "→ Saldo" in _out and _u9b.api_error is None, _out)
+_lim = _failed_turn(f"400 {_own}")[1]
+check("AE7 a spending limit: when it resets isn't a guess, and where to raise it", "spend-limits" in _lim and "kena limit" in _lim, _lim)
+
+check("AE8 the wait until next month is given in days, a shorter one as before", ng.fmt_dur(9 * 86400 + 14 * 3600 + 90) == "9 hari 14j"
+      and ng.fmt_dur(47 * 3600) == "47j 00m" and ng.fmt_dur(58) == "58s", ng.fmt_dur(9 * 86400))
+
+print("\nFAILS (1.6.2):", fails[nfails:] or "none")
 
 sys.exit(1 if fails else 0)

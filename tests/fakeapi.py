@@ -18,7 +18,7 @@ Mesin Claude Code yang asli diarahkan ke sini lewat ANTHROPIC_BASE_URL. Skenario
   [[limit:KODE:DETIK]]  ditolak karena batas pemakaian (KODE 429 = rate limit, 400 = batas pemakaian bulanan
                      "regain access on ...") sampai DETIK detik sejak permintaan pertama dengan penanda ini;
                      sesudahnya (mis. setelah "lanjutkan") dijawab "LANJUT OK"
-  [[err:KODE]]       ditolak dengan error API: 401 (key salah), 403 (tanpa izin), 404 (model tidak ada), 402 (saldo habis)
+  [[err:KODE]]       ditolak dengan salah satu error API di ERRORS, mis. 401 (key salah) atau credit (saldo habis)
   [[drop:N]]         koneksi diputus tanpa jawaban untuk N permintaan pertama dengan penanda ini, lalu jawab "TERSAMBUNG LAGI"
   (tanpa penanda)    jawab "OK"
 
@@ -38,12 +38,26 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MARK = re.compile(r"\[\[(say|sh|ps|sleep|read|grep|fetch|readatt|edit|plan|ask|limit|err|drop):(.*?)\]\]", re.S)
-ERRORS = {  # [[err:KODE]] -> status HTTP, jenis, pesan (seperti dari API yang asli)
+# [[err:KODE]] -> HTTP status, type, message, error code. The shapes are the ones Anthropic documents (checked 2026-12-22):
+# https://platform.claude.com/docs/en/api/errors and /api/rate-limits (spend, own, workspace), and
+# /manage-claude/api-and-data-retention (retention). "credit" and "grant" aren't on those pages; they are what the API answers.
+ERRORS = {
     "401": (401, "authentication_error", "invalid x-api-key"),
-    "402": (400, "invalid_request_error", "Your credit balance is too low to access the Anthropic API. Please go to "
-                                          "Plans & Billing to upgrade or purchase credits."),
+    "402": (402, "billing_error", "There's an issue with your billing or payment information."),
+    "credit": (400, "invalid_request_error", "Your credit balance is too low to access the Anthropic API. Please go to "
+                                             "Plans & Billing to upgrade or purchase credits."),
     "403": (403, "permission_error", "Your API key does not have permission to use the specified resource."),
+    "grant": (403, "permission_error", "Access to this model requires an access grant your request does not have."),
     "404": (404, "not_found_error", "model: model-tes"),
+    "retention": (400, "invalid_request_error", "In order to access this model, your organization or workspace must have data "
+                                                "retention enabled."),
+    "spend": (429, "rate_limit_error", "You have reached your API usage limits: your organization has crossed its monthly API "
+                                       "usage threshold, set based on your organization's API tier. You will regain access on "
+                                       "2099-01-01 at 00:00 UTC.", "enforced_spend_limit_reached"),
+    "own": (400, "invalid_request_error", "You have reached your specified API usage limits. You will regain access on "
+                                          "2099-01-01 at 00:00 UTC."),
+    "workspace": (400, "invalid_request_error", "You have reached your specified workspace API usage limits. You will regain "
+                                                "access on 2099-01-01 at 00:00 UTC."),
 }
 LOG_LOCK = threading.Lock()
 SEQ = [0]
@@ -321,8 +335,10 @@ class Handler(BaseHTTPRequestHandler):
         if decision[0] == "limit":
             return self._limit(decision[1], decision[2])
         if decision[0] == "err":
-            status, etype, msg = ERRORS[decision[1]]
-            return self._json(status, {"type": "error", "error": {"type": etype, "message": msg}}, {"x-should-retry": "false"})
+            status, etype, msg, *code = ERRORS[decision[1]]
+            error = {"type": etype, "message": msg, **({"details": {"error_code": code[0]}} if code else {})}
+            # x-should-retry: without it the engine tries a 429 again for three minutes
+            return self._json(status, {"type": "error", "error": error, "request_id": "req_fake"}, {"x-should-retry": "false"})
         model = body.get("model") or "claude-haiku-5-5"
         msg_id = f"msg_fake{RUN}{seq:04d}"
         if decision[0] == "text":

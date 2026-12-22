@@ -967,7 +967,7 @@ lalu bertanya:
 
 ```text
 ✗ Berhenti (kena limit)
-⏸ Kena rate limit API · reset 14:05:30 (58s lagi)
+⏸ Kena rate limit API · reset sekitar 14:05:30 (58s lagi)
 Lanjutkan bagaimana?
 ❯ 1 Lanjut otomatis saat limit reset (14:05:30)
   2 Selalu lanjut otomatis kalau kena limit (jangan tanya lagi)
@@ -993,6 +993,16 @@ Di GUI pertanyaannya muncul sebagai kartu pilihan, dan hitung mundurnya tampil d
 bisa diberikan lewat `--on-limit otomatis|manual|tanya` atau environment variable `CCMINI_ON_LIMIT`. Di mode `-p`,
 `--on-limit otomatis` menunggu reset lalu melanjutkan sendiri (maksimal 5 kali); tanpa itu, jam reset dan perintah
 `--resume` untuk melanjutkan ditampilkan.
+
+"Reset sekitar" berarti API tidak menyebut jamnya: limit per menit selesai setelah kira-kira satu menit. Kalau yang habis
+adalah batas biaya dari Console, jam pastinya ditampilkan, sering kali tanggal 1 bulan depan, dan baris sesudah `→`
+menyebut di mana batasnya bisa dinaikkan kalau kamu tidak mau menunggu:
+
+| Yang habis | Tempat menaikkannya |
+|---|---|
+| batas biaya yang dipasang organisasimu sendiri | [Spend limits](https://platform.claude.com/spending/spend-limits) |
+| batas biaya workspace dari key itu | [Workspaces](https://platform.claude.com/settings/workspaces) |
+| batas bulanan dari usage tier-mu | [Rate limits](https://platform.claude.com/spending/rate-limits) |
 
 Catatan: kredit yang habis ("credit balance is too low") bukan limit dengan jam reset. Isi saldo dulu di Console.
 
@@ -1058,7 +1068,8 @@ terbaru yang dikenal mesinnya atau claude-code-mini. Versi lain bisa diketik sep
 `--model sonnet-5.5`.
 
 **Opus 5.6 butuh retensi data 30 hari.** Kalau organisasimu memakai zero data retention, Anthropic menolaknya dengan
-pesan error; pakai `opus-5.5`, harganya sama. Opus 5.6 dan Sonnet 5.6 juga memakai effort `medium` kalau kamu tidak
+pesan error; pakai `opus-5.5`, harganya sama, atau minta admin menyalakan [retensi
+data](https://platform.claude.com/data-controls/retention) untuk satu workspace. Opus 5.6 dan Sonnet 5.6 juga memakai effort `medium` kalau kamu tidak
 memilih (Sonnet 5.5 memakai `high`): naikkan dengan `/effort high` untuk pekerjaan yang sulit.
 
 - Saat start: `claude-code-mini --model sonnet` (atau ID lengkap model lain).
@@ -1529,7 +1540,7 @@ ke satu file zip di folder sekarang, siap dilampirkan ke laporan bug. Matikan lo
 | `Binary Claude Code tidak ditemukan.` | Instalasi library tidak lengkap. Jalankan `python3 claude-code-mini.py --setup`. |
 | `✗ Mesin Claude Code gagal start` | Cek internet/proxy ke `api.anthropic.com` dan keabsahan API key, lalu update dengan `--setup`. Detail error dari mesin Claude tampil di atas pesan ini. |
 | `Output tool terlalu besar untuk buffer (64 MB)` | Jalankan dengan `--buffer-mb 128`, atau minta Claude membaca file per bagian. |
-| `✗ Berhenti (error API)` | Baris sesudah `→` menjelaskan langkahnya: simpan key yang benar, [isi saldo](https://platform.claude.com/settings/billing), pilih model lain dengan `/model`, atau cek koneksi dengan `claude-code-mini --doctor`. |
+| `✗ Berhenti (error API)` | Baris sesudah `→` menjelaskan langkahnya: simpan key yang benar, [isi saldo atau cek pembayarannya](https://platform.claude.com/settings/billing), pilih model lain dengan `/model`, atau cek koneksi dengan `claude-code-mini --doctor`. Baris yang diawali `⚠ Error dari API:` berisi kata-kata API-nya sendiri. |
 | `⚠ Rate limit: …`, atau pertanyaan `Lanjutkan bagaimana?` | Batas pemakaian API akunmu tercapai. Lanjut otomatis saat reset, atau nanti sendiri (bagian 8.5), dan cek limit di Claude Console. |
 | GUI: `Percakapan ini berhenti: …` | Hanya percakapan ini yang berhenti. Bereskan yang disebut pesannya (misalnya kembalikan folder proyeknya) lalu tekan **Coba lagi**. |
 | `⚠ … rusak` saat mulai | File setelan (`prefs.json` atau `config.json`) tidak bisa dibaca, misalnya setelah listrik mati. File itu disimpan di sebelah yang baru dengan nama `….damaged-….json`: salin yang masih kamu perlukan, lalu hapus. |

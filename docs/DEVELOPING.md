@@ -72,7 +72,7 @@ Windows, Ubuntu and macOS, plus the oldest supported Python (3.10). They also ru
 
 | File | What it tests |
 |---|---|
-| `tests/unit.py` | functions, and the git commands against throwaway repositories |
+| `tests/unit.py` | functions, the git commands against throwaway repositories, `--update` and `--rollback` when a step fails, and `tools/release.py` |
 | `tests/e2e.py` | the terminal in a pseudo-terminal: permission questions, menus with real key presses, typing while Claude works, `-p` and its exit codes |
 | `tests/gui.py` | the GUI's server over HTTP: the event stream, changes panel, parallel conversations |
 | `tests/browser.py`, `browser.js` | the GUI's page in a real browser (Playwright): sending, permission cards, the "/" menu, the history, drafts after a reload, a narrow window |
@@ -121,13 +121,18 @@ the numbers quoted next to them in the README and in both guides.
 ## Releases
 
 Versions are [GitHub releases](https://github.com/imransetiadi/claude-code-mini/releases) with the notes from
-[CHANGELOG.md](../CHANGELOG.md). Bump `VERSION` in `src/00_bootstrap.py`, add a `## [X.Y.Z]` section to the changelog,
-rebuild, merge, then tag `main`:
+[CHANGELOG.md](../CHANGELOG.md):
 
-```bash
-python tools/release_notes.py vX.Y.Z --check      # tag = VERSION, section present
-git tag vX.Y.Z && git push origin vX.Y.Z          # .github/workflows/release.yml publishes the release
-```
+1. Bump `VERSION` in `src/00_bootstrap.py`, add a `## [X.Y.Z]` section to the changelog and rebuild.
+   `python tools/release.py --check` says whether that is complete.
+2. Merge into `main`.
+3. Open [Actions > release](https://github.com/imransetiadi/claude-code-mini/actions/workflows/release.yml) and press
+   **Run workflow** (branch `main`, nothing to fill in). This works from a phone too.
+
+The button runs [`tools/release.py`](../tools/release.py): it waits until the tests of that commit have passed, then makes
+the tag and the release in one step. When something is wrong (the version is already released, the changelog has no section
+for it, `claude-code-mini.py` isn't built from `src/`, a test failed) it publishes nothing, and the page of the run says what
+to do. Pushing a tag `vX.Y.Z` still works as well; that way doesn't wait for the tests.
 
 Keep each release's tag: `claude-code-mini --rollback X.Y.Z` downloads `claude-code-mini.py` from it.
 

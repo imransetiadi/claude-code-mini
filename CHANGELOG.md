@@ -5,9 +5,39 @@ All notable changes to claude-code-mini. Versions follow [Semantic Versioning](h
 installers attached. `claude-code-mini --update` always takes the newest `main`, so fixes reach you between releases
 too; `claude-code-mini --version` shows the release number and the exact file (`1.0.0 (abc1234)`).
 
-To release: bump `VERSION` in `src/00_bootstrap.py`, add a section here, run `python tools/build.py`, merge, then push a
-tag `vX.Y.Z` on `main`. The release workflow checks that the tag matches `VERSION` and publishes the release with this
-section as its notes.
+To release: bump `VERSION` in `src/00_bootstrap.py`, add a section here, run `python tools/build.py`, merge, then press
+**Run workflow** at [Actions > release](https://github.com/imransetiadi/claude-code-mini/actions/workflows/release.yml).
+It checks that everything is in place and publishes the release with this section as its notes.
+
+## [1.6.2] - 2026-12-22
+
+Errors from the Claude API say what is wrong and what to do about it. These messages were checked against a simulated API
+that answers as Anthropic's documentation describes, because a working account can't cause most of these errors.
+
+### Fixed
+
+- **An API error looks like an error.** It was printed as if it were Claude's answer, under a line with an internal name such
+  as `unknown`. Now it is one red line, `⚠ API error: …`, with the next step after `→`. That next step was missing when
+  Claude was working on its own.
+- **A next step for more errors**: a problem with the payment, a key that may not use the chosen model, and a spending limit
+  from the Console that is used up. For a spending limit it says which of the three it is (your organization's, the
+  workspace's, or the maximum of your usage tier) and on which page it can be raised.
+- **Opus 5.6 without data retention**: the message now also names the way to start with Opus 5.5 (`--model opus-5.5`) and the
+  page where an admin can switch data retention on.
+- **"Resets around 14:05"** when the API didn't say when a limit ends. It was shown as an exact time. The wait until a limit
+  resets next month is given in days (`9d 14h`), not in hundreds of hours.
+- **`/btw` and commit messages**: when the API refuses, `/btw` showed the error as its answer and the commit message was
+  left empty without a word. Both now say why.
+- **`-p --output-format json`**: `error` has the reason from the API.
+- **`--update` and `--rollback` with a full disk** or without permission to write say so and leave the installed version as
+  it was, instead of ending in a Python traceback.
+- `--rollback --lang en` works; `--lang` was taken for a version.
+
+### For contributors
+
+- **A release is one button**: Actions > release > Run workflow, also from a phone. It checks the build, the changelog and
+  the tests of that commit first, and publishes nothing when something is wrong.
+- About 40 new tests, most of them for `--update`, `--rollback`, spending limits and API limits, which had few or none.
 
 ## [1.6.1] - 2026-12-22
 

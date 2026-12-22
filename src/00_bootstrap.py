@@ -102,7 +102,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 # Prompt utama memakai prompt_toolkit (riwayat, Tab completion, Shift+Tab, paste, status live).
 # readline cuma dipakai untuk pertanyaan singkat (izin, pilih nomor) lewat input() biasa.
@@ -1036,7 +1036,7 @@ def setup() -> None:
 
 # Versi rilis (GitHub Releases, tag vX.Y.Z, CHANGELOG.md). Dinaikkan saat rilis; workflow release memastikan tag dan
 # angka ini sama. --update tetap membandingkan isi file (sha), jadi perbaikan di main juga sampai ke user.
-VERSION = "1.6.1"
+VERSION = "1.6.2"
 GITHUB_REPO = "imransetiadi/claude-code-mini"
 UPDATE_FILE = DATA_DIR / "update-check.json"
 
@@ -1151,9 +1151,7 @@ def update_self() -> None:
                     "Sudah versi terbaru. Library tetap diperiksa dan diperbarui."), "green")
     else:
         stage_previous()
-        tmp = DATA_DIR / ".claude-code-mini.py.new"
-        tmp.write_bytes(data)
-        os.replace(tmp, dst)
+        replace_app(data)
         _say("✓", T("claude-code-mini updated to the latest version.",
                     "claude-code-mini diperbarui ke versi terbaru."), "green")
     with contextlib.suppress(OSError):
@@ -1255,6 +1253,22 @@ def kept_state(now: dict[str, str]) -> tuple[bytes, dict[str, str]]:
     return b"", {}
 
 
+def replace_app(data: bytes) -> None:
+    """The installed app file, all at once: a full disk or a missing permission leaves the old one as it was."""
+    app, tmp = DATA_DIR / "claude-code-mini.py", DATA_DIR / ".claude-code-mini.py.new"
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, app)
+    except OSError as e:
+        with contextlib.suppress(OSError):
+            tmp.unlink(missing_ok=True)
+        _say("✗", T(f"Couldn't write {app}: {e}. claude-code-mini itself wasn't changed; free up space or check the folder's "
+                    "permissions, then try again.",
+                    f"Tidak bisa menulis {app}: {e}. claude-code-mini sendiri tidak berubah; kosongkan ruang disk atau cek izin "
+                    "foldernya, lalu coba lagi."), "red")
+        sys.exit(1)
+
+
 def rollback_hint() -> None:
     if read_state(PREVIOUS_NEXT)[0]:
         print(T("  The version that worked before is kept: claude-code-mini --rollback",
@@ -1277,7 +1291,6 @@ def rollback(version: str = "") -> None:
     import urllib.request
 
     setup_windows_console()
-    app = DATA_DIR / "claude-code-mini.py"
     now, now_info = installed_state()
     if not now:
         _say("✗", T("claude-code-mini isn't installed yet (--setup), so there is no version to go back to.",
@@ -1314,9 +1327,7 @@ def rollback(version: str = "") -> None:
         _say("✗", T("The libraries couldn't be installed (see above), so nothing was changed in claude-code-mini itself.",
                     "Library-nya tidak bisa dipasang (lihat di atas), jadi claude-code-mini sendiri tidak diubah."), "red")
         sys.exit(1)
-    tmp = DATA_DIR / ".claude-code-mini.py.new"
-    tmp.write_bytes(data)
-    os.replace(tmp, app)
+    replace_app(data)
     if blob_sha(now) != info["sha"] or any(info.get(k) and info[k] != now_info.get(k) for k in LIBRARIES):
         write_state(PREVIOUS_DIR, now, now_info)  # the way back again
     shutil.rmtree(PREVIOUS_NEXT, ignore_errors=True)
@@ -1546,7 +1557,7 @@ def bootstrap() -> None:
         update_self()
     if any(a == "--rollback" or a.startswith("--rollback=") for a in sys.argv[1:]):
         rest = " ".join(sys.argv[1:]).partition("--rollback")[2].lstrip(" =").split()
-        version = rest[0].removeprefix("v") if rest else ""
+        version = rest[0].removeprefix("v") if rest and not rest[0].startswith("-") else ""  # --rollback --lang en
         if version and not re.fullmatch(r"\d+\.\d+\.\d+", version):
             sys.exit(T(f"✗ --rollback takes a version such as 1.5.0, not {version!r}.",
                        f"✗ --rollback menerima versi seperti 1.5.0, bukan {version!r}."))

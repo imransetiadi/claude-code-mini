@@ -1,33 +1,31 @@
 name: release
 
-# Tag vX.Y.Z di main -> GitHub release dengan catatan dari CHANGELOG.md dan file-file yang dipakai installer.
-# Cara rilis: lihat bagian atas CHANGELOG.md.
+# Makes the GitHub release for the VERSION on main, with the notes from CHANGELOG.md and the files the installers use.
+# Actions > release > "Run workflow" (branch main, nothing to fill in), or push a tag vX.Y.Z. tools/release.py has the
+# checks; when one fails, the run says why and nothing is released.
 on:
+  workflow_dispatch:
   push:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: write  # the tag and the release
+  actions: read  # did the tests of this commit pass?
+
+concurrency:  # pressed twice: the second run finds the release and stops
+  group: release
+  cancel-in-progress: false
 
 jobs:
   release:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 50  # it waits for tests that are still running
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-
-      - name: claude-code-mini.py is built from src/, tag matches VERSION and CHANGELOG.md
-        run: |
-          python tools/build.py --check
-          python tools/release_notes.py "$GITHUB_REF_NAME" --check
-
-      - name: Publish the release
+      - name: Check, then publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          python tools/release_notes.py "$GITHUB_REF_NAME" > notes.md
-          gh release create "$GITHUB_REF_NAME" claude-code-mini.py install.sh install.ps1 \
-            --title "claude-code-mini $GITHUB_REF_NAME" --notes-file notes.md --verify-tag --latest
+        run: python tools/release.py
