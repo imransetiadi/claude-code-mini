@@ -2916,7 +2916,7 @@ os.environ.pop("CLAUDE_CODE_ENABLE_TODO_TOOLS"); _pd = ng.plan_env()
 if _was is not None: os.environ["CLAUDE_CODE_ENABLE_TODO_TOOLS"] = _was
 check("PL5 the engine's plan tools are switched on, unless your environment switches them off", _pe["CLAUDE_CODE_ENABLE_TODO_TOOLS"] == "0"
       and _pd["CLAUDE_CODE_ENABLE_TODO_TOOLS"] == "1" and "CLAUDE_CODE_ENABLE_TODO_TOOLS" in ng.build_options(mkui()).env)
-_su = mkui(); _su.repo = Path(tempfile.mkdtemp()); _sf = _su.repo / "a.py"; _sf.write_text("satu\ndua\ntiga\nempat\n", encoding="utf-8")
+_su = mkui(); _su.repo = Path(tempfile.mkdtemp()).resolve(); _sf = _su.repo / "a.py"; _sf.write_text("satu\ndua\ntiga\nempat\n", encoding="utf-8")
 _sd = ng.step_facts(_su, "Edit", {"file_path": str(_sf), "old_string": "dua\n", "new_string": "DUA\nlagi\n"})
 check("SF1 an edit reaches the browser as rows with line numbers, and how many lines came and went", (_sd["add"], _sd["del"], _sd["path"]) == (2, 1, "a.py")
       and [r for r in _sd["diff"]["rows"] if r[1] != " "] == [[2, "-", "dua"], [2, "+", "DUA"], [3, "+", "lagi"]], repr(_sd))
