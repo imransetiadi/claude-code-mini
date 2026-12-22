@@ -73,15 +73,17 @@ async function openFile(ref) {
   body.appendChild(mk("p", "empty-u", lines.length + t(lines.length === 1 ? " line" : " lines", " baris")
     + (r.truncated ? t(" (a large file: only the first part is shown)", " (file besar: hanya bagian awalnya yang ditampilkan)") : "")
     + t(" · click a line number to reference it in your message", " · klik nomor baris untuk merujuknya di pesan")));
-  const box = mk("div", "dl fv");
+  const box = mk("div", "dl fv"), paint = [];
   lines.forEach((text, i) => {
     const row = mk("div"), n = mk("span", "n", String(i + 1));
     n.dataset.ln = i + 1;
     n.title = t("Reference ", "Rujuk ") + r.path + ":" + (i + 1) + t(" in your message", " di pesan");
     n.onclick = () => { $("sheet").close(); insertRef(r.path + ":" + (i + 1)); };
-    row.append(n, mk("span", "c", text || " "));
+    const c = mk("span", "c", text || " ");
+    row.append(n, c); paint.push({ sign: " ", text, el: c });
     box.appendChild(row);
   });
+  if (lines.length <= 6000) paintRows(paint, hlLang(r.path));
   lineNav(box);
   body.appendChild(box);
   if (md) box.hidden = true;
@@ -163,8 +165,7 @@ $("sesssearch").addEventListener("input", searchMessages);
 async function loadPrompts() {
   const r = await post("prompts", {});
   st.prompts = (r && r.items) || [];
-  const empty = chat.querySelector(".empty");
-  if (empty && st.prompts.length) empty.replaceWith(emptyState());
+  if (st.prompts.length) redrawStart();
 }
 
 // ---------- "Open on your phone": the address for other devices as a QR code ----------

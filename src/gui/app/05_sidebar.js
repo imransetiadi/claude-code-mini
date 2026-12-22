@@ -30,6 +30,7 @@ const icon = (name) => ICONS[name] || "";
 const EMOJI_LEAD = /^[\p{Extended_Pictographic}\u2190-\u21FF\u2300-\u23FF\u25A0-\u25FF\u2700-\u27BF\uFE0F\u200D]+\s*/u;  // emoji di awal teks dari server -> diganti ikon SVG
 const ICON_X = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg>';
 const ICON_TRASH = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,48H176V40a24,24,0,0,0-24-24H104A24,24,0,0,0,80,40v8H40a8,8,0,0,0,0,16h8V208a16,16,0,0,0,16,16H192a16,16,0,0,0,16-16V64h8a8,8,0,0,0,0-16ZM96,40a8,8,0,0,1,8-8h48a8,8,0,0,1,8,8v8H96Zm96,168H64V64H192ZM112,104v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Zm48,0v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Z"/></svg>';
+const ICON_DOTS = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M140,128a12,12,0,1,1-12-12A12,12,0,0,1,140,128Zm56-12a12,12,0,1,0,12,12A12,12,0,0,0,196,116ZM60,116a12,12,0,1,0,12,12A12,12,0,0,0,60,116Z"/></svg>';
 const SESS_PAGE = 60;
 let sessItems = [], sessLimit = SESS_PAGE, sessMore = false, sessLoading = false;  // sessLimit 0 = every conversation
 async function loadSessions() {
@@ -98,6 +99,18 @@ function sessGroup(ts) {  // Hari ini / Kemarin / 7 hari terakhir / Lebih lama
   if (ts >= start - 6 * 86400) return t("Last 7 days", "7 hari terakhir");
   return t("Older", "Lebih lama");
 }
+const LOCALE = () => LANG === "id" ? "id-ID" : "en-GB";
+function shortAgo(ts) {  // "now", "12m", "3h", yesterday "14:20", this week "Mon", then "12 Dec"
+  if (!ts) return "";
+  const s = Date.now() / 1000 - ts, d = new Date(ts * 1000), n = new Date();
+  const today = new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime() / 1000;
+  if (s < 60) return t("now", "baru");
+  if (s < 3600) return Math.floor(s / 60) + t("m", " mnt");
+  if (ts >= today) return Math.floor(s / 3600) + t("h", " jam");
+  if (ts >= today - 86400) return d.toLocaleTimeString(LOCALE(), { hour: "2-digit", minute: "2-digit" });
+  if (ts >= today - 6 * 86400) return d.toLocaleDateString(LOCALE(), { weekday: "short" });
+  return d.toLocaleDateString(LOCALE(), d.getFullYear() === n.getFullYear() ? { day: "numeric", month: "short" } : { month: "short", year: "numeric" });
+}
 function iconBtn(svg, tip, fn, cls) {
   const b = mk("button", "iconbtn" + (cls ? " " + cls : "")); b.type = "button"; b.innerHTML = svg;
   b.title = tip; b.setAttribute("aria-label", tip);
@@ -107,13 +120,17 @@ function iconBtn(svg, tip, fn, cls) {
 function sessRow(it) {
   const cur = it.id === sessCurrent;
   const row = mk("div", "sess" + (cur ? " on" : ""));
-  const open = mk("button", "open"); open.type = "button"; open.title = it.title;
-  open.appendChild(mk("span", "t", it.title));
-  const live = !cur && st.slots.some(x => x.session === it.id);
-  const when = mk("span", "w", it.when);
-  if (it.branch) { when.appendChild(document.createTextNode(" · ")); when.insertAdjacentHTML("beforeend", ICON_BRANCH); when.appendChild(document.createTextNode(it.branch)); }
-  if (live) when.appendChild(document.createTextNode(t(" · open", " · sedang terbuka")));
-  open.appendChild(when);
+  const open = mk("button", "open"); open.type = "button";
+  open.title = it.title + "\n" + it.when + (it.branch ? " · " + it.branch : "");
+  const live = !cur && st.slots.find(x => x.session === it.id), other = it.branch && chg.branch && it.branch !== chg.branch;
+  const first = mk("span", "l"); first.append(mk("span", "t", it.title), mk("span", "w", shortAgo(it.ts) || it.when));
+  open.appendChild(first);
+  if (other || live) {  // a second line only for what is not true of every row
+    const more = mk("span", "w m");
+    if (live) { const [kind, what] = slotState(live); more.append(mk("span", "rdot " + kind), document.createTextNode(what)); }
+    else { more.insertAdjacentHTML("beforeend", ICON_BRANCH); more.appendChild(document.createTextNode(it.branch)); }
+    open.appendChild(more);
+  }
   if (cur) open.setAttribute("aria-current", "true");
   open.onclick = () => { if (it.id !== sessCurrent) goConversation("/resume " + it.id, row); };
   const acts = mk("div", "acts");
@@ -124,12 +141,17 @@ function sessRow(it) {
     () => deleteSession(it), "del");
   del.disabled = cur;
   acts.appendChild(del);
-  row.append(open, acts);
+  const dots = iconBtn(ICON_DOTS, t("Pin, rename, or delete", "Sematkan, ganti nama, atau hapus"), () => {  // touch screens: there is no hover
+    const on = !row.classList.contains("acting");
+    document.querySelectorAll("#sessions .acting").forEach(x => x.classList.remove("acting"));
+    row.classList.toggle("acting", on);
+  }, "dots");
+  row.append(open, acts, dots);
   return row;
 }
 function startRename(row, it) {
   const inp = mk("input", "rename"); inp.value = it.title; inp.maxLength = 100; inp.setAttribute("aria-label", t("Conversation name", "Nama percakapan"));
-  row.querySelector(".open").hidden = true; row.querySelector(".acts").hidden = true;
+  row.querySelector(".open").hidden = true; row.querySelector(".acts").hidden = true; row.querySelector(".dots").hidden = true;
   row.prepend(inp); inp.focus(); inp.select();
   let done = false;
   const finish = async (save) => {

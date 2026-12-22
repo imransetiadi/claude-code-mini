@@ -14068,6 +14068,16 @@ button.danger:hover:not(:disabled) { border-color: var(--err); background: var(-
 .actions button { display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px; }
 .actions button svg { width: 16px; height: 16px; flex: none; }
 main { flex: 1; overflow-y: auto; position: relative; scroll-behavior: smooth; }
+/* the question you are reading about, over the top of the chat once it has scrolled away (it takes no room of its own) */
+#qnavwrap { position: sticky; top: 0; height: 0; z-index: 4; max-width: 960px; margin: 0 auto; padding: 0 16px; }
+#qnav { display: flex; align-items: center; gap: 4px; padding: 4px 4px 4px 0; border: 1px solid var(--border2); border-top: 0; border-radius: 0 0 12px 12px; background: var(--panel); box-shadow: var(--shadow); }
+#qtext { flex: 1; min-width: 0; border-color: transparent; background: none; padding: 6px 12px; text-align: left; font: 400 14px/20px var(--sans); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#qtext:hover { background: none; border-color: transparent; text-decoration: underline; text-decoration-color: var(--border2); text-underline-offset: 4px; }
+#qtext:focus-visible { outline-offset: -2px; }
+#qcount { flex: none; font: 400 12px/16px var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; padding: 0 4px; }
+#qnav .iconbtn svg { width: 16px; height: 16px; }
+.user.found { animation: found 1.2s var(--ease); }
+@keyframes found { 30% { box-shadow: 0 0 0 3px var(--accent-line); } }
 #chat { max-width: 960px; margin: 0 auto; padding: 24px 16px 32px; display: flex; flex-direction: column; gap: 12px;
   transition: opacity var(--t-ui); }
 #chat > * { animation: rise var(--t-move) both; }
@@ -14096,6 +14106,18 @@ main { flex: 1; overflow-y: auto; position: relative; scroll-behavior: smooth; }
 .empty .ideas span { font: 400 12px/16px var(--sans); color: var(--muted); }
 .empty small { display: block; margin-top: 16px; color: var(--faint); font: 400 12px/16px var(--sans); }
 .empty kbd, .hintkeys kbd { font: 400 12px/16px var(--mono); padding: 0 4px; border-radius: 4px; border: 1px solid var(--border2); background: var(--raised); color: var(--muted); }
+.empty.known { margin-top: 32px; }
+.empty.known .big .logo { width: 40px; height: 40px; } .empty.known h2 { margin-top: 12px; }
+.empty h3 { margin: 0 0 8px; font: 500 14px/20px var(--sans); color: var(--muted); text-align: left; }
+.empty .now { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px; margin-bottom: 24px; text-align: left; }
+.startbox { border: 1px solid var(--border2); border-radius: 12px; background: var(--panel); padding: 12px 16px; min-width: 0; display: flex; flex-direction: column; }
+.startbox .again { display: flex; align-items: baseline; gap: 12px; margin: 0 -8px; padding: 6px 8px; border-color: transparent; background: none; text-align: left; }
+.startbox .again:hover:not(:disabled) { background: var(--hover); }
+.startbox .t { flex: 1; min-width: 0; font: 400 14px/20px var(--sans); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.startbox .w { flex: none; font: 400 12px/16px var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; }
+.empty .startbox p { margin: 0; } .startbox .sum { display: flex; align-items: baseline; gap: 12px; font: 400 14px/20px var(--sans); color: var(--text); } .startbox .sum b { font-weight: 500; }
+.startbox .files { font: 400 12px/20px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.startbox .row { display: flex; gap: 8px; margin-top: auto; padding-top: 12px; } .startbox .row button { font: 600 12px/16px var(--sans); padding: 6px 12px; }
 .user { align-self: flex-end; max-width: 85%; border-radius: 16px 16px 4px 16px; padding: 8px 16px; white-space: pre-wrap; overflow-wrap: anywhere;
   background: var(--raised); border: 1px solid var(--border2); }
 .md { overflow-wrap: anywhere; }
@@ -14179,10 +14201,14 @@ body.side-open .side-inner { animation: slidein var(--t-move) both; }
 .sess { display: flex; align-items: center; border-radius: 8px; border: 1px solid transparent; transition: background-color var(--t-ui), border-color var(--t-ui); }
 .sess:hover { background: var(--hover); }
 .sess .open { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; text-align: left; background: none;
-  border: 1px solid transparent; border-radius: 8px; padding: 8px 4px 8px 8px; }
+  border: 1px solid transparent; border-radius: 8px; padding: 6px 8px; }
 .sess .open:hover:not(:disabled) { border-color: transparent; background: none; }
-.sess .acts { display: flex; padding-right: 4px; opacity: 0; transition: opacity var(--t-ui); }
-.sess:hover .acts, .sess:focus-within .acts { opacity: 1; }
+.sess { position: relative; }
+.sess .acts { position: absolute; top: 0; bottom: 0; right: 0; display: flex; align-items: center; padding: 0 4px 0 24px; border-radius: 0 7px 7px 0; opacity: 0; pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--hover) 20px); transition: opacity var(--t-ui); }
+.sess:hover .acts, .sess:focus-within .acts, .sess.acting .acts { opacity: 1; pointer-events: auto; }
+.sess .open:focus-visible ~ .acts { opacity: 0; }  /* keyboard: the title stays readable until Tab reaches the buttons */
+.sess .dots { display: none; }
 .sess .acts .iconbtn { width: 24px; height: 24px; border-radius: 4px; }
 .sess .acts .iconbtn svg { width: 16px; height: 16px; }
 .sess .acts .del:hover:not(:disabled) { color: var(--err); }
@@ -14191,11 +14217,15 @@ body.side-open .side-inner { animation: slidein var(--t-move) both; }
 #sesssearch { margin: 0 12px 8px; padding: 8px 12px; border: 1px solid var(--border2); border-radius: 8px;
   background: var(--bg); color: var(--text); font: 400 14px/20px var(--sans); transition: border-color var(--t-ui); }
 #sesssearch:focus { outline: none; border-color: var(--accent-line); }
-@media (hover: none) { .sess .acts { opacity: 1; } }
+@media (hover: none) and (pointer: coarse) {  /* no hover: "…" brings the buttons */
+  .sess .dots { display: inline-flex; width: 40px; height: 40px; }
+  .sess .acts { right: 40px; } .sess:not(.acting) .acts { opacity: 0; pointer-events: none; }
+}
 .sess.on { background: var(--active); border-color: var(--border2); }
 .sess.on .t { font-weight: 500; }
-.sess .t { font: 400 14px/20px var(--sans); color: var(--text); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
-  line-clamp: 2; overflow-wrap: anywhere; }
+.sess .l { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.sess .t { flex: 1; min-width: 0; font: 400 14px/20px var(--sans); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sess .l .w { flex: none; }
 .sess .w { font: 400 12px/16px var(--sans); color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #sessolder { align-self: center; flex: none; margin: 8px 0; font: 600 12px/16px var(--sans); padding: 4px 12px; }
 .sess-empty { color: var(--faint); font: 400 14px/20px var(--sans); padding: 8px 12px; }
@@ -14228,15 +14258,16 @@ body.chg-open .chg-inner { animation: slideleft var(--t-move) both; }
 .chg-sum .add, .df .add, .changes-card .add { color: var(--ok); }
 .chg-sum .del, .df .del, .changes-card .del { color: var(--err); }
 #chglist { flex: 1; overflow: auto; padding: 0 12px 12px; display: flex; flex-direction: column; gap: 8px; }
-.df { border: 1px solid var(--border); border-radius: 12px; background: var(--bg); overflow: hidden; flex: none; }
+.df { border: 1px solid var(--border); border-radius: 12px; background: var(--bg); overflow: clip; flex: none; }
 .df > summary { display: flex; gap: 8px; align-items: center; padding: 8px 12px; cursor: pointer; font: 400 12px/16px var(--mono); list-style: none;
-  transition: background-color var(--t-ui); }
+  transition: background-color var(--t-ui); position: sticky; top: 0; z-index: 1; background: var(--panel); }  /* the file's name stays in view while its diff scrolls */
+.df[open] > summary { border-bottom: 1px solid var(--border); }
 .df > summary::-webkit-details-marker { display: none; }
 .df > summary:hover { background: var(--hover); }
 .df .st { font-weight: 600; width: 12px; flex: none; }
 .st.A { color: var(--ok); } .st.D { color: var(--err); } .st.M, .st.T { color: var(--warn); }
 .df .p { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dl { font: 400 12px/16px var(--mono); overflow-x: auto; background: var(--code); border-top: 1px solid var(--border); padding: 4px 0; }
+.dl { font: 400 12px/16px var(--mono); overflow-x: auto; background: var(--code); padding: 4px 0; }
 .dl > div { display: flex; white-space: pre; min-width: max-content; }
 .dl .n { width: 48px; flex: none; text-align: right; padding-right: 8px; color: var(--faint); user-select: none; cursor: pointer; }
 .dl .n:hover { color: var(--accent); text-decoration: underline; }
@@ -14301,15 +14332,15 @@ body.chg-open .chg-inner { animation: slideleft var(--t-move) both; }
 .steps.open > .steps-head .caret { transform: rotate(90deg); }
 .steps.single > .steps-head { display: none; }
 .steps-body { display: flex; flex-direction: column; min-width: 0; }
-.steps:not(.live):not(.open):not(.single) > .steps-body > .tool:not(.err),
+.steps:not(.live):not(.open):not(.single) > .steps-body > :is(.tool:not(.err), .tool.fixed),
 .steps:not(.live):not(.open):not(.single) > .steps-body > .ask.done,
 .steps.live:not(.open) > .steps-body > .early { display: none; }
 .tool { position: relative; min-width: 0; }
 .tool.nested { margin-left: 24px; }
-.tool::before { content: ""; position: absolute; left: 11.5px; top: 28px; bottom: -4px; width: 1px; background: var(--border2); }
-.tool:last-child:not(.show)::before { display: none; }
-.tool .head { display: flex; align-items: center; min-height: 32px; border-radius: 8px; }
-.tool .line { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 4px 8px 4px 0; border-color: transparent; background: none; text-align: left;
+.tool::before { content: ""; position: absolute; left: 11.5px; top: 24px; bottom: -4px; width: 1px; background: var(--border2); }
+.tool:last-child:not(.show)::before, .steps:not(.live):not(.open) .tool:not(.show)::before { display: none; }
+.tool .head { display: flex; align-items: center; min-height: 28px; border-radius: 8px; }
+.tool .line { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 2px 8px 2px 0; border-color: transparent; background: none; text-align: left;
   font: 400 14px/20px var(--sans); color: var(--muted); }
 .tool .line:disabled { opacity: 1; }
 .tool .line:hover:not(:disabled) { background: none; border-color: transparent; }
@@ -14340,7 +14371,6 @@ pre.log { padding: 0 2px; color: var(--muted); }
 .cutrows { font: 400 12px/16px var(--sans); color: var(--faint); padding: 4px 12px; }
 /* a change, drawn the same way under a step, in a permission and in the Changes panel */
 .diffwrap { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--code); overflow: hidden; }
-.dl.step-diff { border-top: 0; }
 .dl.step-diff .n { cursor: default; } .dl.step-diff .n:hover { color: var(--muted); text-decoration: none; }
 .dl .sg { flex: none; width: 16px; color: var(--muted); user-select: none; }
 .dl .a .sg { color: var(--ok); } .dl .r .sg { color: var(--err); }
@@ -14355,12 +14385,13 @@ pre.log { padding: 0 2px; color: var(--muted); }
 .dline.h { color: var(--muted); }
 /* an answered permission is one quiet line under its step */
 .steps .ask { margin: 4px 0 12px 32px; }
-.steps .ask.done { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin: -4px 0 4px 32px; padding: 0; border: 0; background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none;
+:root .steps .ask.done { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin: -2px 0 4px 32px; padding: 0; border: 0; background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none;
   font: 400 12px/16px var(--sans); color: var(--faint); }
 .steps .ask.done .body, .steps .ask.done .chosen kbd, .steps .ask.done .chosen small { display: none; }
 .steps .ask.done .title { margin: 0; font-size: 0; } .steps .ask.done .title .ic { width: 14px; height: 14px; color: var(--faint); }
 .steps .ask.done .opts { display: contents; }
-.steps .ask.done .opts button.chosen { padding: 0; border: 0; background: none; box-shadow: none; color: inherit; font: inherit; display: inline; }
+:root .steps .ask.done:has(.note) .opts button.chosen { display: none; }
+:root .steps .ask.done .opts button.chosen { padding: 0; border: 0; background: none; box-shadow: none; color: inherit; font: inherit; display: inline; }
 .steps .ask.done .answer { margin: 0; font: inherit; color: inherit; }
 .ask .body.facts { display: flex; flex-direction: column; gap: 8px; background: none; border: 0; padding: 0; }
 .ask .body .cmd { padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--code); font-size: 13px; line-height: 20px; }
@@ -14412,6 +14443,24 @@ pre.log { padding: 0 2px; color: var(--muted); }
 #dockwrap { position: relative; }
 #dock { background: var(--glass); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-top: 1px solid var(--border); }
 #dock .inner { max-width: 960px; margin: 0 auto; padding: 8px 16px 12px; }
+/* Claude's plan: progress, the item it is on, how many are done; a click lists all items above the line */
+#plan { margin: 0 0 8px; border: 1px solid var(--border2); border-radius: 12px; background: var(--panel); overflow: hidden; }
+.plan-row { display: flex; align-items: center; padding-right: 4px; }
+.plan-line { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 8px 12px; border: 0; border-radius: 11px; background: none; text-align: left; font: 500 14px/20px var(--sans); }
+.plan-line:active:not(:disabled) { transform: none; }
+.plan-line:focus-visible { outline-offset: -2px; }
+.plan-line .caret { transform: rotate(-90deg); color: var(--muted); transition: transform var(--t-ui); } .plan-line[aria-expanded="true"] .caret { transform: rotate(90deg); }
+.plan-n { flex: none; font: 400 12px/16px var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; }
+.plan-bar { flex: none; display: inline-flex; gap: 3px; width: min(160px, 24vw); }
+.plan-bar i { flex: 1; min-width: 2px; height: 6px; border-radius: 9999px; background: var(--border2); }
+.plan-bar i.completed { background: var(--ok); } #plan.busy .plan-bar i.in_progress { background: var(--accent); animation: blink 1.6s var(--ease) infinite; }
+#plan:not(.busy) .plan-bar i.in_progress { background: var(--accent-line); }
+.plan-now { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-list { list-style: none; margin: 0; padding: 8px 12px; max-height: min(240px, 32vh); overflow: auto; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 4px; }
+.plan-list li { display: flex; gap: 12px; align-items: flex-start; font: 400 14px/20px var(--sans); }
+.plan-list .mark { flex: none; width: 16px; height: 16px; margin-top: 2px; border-radius: 9999px; border: 1.5px solid var(--faint); display: inline-flex; align-items: center; justify-content: center; }
+.plan-list .completed { color: var(--muted); } .plan-list .completed .mark { border-color: transparent; color: var(--ok); }
+.plan-list .in_progress { font-weight: 500; } .plan-list .in_progress .mark { border-color: var(--accent); background: radial-gradient(circle, var(--accent) 0 3px, transparent 3.5px); }
 #working { display: flex; align-items: center; gap: 12px; padding: 0 0 8px; }
 /* status bekerja: batang yang berdenyut (bukan spinner bulat) */
 /* detak jantung saat Claude bekerja: dua denyut (lub-dub) lalu jeda; hanya transform */
@@ -14698,6 +14747,10 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
   background: linear-gradient(90deg, transparent, rgba(var(--fx),.45), transparent); }
 
 /* kolom pesan: menyala saat dipakai */
+:root[data-fx="neon"] #qnav { background: rgba(var(--fx-panel),.94); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+:root[data-fx="neon"] .startbox { background: rgba(var(--fx-panel),.72); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+:root[data-fx="neon"] .df > summary { background: rgb(var(--fx-panel)); }
+:root[data-fx="neon"] #plan { background: rgba(var(--fx-panel),.85); }
 :root[data-fx="neon"] .composer { background: rgba(var(--fx-panel),.85); border-color: rgba(var(--fx),.30); }
 :root[data-fx="neon"] .composer:focus-within { border-color: rgba(var(--fx-hi),.75); box-shadow: var(--glow); }
 :root[data-fx="neon"] #send:not(:disabled) { box-shadow: var(--glow); }
@@ -14746,7 +14799,7 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
   .dl .h .hk::before { content: ""; position: absolute; inset: -10px -4px; }
   .dfacts .mini::before { content: ""; position: absolute; inset: -8px -4px; }
   .dfacts .mini { position: relative; }
-  .sess .acts .iconbtn { width: 32px; height: 32px; }
+  .sess .acts .iconbtn { width: 40px; height: 40px; }
   .side-head button:not(.iconbtn), .chg-tabs button, .changes-card button, #setbtn, .steps-head, #working button,
   footer button.pill, #actbtn { min-height: 36px; }
   .side-head .iconbtn, header .actions .iconbtn, #notifybtn { width: 40px; height: 40px; }
@@ -14981,10 +15034,15 @@ footer { padding: 8px 0 0; } .hintkeys { padding: 8px 0 0; } .rows { padding: 0 
   </div>
 </aside>
 <div id="pane">
-<main id="main"><div id="chat" role="log" aria-label="Conversation" aria-live="off" data-i18n="aria-label"></div></main>
+<main id="main"><div id="qnavwrap"><div id="qnav" role="navigation" aria-label="Your questions" hidden data-i18n="aria-label">
+  <button id="qtext" type="button"></button><span id="qcount"></span>
+  <button id="qprev" class="iconbtn" type="button" title="Question above (Alt+↑)" aria-label="Question above" data-i18n="title aria-label"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M213.66,165.66a8,8,0,0,1-11.32,0L128,91.31,53.66,165.66a8,8,0,0,1-11.32-11.32l80-80a8,8,0,0,1,11.32,0l80,80A8,8,0,0,1,213.66,165.66Z"/></svg></button>
+  <button id="qnext" class="iconbtn" type="button" title="Next question (Alt+↓)" aria-label="Next question" data-i18n="title aria-label"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M213.66,101.66l-80,80a8,8,0,0,1-11.32,0l-80-80A8,8,0,0,1,53.66,90.34L128,164.69l74.34-74.35a8,8,0,0,1,11.32,11.32Z"/></svg></button>
+</div></div><div id="chat" role="log" aria-label="Conversation" aria-live="off" data-i18n="aria-label"></div></main>
 <div id="dockwrap" role="region" aria-label="Message box" data-i18n="aria-label">
 <button id="tobottom" type="button" hidden title="Jump to the latest message" aria-label="Jump to the latest message" data-i18n="title aria-label"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,149.66l-72,72a8,8,0,0,1-11.32,0l-72-72a8,8,0,0,1,11.32-11.32L120,196.69V40a8,8,0,0,1,16,0V196.69l58.34-58.35a8,8,0,0,1,11.32,11.32Z"/></svg></button>
 <div id="dock"><div class="inner">
+  <div id="plan" role="group" aria-label="Claude's plan" hidden data-i18n="aria-label"></div>
   <div id="working" hidden aria-live="polite"><svg class="beat" viewBox="0 0 256 128" aria-hidden="true"><polyline class="trace" points="8,64 76,64 96,40 116,64 132,64 152,8 176,120 196,64 248,64"/><polyline class="pulse" pathLength="100" points="8,64 76,64 96,40 116,64 132,64 152,8 176,120 196,64 248,64"/></svg><div class="txt" id="workingText"></div>
     <button id="stop" class="danger" title="Stop Claude (Esc)" data-i18n="title"><svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M200,40H56A16,16,0,0,0,40,56V200a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V56A16,16,0,0,0,200,40Zm0,160H56V56H200V200Z"/></svg><span>Stop</span><kbd>Esc</kbd></button></div>
   <div class="rows" id="rows"></div>
@@ -15050,6 +15108,12 @@ function t(en, id) { return LANG === "id" ? id : en; }
 // static texts in page.html: elements with data-i18n="text|html|<attribute> …" are written in English;
 // applyLang() swaps them using this dictionary (English -> Indonesian)
 const I18N_ID = {
+  "Claude's plan": "Rencana Claude",
+  "Your questions": "Pertanyaanmu",
+  "Question above (Alt+↑)": "Pertanyaan di atas (Alt+↑)",
+  "Question above": "Pertanyaan di atas",
+  "Next question (Alt+↓)": "Pertanyaan berikutnya (Alt+↓)",
+  "Next question": "Pertanyaan berikutnya",
   "Open conversations": "Percakapan yang sedang terbuka",
   "Lines Claude added and removed in this conversation (/status)": "Baris yang ditambah dan dihapus Claude di percakapan ini (/status)",
   "More": "Menu lainnya",
@@ -15227,12 +15291,20 @@ const IDEAS = () => [
    t("Summarize the latest changes in this repo (git log and diff) in a few bullet points.",
      "Ringkas perubahan terakhir di repo ini (git log dan diff) dalam beberapa poin.")],
 ];
+let startFacts = null;  // conversations to pick up again and uncommitted changes (action "start"), for the project shown
 function emptyState() {
-  const d = mk("div", "empty");
+  const d = mk("div", "empty"), f = startFacts || {}, recent = f.recent || [], ch = f.changes;
   const big = mk("div", "big"); big.innerHTML = LOGO; d.appendChild(big);
   d.appendChild(mk("h2", null, t("What should we work on?", "Apa yang mau dikerjakan?")));
   d.appendChild(mk("p", null, t("Claude works right in your project folder: reading, editing, and running commands.",
     "Claude bekerja langsung di folder proyekmu: membaca, mengedit, dan menjalankan command.")));
+  if (recent.length || ch) {
+    d.classList.add("known");
+    const now = mk("div", "now");
+    if (recent.length) now.appendChild(startRecent(recent));
+    if (ch) now.appendChild(startChanges(ch));
+    d.appendChild(now);
+  }
   const ideas = mk("div", "ideas");
   const mine = (st.prompts || []).slice(0, 4).map(p => [p.name, p.description || clipText(p.prompt, 70), p.prompt, icon("file-text")]);  // /prompts save, or "prompts" in .claude-code-mini.json
   const builtin = [icon("folder-simple"), ICON_BUG, icon("check-circle"), icon("git-diff")];  // one icon per built-in idea, in order
@@ -15243,6 +15315,7 @@ function emptyState() {
     b.onclick = () => { input.value = prompt; autosize(); input.focus(); input.setSelectionRange(prompt.length, prompt.length); };
     ideas.appendChild(b);
   });
+  if (recent.length || ch) d.appendChild(mk("h3", null, t("Or start something new", "Atau mulai yang baru")));
   d.appendChild(ideas);
   const tips = mk("small");
   // the keys for sending, commands and files are under the message box; here only what that line does not say
@@ -15252,7 +15325,38 @@ function emptyState() {
   d.appendChild(tips);
   return d;
 }
-
+function startRecent(items) {
+  const box = mk("section", "startbox"); box.appendChild(mk("h3", null, t("Pick up where you left off", "Lanjutkan yang kemarin")));
+  items.forEach(it => {
+    const b = mk("button", "again"); b.type = "button"; b.title = it.title + " · " + it.when;
+    b.append(mk("span", "t", it.title), mk("span", "w", shortAgo(it.ts) || it.when));
+    b.onclick = () => goConversation("/resume " + it.id);
+    box.appendChild(b);
+  });
+  return box;
+}
+function startChanges(ch) {
+  const box = mk("section", "startbox"), n = ch.count;
+  box.appendChild(mk("h3", null, t("Not committed yet", "Belum di-commit")));
+  const sum = mk("p", "sum"); sum.append(mk("b", null, n + t(n === 1 ? " file changed" : " files changed", " file berubah")), sumEl(ch.add, ch.del));
+  box.appendChild(sum);
+  const files = mk("p", "files", ch.files.map(f => f.split("/").pop()).join(", ") + (n > ch.files.length ? ", …" : "")); files.title = ch.files.join("\n");
+  box.appendChild(files);
+  const acts = mk("div", "row"), see = mk("button", null, t("View changes", "Lihat perubahan")), save = mk("button", null, "Commit");
+  see.type = save.type = "button";
+  see.onclick = () => setChanges(true, "uncommitted");
+  save.title = t("Commit all changes; Claude writes the commit message (/commit)", "Commit semua perubahan; pesan commit ditulis Claude (/commit)");
+  save.onclick = () => sendCmd("/commit");
+  acts.append(see, save); box.appendChild(acts);
+  return box;
+}
+function redrawStart() { const e = chat.querySelector(".empty"); if (e) e.replaceWith(emptyState()); }
+async function loadStart() {
+  if (!chat.querySelector(".empty")) return;
+  const slot = st.slot, r = await post("start");
+  if (!r.ok || slot !== st.slot) return;
+  startFacts = r; redrawStart();
+}
 // ---------- themes: a menu in the top bar; the choice is remembered in this browser ----------
 // The list of themes (id -> [colour scheme, effects]) is CCM_THEMES from the page's first script, which also applies
 // the saved theme before the first paint (ccmTheme). Here: names, swatches (background, accent, text) and the menu.
@@ -15401,6 +15505,7 @@ const icon = (name) => ICONS[name] || "";
 const EMOJI_LEAD = /^[\p{Extended_Pictographic}\u2190-\u21FF\u2300-\u23FF\u25A0-\u25FF\u2700-\u27BF\uFE0F\u200D]+\s*/u;  // emoji di awal teks dari server -> diganti ikon SVG
 const ICON_X = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg>';
 const ICON_TRASH = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,48H176V40a24,24,0,0,0-24-24H104A24,24,0,0,0,80,40v8H40a8,8,0,0,0,0,16h8V208a16,16,0,0,0,16,16H192a16,16,0,0,0,16-16V64h8a8,8,0,0,0,0-16ZM96,40a8,8,0,0,1,8-8h48a8,8,0,0,1,8,8v8H96Zm96,168H64V64H192ZM112,104v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Zm48,0v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Z"/></svg>';
+const ICON_DOTS = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M140,128a12,12,0,1,1-12-12A12,12,0,0,1,140,128Zm56-12a12,12,0,1,0,12,12A12,12,0,0,0,196,116ZM60,116a12,12,0,1,0,12,12A12,12,0,0,0,60,116Z"/></svg>';
 const SESS_PAGE = 60;
 let sessItems = [], sessLimit = SESS_PAGE, sessMore = false, sessLoading = false;  // sessLimit 0 = every conversation
 async function loadSessions() {
@@ -15469,6 +15574,18 @@ function sessGroup(ts) {  // Hari ini / Kemarin / 7 hari terakhir / Lebih lama
   if (ts >= start - 6 * 86400) return t("Last 7 days", "7 hari terakhir");
   return t("Older", "Lebih lama");
 }
+const LOCALE = () => LANG === "id" ? "id-ID" : "en-GB";
+function shortAgo(ts) {  // "now", "12m", "3h", yesterday "14:20", this week "Mon", then "12 Dec"
+  if (!ts) return "";
+  const s = Date.now() / 1000 - ts, d = new Date(ts * 1000), n = new Date();
+  const today = new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime() / 1000;
+  if (s < 60) return t("now", "baru");
+  if (s < 3600) return Math.floor(s / 60) + t("m", " mnt");
+  if (ts >= today) return Math.floor(s / 3600) + t("h", " jam");
+  if (ts >= today - 86400) return d.toLocaleTimeString(LOCALE(), { hour: "2-digit", minute: "2-digit" });
+  if (ts >= today - 6 * 86400) return d.toLocaleDateString(LOCALE(), { weekday: "short" });
+  return d.toLocaleDateString(LOCALE(), d.getFullYear() === n.getFullYear() ? { day: "numeric", month: "short" } : { month: "short", year: "numeric" });
+}
 function iconBtn(svg, tip, fn, cls) {
   const b = mk("button", "iconbtn" + (cls ? " " + cls : "")); b.type = "button"; b.innerHTML = svg;
   b.title = tip; b.setAttribute("aria-label", tip);
@@ -15478,13 +15595,17 @@ function iconBtn(svg, tip, fn, cls) {
 function sessRow(it) {
   const cur = it.id === sessCurrent;
   const row = mk("div", "sess" + (cur ? " on" : ""));
-  const open = mk("button", "open"); open.type = "button"; open.title = it.title;
-  open.appendChild(mk("span", "t", it.title));
-  const live = !cur && st.slots.some(x => x.session === it.id);
-  const when = mk("span", "w", it.when);
-  if (it.branch) { when.appendChild(document.createTextNode(" · ")); when.insertAdjacentHTML("beforeend", ICON_BRANCH); when.appendChild(document.createTextNode(it.branch)); }
-  if (live) when.appendChild(document.createTextNode(t(" · open", " · sedang terbuka")));
-  open.appendChild(when);
+  const open = mk("button", "open"); open.type = "button";
+  open.title = it.title + "\n" + it.when + (it.branch ? " · " + it.branch : "");
+  const live = !cur && st.slots.find(x => x.session === it.id), other = it.branch && chg.branch && it.branch !== chg.branch;
+  const first = mk("span", "l"); first.append(mk("span", "t", it.title), mk("span", "w", shortAgo(it.ts) || it.when));
+  open.appendChild(first);
+  if (other || live) {  // a second line only for what is not true of every row
+    const more = mk("span", "w m");
+    if (live) { const [kind, what] = slotState(live); more.append(mk("span", "rdot " + kind), document.createTextNode(what)); }
+    else { more.insertAdjacentHTML("beforeend", ICON_BRANCH); more.appendChild(document.createTextNode(it.branch)); }
+    open.appendChild(more);
+  }
   if (cur) open.setAttribute("aria-current", "true");
   open.onclick = () => { if (it.id !== sessCurrent) goConversation("/resume " + it.id, row); };
   const acts = mk("div", "acts");
@@ -15495,12 +15616,17 @@ function sessRow(it) {
     () => deleteSession(it), "del");
   del.disabled = cur;
   acts.appendChild(del);
-  row.append(open, acts);
+  const dots = iconBtn(ICON_DOTS, t("Pin, rename, or delete", "Sematkan, ganti nama, atau hapus"), () => {  // touch screens: there is no hover
+    const on = !row.classList.contains("acting");
+    document.querySelectorAll("#sessions .acting").forEach(x => x.classList.remove("acting"));
+    row.classList.toggle("acting", on);
+  }, "dots");
+  row.append(open, acts, dots);
   return row;
 }
 function startRename(row, it) {
   const inp = mk("input", "rename"); inp.value = it.title; inp.maxLength = 100; inp.setAttribute("aria-label", t("Conversation name", "Nama percakapan"));
-  row.querySelector(".open").hidden = true; row.querySelector(".acts").hidden = true;
+  row.querySelector(".open").hidden = true; row.querySelector(".acts").hidden = true; row.querySelector(".dots").hidden = true;
   row.prepend(inp); inp.focus(); inp.select();
   let done = false;
   const finish = async (save) => {
@@ -16044,6 +16170,50 @@ function hlBlock(pre) {  // a code block in an answer; a diff gets its added and
     line.forEach(([cls, part]) => code.appendChild(cls ? mk("span", cls, part) : document.createTextNode(part)));
   });
 }
+// ---------- Claude's plan: its own checklist, always in view above the message box ----------
+// One line (progress, the item it is on, "3 of 5"); a click lists every item. Fed by the event "plan".
+let plan = [], planOpen = false, planGone = "";  // planGone = the unfinished plan that was closed by hand
+try { planOpen = localStorage.getItem("ccmini.plan") === "1"; } catch (e) { /* no storage */ }
+const PLAN_TICK = '<svg class="ic" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M56 136l48 48L200 80"/></svg>';
+const planOver = () => plan.length > 0 && plan.every(x => x.status === "completed");
+const planKey = () => plan.map(x => x.text).join("\n");
+function setPlan(items) { plan = items || []; drawPlan(); }
+function drawPlan() {
+  const box = $("plan");
+  box.hidden = !plan.length || planGone === planKey();
+  if (box.hidden) { box.textContent = ""; return; }
+  const done = plan.filter(x => x.status === "completed").length, over = done === plan.length;
+  const now = plan.find(x => x.status === "in_progress") || plan.find(x => x.status !== "completed");
+  const line = mk("button", "plan-line"), bar = mk("span", "plan-bar"), row = mk("div", "plan-row"), focus = box.contains(document.activeElement);
+  line.type = "button"; line.setAttribute("aria-expanded", planOpen ? "true" : "false");
+  plan.forEach(x => bar.appendChild(mk("i", x.status)));
+  bar.setAttribute("aria-hidden", "true");
+  line.append(mk("span", "plan-n", t(done + " of " + plan.length, done + " dari " + plan.length)), bar,
+    mk("span", "plan-now", over ? t("Plan finished", "Rencana selesai") : (now.status === "in_progress" && now.active) || now.text));
+  line.insertAdjacentHTML("beforeend", ICON_CARET);
+  line.title = planOpen ? t("Hide Claude's plan", "Sembunyikan rencana Claude") : t("Show Claude's plan", "Tampilkan rencana Claude");
+  line.onclick = () => {
+    planOpen = !planOpen; drawPlan();
+    try { localStorage.setItem("ccmini.plan", planOpen ? "1" : "0"); } catch (e) { /* no storage */ }
+  };
+  row.appendChild(line);
+  if (!st.busy) row.appendChild(iconBtn(ICON_X, t("Hide this plan", "Tutup rencana ini"), () => { planGone = planKey(); drawPlan(); input.focus(); }));
+  box.textContent = ""; box.classList.toggle("busy", st.busy); box.classList.toggle("over", over);
+  if (planOpen) {
+    const list = mk("ol", "plan-list");
+    plan.forEach(x => {
+      const li = mk("li", x.status), mark = mk("span", "mark");
+      if (x.status === "completed") mark.innerHTML = PLAN_TICK;
+      li.append(mark, mk("span", "txt", x.status === "in_progress" && x.active ? x.active : x.text));
+      li.appendChild(mk("span", "sr-only", { completed: t("done", "selesai"), in_progress: t("in progress", "sedang dikerjakan"), pending: t("not started", "belum mulai") }[x.status]));
+      list.appendChild(li);
+    });
+    box.appendChild(list);
+    const cur = list.querySelector(".in_progress"); if (cur) setTimeout(() => cur.scrollIntoView({ block: "nearest" }));
+  }
+  box.appendChild(row);
+  if (focus) line.focus({ preventScroll: true });
+}
 // ---------- steps: what Claude does, one line each on a timeline; a finished group folds into one sentence ----------
 // div.steps(.live = still growing)(.open = every line shown)
 //   button.steps-head            "Read 3 files, edited 2, ran 1 command"
@@ -16114,11 +16284,15 @@ function stepsSummary(g) {
   g.el.classList.toggle("single", live ? !early.length : n === 1);
   g.head.querySelector(".steps-sum").textContent = live ? t(early.length + " earlier step" + (early.length === 1 ? "" : "s"), early.length + " langkah sebelumnya")
     : stepsSentence(g.cards);
-  const bad = g.cards.filter(c => c.classList.contains("err")).length;
+  // a command that failed and later worked is part of the way there: only what still fails stays in sight
+  const wins = new Map(); g.cards.forEach((c, i) => { if (!c.classList.contains("err") && !c.classList.contains("run")) wins.set(stepKey(c), i); });
+  g.cards.forEach((c, i) => c.classList.toggle("fixed", c.classList.contains("err") && wins.get(stepKey(c)) > i));
+  const bad = g.cards.filter(c => c.classList.contains("err") && !c.classList.contains("fixed")).length;
   g.head.querySelector(".steps-bad").textContent = bad ? bad + t(" failed", " gagal") : "";
   g.head.setAttribute("aria-expanded", open ? "true" : "false");
   g.head.title = open ? t("Hide the steps", "Sembunyikan langkah") : t("Show every step", "Tampilkan semua langkah");
 }
+const stepKey = (c) => c.dataset.tool + " " + (c.dataset.path || c.querySelector(".what").title);
 function sealSteps() {  // something else came after the group: fold it (what failed stays in sight)
   const g = steps;
   if (!g) return;
@@ -16287,6 +16461,7 @@ function doing() {  // the line above the message box while Claude works
 const H = {
   user(ev) {  // lampiran tampil sebagai label kecil, bukan daftar path
     lastSpeaker = "user"; lastUserText = ev.text || "";
+    if (planOver()) setPlan([]);  // the finished plan belongs to the request before
     chat.querySelectorAll(".retry, .retryrow").forEach(x => x.remove());  // giliran baru: tombol ulangi lama tidak relevan
     const d = mk("div", "user"), text = ev.text || "";
     const i = attIndex(text);
@@ -16331,6 +16506,7 @@ const H = {
     if (replaying) return;
     input.value = ev.text || ""; autosize(); input.focus(); toast(t("Edit the message, then send it", "Ubah pesannya lalu kirim"), "pencil-simple");
   },
+  plan(ev) { setPlan(ev.items); },
   speak(ev) { st.speak = !!ev.on; if (!ev.on) stopSpeaking(); },
   notice(ev) { if (!replaying) { toast(ev.text, "info"); notify(ev.text, st.name || "claude-code-mini"); announce(ev.text); } },
   models(ev) { st.models = ev.models || {}; st.modelInfo = ev.model_info || {}; selects(); },
@@ -16346,14 +16522,14 @@ const H = {
     draftConv = sessCurrent = ev.session || "";  // the history knows at once too: the conversation just left can be clicked again
     if (!replaying) useDraft(ev.kind !== "resume");  // text typed before "+ New" goes along to the new conversation
     switching(false); stopSpeaking();
-    chat.textContent = ""; tools.clear(); asks.clear(); lastLog = null; steps = null; lastAsk = null; answers.length = 0; lastSpeaker = ""; lastUserText = "";
+    chat.textContent = ""; tools.clear(); asks.clear(); lastLog = null; steps = null; lastAsk = null; setPlan([]); answers.length = 0; lastSpeaker = ""; lastUserText = "";
     if (ev.kind === "resume") {
       const ct = mk("div", "convtitle"); ct.appendChild(mk("span", null, ev.title || t("Previous conversation", "Percakapan sebelumnya"))); chat.appendChild(ct);
     } else chat.appendChild(emptyState());
     main.scrollTop = lastTop = 0; stuck = true;
     if (chat.animate) chat.animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }],
       { duration: 240, easing: "ease-out" });
-    title();
+    title(); if (!replaying) loadStart();
   },
   assistant(ev) {
     speaker();
@@ -16502,6 +16678,7 @@ const H = {
     if (s.session !== st.session || (st.busy && !s.busy)) refreshSessions();
     st.lastStatus = s;
     if (st.busy && !s.busy && !s.asking) { notify(t("✓ Claude is done", "✓ Claude selesai"), st.name || "claude-code-mini"); if (!replaying) announce(t("Claude is done", "Claude selesai")); }
+    const turned = st.busy !== s.busy;
     chat.setAttribute("aria-busy", s.busy && !s.asking ? "true" : "false");
     st.session = s.session;
     st.connNote = s.conn || ""; if (connState === "connected") $("conn").title = st.connNote;
@@ -16512,6 +16689,7 @@ const H = {
       if (stuck) banner(s.stuck, "err", [t("Try again", "Coba lagi"), () => post("reopen")]); else banner("");
     }
     st.busy = s.busy; st.asking = s.asking; st.tasks = s.tasks || []; st.mode = s.mode; st.model = s.model; st.effort = s.effort || "";
+    if (turned && plan.length) drawPlan();
     $("working").hidden = !(s.busy || s.asking);
     doing();
     const rows = $("rows");
@@ -16558,7 +16736,7 @@ function handle(ev) {
     st.langs = ev.langs || st.langs;
     switching(false);
     chat.textContent = ""; chat.appendChild(emptyState());
-    tools.clear(); asks.clear(); lastLog = null; steps = null; lastAsk = null; answers.length = 0; lastSeq = 0; replaying = true; lastSpeaker = ""; lastUserText = "";
+    tools.clear(); asks.clear(); lastLog = null; steps = null; lastAsk = null; setPlan([]); answers.length = 0; lastSeq = 0; replaying = true; lastSpeaker = ""; lastUserText = "";
     st.modes = ev.modes || {}; st.cycle = ev.cycle || []; st.models = ev.models || {}; st.efforts = ev.efforts || {};
     st.modelInfo = ev.model_info || {};
     st.name = ev.name || "";
@@ -16569,7 +16747,7 @@ function handle(ev) {
     title();
     return;
   }
-  if (ev.type === "ready") { replaying = false; useDraft(draftKey.startsWith("new:")); return; }
+  if (ev.type === "ready") { replaying = false; loadStart(); useDraft(draftKey.startsWith("new:")); return; }
   if (ev.type !== "status") grew = performance.now();
   if (ev.seq) { if (ev.seq <= lastSeq) return; lastSeq = ev.seq; }
   if (!["draft", "status", "update", "copy", "models", "lang"].includes(ev.type)) dropDraft();
@@ -17073,16 +17251,18 @@ function setChanges(open, view) {
 function diffBody(path, text, canDiscard) {  // satu file: baris berwarna + nomor baris baru yang bisa diklik
   const box = mk("div", "dl");
   let newNo = 0, oldNo = 0, hunkNo = 0;
+  const paint = [];
   text.replace(/\n$/, "").split("\n").forEach(line => {
     // header lines only stand before the first hunk: inside one, "--- x" is a removed line that starts with "-- " (an SQL comment)
     if (!hunkNo && /^(diff --git|index |--- |\+\+\+ |new file|deleted file|old mode|new mode|similarity|dissimilarity|rename |copy |Binary files)/.test(line)) {
       if (line.startsWith("Binary files")) { const d = mk("div", "h"); d.appendChild(mk("span", "n", "")); d.appendChild(mk("span", "c", t("(binary file)", "(file biner)"))); box.appendChild(d); }
       return;
     }
-    const row = mk("div"), n = mk("span", "n"), c = mk("span", "c", line || " ");
+    const row = mk("div"), n = mk("span", "n"), c = mk("span", "c", line.slice(1) || " "), sg = mk("span", "sg", /^[+-]/.test(line) ? line[0] : "");
     const hm = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
     let hk = null;
     if (hm) {
+      c.textContent = /^@@[^@]*@@\s?(.*)$/.exec(line)[1] || "⋯"; sg.textContent = ""; row.title = hm[0] + " @@";
       oldNo = +hm[1]; newNo = +hm[2]; row.className = "h";
       const no = hunkNo++;
       if (canDiscard) {  // tolak satu potongan perubahan saja
@@ -17092,14 +17272,16 @@ function diffBody(path, text, canDiscard) {  // satu file: baris berwarna + nomo
     }
     else if (line.startsWith("+")) { row.className = "a"; n.textContent = newNo; n.dataset.ln = newNo++; }
     else if (line.startsWith("-")) { row.className = "r"; n.textContent = oldNo++; n.dataset.old = "1"; }
-    else if (line.startsWith("\\")) { /* \ No newline at end of file */ }
+    else if (line.startsWith("\\")) { c.textContent = line; }  // "\ No newline at end of file"
     else { n.textContent = newNo; n.dataset.ln = newNo++; oldNo++; }
     if (n.dataset.ln) {
       n.title = t("Reference ", "Rujuk ") + path + ":" + n.dataset.ln + t(" in your message", " di pesan");
       n.onclick = () => insertRef(path + ":" + n.dataset.ln);
     }
-    row.appendChild(n); if (hk) row.appendChild(hk); row.appendChild(c); box.appendChild(row);
+    if (n.textContent && row.className !== "h") paint.push({ sign: line[0] || " ", text: line.slice(1), el: c });
+    row.append(n, sg); if (hk) row.appendChild(hk); row.appendChild(c); box.appendChild(row);
   });
+  paintRows(paint, hlLang(path));
   lineNav(box);
   return box;
 }
@@ -17209,7 +17391,7 @@ H.open_changes = (ev) => { if (!replaying) setChanges(true, ev.view || "uncommit
     $("gitbtn").hidden = !s.is_git;
     if (g !== chg.git) {
       chg.git = g;
-      const m = /^⎇?\s*(.*?)\s*(?:±(\d+))?$/.exec(g) || [], br = m[1] || "", n = m[2] ? Number(m[2]) : 0;
+      const m = /^⎇?\s*(.*?)\s*(?:±(\d+))?$/.exec(g) || [], br = chg.branch = m[1] || "", n = m[2] ? Number(m[2]) : 0;
       $("gittext").textContent = br || t("Changes", "Perubahan");  // ikon cabang sudah ada di tombol
       const cnt = $("gitcount"); cnt.hidden = !n; cnt.textContent = n ? n + t(" changed", " berubah") : "";
       $("gitbtn").classList.toggle("dirty", !!n);
@@ -17217,6 +17399,8 @@ H.open_changes = (ev) => { if (!replaying) setChanges(true, ev.view || "uncommit
         : t("no uncommitted changes", "tidak ada perubahan yang belum di-commit"))
         + t(" · click to see the diff, commit, or create a PR (Ctrl+Shift+G)", " · klik untuk melihat diff, commit, atau buat PR (Ctrl+Shift+G)");
       if (chgOpen() && !st.busy) loadChanges();
+      if (sessItems.length) renderSessions();
+      if (!replaying) loadStart();
     }
   };
 }
@@ -17333,6 +17517,46 @@ async function openUsage() {
 $("cost").onclick = openUsage;
 H.open_usage = () => { if (!replaying) openUsage(); };
 
+// ---------- your questions in a long conversation: the one you are reading about stays in view, ↑ ↓ jump between them ----------
+const qnav = { list: [], at: -1, busy: false };
+function questions() { return [...chat.querySelectorAll(":scope > .user")]; }
+const questionText = (el) => clipText(el.firstChild && el.firstChild.nodeType === 3 ? el.firstChild.textContent : el.textContent, 160);
+function drawNav() {
+  qnav.busy = false;
+  const box = $("qnav"), list = questions(), top = main.scrollTop;
+  let at = -1;
+  for (let i = list.length - 1; i >= 0; i--) if (list[i].offsetTop + list[i].offsetHeight - 8 <= top) { at = i; break; }
+  const next = list[at + 1], covered = next && next.offsetTop < top + 56;  // the next question is arriving at the top: it speaks for itself
+  box.hidden = at < 0 || covered;
+  if (box.hidden) { qnav.at = -1; return; }
+  if (qnav.at === at && qnav.n === list.length) return;
+  qnav.at = at; qnav.n = list.length;
+  const text = questionText(list[at]) || t("(attachment)", "(lampiran)");
+  $("qtext").textContent = text; $("qtext").title = t("Go to this question", "Ke pertanyaan ini") + ": " + text;
+  $("qcount").textContent = (at + 1) + "/" + list.length;
+  $("qprev").disabled = false; $("qnext").disabled = at >= list.length - 1;
+}
+function navSoon() { if (!qnav.busy) { qnav.busy = true; requestAnimationFrame(drawNav); } }
+function toQuestion(el) {
+  if (!el) return;
+  stuck = false; readerScrolls = performance.now();
+  main.scrollTo({ top: Math.max(0, el.offsetTop - 12), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  el.classList.remove("found"); void el.offsetWidth; el.classList.add("found");
+}
+function stepQuestion(d) {  // -1 = the question above what is in view, 1 = the next one below
+  const list = questions(), top = main.scrollTop + 16;
+  toQuestion(d < 0 ? list.filter(q => q.offsetTop < top - 8).pop() : list.find(q => q.offsetTop > top + 8));
+}
+main.addEventListener("scroll", navSoon, { passive: true });
+if (window.ResizeObserver) new ResizeObserver(navSoon).observe(chat);
+$("qtext").onclick = () => toQuestion(questions()[qnav.at]);
+$("qprev").onclick = () => stepQuestion(-1);
+$("qnext").onclick = () => stepQuestion(1);
+document.addEventListener("keydown", (e) => {  // Alt+↑ / Alt+↓, also while typing
+  if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown") || dialogOpen()) return;
+  if (!questions().length) return;
+  e.preventDefault(); stepQuestion(e.key === "ArrowUp" ? -1 : 1);
+});
 // ---------- percakapan paralel: beberapa percakapan jalan bersamaan, pindah tanpa menghentikan ----------
 const drafts = {}, slotPrev = {};
 function switchSlot(id) {
@@ -17342,6 +17566,7 @@ function switchSlot(id) {
   st.slot = id; closed = false;
   if (es) es.close();
   lastSeq = 0; replaying = true;
+  startFacts = null;  // the other conversation can live in another folder (a worktree)
   Object.assign(st, { busy: false, asking: false, tasks: [], stuck: "" });
   switching(true);
   input.disabled = false; $("send").disabled = false; banner("");
@@ -17663,15 +17888,17 @@ async function openFile(ref) {
   body.appendChild(mk("p", "empty-u", lines.length + t(lines.length === 1 ? " line" : " lines", " baris")
     + (r.truncated ? t(" (a large file: only the first part is shown)", " (file besar: hanya bagian awalnya yang ditampilkan)") : "")
     + t(" · click a line number to reference it in your message", " · klik nomor baris untuk merujuknya di pesan")));
-  const box = mk("div", "dl fv");
+  const box = mk("div", "dl fv"), paint = [];
   lines.forEach((text, i) => {
     const row = mk("div"), n = mk("span", "n", String(i + 1));
     n.dataset.ln = i + 1;
     n.title = t("Reference ", "Rujuk ") + r.path + ":" + (i + 1) + t(" in your message", " di pesan");
     n.onclick = () => { $("sheet").close(); insertRef(r.path + ":" + (i + 1)); };
-    row.append(n, mk("span", "c", text || " "));
+    const c = mk("span", "c", text || " ");
+    row.append(n, c); paint.push({ sign: " ", text, el: c });
     box.appendChild(row);
   });
+  if (lines.length <= 6000) paintRows(paint, hlLang(r.path));
   lineNav(box);
   body.appendChild(box);
   if (md) box.hidden = true;
@@ -17753,8 +17980,7 @@ $("sesssearch").addEventListener("input", searchMessages);
 async function loadPrompts() {
   const r = await post("prompts", {});
   st.prompts = (r && r.items) || [];
-  const empty = chat.querySelector(".empty");
-  if (empty && st.prompts.length) empty.replaceWith(emptyState());
+  if (st.prompts.length) redrawStart();
 }
 
 // ---------- "Open on your phone": the address for other devices as a QR code ----------
@@ -18695,7 +18921,8 @@ class WebUI(UI):
                         self.hub.emit("tool_result", {"id": block.tool_use_id, "summary": msg,
                                                       "note": step_note(name, self.result_text(block), bool(block.is_error)),
                                                       "error": bool(block.is_error), "full": "", "nested": False})
-        self.hub.emit("plan", {"items": plan_items(self)})
+        if plan_done(self) < len(self.todos):
+            self.hub.emit("plan", {"items": plan_items(self)})
 
     def show_text(self, text: str) -> None:
         nums = [n for _, n in self.remember_answer(text)]
@@ -20051,7 +20278,29 @@ async def mcp_panel(ui: Any, body: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True, "items": items, "file": MCP_FILE}
 
 
+def start_facts(ui: Any) -> dict[str, Any]:
+    """The start page: the newest conversations of this project and what is not committed yet."""
+    out: dict[str, Any] = {"ok": True, "recent": [], "changes": None}
+    try:
+        infos = [s for s in session_infos(ui.repo, 4) if s.session_id != ui.session_id]
+        out["recent"] = [{"id": s.session_id, "title": clip(session_title(s), 120), "ts": epoch_seconds(s.last_modified),
+                          "when": ago(s.last_modified)} for s in infos[:3]]
+    except Exception as e:
+        LOG.warning("start page: conversations: %s", e)
+    try:
+        if ui.git_root() is not None:
+            d = collect_changes(ui, "uncommitted", with_diff=False)
+            if d.get("ok") and d["files"]:
+                out["changes"] = {"files": [f["path"] for f in d["files"][:6]], "count": len(d["files"]), "add": d["add"], "del": d["del"],
+                                  "branch": d["branch"]}
+    except Exception as e:
+        LOG.warning("start page: changes: %s", e)
+    return out
+
+
 async def gui_extra_api(ui: Any, action: str, body: dict[str, Any]) -> dict[str, Any] | None:
+    if action == "start":
+        return await asyncio.to_thread(start_facts, ui)
     """Aksi GUI tambahan untuk satu percakapan. None = aksi tidak dikenal."""
     if action == "file":
         return await asyncio.to_thread(view_file, ui.repo, str(body.get("path") or ""))

@@ -61,10 +61,15 @@
   </div>
 </aside>
 <div id="pane">
-<main id="main"><div id="chat" role="log" aria-label="Conversation" aria-live="off" data-i18n="aria-label"></div></main>
+<main id="main"><div id="qnavwrap"><div id="qnav" role="navigation" aria-label="Your questions" hidden data-i18n="aria-label">
+  <button id="qtext" type="button"></button><span id="qcount"></span>
+  <button id="qprev" class="iconbtn" type="button" title="Question above (Alt+↑)" aria-label="Question above" data-i18n="title aria-label"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M213.66,165.66a8,8,0,0,1-11.32,0L128,91.31,53.66,165.66a8,8,0,0,1-11.32-11.32l80-80a8,8,0,0,1,11.32,0l80,80A8,8,0,0,1,213.66,165.66Z"/></svg></button>
+  <button id="qnext" class="iconbtn" type="button" title="Next question (Alt+↓)" aria-label="Next question" data-i18n="title aria-label"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M213.66,101.66l-80,80a8,8,0,0,1-11.32,0l-80-80A8,8,0,0,1,53.66,90.34L128,164.69l74.34-74.35a8,8,0,0,1,11.32,11.32Z"/></svg></button>
+</div></div><div id="chat" role="log" aria-label="Conversation" aria-live="off" data-i18n="aria-label"></div></main>
 <div id="dockwrap" role="region" aria-label="Message box" data-i18n="aria-label">
 <button id="tobottom" type="button" hidden title="Jump to the latest message" aria-label="Jump to the latest message" data-i18n="title aria-label"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,149.66l-72,72a8,8,0,0,1-11.32,0l-72-72a8,8,0,0,1,11.32-11.32L120,196.69V40a8,8,0,0,1,16,0V196.69l58.34-58.35a8,8,0,0,1,11.32,11.32Z"/></svg></button>
 <div id="dock"><div class="inner">
+  <div id="plan" role="group" aria-label="Claude's plan" hidden data-i18n="aria-label"></div>
   <div id="working" hidden aria-live="polite"><svg class="beat" viewBox="0 0 256 128" aria-hidden="true"><polyline class="trace" points="8,64 76,64 96,40 116,64 132,64 152,8 176,120 196,64 248,64"/><polyline class="pulse" pathLength="100" points="8,64 76,64 96,40 116,64 132,64 152,8 176,120 196,64 248,64"/></svg><div class="txt" id="workingText"></div>
     <button id="stop" class="danger" title="Stop Claude (Esc)" data-i18n="title"><svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M200,40H56A16,16,0,0,0,40,56V200a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V56A16,16,0,0,0,200,40Zm0,160H56V56H200V200Z"/></svg><span>Stop</span><kbd>Esc</kbd></button></div>
   <div class="rows" id="rows"></div>

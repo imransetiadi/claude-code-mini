@@ -15,6 +15,12 @@ function t(en, id) { return LANG === "id" ? id : en; }
 // static texts in page.html: elements with data-i18n="text|html|<attribute> …" are written in English;
 // applyLang() swaps them using this dictionary (English -> Indonesian)
 const I18N_ID = {
+  "Claude's plan": "Rencana Claude",
+  "Your questions": "Pertanyaanmu",
+  "Question above (Alt+↑)": "Pertanyaan di atas (Alt+↑)",
+  "Question above": "Pertanyaan di atas",
+  "Next question (Alt+↓)": "Pertanyaan berikutnya (Alt+↓)",
+  "Next question": "Pertanyaan berikutnya",
   "Open conversations": "Percakapan yang sedang terbuka",
   "Lines Claude added and removed in this conversation (/status)": "Baris yang ditambah dan dihapus Claude di percakapan ini (/status)",
   "More": "Menu lainnya",

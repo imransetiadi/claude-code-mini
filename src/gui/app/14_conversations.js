@@ -7,6 +7,7 @@ function switchSlot(id) {
   st.slot = id; closed = false;
   if (es) es.close();
   lastSeq = 0; replaying = true;
+  startFacts = null;  // the other conversation can live in another folder (a worktree)
   Object.assign(st, { busy: false, asking: false, tasks: [], stuck: "" });
   switching(true);
   input.disabled = false; $("send").disabled = false; banner("");

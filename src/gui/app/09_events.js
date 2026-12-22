@@ -9,6 +9,7 @@ function doing() {  // the line above the message box while Claude works
 const H = {
   user(ev) {  // lampiran tampil sebagai label kecil, bukan daftar path
     lastSpeaker = "user"; lastUserText = ev.text || "";
+    if (planOver()) setPlan([]);  // the finished plan belongs to the request before
     chat.querySelectorAll(".retry, .retryrow").forEach(x => x.remove());  // giliran baru: tombol ulangi lama tidak relevan
     const d = mk("div", "user"), text = ev.text || "";
     const i = attIndex(text);
@@ -53,6 +54,7 @@ const H = {
     if (replaying) return;
     input.value = ev.text || ""; autosize(); input.focus(); toast(t("Edit the message, then send it", "Ubah pesannya lalu kirim"), "pencil-simple");
   },
+  plan(ev) { setPlan(ev.items); },
   speak(ev) { st.speak = !!ev.on; if (!ev.on) stopSpeaking(); },
   notice(ev) { if (!replaying) { toast(ev.text, "info"); notify(ev.text, st.name || "claude-code-mini"); announce(ev.text); } },
   models(ev) { st.models = ev.models || {}; st.modelInfo = ev.model_info || {}; selects(); },
@@ -68,14 +70,14 @@ const H = {
     draftConv = sessCurrent = ev.session || "";  // the history knows at once too: the conversation just left can be clicked again
     if (!replaying) useDraft(ev.kind !== "resume");  // text typed before "+ New" goes along to the new conversation
     switching(false); stopSpeaking();
-    chat.textContent = ""; tools.clear(); asks.clear(); lastLog = null; steps = null; lastAsk = null; answers.length = 0; lastSpeaker = ""; lastUserText = "";
+    chat.textContent = ""; tools.clear(); asks.clear(); lastLog = null; steps = null; lastAsk = null; setPlan([]); answers.length = 0; lastSpeaker = ""; lastUserText = "";
     if (ev.kind === "resume") {
       const ct = mk("div", "convtitle"); ct.appendChild(mk("span", null, ev.title || t("Previous conversation", "Percakapan sebelumnya"))); chat.appendChild(ct);
     } else chat.appendChild(emptyState());
     main.scrollTop = lastTop = 0; stuck = true;
     if (chat.animate) chat.animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }],
       { duration: 240, easing: "ease-out" });
-    title();
+    title(); if (!replaying) loadStart();
   },
   assistant(ev) {
     speaker();
@@ -224,6 +226,7 @@ const H = {
     if (s.session !== st.session || (st.busy && !s.busy)) refreshSessions();
     st.lastStatus = s;
     if (st.busy && !s.busy && !s.asking) { notify(t("✓ Claude is done", "✓ Claude selesai"), st.name || "claude-code-mini"); if (!replaying) announce(t("Claude is done", "Claude selesai")); }
+    const turned = st.busy !== s.busy;
     chat.setAttribute("aria-busy", s.busy && !s.asking ? "true" : "false");
     st.session = s.session;
     st.connNote = s.conn || ""; if (connState === "connected") $("conn").title = st.connNote;
@@ -234,6 +237,7 @@ const H = {
       if (stuck) banner(s.stuck, "err", [t("Try again", "Coba lagi"), () => post("reopen")]); else banner("");
     }
     st.busy = s.busy; st.asking = s.asking; st.tasks = s.tasks || []; st.mode = s.mode; st.model = s.model; st.effort = s.effort || "";
+    if (turned && plan.length) drawPlan();
     $("working").hidden = !(s.busy || s.asking);
     doing();
     const rows = $("rows");
@@ -280,7 +284,7 @@ function handle(ev) {
     st.langs = ev.langs || st.langs;
     switching(false);
     chat.textContent = ""; chat.appendChild(emptyState());
-    tools.clear(); asks.clear(); lastLog = null; steps = null; lastAsk = null; answers.length = 0; lastSeq = 0; replaying = true; lastSpeaker = ""; lastUserText = "";
+    tools.clear(); asks.clear(); lastLog = null; steps = null; lastAsk = null; setPlan([]); answers.length = 0; lastSeq = 0; replaying = true; lastSpeaker = ""; lastUserText = "";
     st.modes = ev.modes || {}; st.cycle = ev.cycle || []; st.models = ev.models || {}; st.efforts = ev.efforts || {};
     st.modelInfo = ev.model_info || {};
     st.name = ev.name || "";
@@ -291,7 +295,7 @@ function handle(ev) {
     title();
     return;
   }
-  if (ev.type === "ready") { replaying = false; useDraft(draftKey.startsWith("new:")); return; }
+  if (ev.type === "ready") { replaying = false; loadStart(); useDraft(draftKey.startsWith("new:")); return; }
   if (ev.type !== "status") grew = performance.now();
   if (ev.seq) { if (ev.seq <= lastSeq) return; lastSeq = ev.seq; }
   if (!["draft", "status", "update", "copy", "models", "lang"].includes(ev.type)) dropDraft();

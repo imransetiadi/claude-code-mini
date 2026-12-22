@@ -278,7 +278,8 @@ class WebUI(UI):
                         self.hub.emit("tool_result", {"id": block.tool_use_id, "summary": msg,
                                                       "note": step_note(name, self.result_text(block), bool(block.is_error)),
                                                       "error": bool(block.is_error), "full": "", "nested": False})
-        self.hub.emit("plan", {"items": plan_items(self)})
+        if plan_done(self) < len(self.todos):
+            self.hub.emit("plan", {"items": plan_items(self)})
 
     def show_text(self, text: str) -> None:
         nums = [n for _, n in self.remember_answer(text)]

@@ -65,12 +65,20 @@ const IDEAS = () => [
    t("Summarize the latest changes in this repo (git log and diff) in a few bullet points.",
      "Ringkas perubahan terakhir di repo ini (git log dan diff) dalam beberapa poin.")],
 ];
+let startFacts = null;  // conversations to pick up again and uncommitted changes (action "start"), for the project shown
 function emptyState() {
-  const d = mk("div", "empty");
+  const d = mk("div", "empty"), f = startFacts || {}, recent = f.recent || [], ch = f.changes;
   const big = mk("div", "big"); big.innerHTML = LOGO; d.appendChild(big);
   d.appendChild(mk("h2", null, t("What should we work on?", "Apa yang mau dikerjakan?")));
   d.appendChild(mk("p", null, t("Claude works right in your project folder: reading, editing, and running commands.",
     "Claude bekerja langsung di folder proyekmu: membaca, mengedit, dan menjalankan command.")));
+  if (recent.length || ch) {
+    d.classList.add("known");
+    const now = mk("div", "now");
+    if (recent.length) now.appendChild(startRecent(recent));
+    if (ch) now.appendChild(startChanges(ch));
+    d.appendChild(now);
+  }
   const ideas = mk("div", "ideas");
   const mine = (st.prompts || []).slice(0, 4).map(p => [p.name, p.description || clipText(p.prompt, 70), p.prompt, icon("file-text")]);  // /prompts save, or "prompts" in .claude-code-mini.json
   const builtin = [icon("folder-simple"), ICON_BUG, icon("check-circle"), icon("git-diff")];  // one icon per built-in idea, in order
@@ -81,6 +89,7 @@ function emptyState() {
     b.onclick = () => { input.value = prompt; autosize(); input.focus(); input.setSelectionRange(prompt.length, prompt.length); };
     ideas.appendChild(b);
   });
+  if (recent.length || ch) d.appendChild(mk("h3", null, t("Or start something new", "Atau mulai yang baru")));
   d.appendChild(ideas);
   const tips = mk("small");
   // the keys for sending, commands and files are under the message box; here only what that line does not say
@@ -90,4 +99,35 @@ function emptyState() {
   d.appendChild(tips);
   return d;
 }
-
+function startRecent(items) {
+  const box = mk("section", "startbox"); box.appendChild(mk("h3", null, t("Pick up where you left off", "Lanjutkan yang kemarin")));
+  items.forEach(it => {
+    const b = mk("button", "again"); b.type = "button"; b.title = it.title + " · " + it.when;
+    b.append(mk("span", "t", it.title), mk("span", "w", shortAgo(it.ts) || it.when));
+    b.onclick = () => goConversation("/resume " + it.id);
+    box.appendChild(b);
+  });
+  return box;
+}
+function startChanges(ch) {
+  const box = mk("section", "startbox"), n = ch.count;
+  box.appendChild(mk("h3", null, t("Not committed yet", "Belum di-commit")));
+  const sum = mk("p", "sum"); sum.append(mk("b", null, n + t(n === 1 ? " file changed" : " files changed", " file berubah")), sumEl(ch.add, ch.del));
+  box.appendChild(sum);
+  const files = mk("p", "files", ch.files.map(f => f.split("/").pop()).join(", ") + (n > ch.files.length ? ", …" : "")); files.title = ch.files.join("\n");
+  box.appendChild(files);
+  const acts = mk("div", "row"), see = mk("button", null, t("View changes", "Lihat perubahan")), save = mk("button", null, "Commit");
+  see.type = save.type = "button";
+  see.onclick = () => setChanges(true, "uncommitted");
+  save.title = t("Commit all changes; Claude writes the commit message (/commit)", "Commit semua perubahan; pesan commit ditulis Claude (/commit)");
+  save.onclick = () => sendCmd("/commit");
+  acts.append(see, save); box.appendChild(acts);
+  return box;
+}
+function redrawStart() { const e = chat.querySelector(".empty"); if (e) e.replaceWith(emptyState()); }
+async function loadStart() {
+  if (!chat.querySelector(".empty")) return;
+  const slot = st.slot, r = await post("start");
+  if (!r.ok || slot !== st.slot) return;
+  startFacts = r; redrawStart();
+}

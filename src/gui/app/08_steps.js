@@ -68,11 +68,15 @@ function stepsSummary(g) {
   g.el.classList.toggle("single", live ? !early.length : n === 1);
   g.head.querySelector(".steps-sum").textContent = live ? t(early.length + " earlier step" + (early.length === 1 ? "" : "s"), early.length + " langkah sebelumnya")
     : stepsSentence(g.cards);
-  const bad = g.cards.filter(c => c.classList.contains("err")).length;
+  // a command that failed and later worked is part of the way there: only what still fails stays in sight
+  const wins = new Map(); g.cards.forEach((c, i) => { if (!c.classList.contains("err") && !c.classList.contains("run")) wins.set(stepKey(c), i); });
+  g.cards.forEach((c, i) => c.classList.toggle("fixed", c.classList.contains("err") && wins.get(stepKey(c)) > i));
+  const bad = g.cards.filter(c => c.classList.contains("err") && !c.classList.contains("fixed")).length;
   g.head.querySelector(".steps-bad").textContent = bad ? bad + t(" failed", " gagal") : "";
   g.head.setAttribute("aria-expanded", open ? "true" : "false");
   g.head.title = open ? t("Hide the steps", "Sembunyikan langkah") : t("Show every step", "Tampilkan semua langkah");
 }
+const stepKey = (c) => c.dataset.tool + " " + (c.dataset.path || c.querySelector(".what").title);
 function sealSteps() {  // something else came after the group: fold it (what failed stays in sight)
   const g = steps;
   if (!g) return;

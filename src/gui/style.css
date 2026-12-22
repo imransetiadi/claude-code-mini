@@ -184,6 +184,16 @@ button.danger:hover:not(:disabled) { border-color: var(--err); background: var(-
 .actions button { display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px; }
 .actions button svg { width: 16px; height: 16px; flex: none; }
 main { flex: 1; overflow-y: auto; position: relative; scroll-behavior: smooth; }
+/* the question you are reading about, over the top of the chat once it has scrolled away (it takes no room of its own) */
+#qnavwrap { position: sticky; top: 0; height: 0; z-index: 4; max-width: 960px; margin: 0 auto; padding: 0 16px; }
+#qnav { display: flex; align-items: center; gap: 4px; padding: 4px 4px 4px 0; border: 1px solid var(--border2); border-top: 0; border-radius: 0 0 12px 12px; background: var(--panel); box-shadow: var(--shadow); }
+#qtext { flex: 1; min-width: 0; border-color: transparent; background: none; padding: 6px 12px; text-align: left; font: 400 14px/20px var(--sans); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#qtext:hover { background: none; border-color: transparent; text-decoration: underline; text-decoration-color: var(--border2); text-underline-offset: 4px; }
+#qtext:focus-visible { outline-offset: -2px; }
+#qcount { flex: none; font: 400 12px/16px var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; padding: 0 4px; }
+#qnav .iconbtn svg { width: 16px; height: 16px; }
+.user.found { animation: found 1.2s var(--ease); }
+@keyframes found { 30% { box-shadow: 0 0 0 3px var(--accent-line); } }
 #chat { max-width: 960px; margin: 0 auto; padding: 24px 16px 32px; display: flex; flex-direction: column; gap: 12px;
   transition: opacity var(--t-ui); }
 #chat > * { animation: rise var(--t-move) both; }
@@ -212,6 +222,18 @@ main { flex: 1; overflow-y: auto; position: relative; scroll-behavior: smooth; }
 .empty .ideas span { font: 400 12px/16px var(--sans); color: var(--muted); }
 .empty small { display: block; margin-top: 16px; color: var(--faint); font: 400 12px/16px var(--sans); }
 .empty kbd, .hintkeys kbd { font: 400 12px/16px var(--mono); padding: 0 4px; border-radius: 4px; border: 1px solid var(--border2); background: var(--raised); color: var(--muted); }
+.empty.known { margin-top: 32px; }
+.empty.known .big .logo { width: 40px; height: 40px; } .empty.known h2 { margin-top: 12px; }
+.empty h3 { margin: 0 0 8px; font: 500 14px/20px var(--sans); color: var(--muted); text-align: left; }
+.empty .now { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px; margin-bottom: 24px; text-align: left; }
+.startbox { border: 1px solid var(--border2); border-radius: 12px; background: var(--panel); padding: 12px 16px; min-width: 0; display: flex; flex-direction: column; }
+.startbox .again { display: flex; align-items: baseline; gap: 12px; margin: 0 -8px; padding: 6px 8px; border-color: transparent; background: none; text-align: left; }
+.startbox .again:hover:not(:disabled) { background: var(--hover); }
+.startbox .t { flex: 1; min-width: 0; font: 400 14px/20px var(--sans); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.startbox .w { flex: none; font: 400 12px/16px var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; }
+.empty .startbox p { margin: 0; } .startbox .sum { display: flex; align-items: baseline; gap: 12px; font: 400 14px/20px var(--sans); color: var(--text); } .startbox .sum b { font-weight: 500; }
+.startbox .files { font: 400 12px/20px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.startbox .row { display: flex; gap: 8px; margin-top: auto; padding-top: 12px; } .startbox .row button { font: 600 12px/16px var(--sans); padding: 6px 12px; }
 .user { align-self: flex-end; max-width: 85%; border-radius: 16px 16px 4px 16px; padding: 8px 16px; white-space: pre-wrap; overflow-wrap: anywhere;
   background: var(--raised); border: 1px solid var(--border2); }
 .md { overflow-wrap: anywhere; }
@@ -295,10 +317,14 @@ body.side-open .side-inner { animation: slidein var(--t-move) both; }
 .sess { display: flex; align-items: center; border-radius: 8px; border: 1px solid transparent; transition: background-color var(--t-ui), border-color var(--t-ui); }
 .sess:hover { background: var(--hover); }
 .sess .open { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; text-align: left; background: none;
-  border: 1px solid transparent; border-radius: 8px; padding: 8px 4px 8px 8px; }
+  border: 1px solid transparent; border-radius: 8px; padding: 6px 8px; }
 .sess .open:hover:not(:disabled) { border-color: transparent; background: none; }
-.sess .acts { display: flex; padding-right: 4px; opacity: 0; transition: opacity var(--t-ui); }
-.sess:hover .acts, .sess:focus-within .acts { opacity: 1; }
+.sess { position: relative; }
+.sess .acts { position: absolute; top: 0; bottom: 0; right: 0; display: flex; align-items: center; padding: 0 4px 0 24px; border-radius: 0 7px 7px 0; opacity: 0; pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--hover) 20px); transition: opacity var(--t-ui); }
+.sess:hover .acts, .sess:focus-within .acts, .sess.acting .acts { opacity: 1; pointer-events: auto; }
+.sess .open:focus-visible ~ .acts { opacity: 0; }  /* keyboard: the title stays readable until Tab reaches the buttons */
+.sess .dots { display: none; }
 .sess .acts .iconbtn { width: 24px; height: 24px; border-radius: 4px; }
 .sess .acts .iconbtn svg { width: 16px; height: 16px; }
 .sess .acts .del:hover:not(:disabled) { color: var(--err); }
@@ -307,11 +333,15 @@ body.side-open .side-inner { animation: slidein var(--t-move) both; }
 #sesssearch { margin: 0 12px 8px; padding: 8px 12px; border: 1px solid var(--border2); border-radius: 8px;
   background: var(--bg); color: var(--text); font: 400 14px/20px var(--sans); transition: border-color var(--t-ui); }
 #sesssearch:focus { outline: none; border-color: var(--accent-line); }
-@media (hover: none) { .sess .acts { opacity: 1; } }
+@media (hover: none) and (pointer: coarse) {  /* no hover: "…" brings the buttons */
+  .sess .dots { display: inline-flex; width: 40px; height: 40px; }
+  .sess .acts { right: 40px; } .sess:not(.acting) .acts { opacity: 0; pointer-events: none; }
+}
 .sess.on { background: var(--active); border-color: var(--border2); }
 .sess.on .t { font-weight: 500; }
-.sess .t { font: 400 14px/20px var(--sans); color: var(--text); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
-  line-clamp: 2; overflow-wrap: anywhere; }
+.sess .l { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.sess .t { flex: 1; min-width: 0; font: 400 14px/20px var(--sans); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sess .l .w { flex: none; }
 .sess .w { font: 400 12px/16px var(--sans); color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #sessolder { align-self: center; flex: none; margin: 8px 0; font: 600 12px/16px var(--sans); padding: 4px 12px; }
 .sess-empty { color: var(--faint); font: 400 14px/20px var(--sans); padding: 8px 12px; }
@@ -344,15 +374,16 @@ body.chg-open .chg-inner { animation: slideleft var(--t-move) both; }
 .chg-sum .add, .df .add, .changes-card .add { color: var(--ok); }
 .chg-sum .del, .df .del, .changes-card .del { color: var(--err); }
 #chglist { flex: 1; overflow: auto; padding: 0 12px 12px; display: flex; flex-direction: column; gap: 8px; }
-.df { border: 1px solid var(--border); border-radius: 12px; background: var(--bg); overflow: hidden; flex: none; }
+.df { border: 1px solid var(--border); border-radius: 12px; background: var(--bg); overflow: clip; flex: none; }
 .df > summary { display: flex; gap: 8px; align-items: center; padding: 8px 12px; cursor: pointer; font: 400 12px/16px var(--mono); list-style: none;
-  transition: background-color var(--t-ui); }
+  transition: background-color var(--t-ui); position: sticky; top: 0; z-index: 1; background: var(--panel); }  /* the file's name stays in view while its diff scrolls */
+.df[open] > summary { border-bottom: 1px solid var(--border); }
 .df > summary::-webkit-details-marker { display: none; }
 .df > summary:hover { background: var(--hover); }
 .df .st { font-weight: 600; width: 12px; flex: none; }
 .st.A { color: var(--ok); } .st.D { color: var(--err); } .st.M, .st.T { color: var(--warn); }
 .df .p { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dl { font: 400 12px/16px var(--mono); overflow-x: auto; background: var(--code); border-top: 1px solid var(--border); padding: 4px 0; }
+.dl { font: 400 12px/16px var(--mono); overflow-x: auto; background: var(--code); padding: 4px 0; }
 .dl > div { display: flex; white-space: pre; min-width: max-content; }
 .dl .n { width: 48px; flex: none; text-align: right; padding-right: 8px; color: var(--faint); user-select: none; cursor: pointer; }
 .dl .n:hover { color: var(--accent); text-decoration: underline; }
@@ -417,15 +448,15 @@ body.chg-open .chg-inner { animation: slideleft var(--t-move) both; }
 .steps.open > .steps-head .caret { transform: rotate(90deg); }
 .steps.single > .steps-head { display: none; }
 .steps-body { display: flex; flex-direction: column; min-width: 0; }
-.steps:not(.live):not(.open):not(.single) > .steps-body > .tool:not(.err),
+.steps:not(.live):not(.open):not(.single) > .steps-body > :is(.tool:not(.err), .tool.fixed),
 .steps:not(.live):not(.open):not(.single) > .steps-body > .ask.done,
 .steps.live:not(.open) > .steps-body > .early { display: none; }
 .tool { position: relative; min-width: 0; }
 .tool.nested { margin-left: 24px; }
-.tool::before { content: ""; position: absolute; left: 11.5px; top: 28px; bottom: -4px; width: 1px; background: var(--border2); }
-.tool:last-child:not(.show)::before { display: none; }
-.tool .head { display: flex; align-items: center; min-height: 32px; border-radius: 8px; }
-.tool .line { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 4px 8px 4px 0; border-color: transparent; background: none; text-align: left;
+.tool::before { content: ""; position: absolute; left: 11.5px; top: 24px; bottom: -4px; width: 1px; background: var(--border2); }
+.tool:last-child:not(.show)::before, .steps:not(.live):not(.open) .tool:not(.show)::before { display: none; }
+.tool .head { display: flex; align-items: center; min-height: 28px; border-radius: 8px; }
+.tool .line { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 2px 8px 2px 0; border-color: transparent; background: none; text-align: left;
   font: 400 14px/20px var(--sans); color: var(--muted); }
 .tool .line:disabled { opacity: 1; }
 .tool .line:hover:not(:disabled) { background: none; border-color: transparent; }
@@ -456,7 +487,6 @@ pre.log { padding: 0 2px; color: var(--muted); }
 .cutrows { font: 400 12px/16px var(--sans); color: var(--faint); padding: 4px 12px; }
 /* a change, drawn the same way under a step, in a permission and in the Changes panel */
 .diffwrap { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--code); overflow: hidden; }
-.dl.step-diff { border-top: 0; }
 .dl.step-diff .n { cursor: default; } .dl.step-diff .n:hover { color: var(--muted); text-decoration: none; }
 .dl .sg { flex: none; width: 16px; color: var(--muted); user-select: none; }
 .dl .a .sg { color: var(--ok); } .dl .r .sg { color: var(--err); }
@@ -471,12 +501,13 @@ pre.log { padding: 0 2px; color: var(--muted); }
 .dline.h { color: var(--muted); }
 /* an answered permission is one quiet line under its step */
 .steps .ask { margin: 4px 0 12px 32px; }
-.steps .ask.done { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin: -4px 0 4px 32px; padding: 0; border: 0; background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none;
+:root .steps .ask.done { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; margin: -2px 0 4px 32px; padding: 0; border: 0; background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none;
   font: 400 12px/16px var(--sans); color: var(--faint); }
 .steps .ask.done .body, .steps .ask.done .chosen kbd, .steps .ask.done .chosen small { display: none; }
 .steps .ask.done .title { margin: 0; font-size: 0; } .steps .ask.done .title .ic { width: 14px; height: 14px; color: var(--faint); }
 .steps .ask.done .opts { display: contents; }
-.steps .ask.done .opts button.chosen { padding: 0; border: 0; background: none; box-shadow: none; color: inherit; font: inherit; display: inline; }
+:root .steps .ask.done:has(.note) .opts button.chosen { display: none; }
+:root .steps .ask.done .opts button.chosen { padding: 0; border: 0; background: none; box-shadow: none; color: inherit; font: inherit; display: inline; }
 .steps .ask.done .answer { margin: 0; font: inherit; color: inherit; }
 .ask .body.facts { display: flex; flex-direction: column; gap: 8px; background: none; border: 0; padding: 0; }
 .ask .body .cmd { padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--code); font-size: 13px; line-height: 20px; }
@@ -528,6 +559,24 @@ pre.log { padding: 0 2px; color: var(--muted); }
 #dockwrap { position: relative; }
 #dock { background: var(--glass); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-top: 1px solid var(--border); }
 #dock .inner { max-width: 960px; margin: 0 auto; padding: 8px 16px 12px; }
+/* Claude's plan: progress, the item it is on, how many are done; a click lists all items above the line */
+#plan { margin: 0 0 8px; border: 1px solid var(--border2); border-radius: 12px; background: var(--panel); overflow: hidden; }
+.plan-row { display: flex; align-items: center; padding-right: 4px; }
+.plan-line { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 8px 12px; border: 0; border-radius: 11px; background: none; text-align: left; font: 500 14px/20px var(--sans); }
+.plan-line:active:not(:disabled) { transform: none; }
+.plan-line:focus-visible { outline-offset: -2px; }
+.plan-line .caret { transform: rotate(-90deg); color: var(--muted); transition: transform var(--t-ui); } .plan-line[aria-expanded="true"] .caret { transform: rotate(90deg); }
+.plan-n { flex: none; font: 400 12px/16px var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; }
+.plan-bar { flex: none; display: inline-flex; gap: 3px; width: min(160px, 24vw); }
+.plan-bar i { flex: 1; min-width: 2px; height: 6px; border-radius: 9999px; background: var(--border2); }
+.plan-bar i.completed { background: var(--ok); } #plan.busy .plan-bar i.in_progress { background: var(--accent); animation: blink 1.6s var(--ease) infinite; }
+#plan:not(.busy) .plan-bar i.in_progress { background: var(--accent-line); }
+.plan-now { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-list { list-style: none; margin: 0; padding: 8px 12px; max-height: min(240px, 32vh); overflow: auto; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 4px; }
+.plan-list li { display: flex; gap: 12px; align-items: flex-start; font: 400 14px/20px var(--sans); }
+.plan-list .mark { flex: none; width: 16px; height: 16px; margin-top: 2px; border-radius: 9999px; border: 1.5px solid var(--faint); display: inline-flex; align-items: center; justify-content: center; }
+.plan-list .completed { color: var(--muted); } .plan-list .completed .mark { border-color: transparent; color: var(--ok); }
+.plan-list .in_progress { font-weight: 500; } .plan-list .in_progress .mark { border-color: var(--accent); background: radial-gradient(circle, var(--accent) 0 3px, transparent 3.5px); }
 #working { display: flex; align-items: center; gap: 12px; padding: 0 0 8px; }
 /* status bekerja: batang yang berdenyut (bukan spinner bulat) */
 /* detak jantung saat Claude bekerja: dua denyut (lub-dub) lalu jeda; hanya transform */
@@ -814,6 +863,10 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
   background: linear-gradient(90deg, transparent, rgba(var(--fx),.45), transparent); }
 
 /* kolom pesan: menyala saat dipakai */
+:root[data-fx="neon"] #qnav { background: rgba(var(--fx-panel),.94); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+:root[data-fx="neon"] .startbox { background: rgba(var(--fx-panel),.72); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+:root[data-fx="neon"] .df > summary { background: rgb(var(--fx-panel)); }
+:root[data-fx="neon"] #plan { background: rgba(var(--fx-panel),.85); }
 :root[data-fx="neon"] .composer { background: rgba(var(--fx-panel),.85); border-color: rgba(var(--fx),.30); }
 :root[data-fx="neon"] .composer:focus-within { border-color: rgba(var(--fx-hi),.75); box-shadow: var(--glow); }
 :root[data-fx="neon"] #send:not(:disabled) { box-shadow: var(--glow); }
@@ -862,7 +915,7 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
   .dl .h .hk::before { content: ""; position: absolute; inset: -10px -4px; }
   .dfacts .mini::before { content: ""; position: absolute; inset: -8px -4px; }
   .dfacts .mini { position: relative; }
-  .sess .acts .iconbtn { width: 32px; height: 32px; }
+  .sess .acts .iconbtn { width: 40px; height: 40px; }
   .side-head button:not(.iconbtn), .chg-tabs button, .changes-card button, #setbtn, .steps-head, #working button,
   footer button.pill, #actbtn { min-height: 36px; }
   .side-head .iconbtn, header .actions .iconbtn, #notifybtn { width: 40px; height: 40px; }

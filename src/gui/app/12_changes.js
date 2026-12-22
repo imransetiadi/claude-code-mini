@@ -13,16 +13,18 @@ function setChanges(open, view) {
 function diffBody(path, text, canDiscard) {  // satu file: baris berwarna + nomor baris baru yang bisa diklik
   const box = mk("div", "dl");
   let newNo = 0, oldNo = 0, hunkNo = 0;
+  const paint = [];
   text.replace(/\n$/, "").split("\n").forEach(line => {
     // header lines only stand before the first hunk: inside one, "--- x" is a removed line that starts with "-- " (an SQL comment)
     if (!hunkNo && /^(diff --git|index |--- |\+\+\+ |new file|deleted file|old mode|new mode|similarity|dissimilarity|rename |copy |Binary files)/.test(line)) {
       if (line.startsWith("Binary files")) { const d = mk("div", "h"); d.appendChild(mk("span", "n", "")); d.appendChild(mk("span", "c", t("(binary file)", "(file biner)"))); box.appendChild(d); }
       return;
     }
-    const row = mk("div"), n = mk("span", "n"), c = mk("span", "c", line || " ");
+    const row = mk("div"), n = mk("span", "n"), c = mk("span", "c", line.slice(1) || " "), sg = mk("span", "sg", /^[+-]/.test(line) ? line[0] : "");
     const hm = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
     let hk = null;
     if (hm) {
+      c.textContent = /^@@[^@]*@@\s?(.*)$/.exec(line)[1] || "⋯"; sg.textContent = ""; row.title = hm[0] + " @@";
       oldNo = +hm[1]; newNo = +hm[2]; row.className = "h";
       const no = hunkNo++;
       if (canDiscard) {  // tolak satu potongan perubahan saja
@@ -32,14 +34,16 @@ function diffBody(path, text, canDiscard) {  // satu file: baris berwarna + nomo
     }
     else if (line.startsWith("+")) { row.className = "a"; n.textContent = newNo; n.dataset.ln = newNo++; }
     else if (line.startsWith("-")) { row.className = "r"; n.textContent = oldNo++; n.dataset.old = "1"; }
-    else if (line.startsWith("\\")) { /* \ No newline at end of file */ }
+    else if (line.startsWith("\\")) { c.textContent = line; }  // "\ No newline at end of file"
     else { n.textContent = newNo; n.dataset.ln = newNo++; oldNo++; }
     if (n.dataset.ln) {
       n.title = t("Reference ", "Rujuk ") + path + ":" + n.dataset.ln + t(" in your message", " di pesan");
       n.onclick = () => insertRef(path + ":" + n.dataset.ln);
     }
-    row.appendChild(n); if (hk) row.appendChild(hk); row.appendChild(c); box.appendChild(row);
+    if (n.textContent && row.className !== "h") paint.push({ sign: line[0] || " ", text: line.slice(1), el: c });
+    row.append(n, sg); if (hk) row.appendChild(hk); row.appendChild(c); box.appendChild(row);
   });
+  paintRows(paint, hlLang(path));
   lineNav(box);
   return box;
 }
@@ -149,7 +153,7 @@ H.open_changes = (ev) => { if (!replaying) setChanges(true, ev.view || "uncommit
     $("gitbtn").hidden = !s.is_git;
     if (g !== chg.git) {
       chg.git = g;
-      const m = /^⎇?\s*(.*?)\s*(?:±(\d+))?$/.exec(g) || [], br = m[1] || "", n = m[2] ? Number(m[2]) : 0;
+      const m = /^⎇?\s*(.*?)\s*(?:±(\d+))?$/.exec(g) || [], br = chg.branch = m[1] || "", n = m[2] ? Number(m[2]) : 0;
       $("gittext").textContent = br || t("Changes", "Perubahan");  // ikon cabang sudah ada di tombol
       const cnt = $("gitcount"); cnt.hidden = !n; cnt.textContent = n ? n + t(" changed", " berubah") : "";
       $("gitbtn").classList.toggle("dirty", !!n);
@@ -157,6 +161,8 @@ H.open_changes = (ev) => { if (!replaying) setChanges(true, ev.view || "uncommit
         : t("no uncommitted changes", "tidak ada perubahan yang belum di-commit"))
         + t(" · click to see the diff, commit, or create a PR (Ctrl+Shift+G)", " · klik untuk melihat diff, commit, atau buat PR (Ctrl+Shift+G)");
       if (chgOpen() && !st.busy) loadChanges();
+      if (sessItems.length) renderSessions();
+      if (!replaying) loadStart();
     }
   };
 }
