@@ -953,14 +953,14 @@ def setup() -> None:
     Sengaja cuma memakai library bawaan Python dan dijalankan sebelum rich/claude-agent-sdk di-import: di Windows,
     file library yang sedang dipakai proses ini tidak bisa ditimpa pip."""
     setup_windows_console()
-    stage_previous()
+    src, dst = Path(__file__).resolve(), DATA_DIR / "claude-code-mini.py"
+    # Folder data bisa dicapai lewat symlink/junction ($HOME dipindah, /tmp di macOS): bandingkan file-nya, bukan teksnya.
+    same = dst.exists() and os.path.samefile(src, dst)
+    stage_previous(replaced=same)
     if not install_deps():
         rollback_hint()
         sys.exit(1)
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    src, dst = Path(__file__).resolve(), DATA_DIR / "claude-code-mini.py"
-    # Folder data bisa dicapai lewat symlink/junction ($HOME dipindah, /tmp di macOS): bandingkan file-nya, bukan teksnya.
-    same = dst.exists() and os.path.samefile(src, dst)
     if not same:
         tmp = dst.with_name(".claude-code-mini.py.copy")
         shutil.copy2(src, tmp)
@@ -1164,10 +1164,12 @@ def update_self() -> None:
 # ---------------------------------------------------------------- the version before the last update (--rollback)
 # previous/       the app file and library versions from before the last update that changed something
 # previous-next/  the same, taken when an update starts; becomes previous/ when that update is done. When an update fails
-#                 halfway it stays, so --rollback goes back to what worked, not to something half new. --rollback leaves
-#                 the version it installed here: 1.5.0 and older don't keep what their --update replaces.
+#                 halfway it stays, so --rollback goes back to what worked, not to something half new.
+# rolled-back/    the version that --rollback installed. 1.5.0 and older don't keep what their --update replaces, so the
+#                 --setup of the newer version takes it from here.
 PREVIOUS_DIR = DATA_DIR / "previous"
 PREVIOUS_NEXT = DATA_DIR / "previous-next"
+ROLLED_BACK = DATA_DIR / "rolled-back"
 REPLACED_FILE = DATA_DIR / ".claude-code-mini.py.old"  # left by the installers, which replace the app before --setup runs
 LIBRARIES = {"sdk": "claude-agent-sdk", "rich": "rich", "prompt_toolkit": "prompt_toolkit"}
 
@@ -1207,15 +1209,19 @@ def read_state(folder: Path) -> tuple[bytes, dict[str, str]]:
     return (data, {str(k): str(v) for k, v in info.items()}) if isinstance(info, dict) and info.get("sha") == blob_sha(data) else (b"", {})
 
 
-def stage_previous() -> None:
+def stage_previous(replaced: bool = False) -> None:
     """Before an update or --setup changes anything. One that was left by a failed update stays: it is the last state
-    that worked."""
+    that worked. replaced: the installed app file may be the new one already (--setup as the last step of --update)."""
     with contextlib.suppress(OSError):
         if not read_state(PREVIOUS_NEXT)[0]:
             data, info = installed_state()
             if REPLACED_FILE.is_file():
                 data = REPLACED_FILE.read_bytes()
                 info.update(version=app_version(data), sha=blob_sha(data))
+            elif replaced:
+                old, old_info = read_state(ROLLED_BACK)
+                if old and old_info["sha"] != info.get("sha"):
+                    data, info = old, old_info
             if data and info.get("sdk"):
                 write_state(PREVIOUS_NEXT, data, info)
         REPLACED_FILE.unlink(missing_ok=True)
@@ -1224,6 +1230,7 @@ def stage_previous() -> None:
 def commit_previous() -> str:
     """After a successful update: what was there before becomes the version --rollback goes back to. Returns what was
     kept, or "" when nothing changed (then the older one stays)."""
+    shutil.rmtree(ROLLED_BACK, ignore_errors=True)
     data, info = read_state(PREVIOUS_NEXT)
     if not data:
         return ""
@@ -1314,7 +1321,7 @@ def rollback(version: str = "") -> None:
         write_state(PREVIOUS_DIR, now, now_info)  # the way back again
     shutil.rmtree(PREVIOUS_NEXT, ignore_errors=True)
     with contextlib.suppress(OSError):
-        write_state(PREVIOUS_NEXT, *installed_state())  # so the next update can be undone, whichever version runs it
+        write_state(ROLLED_BACK, *installed_state())  # so the next update can be undone, whichever version runs it
     f = install_facts()
     _say("✓", T(f"claude-code-mini is back at version {info['version']} (claude-agent-sdk {f['sdk']}). Close and reopen windows that "
                 "are still running.",

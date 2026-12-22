@@ -2404,6 +2404,7 @@ check("GC4 guard: a list that can't be used is reported, not skipped in silence"
 # 10. the version before the last update (--rollback)
 _pd = Path(_tf.mkdtemp()); _old10 = (ng.DATA_DIR, ng.PREVIOUS_DIR, ng.PREVIOUS_NEXT, ng.REPLACED_FILE, ng.install_facts)
 ng.DATA_DIR, ng.PREVIOUS_DIR, ng.PREVIOUS_NEXT, ng.REPLACED_FILE = _pd, _pd / "previous", _pd / "previous-next", _pd / "replaced.py"
+_old10b, ng.ROLLED_BACK = ng.ROLLED_BACK, _pd / "rolled-back"
 _libs = {"sdk": "0.2.189", "rich": "15.0.0", "prompt_toolkit": "3.0.53", "script": "x", "engine": "y"}
 ng.install_facts = lambda: dict(_libs)
 _ver = lambda v: f'VERSION = "{v}"\ndef bootstrap(): pass\n'.encode()
@@ -2437,18 +2438,22 @@ _app10 = _pd / "claude-code-mini.py"
 for _d in (ng.PREVIOUS_DIR, ng.PREVIOUS_NEXT): ng.shutil.rmtree(_d, ignore_errors=True)
 _app10.write_bytes(_ver("1.6.0")); _libs["sdk"] = "0.2.201"
 _r7 = _rollback("1.5.0", _ver("1.5.0")); _at7 = _app10.read_bytes()
-_app10.write_bytes(_ver("1.6.0")); ng.stage_previous(); _said = ng.commit_previous()  # --update as 1.5.0 does it: it keeps nothing itself
+_app10.write_bytes(_ver("1.6.0")); ng.stage_previous(replaced=True); _said = ng.commit_previous()  # --update as 1.5.0 does it: it keeps nothing itself
 _r7b = _rollback()
 check("RB7 --rollback 1.5.0, --update, --rollback: really back at 1.5.0", _r7[0] == 0 and _at7 == _ver("1.5.0") and "1.5.0" in _said
       and _r7b[0] == 0 and "kembali ke versi 1.5.0" in _r7b[1] and _app10.read_bytes() == _ver("1.5.0"), repr((_r7, _said, _r7b)))
 _r7c = _rollback()
 check("RB8 --rollback again: back to the newer version", _r7c[0] == 0 and "kembali ke versi 1.6.0" in _r7c[1] and _app10.read_bytes() == _ver("1.6.0"), repr(_r7c))
-ng.shutil.rmtree(ng.PREVIOUS_NEXT, ignore_errors=True); ng.write_state(ng.PREVIOUS_DIR, *ng.installed_state())  # what 1.6.0 could leave behind
+_app10.write_bytes(_ver("1.6.0") + b"# mine"); ng.stage_previous(); _app10.write_bytes(_ver("1.6.1"))  # --update as 1.6.0 and newer do it
+ng.stage_previous(replaced=True); ng.commit_previous()
+check("RB10 a file that was changed after --rollback: the update keeps that one, and forgets what --rollback installed",
+      ng.read_state(ng.PREVIOUS_DIR)[0] == _ver("1.6.0") + b"# mine" and not ng.ROLLED_BACK.exists())
+_app10.write_bytes(_ver("1.6.0")); ng.write_state(ng.PREVIOUS_DIR, *ng.installed_state())  # what 1.6.0 could leave behind
 _r9, _r9b = _rollback(), _rollback("1.6.0", _ver("1.6.0"))
 check("RB9 the only kept version is the installed one: --rollback says that nothing changed instead of claiming it went back",
       _r9[0] == 1 and "tidak ada yang diubah" in _r9[1] and "kembali ke versi" not in _r9[1] and ng.kept_state(ng.installed_state()[1]) == (b"", {})
       and _r9b[0] == 0 and "memang sudah terpasang" in _r9b[1], repr((_r9, _r9b)))
-ng.DATA_DIR, ng.PREVIOUS_DIR, ng.PREVIOUS_NEXT, ng.REPLACED_FILE, ng.install_facts = _old10
+ng.DATA_DIR, ng.PREVIOUS_DIR, ng.PREVIOUS_NEXT, ng.REPLACED_FILE, ng.install_facts = _old10; ng.ROLLED_BACK = _old10b
 check("RB5 the SDK stays within the tested series", any(r.startswith("claude-agent-sdk") and "<0.3" in r for r in ng.REQUIREMENTS))
 
 # found by the browser tests: a mode picked while the engine is still starting
