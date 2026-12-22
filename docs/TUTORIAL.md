@@ -1384,9 +1384,20 @@ Update ke versi terbaru cukup dengan satu perintah:
 claude-code-mini --update
 ```
 
-Perintah ini mengunduh `claude-code-mini.py` terbaru dari GitHub ke folder instalasi, lalu memperbarui library
-(termasuk mesin Claude Code) seperti `--setup`. Jendela claude-code-mini yang masih terbuka boleh dibiarkan, tapi tetap
-memakai versi lama sampai kamu menutup dan membukanya lagi.
+Perintah ini mengunduh `claude-code-mini.py` dari [rilis](https://github.com/imransetiadi/claude-code-mini/releases) terbaru
+di GitHub ke folder instalasi, lalu memperbarui library (termasuk mesin Claude Code) seperti `--setup`. Jendela
+claude-code-mini yang masih terbuka boleh dibiarkan, tapi tetap memakai versi lama sampai kamu menutup dan membukanya lagi.
+
+Sebelum ada yang diganti, file-nya harus cocok dengan checksum SHA-256 yang dicatat GitHub untuk rilis itu. Unduhan yang
+terputus atau berubah di jalan jadi ketahuan. Ini tidak melindungi dari orang yang bisa menerbitkan rilis di repositori ini,
+karena checksum-nya berasal dari tempat yang sama. Installer memeriksa file dengan cara yang sama.
+
+**Di GUI**, strip di atas halaman (atau **⋯ > Cek versi baru**) melakukan hal yang sama lewat tombol. Kamu bisa terus bekerja
+selama pemasangan. Setelah itu pilih **Mulai ulang sekarang**, atau **Mulai ulang setelah Claude selesai**: aplikasi mulai lagi
+di alamat yang sama, halamannya dimuat ulang sendiri, dan percakapan yang terbuka serta teks yang belum dikirim kembali. Kalau
+dimulai ulang saat Claude bekerja, jawaban itu terputus; percakapannya kembali dengan pesanmu siap dikirim lagi. Versi baru
+yang tidak bisa jalan tidak akan dipakai. Di Windows, `--update` bisa memintamu menutup aplikasi dulu kalau file library sedang
+dipakai; itu dikatakan dengan jelas dan versi yang terpasang tetap seperti semula.
 
 **Kembali ke versi sebelumnya.** Setiap update menyimpan versi yang digantikannya, lengkap dengan versi library yang persis
 sama. Kalau versi barunya bermasalah:
@@ -1402,8 +1413,7 @@ disentuh. `claude-code-mini --doctor` menunjukkan versi yang disimpan. Kalau tid
 
 Tidak perlu rajin mengecek sendiri: kira-kira dua kali sehari claude-code-mini melihat GitHub di background. Kalau
 ada versi baru, saat mulai muncul `⬆ Versi baru claude-code-mini tersedia. Update dengan:  claude-code-mini --update`,
-dan di GUI ada strip di atas halaman dengan tombol untuk menyalin perintahnya. Matikan pengecekan ini dengan
-`CCMINI_NO_UPDATE_CHECK=1`.
+dan di GUI ada strip di atas halaman. Matikan pengecekan ini dengan `CCMINI_NO_UPDATE_CHECK=1`.
 
 Menjalankan lagi perintah installer ([bagian 3.0](#30-cara-tercepat-installer-sekali-jalan)) juga bisa.
 
@@ -1491,6 +1501,55 @@ API keys. Yang terjadi:
 Setelah key baru terbukti jalan, hapus key lama di halaman [API keys](https://platform.claude.com/settings/keys).
 Untuk script: tanpa terminal, `--set-key` membaca key dari input, misalnya
 `claude-code-mini --set-key < key-baru.txt`.
+
+### 17.2 Backup, atau pindah ke komputer lain
+
+```bash
+claude-code-mini --backup                 # file di folder home
+claude-code-mini --backup ~/usb/          # atau di folder ini, atau dengan nama ini
+```
+
+Perintah ini menyimpan setelan, prompt simpanan, catatan biaya, dan percakapanmu dalam satu file,
+`claude-code-mini-backup-TANGGAL.zip`. Di GUI ada di **⋯ > Backup dan pulihkan**; di sana kamu juga bisa memilih
+percakapan proyek mana yang ikut.
+
+**Yang tidak ikut**, karena file-nya jadi seperti kata sandi:
+
+- API key-mu. Di komputer lain, simpan dengan `claude-code-mini --set-key` (bagian 17.1);
+- alamat notifikasi ponsel (`/notify`);
+- server MCP: letaknya di `.mcp.json` tiap proyek, sering berisi token.
+
+Key dan token di dalam percakapan juga dihapus kalau bentuknya dikenal (Anthropic, OpenAI, GitHub, GitLab, Slack, AWS,
+Google, npm, Telegram, private key), dan claude-code-mini menyebutkan jumlahnya. Tidak semua rahasia bisa dikenali, dan
+percakapan memuat ketikanmu serta potongan file-mu, jadi simpan backup ini untuk dirimu sendiri. File proyek, lampiran, dan
+versi file untuk `/rewind` juga tidak ikut.
+
+Di komputer lain, pasang claude-code-mini lalu pulihkan file-nya:
+
+```bash
+claude-code-mini --restore ~/Downloads/claude-code-mini-backup-2026-12-22-1800.zip
+```
+
+Isinya ditampilkan dulu, lalu kamu ditanya. **Tidak ada yang sudah ada di sana dihapus atau diganti:**
+
+- percakapan yang sudah ada dilewati, atau dilengkapi pesan yang belum ada. Kalau keduanya sudah berlanjut sendiri-sendiri,
+  versi backup menjadi percakapan kedua dengan "(backup)" di judulnya;
+- setelan yang berbeda di sana tetap dipakai, kecuali kamu memilih yang dari backup. Setelan yang membuat Claude lebih
+  jarang bertanya (`/guard off`, mode auto) atau menjalankan command (`/statusline`) ditanyakan satu per satu;
+- prompt simpanan dengan nama yang sama ditaruh di samping punyamu.
+
+Pulihkan hanya file buatanmu sendiri: Claude membaca percakapan yang dipulihkan saat kamu melanjutkannya. Tutup dulu
+percakapan yang masih terbuka di jendela lain.
+
+**Proyek di tempat lain.** Percakapan terikat pada folder. Proyek di folder home dicari di tempat yang sama di folder home
+yang baru, juga antara Windows, macOS, dan Linux. Letaknya berbeda? Di GUI ada kotak untuk tiap proyek; di terminal,
+sebutkan dengan `--map`, boleh lebih dari sekali:
+
+```bash
+claude-code-mini --restore backup.zip --map "C:\Users\dana\code=/home/dana/proyek"
+```
+
+Folder di atas proyeknya sudah cukup, dan folder baru yang kosong (`--map "/lama/app="`) membuat proyek itu tidak ikut.
 
 ## 18. Troubleshooting
 
@@ -1804,7 +1863,9 @@ yang dibaca dari cache prompt dan kira-kira penghematannya.
   dengan penampil bawaan browser.
 - **Rumus, diagram, dan pratinjau HTML**: `$E=mc^2$` dan `$$…$$` di jawaban digambar sebagai rumus, blok ` ```mermaid `
   sebagai diagram, dan blok ` ```html ` mendapat tombol **Pratinjau** yang menampilkan halamannya di bingkai tertutup tanpa
-  akses jaringan. Library rumus dan diagramnya diambil dari cdn.jsdelivr.net; saat offline, yang tampil kodenya.
+  akses jaringan. Library rumus dan diagramnya (KaTeX dan Mermaid) diunduh sekali saat kamu memasang atau update, jadi
+  ini jalan tanpa internet. Kalau unduhan itu gagal, GUI mencobanya lagi saat ada jawaban yang membutuhkannya, dan
+  menampilkan kodenya sampai saat itu.
 - **Nomor baris lewat keyboard**: di diff atau penampil file, Tab ke nomor baris, pindah dengan ↑/↓ (Page Up/Down,
   Home, End), lalu Enter untuk merujuk baris itu.
 - **Input suara**: tombol mikrofon mendikte ke kolom pesan, dalam bahasa antarmuka. Yang dipakai adalah pengenalan
@@ -1830,7 +1891,8 @@ usage: claude-code-mini [-h] [--model MODEL]
                         [--on-limit {otomatis,manual,tanya}] [--lang {en,id}] [--yolo]
                         [--no-guard] [-c] [-r [SESSION_ID]] [-p PROMPT] [--queue FILE]
                         [--output-format {text,json}] [--buffer-mb BUFFER_MB] [--setup]
-                        [--update] [--rollback [VERSI]] [--set-key] [--doctor]
+                        [--update] [--rollback [VERSI]] [--backup [FILE]]
+                        [--restore FILE] [--map LAMA=BARU] [--set-key] [--doctor]
                         [--bundle] [--user-settings] [--version] [--app] [--remove-app]
                         [--gui] [--port PORT] [--no-browser] [--host ALAMAT]
                         [--allow-host NAMA] [-w [NAMA]]
@@ -1853,8 +1915,11 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `--output-format json` | mode `-p`: hasil sebagai satu objek JSON di stdout (bagian 13) |
 | `--buffer-mb MB` | batas ukuran output tool (bawaan: 64) |
 | `--setup` | pasang/update library dan perintah `claude-code-mini` |
-| `--update` | unduh versi terbaru dari GitHub, lalu perbarui library (bagian 17) |
+| `--update` | pasang rilis terbaru dari GitHub, lalu perbarui library (bagian 17) |
 | `--rollback [VERSI]` | kembali ke versi sebelum update terakhir, atau ke satu rilis (bagian 17) |
+| `--backup [FILE]` | simpan setelan, prompt simpanan, dan percakapan dalam satu file, tanpa API key (bagian 17.2) |
+| `--restore FILE` | kembalikan sebuah backup, juga di komputer lain; isinya ditampilkan dan ditanya dulu (bagian 17.2) |
+| `--map LAMA=BARU` | dengan `--restore`: percakapan folder LAMA menjadi milik folder BARU di sini (bagian 17.2) |
 | `--set-key` | simpan atau ganti API key; dicek dulu ke Anthropic, tidak tampil di layar (bagian 17.1) |
 | `--doctor` | periksa instalasi dari ujung ke ujung dan tunjukkan cara memperbaikinya (bagian 18) |
 | `--doctor --bundle` | sama, lalu simpan hasilnya + log ke file zip untuk laporan bug (bagian 18) |
@@ -1951,6 +2016,9 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `~/.local/share/claude-code-mini/venv/` | library: claude-agent-sdk (dengan mesin Claude Code), rich, prompt_toolkit |
 | `~/.local/share/claude-code-mini/uploads/` | lampiran dari GUI (dihapus otomatis setelah 14 hari) |
 | `~/.local/share/claude-code-mini/update-check.json` | hasil pengecekan versi terakhir |
+| `~/.local/share/claude-code-mini/update.log`, `update.lock` | keluaran update terakhir dari GUI; mencegah dua update berjalan bersamaan |
+| `~/.local/share/claude-code-mini/lib/` | KaTeX dan Mermaid, untuk rumus dan diagram tanpa internet |
+| `~/.local/share/claude-code-mini/backup-tmp/` | backup yang sedang diunduh atau diunggah lewat browser (dihapus setelah sehari) |
 | `~/.local/share/claude-code-mini/previous/` | versi sebelum update terakhir, untuk `--rollback` (bagian 17) |
 | `~/.local/share/claude-code-mini/usage.jsonl` | catatan biaya per giliran untuk `/cost` (waktu, biaya, token, model, folder) |
 | `~/.local/share/claude-code-mini/logs/` | log kejadian (tanpa isi pesan; API key disensor) untuk melacak masalah (bagian 18) |
@@ -2004,8 +2072,9 @@ Untuk installer dan `--update`:
 
 | Variabel | Fungsi |
 |---|---|
-| `CCMINI_REF` | branch, tag, atau commit yang diunduh (bawaan: `main`) |
+| `CCMINI_REF` | rilis yang dipasang, mis. `v1.7.0` (bawaan: yang terbaru). Branch atau commit, mis. `main`, juga bisa; untuk itu tidak ada checksum |
 | `CCMINI_REPO` | repositori GitHub sumbernya, untuk fork (bawaan: `imransetiadi/claude-code-mini`) |
+| `CCMINI_GITHUB` | server lain dengan alamat yang sama seperti github.com, mis. mirror di kantormu; API-nya diharapkan ada di `/api` |
 | `CCMINI_PYTHON` | hanya installer: Python yang dipakai (path lengkap), tanpa mencari |
 | `CCMINI_NEW_KEY=1` | hanya installer: tanyakan API key walaupun sudah ada yang tersimpan |
 | `CCMINI_SOURCE` | hanya installer: pasang `claude-code-mini.py` lokal ini, tidak mengunduh |

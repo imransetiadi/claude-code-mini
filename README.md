@@ -117,8 +117,9 @@ diagrams, voice input, a command palette, seven themes, and access from your pho
 ## Update, go back, get help
 
 ```bash
-claude-code-mini --update      # get the newest version
+claude-code-mini --update      # get the newest release (the GUI has a button for it)
 claude-code-mini --rollback    # go back to the version you had before the update
+claude-code-mini --backup      # settings and conversations in one file, also to move to another computer
 claude-code-mini --set-key     # replace your API key
 claude-code-mini --doctor      # check the installation and show how to fix what is wrong
 ```
