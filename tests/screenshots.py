@@ -92,9 +92,15 @@ def script(py):
     run_tests = {"tool": "Bash", "input": {"command": f"{py} -m unittest -v", "description": "Run all tests"}}
     return [
         {"match": ASK1, "steps": [
+            {"tool": "TaskCreate", "input": {"subject": "Add test_divide", "description": "In test_calculator.py", "activeForm": "Adding test_divide"}},
+            {"tool": "TaskCreate", "input": {"subject": "Run all tests", "description": "With unittest", "activeForm": "Running all tests"}},
+            {"tool": "TaskUpdate", "input": {"taskId": "1", "status": "in_progress"}},
             {"tool": "Read", "input": {"file_path": str(DEMO / "test_calculator.py")}},
             {"tool": "Edit", "input": {"file_path": str(DEMO / "test_calculator.py"), "old_string": OLD_TAIL, "new_string": NEW_DIVIDE}},
+            {"tool": "TaskUpdate", "input": {"taskId": "1", "status": "completed"}},
+            {"tool": "TaskUpdate", "input": {"taskId": "2", "status": "in_progress"}},
             run_tests,
+            {"tool": "TaskUpdate", "input": {"taskId": "2", "status": "completed"}},
             {"text": "I added `test_divide` to `test_calculator.py`, and **all three tests pass**:\n\n"
                      "- `test_add`\n- `test_subtract`\n- `test_divide` (new): `divide(10, 4)` must be `2.5`\n\n"
                      "Run them again any time with:\n\n```bash\npython3 -m unittest -v\n```\n\n"

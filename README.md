@@ -100,7 +100,7 @@ diagrams, voice input, a command palette, seven themes, and access from your pho
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/gui-session-dark.png">
-  <img src="docs/images/gui-session.png" width="100%" alt="The GUI after two requests: the chat history on the left; in the conversation, Claude's answers with Copy, Listen and Retry buttons, collapsed step lines, and the card '2 files changed +6 −0' with View changes and Commit buttons; at the bottom the message box, the model and mode, the context usage and the cost.">
+  <img src="docs/images/gui-session.png" width="100%" alt="The GUI after two requests: the chat history on the left; in the conversation, Claude's answers with Copy, Listen and Retry buttons, its steps folded into one sentence ('Edited 1 file, ran 1 command'), and the card '2 files changed +6 −0' with View changes and Commit buttons; at the bottom the message box, the model and mode, the context usage and the cost.">
 </picture>
 
 ## Documentation

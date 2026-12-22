@@ -426,7 +426,7 @@ browser. The terminal stays open and shows the address:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/gui-permission-dark.png">
-  <img src="images/gui-permission.png" width="100%" alt="The GUI asking for permission: the top bar with the project folder and the git branch, the chat history on the left, a Bash card with python3 -m unittest -v and the card 'Claude needs your permission' with three numbered buttons, a status line with a Stop button above the message box, and the model, mode and cost at the bottom.">
+  <img src="images/gui-permission.png" width="100%" alt="The GUI asking for permission: the top bar with the project folder and the git branch, the chat history on the left, the step 'Running python3 -m unittest -v' with the card 'Claude needs your permission' and its three numbered buttons under it, Claude's plan ('1 of 2, Running all tests') and a status line with a Stop button above the message box, and the model, mode and cost at the bottom.">
 </picture>
 
 Everything works as in the terminal; only the presentation differs:
@@ -440,31 +440,42 @@ Everything works as in the terminal; only the presentation differs:
   **High contrast** (black, white and yellow, with a thicker focus ring), **Light**, **Paper** (warm cream), and
   **Match the system**, which follows your computer's light or dark setting with the light and dark theme you picked
   last. ↑ and ↓ move through the menu, Enter previews a theme, Esc closes it; the choice is remembered.
-- **Start page.** A new conversation opens with four starter prompts you can click (explain the project, find
-  bugs, write tests, summarize changes); the text lands in the message box, where you can edit it first.
+- **Start page.** A new conversation opens with the last three conversations of this project (**Continue a
+  conversation**; click one to carry on) and what is not committed yet, with **View changes** and **Commit**. Below them
+  are four starter prompts (explain the project, find bugs, write tests, summarize changes); the text lands in the
+  message box, where you can edit it first.
 - **Conversation.** Your messages appear as bubbles, and Claude's answers are rendered as Markdown (headings, lists,
-  tables, code blocks) that streams in while Claude writes it. Claude's thinking (`✻ Thinking…`) can be expanded.
-  When you have scrolled up, the arrow button at the bottom right takes you to the newest message.
-- **Tool cards.** Each tool call is a card: `Bash` with its command, `Update` with a colored, line-numbered diff,
-  `Read`, `Write`, the todo list, sub-agents. Results appear under their card; long output opens with "Show full
-  output".
-- **Permissions and plans.** Permission questions (section 6) and plan approvals appear as cards with buttons. Click
+  tables, code blocks with syntax colors) that streams in while Claude writes it. When you have scrolled up, the arrow
+  button at the bottom right takes you to the newest message.
+- **Jumping between questions.** While you scroll through a long answer, your question stays at the top as one line. Click
+  it to go back to that question; its arrows, or Alt+↑ and Alt+↓, go to the question before and after it.
+- **Claude's steps.** Each step is one line in plain words: `Read prices.py 24 lines`, `Edited coupons.py +2 −1`,
+  `Ran python3 -m unittest OK`. While Claude works the lines come in one by one, and an edit shows its diff (syntax
+  colors, line numbers, the changed words marked). Afterwards they fold into one sentence, such as `Read 3 files, edited
+  2 files`; click it to open them again. Click a line for its output or diff, and a `Read` line to open that file. A step
+  that failed stays in sight.
+- **Claude's plan.** For work with several parts Claude can keep a list of tasks. It is shown above the message box:
+  `2 of 4`, a progress line, and the part being worked on. Click it to see the whole list. A finished plan goes away with
+  your next message. Claude decides whether a plan is needed; write "make a plan first, then do it" if you want one.
+- **Permissions and plan approvals.** A permission question (section 6) appears right under the step that needs it, with
+  its command or change; a plan approval works the same way. Once answered, the card shrinks to one line. Click
   a button or press 1/2/3. Choosing "No" opens a field to tell Claude what to do instead. The tab title turns into
   🔐 while a question is waiting.
-- **While Claude works.** A working status (the terminal's spinner) appears above the message box, with a
-  **■ Stop** button. The message box stays usable, with the same rules as section 7.4: plain messages are read
+- **While Claude works.** The line above the message box says what is being done (`Running python3 -m unittest`) and for
+  how long, with a **■ Stop** button. The message box stays usable, with the same rules as section 7.4: plain messages are read
   after the current step, `/commands` and `!command` queue, and the queue is shown above the message box.
 - **Buttons under an answer.** **Copy**, **Listen** (reads it aloud with the browser's voice; `/speak on` reads every
   answer), and **Retry** under the latest one, which sends your last request again. Every code block has a copy button in
-  its corner, and a command card (`Bash`) shows one when you point at it. Copied code has no Enter at the end, so it
+  its corner, and a command's line shows one when you point at it. Copied code has no Enter at the end, so it
   doesn't run as soon as you paste it into a terminal.
 - **Files the turn changed.** A card such as `1 file changed +3 −0 test_calculator.py`, with **View changes** (the
   **Changes** panel, section 20) and **Commit**.
-- **History sidebar** (`Chat history`). On the left: the conversations in the project folder, newest first, with the
-  open one marked. Click one to continue it, or **+ New** for a new one. Each switch opens a clean page: a new
-  conversation starts empty, and a continued one shows its own messages, answers and tool cards from the start, under
+- **History sidebar** (`Chat history`). On the left: the conversations in the project folder, one line each,
+  newest first and grouped by day, with the open one marked. Click one to continue it, or **+ New** for a new one. Each switch opens a clean page: a new
+  conversation starts empty, and a continued one shows its own messages, answers and steps from the start, under
   its title. The newest 60 are listed; scroll down, or click **Show older conversations**, for the rest. The
-  `Search conversations…` box finds any of them by title and, from three letters on, by what was said (section 22). Point at a conversation to show ✎ (rename; Enter saves, Esc cancels) and 🗑 (delete for good,
+  `Search conversations…` box finds any of them by title and, from three letters on, by what was said (section 22). Point at a conversation (on a touch screen:
+  tap **⋯** in its line) to show a star (pin it to the top), ✎ (rename; Enter saves, Esc cancels) and 🗑 (delete for good,
   after a confirmation; the open conversation can't be deleted). To hide the sidebar, use the panel button at the top
   left, the ‹ button next to **+ New**, or Ctrl+B (⌘B on a Mac); the choice is remembered. In a narrow window the
   sidebar slides in over the page.
@@ -492,8 +503,6 @@ Everything works as in the terminal; only the presentation differs:
 - **Top bar.** The sidebar button (show or hide the history), the project folder, the git branch
   (`main · 3 changed`), the theme button, and the **⋯** menu with **New conversation** (`/clear`), **Rewind**,
   **Help** and **Quit**.
-- **Claude's steps.** Finished tool cards collapse into one line (`3 steps · Update ×2 · Bash`); click it to see
-  the details. Failed or running steps stay open.
 - **`!command`.** A command started with `!` shows as running above the message box and can be stopped with
   **■ Stop** or Esc.
 
@@ -504,6 +513,7 @@ Everything works as in the terminal; only the presentation differs:
 | Shift+Tab | switch the permission mode |
 | Tab | pick the `/command` or `@path` suggestion shown while typing |
 | ↑ (empty box) | the last message you sent |
+| Alt+↑ / Alt+↓ | jump to your previous / next question in the conversation |
 | Ctrl+B (⌘B on a Mac) | show or hide the history sidebar |
 | Ctrl+K (⌘K on a Mac) | open the command palette (section 22) |
 | Ctrl+Shift+G (⌘⇧G on a Mac) | show or hide the **Changes** panel (section 20) |
@@ -537,7 +547,7 @@ Extra options: `--port 9000` uses another port (default `8765`; if it is taken, 
 | `● Bash(python3 -m unittest -v)` | Claude runs a command |
 | `● Update(calculator.py)` + diff | Claude edits a file (`-` removed, `+` added, with line numbers) |
 | `● Write(…)` | Claude creates or overwrites a file |
-| `● Update Todos` + checklist | Claude updates its todo list |
+| `● Plan(1/3 · ☒ …)` | Claude updates its plan (a list of tasks) |
 | `⎿ …` | the result of the tool above; long results are trimmed (`… +27 lines`) |
 | an indented purple `●` | activity of a sub-agent |
 
@@ -616,7 +626,7 @@ in NORMAL, or Ctrl+C, stops Claude as usual.
 
 | Kind of tool | Behavior |
 |---|---|
-| Reading and searching files in the project folder (`Read`, `Glob`, `Grep`), `WebSearch`, `TodoWrite` | always run without asking |
+| Reading and searching files in the project folder (`Read`, `Glob`, `Grep`), `WebSearch`, Claude's plan | always run without asking |
 | Reading files outside the project folder (your SSH keys, another project) | asked; answer `2` or use `/add-dir <folder>` to allow a folder for this session |
 | Opening a web page: `WebFetch` | asked per website; answer `2` to allow that website from then on |
 | File edits: `Edit`, `Write`, … | applied right away in `acceptEdits` mode (the starting mode); asked in `default` mode |
@@ -2010,6 +2020,7 @@ If `XDG_DATA_HOME` is set, the data folder moves to `$XDG_DATA_HOME/claude-code-
 | `CCMINI_HIBERNATE_MIN=30` | GUI: minutes until an idle conversation sleeps; `0` = never (section 21) |
 | `CCMINI_LIMIT_WAIT=60` | seconds to wait after a rate limit that doesn't say when it resets (section 8.5) |
 | `CCMINI_CLIPBOARD=osc52` | copy through the terminal instead of the system clipboard; `none` = only print the text (section 7.5) |
+| `CLAUDE_CODE_ENABLE_TODO_TOOLS=0` | don't offer Claude the tools for its plan (the list of tasks). The Claude Code engine itself switches them off for current models; claude-code-mini switches them on |
 | `CCMINI_NO_ARROWS=1` | use the plain typed prompt instead of arrow-key menus |
 | `CCMINI_NO_TURN_DIFF=1` | turn off the per-turn change summary (section 20) |
 | `CCMINI_BUDGET_DAY`, `CCMINI_BUDGET_MONTH` | daily and monthly spending limits in dollars (section 22) |
