@@ -4,7 +4,7 @@ set -x
 sw_vers; mkdir -p "$SHOTS"
 CCM="$HOME/.local/bin/claude-code-mini"
 export CCMINI_LANG=en
-curl -fsSL https://raw.githubusercontent.com/imransetiadi/claude-code-mini/main/install.sh | CCMINI_REF=v1.6.1 bash </dev/null; echo "install exit $?"
+curl -fsSL https://raw.githubusercontent.com/imransetiadi/claude-code-mini/main/install.sh | CCMINI_REF=v1.6.1 bash; echo "install exit $?"
 "$CCM" --version
 "$CCM" --doctor; echo "doctor exit $?"
 "$CCM" --update; echo "update exit $?"; "$CCM" --version
@@ -20,7 +20,7 @@ cat > "$OUTD/t.command" <<T
 #!/bin/zsh
 export HOME="$OUTD/home" ANTHROPIC_API_KEY=sk-ant-fake-test-key ANTHROPIC_BASE_URL=http://127.0.0.1:18099 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 CCMINI_NO_UPDATE_CHECK=1 CCMINI_LANG=en
 printf '\e[8;34;110t'
-exec "$CCM" "$OUTD/proj" --model haiku
+cd ~; exec "$CCM" "$OUTD/proj" --model haiku
 T
 chmod +x "$OUTD/t.command"; open -a Terminal "$OUTD/t.command"; sleep 14; screencapture -x "$SHOTS/terminal-1.png"; echo "screencapture exit $?"
 osascript -e 'tell application "System Events" to keystroke "[[sh:python3 -c \"print(6*7)\"]]"' -e 'tell application "System Events" to key code 36' & OSA=$!

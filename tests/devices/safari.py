@@ -21,7 +21,7 @@ n = 0
 def shot(name):
     global n; n += 1; f = str(SHOTS / f"{sys.argv[1]}-{n:02d}-{name}.png")
     if IOS: subprocess.run(["xcrun", "simctl", "io", os.environ.get("UDID") or "booted", "screenshot", f], capture_output=True)
-    else: d.save_screenshot(f)
+    else: subprocess.run(['screencapture', '-x', f])
 VIEW = """const v=visualViewport,i=document.getElementById('input').getBoundingClientRect(),h=document.querySelector('header').getBoundingClientRect(),a=document.activeElement;
 return JSON.stringify({inner:[innerWidth,innerHeight],visual:[Math.round(v.width),Math.round(v.height),'top '+Math.round(v.offsetTop),'scale '+v.scale.toFixed(2)],scrollY:Math.round(scrollY),body:Math.round(document.body.getBoundingClientRect().height),input:[Math.round(i.top),Math.round(i.bottom)],header:[Math.round(h.top),Math.round(h.bottom)],focus:a.tagName+'#'+a.id,wide:document.documentElement.scrollWidth-document.documentElement.clientWidth})"""
 def view(what): print(what, d.execute_script(VIEW), flush=True)
@@ -34,9 +34,12 @@ def wait(js, sec=40):
 def el(css): return d.find_element(By.CSS_SELECTOR, css)
 def step(name, f):
     try: f()
-    except Exception as e: print("FAIL", name, type(e).__name__, str(e)[:300], flush=True); shot("fail-" + name)
+    except Exception as e:
+        print("FAIL", name, type(e).__name__, str(e)[:300], flush=True)
+        try: shot("fail-" + name)
+        except Exception as x: print("no screenshot", type(x).__name__)
 d.get(info["url"]); wait("document.getElementById('conn').classList.length==0&&/connected|terhubung/.test(document.getElementById('conn').textContent)"); time.sleep(1)
-d.execute_script("window.__err=[];addEventListener('error',e=>__err.push(e.message))")
+d.execute_script("localStorage.setItem('ccmini.notify','0');window.__err=[];addEventListener('error',e=>__err.push(e.message))")
 print("speech", d.execute_script("return [typeof SpeechRecognition,typeof webkitSpeechRecognition,'mic hidden '+document.getElementById('mic').hidden,'secure '+isSecureContext,typeof Notification,navigator.platform,String(matchMedia('(pointer:coarse)').matches)].join()"))
 view("start"); shot("start")
 def send(text):
