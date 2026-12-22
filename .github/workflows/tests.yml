@@ -99,7 +99,7 @@ jobs:
       - name: ruff (claude-code-mini.py, tests, tools)
         run: pipx run ruff==0.17.8 check --output-format github
       - name: eslint (the page's script and the browser tests)
-        run: npx --yes eslint@10.17.0 src/gui/app.js tests/browser.js
+        run: python tools/lint_js.py
 
   browser:
     # the page itself in Chromium: send a message, answer a permission, view changes, switch conversations, drafts, menu

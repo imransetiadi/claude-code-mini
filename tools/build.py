@@ -2,7 +2,7 @@
 
 claude-code-mini.py tetap SATU file (itu yang dipasang installer dan diunduh --update), tapi kodenya dirawat di
 src/ supaya mudah dibaca: bagian Python bernomor (dirangkai berurutan) dan tampilan GUI sebagai file HTML, CSS, dan
-JavaScript biasa (dengan dukungan editor), yang disisipkan ke string GUI_HTML.
+JavaScript biasa (dengan dukungan editor; script-nya juga bagian bernomor, src/gui/app/), yang disisipkan ke string GUI_HTML.
 
     python tools/build.py           # tulis ulang claude-code-mini.py dari src/
     python tools/build.py --check   # CI: gagal kalau claude-code-mini.py tidak sama dengan hasil rakitan src/
@@ -17,7 +17,7 @@ SRC = ROOT / "src"
 OUT = ROOT / "claude-code-mini.py"
 
 # Urutan bagian. "GUI" = string GUI_HTML dari src/gui/ (page.html dengan {{STYLE}} dan {{SCRIPT}} diganti isi
-# style.css dan app.js). "ICONS" = ikon aplikasi dari src/app/icon-*.png sebagai string base64.
+# style.css dan gabungan app/*.js). "ICONS" = ikon aplikasi dari src/app/icon-*.png sebagai string base64.
 PARTS = [
     "00_bootstrap.py",
     "ICONS",  # APP_ICON_256 / APP_ICON_512: PNG dari src/app/ sebagai base64 (dibuat ulang: python tools/app_icon.py)
@@ -55,18 +55,28 @@ PARTS = [
     "90_main.py",
 ]
 GUI_OPEN, GUI_CLOSE = "GUI_HTML = r'''", "\n'''\n"
+# the page's script: the parts in src/gui/app/, in the order of their numbers, inside one function (nothing leaks into window)
+SCRIPT_OPEN, SCRIPT_CLOSE = '(() => {\n"use strict";\n', "})();\n"
 
 
 def read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def script_parts() -> list[Path]:
+    return sorted((SRC / "gui" / "app").glob("*.js"))
+
+
+def gui_script() -> str:
+    return SCRIPT_OPEN + "".join(read(p) for p in script_parts()) + SCRIPT_CLOSE
+
+
 def gui_html() -> str:
     page = read(SRC / "gui" / "page.html")
-    for marker, name in (("{{STYLE}}", "style.css"), ("{{SCRIPT}}", "app.js")):
+    for marker, text in (("{{STYLE}}", read(SRC / "gui" / "style.css")), ("{{SCRIPT}}", gui_script())):
         if page.count(marker) != 1:
             sys.exit(f"src/gui/page.html harus berisi {marker} tepat satu kali")
-        page = page.replace(marker, read(SRC / "gui" / name))
+        page = page.replace(marker, text)
     if "'''" in page:
         sys.exit("src/gui/: tiga tanda kutip tunggal berurutan (''') akan memutus string GUI_HTML")
     return GUI_OPEN + page + GUI_CLOSE

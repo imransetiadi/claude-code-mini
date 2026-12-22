@@ -1,5 +1,5 @@
-// The page's script (src/gui/app.js) and the browser tests. Only rules that find mistakes, no style rules.
-//   npx eslint@10
+// The page's script (the parts in src/gui/app/, joined) and the browser tests. Only rules that find mistakes, no style rules.
+//   python tools/lint_js.py
 const on = (...names) => Object.fromEntries(names.map((n) => [n, "error"]));
 const readonly = (...names) => Object.fromEntries(names.map((n) => [n, "readonly"]));
 
@@ -16,7 +16,7 @@ const rules = {
 
 export default [
   {
-    files: ["src/gui/app.js"],
+    files: ["src/gui/app/joined.js"],
     languageOptions: {
       ecmaVersion: 2022, sourceType: "script",
       globals: readonly("window", "document", "navigator", "location", "localStorage", "sessionStorage", "console", "fetch", "EventSource", "URL",
