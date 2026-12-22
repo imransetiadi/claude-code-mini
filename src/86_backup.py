@@ -218,16 +218,23 @@ def make_backup(out: Path, folders: set[str] | None = None) -> dict[str, Any]:
 
 
 # --- reading one ---
+def network_path(path: str) -> bool:
+    r"""\\server\share: Windows signs in to that server as soon as somebody looks whether the folder is there. A path from a
+    file never gets that far; the user can still type one."""
+    return re.match(r"[\\/]{2}", path) is not None
+
+
 def here_path(path: str, old_home: str) -> str:
     """The folder on this computer for a folder in the backup: the same one, or the same place in this user's home folder."""
+    local = not network_path(path) and Path(path).is_absolute()
     with contextlib.suppress(OSError, ValueError):
-        if Path(path).is_absolute() and Path(path).is_dir():
+        if local and Path(path).is_dir():
             return path
     parts = [x for x in re.split(r"[\\/]+", path) if x not in ("", ".", "..")]
     home = [x for x in re.split(r"[\\/]+", old_home) if x]
     if home and [x.lower() for x in parts[:len(home)]] == [x.lower() for x in home]:
         return str(Path.home().joinpath(*parts[len(home):]))
-    if Path(path).is_absolute():
+    if local:
         return path
     return str(Path.home() / parts[-1]) if parts and ":" not in parts[-1] else str(Path.home())
 
@@ -316,7 +323,8 @@ def restored_lines(z: Any, entry: str, sid: str, old: str, new: str) -> Any:
             if "sessionId" in d:
                 d["sessionId"] = sid
             if isinstance(d.get("cwd"), str):
-                d["cwd"] = moved_path(d["cwd"], old, new)
+                cwd = moved_path(d["cwd"], old, new)
+                d["cwd"] = new if network_path(cwd) and not network_path(new) else cwd
             yield d.get("uuid"), json.dumps(d, separators=(",", ":")).encode() + b"\n"
 
 
@@ -525,6 +533,8 @@ def setting_words(row: dict[str, Any]) -> str:
 # --- the command line ---
 def backup_cli(arg: str) -> None:
     out = Path(arg).expanduser() if arg else Path.home() / backup_name()
+    if arg.endswith(("/", "\\")) and not out.is_dir():
+        sys.exit(T(f"✗ There is no folder {out}.", f"✗ Tidak ada folder {out}."))
     if out.is_dir():
         out = out / backup_name()
     if out.exists():

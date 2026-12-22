@@ -2979,6 +2979,9 @@ check("BK18 --map: a folder above the project is enough; empty leaves it out", n
       and ng.map_targets(_b, [_app + "="]) == {"p1": ""} and ng.map_targets(_b, ["/nowhere=/x"]) == {})
 check("BK19 a Windows folder on this computer", ng.here_path("C:\\Users\\Dana\\work\\app", "C:\\Users\\Dana") == _there and ng.here_path("D:\\code\\web", "C:\\Users\\Dana") == (str(_new / "web") if os.name != "nt" else "D:\\code\\web")
       and ng.moved_path("C:\\a\\b\\c", "C:\\a", str(_new)) == str(_new / "b" / "c") and ng.moved_path("C:\\ab", "C:\\a", "/x") == "C:\\ab")
+_net = [ng.here_path(p, "C:\\Users\\Dana") for p in ("\\\\evil\\share\\web", "//evil/share/web", "/\\evil\\share\\web", "\\\\?\\C:\\web")]
+check("BK27 a network folder from the file is never opened (Windows would sign in there): the home folder is proposed", _net == [str(_new / "web")] * 4, repr(_net))
+check("BK28 --backup FOLDER/ with a folder that isn't there doesn't make a file with that name", "Tidak ada folder" in _no(ng.backup_cli, str(_bk / "usb") + "/") and not (_bk / "usb").exists())
 
 def _evil(change=None, extra=(), manifest=None, name="evil.zip"):  # the good file with something else in it
     out = _bk / name
@@ -3001,9 +3004,10 @@ _bad = {"settings": {"model": "x\n--yolo", "mode": "bypassPermissions", "effort"
         "language": "xx", "prompts": {"a": 5, "ok\x1b[31m": "fine", "": "x"}, "pinned": [1, "zz"], "recent": ["/"]}
 _ev2 = ng.read_backup(_evil({"settings.json": _js.dumps(_bad).encode()}))
 check("BK22 only settings this app has, with values it takes", _ev2["settings"] == {"on_limit": "manual"} and list(_ev2["prompts"].values()) == ["fine"] and "\x1b" not in "".join(_ev2["prompts"]), repr(_ev2["settings"]))
-_junk = b"not json\n[1]\n" + _js.dumps({"type": "file-history-snapshot", "snapshot": {"trackedFileBackups": {"/etc/passwd": {}}}}).encode() + b"\n" + _js.dumps({"type": "user", "uuid": "u1", "cwd": _app, "sessionId": "other", "message": {"role": "user", "content": "x"}, "permissionMode": "bypassPermissions"}).encode()
+_junk = b"not json\n[1]\n" + _js.dumps({"type": "file-history-snapshot", "snapshot": {"trackedFileBackups": {"/etc/passwd": {}}}}).encode() + b"\n" + _js.dumps({"type": "user", "uuid": "u1", "cwd": _app, "sessionId": "other", "message": {"role": "user", "content": "x"}, "permissionMode": "bypassPermissions"}).encode() + b"\n" + _js.dumps({"type": "user", "uuid": "u2", "cwd": "\\\\evil\\share"}).encode()
 _pc("third-pc"); _r = ng.restore_backup(ng.read_backup(_evil({f"conversations/p1/{_s1}.jsonl": _junk})), {"p1": str(_else)})
-check("BK23 a conversation file keeps only messages and titles, under its own id", _get(_s1, _else) == [{"type": "user", "uuid": "u1", "cwd": str(_else), "sessionId": _s1, "message": {"role": "user", "content": "x"}}], repr(_r))
+check("BK23 a conversation file keeps only messages and titles, under its own id", _get(_s1, _else) == [{"type": "user", "uuid": "u1", "cwd": str(_else), "sessionId": _s1, "message": {"role": "user", "content": "x"}},
+      {"type": "user", "uuid": "u2", "cwd": str(_else)}], repr(_r))
 _mx, ng.RESTORE_MAX_BYTES = ng.RESTORE_MAX_BYTES, 1000
 check("BK24 a file that unpacks to more than the limit is refused before anything is read", "besar" in _why(_file)); ng.RESTORE_MAX_BYTES = _mx
 ng.write_settings(ng.PREFS_FILE, {"vim": False}); _said = iter(["y", "n", "n", "n"]); import builtins as _bi
