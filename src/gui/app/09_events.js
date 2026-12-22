@@ -240,7 +240,7 @@ const H = {
     // (a typed reason, "Let Claude decide", an answer given in another tab)
     const shown = [...a.card.querySelectorAll(".opts button.chosen")].map(x => x.dataset.label || (x.querySelector("span:not(.tick)") || x).textContent);
     if (!shown.length || shown.join(" · ") !== ev.label) a.card.appendChild(mk("div", "answer", "→ " + ev.label));
-    if (document.activeElement === document.body || a.card.contains(document.activeElement)) input.focus({ preventScroll: true });
+    if (document.activeElement === document.body || a.card.contains(document.activeElement)) backToBox();
     title();
   },
   status(s) {
@@ -295,8 +295,25 @@ const H = {
   },
 };
 
+let helloSlot = "", spot = null;
+function readingSpot() {  // the message at the top of the view, for a reader who scrolled up
+  if (stuck) return null;
+  const i = [...chat.children].findIndex(n => n.offsetTop + n.offsetHeight > main.scrollTop);
+  return i < 0 ? null : { i, by: main.scrollTop - chat.children[i].offsetTop };
+}
+function backToSpot() {
+  const n = spot && chat.children[spot.i];
+  if (n) {
+    main.style.scrollBehavior = "auto";
+    main.scrollTop = n.offsetTop + spot.by; main.scrollTop = n.offsetTop + spot.by;  // twice: the first one gives skipped messages their real height
+    main.style.scrollBehavior = ""; stuck = false; lastTop = main.scrollTop; $("tobottom").hidden = false;
+  }
+  spot = null;
+}
 function handle(ev) {
   if (ev.type === "hello") {
+    spot = ev.slot && ev.slot === helloSlot ? readingSpot() : null;  // connected again: the conversation is drawn anew
+    helloSlot = ev.slot || "";
     if (ev.slot) st.slot = ev.slot;
     try { sessionStorage.setItem("ccmini.slot", RUN + st.slot); } catch (e) { /* no storage */ }
     st.repo = ev.repo || ""; draftConv = "";
@@ -319,7 +336,7 @@ function handle(ev) {
     title();
     return;
   }
-  if (ev.type === "ready") { replaying = false; useDraft(draftKey.startsWith("new:")); return; }
+  if (ev.type === "ready") { replaying = false; useDraft(draftKey.startsWith("new:")); backToSpot(); return; }
   if (ev.type !== "status") grew = performance.now();
   if (ev.seq) { if (ev.seq <= lastSeq) return; lastSeq = ev.seq; }
   if (!["draft", "status", "update", "copy", "models", "lang"].includes(ev.type)) dropDraft();
@@ -338,21 +355,53 @@ function connLabel(state) {  // status koneksi di footer (teksnya mengikuti baha
 // A reload stays in the conversation this tab was showing (parallel conversations), as long as the app is the same run.
 const RUN = TOKEN.slice(0, 8) + ":";
 try { const was = sessionStorage.getItem("ccmini.slot") || ""; if (was.startsWith(RUN)) st.slot = was.slice(RUN.length); } catch (e) { /* no storage */ }
+const LOST = () => t("Lost the connection to claude-code-mini — retrying…", "Koneksi ke claude-code-mini terputus — mencoba lagi…");
+let heard = 0, retryTimer = null, wakeTimer = null;  // heard: when the server last said something
 function connect() {
-  es = new EventSource("/events?t=" + encodeURIComponent(TOKEN) + (st.slot ? "&s=" + encodeURIComponent(st.slot) : ""));
-  es.onopen = () => { connLabel("connected"); if (!closed) { banner(""); st.stuck = ""; } };
+  clearTimeout(retryTimer);
+  const src = es = new EventSource("/events?t=" + encodeURIComponent(TOKEN) + (st.slot ? "&s=" + encodeURIComponent(st.slot) : ""));
+  heard = Date.now();
+  es.onopen = () => { heard = Date.now(); connLabel("connected"); if (!closed) { banner(""); st.stuck = ""; } };
   es.onerror = () => {
-    if (closed) return;
+    if (closed || src !== es) return;
     connLabel("lost");
-    banner(es.readyState === 2
-      ? t("Lost the connection to claude-code-mini and can't reconnect. If you restart claude-code-mini, open the new URL printed in the terminal.",
-        "Koneksi ke claude-code-mini terputus dan tidak bisa disambung lagi. Kalau claude-code-mini dijalankan ulang, buka URL baru yang dicetak di terminal.")
-      : t("Lost the connection to claude-code-mini — retrying…", "Koneksi ke claude-code-mini terputus — mencoba lagi…"), "err");
+    if (src.readyState !== 2) { banner(LOST(), "err"); return; }  // the browser tries again by itself
+    post("slots").then(r => {  // the browser gave up: is it still the same claude-code-mini?
+      if (closed || src !== es) return;
+      if (r.status !== 403) { banner(LOST(), "err"); retryTimer = setTimeout(reconnect, 3000); return; }
+      banner(t("Lost the connection to claude-code-mini and can't reconnect. If you restart claude-code-mini, open the new URL printed in the terminal.",
+        "Koneksi ke claude-code-mini terputus dan tidak bisa disambung lagi. Kalau claude-code-mini dijalankan ulang, buka URL baru yang dicetak di terminal."), "err");
+    });
   };
   es.onmessage = (e) => {
+    heard = Date.now();
     let ev;
     try { ev = JSON.parse(e.data); } catch (err) { return; }
+    if (ev.type === "ping") return;
     try { handle(ev); } catch (err) { console.error(err); }
   };
 }
+function reconnect() {
+  if (closed) return;
+  if (es) es.close();
+  connect();
+}
+// A phone whose screen was off, or that went from Wi-Fi to mobile data, often keeps a dead connection that never reports an
+// error: the page said "connected" and new answers never came. The server says something every 10 seconds (PING_EVERY),
+// so silence means the connection is gone.
+setInterval(() => {
+  if (closed || document.hidden || !es || es.readyState === 2 || Date.now() - heard < 25000) return;
+  connLabel("lost"); banner(LOST(), "err"); reconnect();
+}, 5000);
+function awake() {  // the page is looked at again, or the network is back: don't wait for the next check
+  if (closed || document.hidden || !es) return;
+  if (connState === "lost") { reconnect(); return; }
+  const last = heard;
+  post("alive");  // a living connection answers with a ping
+  clearTimeout(wakeTimer);
+  wakeTimer = setTimeout(() => { if (heard === last) reconnect(); }, 2000);
+}
+document.addEventListener("visibilitychange", awake);
+window.addEventListener("online", awake);
+window.addEventListener("pageshow", awake);
 

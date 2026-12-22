@@ -1374,7 +1374,19 @@ jangan dibagikan, dan jangan dipakai bersama `--yolo`. Nama host selain milik ko
 rebinding); tambahkan nama MagicDNS Tailscale dengan `--allow-host nama.tailnet.ts.net` kalau mau memakainya.
 
 Alamatnya juga ditampilkan sebagai kode QR untuk dipindai HP, di terminal (`CCMINI_NO_QR=1` menyembunyikannya) dan di
-menu **⋯ → Buka di ponsel**.
+menu **⋯ → Buka di ponsel**. Di komputernya sendiri, jendelanya tetap terbuka seperti biasa.
+
+Kalau halamannya tidak terbuka di HP: pastikan HP memakai Wi-Fi yang sama (atau Tailscale di HP menyala). Di Windows,
+saat pertama kali muncul pertanyaan firewall tentang Python, pilih **Izinkan** untuk jaringan privat.
+
+Yang berbeda di HP:
+
+- **Enter di keyboard layar** membuat baris baru; pesan dikirim dengan tombol panah.
+- **Layar mati atau pindah jaringan** tidak menghentikan Claude. Saat halamannya dibuka lagi, halaman menyambung sendiri
+  dan menampilkan yang terjadi sementara itu.
+- **Tombol mikrofon tidak tampil** di alamat `http://` dengan angka IP, karena browser hanya mengizinkan mikrofon di
+  `https` atau `localhost`. Pakai tombol mikrofon di keyboard HP.
+- **Notifikasi** saat halamannya tidak dibuka: atur dengan `/notify` (bagian 22), misalnya lewat aplikasi ntfy.
 
 ## 17. Update dan uninstall
 

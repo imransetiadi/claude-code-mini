@@ -10,6 +10,7 @@ import http.client
 import json
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -28,8 +29,8 @@ URL_RE = re.compile(r"http://127\.0\.0\.1:(\d+)/\?t=([\w-]+)")
 class Gui:
     """claude-code-mini --gui sebagai proses anak + klien SSE yang mencatat semua event."""
 
-    def __init__(self, app=None, environ=None, repo=True, **extra_env):  # app, environ: another installation (tests/install.py)
-        self.proc = subprocess.Popen((app or APP) + ([str(REPO)] if repo else []) + ["--model", "haiku", "--gui", "--no-browser", "--port", "0"],
+    def __init__(self, *args, app=None, environ=None, repo=True, **extra_env):  # app, environ: another installation (tests/install.py)
+        self.proc = subprocess.Popen((app or APP) + ([str(REPO)] if repo else []) + ["--model", "haiku", "--gui", "--no-browser", "--port", "0", *args],
                                      env=environ or env(CCMINI_LIMIT_WAIT="4", CCMINI_ON_LIMIT=None, **extra_env), stdin=subprocess.DEVNULL,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.out: list[str] = []
@@ -1037,7 +1038,7 @@ def test_backup():
         check("GB3 --restore without an answer changes nothing", code == 1 and "Nothing was changed" in out and not (new / ".claude").exists(), out[-900:])
         code, out = run(new, "--restore", str(zipped), "--map", f"{REPO}={moved}", say="y\n")
         check("GB4 --restore puts it back under the new folder", code == 0 and "1 conversations restored" in out, out[-900:])
-        g = Gui([*APP, str(moved)], env(CCMINI_LANG="en", **{home: str(new)}), repo=False)
+        g = Gui(app=[*APP, str(moved)], environ=env(CCMINI_LANG="en", **{home: str(new)}), repo=False)
         items = g.api("sessions", {}).get("items", [])
         check("GB5 the new computer lists it", len(items) == 1 and "first-answer" in items[0]["title"], json.dumps(items)[:600])
         n = g.mark()
@@ -1055,6 +1056,34 @@ def test_backup():
     finally:
         if g is not None and g.proc.poll() is None:
             g.proc.kill()
+
+
+def test_host():
+    """--host <address>: the page opens on that address and, for the window on this computer, on 127.0.0.1 too."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:  # this computer's own address (nothing is sent)
+        try:
+            s.connect(("10.255.255.255", 1))
+        except OSError:
+            print("     (GH1-GH3 skipped: no network address)", flush=True)
+            return
+        ip = s.getsockname()[0]
+    g = None
+    try:
+        g = Gui("--host", ip, CCMINI_LANG="en", CCMINI_NO_QR="1")
+        check("GH1 --host: the address for this computer opens (127.0.0.1)", g.request("GET", "/?t=" + g.token)[0] == 200)
+        conn = http.client.HTTPConnection(ip, g.port, timeout=30)
+        conn.request("GET", "/?t=" + g.token)
+        check("GH2 --host: the address for the phone opens on the same port", conn.getresponse().status == 200)
+        conn.close()
+    except Exception as e:
+        check("GH1 --host (exception)", False, str(e)[-600:])
+    finally:
+        if g is not None and g.proc.poll() is None:
+            g.proc.kill()
+    r = subprocess.run(APP + [str(REPO), "--gui", "--no-browser", "--host", "203.0.113.7"], env=env(CCMINI_LANG="en"), stdin=subprocess.DEVNULL,
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+    text = " ".join(r.stdout.decode("utf-8", "replace").split())
+    check("GH3 --host with somebody else's address names this computer's own", r.returncode == 1 and "doesn't have that address" in text and ip in text, text[-300:])
 
 
 def test_ctrl_c():
@@ -1099,6 +1128,7 @@ def main():
         test_stopped_conversation()
         test_english()
         test_backup()
+        test_host()
         test_ctrl_c()
     finally:
         fake.terminate()

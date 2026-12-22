@@ -13,7 +13,7 @@ function switchSlot(id) {
   input.value = drafts[id] || ""; autosize();
   connect(); renderRunning(); loadSessions(); loadPrompts(); loadActions();
   chg.git = ""; chg.hasTurn = false; if (chgOpen()) loadChanges();
-  input.focus({ preventScroll: true });
+  backToBox();
 }
 function slotState(x) {
   const wt = x.worktree ? " · worktree " + x.worktree : x.folder ? " · " + x.folder : "";

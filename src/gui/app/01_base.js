@@ -103,10 +103,11 @@ const IMG_MARK = / \((?:gambar|image)\)$/;  // "- path (image)" in the attachmen
 
 if (location.search) history.replaceState(null, "", location.pathname);  // token tidak terlihat di address bar
 
-function post(action, body) {
-  return fetch("/api/" + action, { method: "POST", headers: { "Content-Type": "application/json", "X-CCMini-Token": TOKEN },
+function post(action, body, seconds) {  // seconds: give up when there is no answer by then
+  const signal = seconds && window.AbortSignal && window.AbortSignal.timeout ? window.AbortSignal.timeout(seconds * 1000) : undefined;
+  return fetch("/api/" + action, { method: "POST", signal, headers: { "Content-Type": "application/json", "X-CCMini-Token": TOKEN },
     body: JSON.stringify(Object.assign({ slot: st.slot }, body || {})) })
-    .then(r => r.json().catch(() => ({})).then(j => r.ok ? j : Object.assign({ ok: false, failed: true, error: t("rejected (", "ditolak (") + r.status + ")" }, j)))
+    .then(r => r.json().catch(() => ({})).then(j => r.ok ? j : Object.assign({ ok: false, failed: true, status: r.status, error: t("rejected (", "ditolak (") + r.status + ")" }, j)))
     .catch(() => ({ ok: false, failed: true, error: t("not connected to claude-code-mini", "tidak tersambung ke claude-code-mini") }));
 }
 function refusal(r) {  // why the server did not take a message ("" = it did): not reachable, or refused (e.g. --budget used up)
@@ -125,3 +126,7 @@ function mk(tag, cls, text) {
   if (text != null) e.textContent = text;
   return e;
 }
+// Back to the message box after a click somewhere else, ready to type. Not on a touch screen: there it opens the keyboard
+// over what the tap was about to show.
+const touch = () => window.matchMedia("(pointer: coarse)").matches;
+function backToBox() { if (!touch()) input.focus({ preventScroll: true }); }

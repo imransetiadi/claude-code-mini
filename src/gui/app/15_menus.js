@@ -37,7 +37,7 @@ $("actbtn").onclick = (e) => {
     const b = mk("button"); b.setAttribute("role", "menuitem");
     const nm = mk("span"); nm.innerHTML = icon("play"); nm.appendChild(document.createTextNode(" " + a.name));
     b.appendChild(nm); b.appendChild(mk("small", null, a.command));
-    b.onclick = () => { closeActMenu(false); input.focus(); sendCmd("/run " + (i + 1)); };
+    b.onclick = () => { closeActMenu(false); backToBox(); sendCmd("/run " + (i + 1)); };
     m.appendChild(b);
   });
   m.appendChild(mk("div", "menu-note", t("From ", "Dari ") + (actItems[0] && actItems[0].source || t("the actions file", "file aksi"))

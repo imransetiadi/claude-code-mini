@@ -314,7 +314,7 @@ def test_gui_update():
     site = FakeGitHub()
     site.publish("99.0.0", newer[b"99.0.0"])
     e2e.make_repo()
-    g = Gui([str(LAUNCHER)], inst_env(CCMINI_GITHUB=site.url, CCMINI_LANG="en", ANTHROPIC_API_KEY=KEY_OK))
+    g = Gui(app=[str(LAUNCHER)], environ=inst_env(CCMINI_GITHUB=site.url, CCMINI_LANG="en", ANTHROPIC_API_KEY=KEY_OK))
 
     def update(op="status", **body):
         try:

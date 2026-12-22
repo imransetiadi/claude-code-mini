@@ -1,3 +1,7 @@
+PING_EVERY = 10  # seconds between signs of life on a quiet event stream. A phone that slept, or changed networks, keeps a
+#                 dead connection that never reports an error: the page notices the silence and connects again (gui/app/09_events.js)
+
+
 def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | None = None,
                   extra_hosts: set[str] | None = None, any_ip: bool = False) -> Any:
     from starlette.applications import Starlette
@@ -92,9 +96,9 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
                 yield sse({"type": "ready"})  # akhir putar ulang: mulai dari sini event adalah kejadian baru
                 while True:
                     try:
-                        ev = await asyncio.wait_for(q.get(), 15)
-                    except asyncio.TimeoutError:
-                        yield ": ping\n\n"
+                        ev = await asyncio.wait_for(q.get(), PING_EVERY)
+                    except asyncio.TimeoutError:  # an event, not an SSE comment: the page must see it (PING_EVERY)
+                        yield sse({"type": "ping"})
                         continue
                     if ev is None:
                         break
@@ -190,8 +194,10 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
 
 async def start_web_server(make_app: Any, port: int, host: str = "127.0.0.1", patience: float = 0) -> tuple[Any, asyncio.Task, int]:
     """Jalankan uvicorn di event loop ini, di host (bawaan 127.0.0.1). Kalau port terpakai, coba port berikutnya.
-    make_app(port) membuat aplikasinya setelah port-nya pasti. patience: seconds to wait for `port` itself first (after a
-    restart the old process may still hold it, and the open page only knows that address)."""
+    make_app(port) membuat aplikasinya setelah port-nya pasti. With --host <address> or tailscale the server also listens
+    on 127.0.0.1, on the same port: the window on this computer and the first URL in the terminal use that address.
+    patience: seconds to wait for `port` itself first (after a restart the old process may still hold it, and the open
+    page only knows that address)."""
     import socket
 
     import uvicorn
@@ -204,37 +210,49 @@ async def start_web_server(make_app: Any, port: int, host: str = "127.0.0.1", pa
         def capture_signals(self) -> Any:
             yield
 
-    def bound(cand: int) -> Any:
-        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        if not WINDOWS:  # di Windows SO_REUSEADDR malah membolehkan dua proses memakai port yang sama
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        try:
-            s.bind((host, cand))
-        except OSError:
-            s.close()
-            return None
-        return s
+    hosts = [host] if host in ("127.0.0.1", "0.0.0.0") else [host, "127.0.0.1"]
 
-    until, sock = time.monotonic() + patience, None
-    while patience and (sock := bound(port)) is None and time.monotonic() < until:
+    def bound(cand: int) -> list[Any]:
+        """A socket on every address, all on one port; [] when that port is taken."""
+        socks: list[Any] = []
+        try:
+            for h in hosts:
+                s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                socks.append(s)
+                if not WINDOWS:  # di Windows SO_REUSEADDR malah membolehkan dua proses memakai port yang sama
+                    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                s.bind((h, socks[0].getsockname()[1] if len(socks) > 1 else cand))
+            return socks
+        except OSError as e:
+            for s in socks:
+                s.close()
+            if isinstance(e, socket.gaierror) or e.errno in (errno.EADDRNOTAVAIL, 10049):  # 10049: the same on Windows
+                own = ", ".join(local_ips()) or "-"
+                raise SystemExit(T(f"--host {host}: this computer doesn't have that address. Its addresses: {own}",
+                                   f"--host {host}: komputer ini tidak punya alamat itu. Alamatnya: {own}")) from None
+            return []
+
+    until, socks = time.monotonic() + patience, []
+    while patience and not (socks := bound(port)) and time.monotonic() < until:
         await asyncio.sleep(0.25)
-    for cand in [port, *range(port + 1, min(port + 20, 65536)), 0] if port else [0]:  # ports stop at 65535
-        sock = sock or bound(cand)
-        if sock is not None:
+    for cand in [port, *range(port + 1, min(port + 20, 65536)), 0] if port else [0] * 5:  # ports stop at 65535
+        socks = socks or bound(cand)
+        if socks:
             break
-    if sock is None:
+    if not socks:
         raise OSError(T("no free port for the GUI", "tidak ada port kosong untuk GUI"))
-    config = uvicorn.Config(make_app(sock.getsockname()[1]), log_level="warning", access_log=False, lifespan="off", timeout_graceful_shutdown=1,
+    port = socks[0].getsockname()[1]
+    config = uvicorn.Config(make_app(port), log_level="warning", access_log=False, lifespan="off", timeout_graceful_shutdown=1,
                             server_header=False)
     server = QuietServer(config)
-    task = asyncio.ensure_future(server.serve(sockets=[sock]))
+    task = asyncio.ensure_future(server.serve(sockets=socks))
     for _ in range(200):
         if server.started or task.done():
             break
         await asyncio.sleep(0.05)
     if task.done():
         task.result()  # lempar error start-nya
-    return server, task, sock.getsockname()[1]
+    return server, task, port
 
 
 def open_browser(url: str) -> bool:
@@ -521,6 +539,10 @@ class GuiApp:
             return await self.update.api(str(body.get("op") or ""), body)
         if action == "backup":  # menu "Back up and restore"
             return await gui_backup_api(self, body)
+        if action == "alive":  # a phone that woke up asks for a sign of life on its event stream (see PING_EVERY)
+            for q in list(self.get(body.get("slot")).hub.clients):
+                q.put_nowait({"type": "ping"})
+            return {"ok": True}
         if action == "lang":  # one language for the whole app: every conversation tab switches together
             code = lang_code(body.get("lang"))
             if code is None:
