@@ -1062,6 +1062,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             if turn_cost > 0 or msg.duration_ms >= 1000:  # mis. /compact: ada biaya/waktu -> tetap tampilkan
                 console.print(T("[green]✓ Done[/]", "[green]✓ Selesai[/]") + f"[dim]  ·  {stats}[/]")
             return  # jawaban seketika (/goal status, dll): tanpa "✓ Selesai · 0 langkah"
+        failed = limited = False
         if self.interrupted and self.perm_unanswerable:
             console.print(T("[yellow]⏹ Turn stopped: a permission couldn't be asked (no terminal)[/]",
                             "[yellow]⏹ Giliran dihentikan: ada izin yang tidak bisa ditanyakan (tanpa terminal)[/]"), end="")
@@ -1077,12 +1078,9 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             console.print(T(f"[red]✗ Stopped: budget limit ${self.args.budget} reached.[/]",
                             f"[red]✗ Berhenti: batas budget ${self.args.budget} tercapai.[/]"))
         elif msg.is_error or msg.subtype != "success":
-            limited = self.note_limit(msg)
+            failed, limited = True, self.note_limit(msg)
             console.print(T(f"[red]✗ Stopped ({'hit a usage limit' if limited else stop_word(msg)})[/]",
-                            f"[red]✗ Berhenti ({'kena limit' if limited else stop_word(msg)})[/]"))
-            if msg.result and not (self.api_error and msg.result.strip() == self.api_error[1].strip()):
-                console.print(f"[red]{rich_escape(clip(msg.result, 500))}[/]")
-            self.show_next_step(msg, limited)
+                            f"[red]✗ Berhenti ({'kena limit' if limited else stop_word(msg)})[/]"), end="")
         elif g and self.turn_capped:
             console.print(T("[yellow]⏹ Turn force-ended — goal paused[/]", "[yellow]⏹ Giliran diakhiri paksa — goal dijeda[/]"), end="")
         else:
@@ -1092,6 +1090,10 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
                 self.show_text(msg.result)
             console.print(T("[green]✓ Done[/]", "[green]✓ Selesai[/]"), end="")
         console.print(f"[dim]  ·  {stats}[/]")
+        if failed:
+            if msg.result and not (self.api_error and msg.result.strip() == self.api_error[1].strip()):
+                console.print(f"[red]{rich_escape(clip(msg.result, 500))}[/]")
+            self.show_next_step(msg, limited)
         self.bell()
         n = len(self.running_bg())
         if n:

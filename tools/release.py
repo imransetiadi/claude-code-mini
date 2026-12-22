@@ -114,6 +114,9 @@ def main() -> None:
         if os.environ.get("GITHUB_ACTIONS"):
             print(f"::error title=Nothing was released::{e}")
         sys.exit(1)
+    except RuntimeError as e:  # GitHub refused or didn't answer; `gh` removes a release that it couldn't finish
+        say(f"GitHub returned an error: {e}\n\nCheck the list of releases; when the version isn't there, run this again.")
+        sys.exit(1)
 
 
 if __name__ == "__main__":

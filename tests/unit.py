@@ -2553,7 +2553,7 @@ if ng.WINDOWS:  # the folder dialog at 125%, 150%, … scaling
 
 print("\nFAILS (real Windows test of 1.6.0):", fails[nfails:] or "none")
 
-# ---------------------------------------------------------------- 1.7.0: the release button, --update, limits, API errors
+# ---------------------------------------------------------------- 1.6.2: the release button, --update, limits, API errors
 nfails = len(fails)
 import http.server as _hs, json as _js, threading as _th, types as _ty, urllib.error as _ue, urllib.request as _ur
 
@@ -2562,12 +2562,13 @@ _rspec = importlib.util.spec_from_file_location("ccm_release", str(Path(__file__
 rel = importlib.util.module_from_spec(_rspec); _rspec.loader.exec_module(rel)
 _RELV = f"v{rel.release_notes.script_version()}"
 _green = {"status": "completed", "conclusion": "success", "html_url": "https://run/1"}
-def _release(ref="refs/heads/main", tags=(), runs=(_green,), files_ok=True):
+def _release(ref="refs/heads/main", tags=(), runs=(_green,), files_ok=True, refused=""):
     """rel.main() with this state on GitHub: (exit code, the calls that publish something, output, seconds waited).
     runs: the newest test run at each look (None: there is none yet); the last one stays."""
     calls, clock, looks = [], [0.0], list(runs)
     def gh(*a, stdin=None):
         if a[0] == "release":
+            if refused: raise RuntimeError(refused)
             calls.append((a, stdin)); return "https://github.com/o/r/releases/tag/x\n"
         if "matching-refs" in a[1]: return _js.dumps([{"ref": f"refs/tags/{t}"} for t in tags])
         assert "head_sha=abc123" in a[1], a
@@ -2610,6 +2611,8 @@ check("RL5 tests that never start or never end: it gives up and publishes nothin
       and "haven't run" in _n1[2] and "not finished" in _n2[2] and _n1[3] < 300 and _n2[3] < 45 * 60, repr((_n1, _n2)))
 _c, _calls, _t, _ = _release(ref=f"refs/tags/{_RELV}", tags=(_RELV,), runs=(None,))
 check("RL6 a pushed tag still releases that tag, without making a new one", _c == 0 and "--verify-tag" in _calls[0][0] and "--target" not in _calls[0][0], repr(_calls)[:300])
+_c, _calls, _t, _ = _release(refused="gh release create: HTTP 403")
+check("RL8 GitHub refuses the release itself: its reason is on the run's page, not only a traceback in the log", _c == 1 and "HTTP 403" in _t and "run this again" in _t, _t)
 _why = ""
 try: rel.check_files("v0.0.1")
 except rel.Refused as e: _why = str(e)
@@ -2847,7 +2850,7 @@ def _failed_turn(text, kind="unknown", auto=False, before=None):
     return u, capture(lambda: (u.render(m), u.on_result(result(1, is_error=True, text=f"API Error: {text}"))))
 _u8, _out = _failed_turn("403 Your API key does not have permission to use the specified resource.", "authentication_failed")
 check("AE4 the error is one line with the way out under it, not repeated as Claude's answer", _out.count("does not have permission") == 1
-      and "⚠ Error dari API: 403" in _out and "→ " in _out, _out)
+      and "⚠ Error dari API: 403" in _out and [x[:2] for x in _out.strip().splitlines()][-2:] == ["✗ ", "→ "] and " · " in _out.strip().splitlines()[-2], _out)
 check("AE5 --output-format json: \"error\" has the reason", "does not have permission" in ng.json_error_reason(_u8, 1), ng.json_error_reason(_u8, 1))
 _u9, _out = _failed_turn("400 Your credit balance is too low", "billing_error", auto=True)
 _u9b = mkui(); _u9b.api_error = ("billing_error", "old"); _u9b.begin_auto_turn()
@@ -2855,6 +2858,9 @@ check("AE6 the same when Claude was working on its own, and an old error isn't b
 _lim = _failed_turn(f"400 {_own}")[1]
 check("AE7 a spending limit: when it resets isn't a guess, and where to raise it", "spend-limits" in _lim and "kena limit" in _lim, _lim)
 
-print("\nFAILS (1.7.0):", fails[nfails:] or "none")
+check("AE8 the wait until next month is given in days, a shorter one as before", ng.fmt_dur(9 * 86400 + 14 * 3600 + 90) == "9 hari 14j"
+      and ng.fmt_dur(47 * 3600) == "47j 00m" and ng.fmt_dur(58) == "58s", ng.fmt_dur(9 * 86400))
+
+print("\nFAILS (1.6.2):", fails[nfails:] or "none")
 
 sys.exit(1 if fails else 0)

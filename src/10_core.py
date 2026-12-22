@@ -862,6 +862,8 @@ def fmt_dur(sec: float) -> str:
         return f"{sec}s"
     if sec < 3600:
         return f"{sec // 60}m {sec % 60:02d}s"
+    if sec >= 48 * 3600:  # until a monthly limit resets
+        return T(f"{sec // 86400}d {sec % 86400 // 3600}h", f"{sec // 86400} hari {sec % 86400 // 3600}j")
     return T(f"{sec // 3600}h {sec % 3600 // 60:02d}m", f"{sec // 3600}j {sec % 3600 // 60:02d}m")
 
 
