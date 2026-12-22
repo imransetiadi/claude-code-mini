@@ -9,6 +9,24 @@ To release: bump `VERSION` in `src/00_bootstrap.py`, add a section here, run `py
 **Run workflow** at [Actions > release](https://github.com/imransetiadi/claude-code-mini/actions/workflows/release.yml).
 It checks that everything is in place and publishes the release with this section as its notes.
 
+## [1.8.1] - 2026-12-22
+
+Fixes from a second round of testing: on Macs with an Apple and with an Intel processor, and in Chrome on an Android emulator
+with its own on-screen keyboard.
+
+### Fixed
+
+- **On a phone, what you type into a question or permission card stays in view** when the keyboard opens. An own answer to the
+  first of several questions was pushed off the screen.
+- **No empty boxes in the list of permission modes on Android**, whose fonts don't have the ⏵⏵ sign.
+- **Installing on a Mac with an Intel processor.** One library no longer has a ready-made package for those Macs, so the
+  installation compiled it: over ten minutes without a word, and impossible without a Rust compiler. Now it takes the newest
+  version that is ready-made.
+- **`--host 0.0.0.0` on a Mac no longer makes macOS ask "Allow Python to find devices on local networks?"**. The app never
+  looks for devices; it only looked up the Mac's own address in a way that counts as that.
+- **Error messages on a phone are a readable card below the top bar.** They were half as wide as the screen, up to six lines
+  high, and covered the buttons of a permission card. Longer notices use the full width too.
+
 ## [1.8.0] - 2026-12-22
 
 The GUI shows what Claude is doing in plain words, and the pages you see most (the conversation, the history, the start page)
@@ -43,8 +61,8 @@ were redone after using them for whole tasks on a computer and on a phone-sized 
 ## [1.7.0] - 2026-12-22
 
 Safer updates, an update button, backups that also move you to another computer, and formulas and diagrams without internet.
-Plus the fixes from a test on phones and on a Mac: Chrome on an Android emulator with its own on-screen keyboard, Safari in
-the iPhone Simulator, and Safari and Terminal on macOS.
+Plus the fixes from a test on phones and on a Mac: Chrome on an Android emulator with its own on-screen keyboard, Safari and
+Terminal on macOS, and how the page looks in Safari in the iPhone Simulator.
 
 ### Added
 
@@ -73,7 +91,7 @@ the iPhone Simulator, and Safari and Terminal on macOS.
   address in the terminal, pointed to `127.0.0.1`, where nothing was listening. An address that isn't this computer's is now
   named as such, with the right ones, instead of "no free port".
 - **New answers after the phone's screen was off.** The page kept saying "connected" on a connection that was long dead and
-  showed nothing new until it was reloaded. Now it connects again within about two seconds after you come back, or after a
+  showed nothing new until it was reloaded. Now it connects again within a few seconds after you come back, or after a
   change from Wi-Fi to mobile data, and you stay at the place where you were reading.
 - **The message box stays above the on-screen keyboard**, with the top bar and the conversation still in view.
 - **Enter on an on-screen keyboard starts a new line**, because there is no Shift+Enter there. The arrow button sends.

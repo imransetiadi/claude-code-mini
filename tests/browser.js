@@ -413,6 +413,7 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
   app.port = String(line.port);
   await page.goto(app.href);
   await page.locator("#conn", { hasText: "connected" }).waitFor({ timeout: 30000 });
+  const inView = (field) => field.evaluate((e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; });
   const focused = () => page.evaluate(() => document.activeElement.id || document.activeElement.tagName);
   await check("B24 phone: answering a permission doesn't bring up the keyboard", async () => {
     await box().fill("[[sh:echo four > from-phone.txt]]");
@@ -443,21 +444,35 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
     await page.setViewportSize({ width: full.width, height: 260 });  // a phone on its side has even less
     await page.locator("html.kb").waitFor({ timeout: 5000 });
     const reason = page.locator(".ask:not(.done) .reason input");
-    await reason.fill("not on the phone");
     same(await page.locator(".composer").isVisible(), false, "message box shown");
-    const at = await reason.evaluate((e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; });
-    same(at, true, "reason field in view");
+    await page.waitForTimeout(300);
+    same(await inView(reason), true, "reason field in view");
+    await reason.fill("not on the phone");
     await page.locator(".ask:not(.done) .reason button").tap();
     await page.locator(".ask.done .answer", { hasText: "not on the phone" }).waitFor({ timeout: 30000 });
     await page.setViewportSize(full);
     await idle();
     await box().fill("one\ntwo");
   });
-  await check("B26 phone: fields are large enough that iPhones don't zoom in", async () => {
+  await check("B25c phone: an own answer to the first of two questions stays in view when the keyboard opens", async () => {
+    const full = page.viewportSize();
+    await box().fill("[[ask:Which colour?|Blue|Green||*Which sizes?|Small|Medium|Large|Huge]]");
+    await page.locator("#send").tap();
+    const own = page.locator(".ask.questions:not(.done) .other").first();
+    await own.tap({ timeout: 60000 });
+    await page.setViewportSize({ width: full.width, height: 380 });
+    await page.waitForTimeout(300);
+    same(await inView(own), true, "field in view");
+    await page.setViewportSize(full);
+    await page.locator(".ask.questions:not(.done) .qactions button").nth(1).tap();
+    await idle();
+    await box().fill("one\ntwo");
+  });
+  await check("B29 phone: fields are large enough that iPhones don't zoom in", async () => {
     const small = await page.evaluate(() => [...document.querySelectorAll("input:not([type=file]), select, textarea")].filter(x => parseFloat(getComputedStyle(x).fontSize) < 16).map(x => x.id));
     same(small, [], "fields with small letters");
   });
-  await check("B27 phone: after the screen was off, what Claude wrote in the meantime appears, and unsent text stays", async () => {
+  await check("B30 phone: after the screen was off, what Claude wrote in the meantime appears, and unsent text stays", async () => {
     line.sleep();
     const r = await fetch("http://127.0.0.1:" + new URL(url).port + "/api/send", { method: "POST", body: JSON.stringify({ text: "[[say:written while asleep]]" }),
       headers: { "Content-Type": "application/json", "X-CCMini-Token": new URL(url).searchParams.get("t") } });
@@ -473,6 +488,22 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
     await page.locator("#mic").tap();
     await page.waitForFunction(() => document.getElementById("input").value.includes("file"));
     same(await box().inputValue(), "open the file", "message box");
+  });
+  await check("B31 phone: an error is a readable card at the top, not a narrow egg over the buttons", async () => {
+    await page.route("**/api/send", (r) => r.abort());
+    await box().fill("does not arrive");
+    await page.locator("#send").tap();
+    const err = page.locator("#errtoast");
+    await err.waitFor({ timeout: 20000 });
+    const at = await err.boundingBox(), wide = page.viewportSize();
+    if (at.x < 0 || at.x + at.width > wide.width) throw new Error("sticks out: " + JSON.stringify(at));
+    if (at.width < wide.width * 0.7 || at.height > 100) throw new Error("too narrow: " + JSON.stringify(at));
+    if (at.y + at.height > wide.height / 2) throw new Error("covers the lower half: " + JSON.stringify(at));
+    same(await box().inputValue(), "does not arrive", "message box");
+    await page.locator("#errclose").tap();
+    same(await err.isVisible(), false, "error shown after closing it");
+    await page.unroute("**/api/send");
+    await box().fill("");
   });
   line.close(); page = desktop;
   await check("B21 no script errors or blocked resources along the way", async () => { same(errors, [], "errors"); });

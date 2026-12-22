@@ -793,7 +793,9 @@ def install_deps() -> bool:
         for left in (VENV_DIR / "Lib" / "site-packages").glob("~*"):
             shutil.rmtree(left, ignore_errors=True)
     print(T(f"→ Installing {', '.join(REQUIREMENTS)} …", f"→ Memasang {', '.join(REQUIREMENTS)} …"), flush=True)
-    r = subprocess.run([str(VENV_PY), "-m", "pip", "install", "-q", "--disable-pip-version-check", "-U",
+    # --prefer-binary: cryptography (a library of the SDK) has no ready-made package for Intel Macs since version 49. Without
+    # this, pip builds the newest one there: a compiler and Rust needed, and over ten minutes without a word.
+    r = subprocess.run([str(VENV_PY), "-m", "pip", "install", "-q", "--disable-pip-version-check", "--prefer-binary", "-U",
                         *REQUIREMENTS])
     if r.returncode != 0:
         print(T("✗ pip install failed (see the messages above). Check your internet connection / proxy and try again.",
@@ -1039,7 +1041,7 @@ def setup() -> None:
 
 # Versi rilis (GitHub Releases, tag vX.Y.Z, CHANGELOG.md). Dinaikkan saat rilis; workflow release memastikan tag dan
 # angka ini sama. --update dan pemberitahuan versi baru hanya melihat rilis (02_update.py).
-VERSION = "1.8.0"
+VERSION = "1.8.1"
 GITHUB_REPO = "imransetiadi/claude-code-mini"
 UPDATE_FILE = DATA_DIR / "update-check.json"
 
@@ -1702,7 +1704,7 @@ def pip_exact(info: dict[str, str]) -> bool:
     if not want:
         return True
     print(T(f"→ Installing {', '.join(want)} …", f"→ Memasang {', '.join(want)} …"), flush=True)
-    return subprocess.run([str(VENV_PY), "-m", "pip", "install", "-q", "--disable-pip-version-check", *want]).returncode == 0
+    return subprocess.run([str(VENV_PY), "-m", "pip", "install", "-q", "--disable-pip-version-check", "--prefer-binary", *want]).returncode == 0
 
 
 def rollback(version: str = "") -> None:
@@ -14461,7 +14463,8 @@ iframe.pdfview { display: block; width: 100%; height: calc(100vh - 208px); min-h
 /* Body 5: 14/20 medium */
 .toast { position: fixed; left: 50%; bottom: 160px; transform: translate(-50%, 8px); z-index: 50; pointer-events: none;
   background: var(--panel); color: var(--text); border: 1px solid var(--border2); box-shadow: var(--shadow);
-  padding: 8px 16px; border-radius: 9999px; font: 500 14px/20px var(--sans); opacity: 0; transition: opacity var(--t-ui), transform var(--t-move); }
+  width: max-content; max-width: min(640px, 92vw);  /* without a width, "left: 50%" leaves it half the screen: an egg on a phone */
+  padding: 8px 16px; border-radius: 24px; font: 500 14px/20px var(--sans); opacity: 0; transition: opacity var(--t-ui), transform var(--t-move); }
 .toast.on { opacity: 1; transform: translate(-50%, 0); }
 /* sidebar riwayat obrolan: lebarnya berganti tanpa animasi (tidak menganimasikan width), isinya masuk dengan fade + geser */
 #body { flex: 1; display: flex; min-height: 0; }
@@ -14907,7 +14910,7 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
 .toast { display: inline-flex; align-items: center; gap: 8px; transition: opacity 200ms var(--ease), transform 200ms var(--ease); }
 .toast.on { transition-duration: 300ms, 500ms; }
 .toast .ic { color: var(--ok); }
-#errtoast { pointer-events: auto; border-color: var(--err); bottom: 216px; padding-right: 4px; max-width: min(640px, 92vw); white-space: normal; }
+#errtoast { pointer-events: auto; border-color: var(--err); bottom: 216px; padding-right: 4px; }
 #errtoast .ic { color: var(--err); }
 #errtoast .iconbtn { width: 32px; height: 32px; }
 /* dashboard biaya: angka utama, kolom harian (satu seri, tanpa legenda), rincian model & proyek, tabel */
@@ -15313,6 +15316,11 @@ footer { padding: 8px 0 0; } .hintkeys { padding: 8px 0 0; } .rows { padding: 0 
   /* the two buttons left of and in the middle of the top bar are as large as their neighbours */
   #sidetoggle, header .actions #gitbtn { width: 40px; height: 40px; }
 }
+/* on a phone an error waits below the top bar: above the message box it covered the buttons of a permission card */
+@media (pointer: coarse) and (max-width: 640px) {
+  #errtoast { top: 88px; bottom: auto; }
+  #errtoast .iconbtn { width: 40px; height: 40px; }
+}
 @media (hover: none) { #stop kbd, .chg-hint, .setpanel .menu-note { display: none; } }  /* keyboard hints without a keyboard */
 /* the on-screen keyboard is open (11_message_box.js, fitKeyboard): the page is as high as what is visible above it, and the settings
    line makes room for the conversation */
@@ -15583,6 +15591,8 @@ if (window.ResizeObserver) {
   const ro = new ResizeObserver(() => {
     grew = performance.now();
     if (performance.now() - readerActs < 400) { stuck = atBottom(); return; }  // the reader opened something: leave the view where it is
+    const field = document.activeElement;  // on a phone: what is being typed into a card stays in view when the keyboard opens
+    if (touch() && chat.contains(field) && field.matches("input, textarea")) { field.scrollIntoView({ block: "center", behavior: "instant" }); return; }
     if (stuck && !chat.querySelector(":scope > .empty")) jump();
   });
   ro.observe(chat); ro.observe(main);
@@ -17454,7 +17464,8 @@ function selects() {
   if (st.mode && !want.includes(st.mode)) want.push(st.mode);
   if (m.dataset.sig !== want.join()) {
     m.textContent = "";
-    want.forEach(k => { const o = mk("option", null, st.modes[k] || k); o.value = k; m.appendChild(o); });
+    const plain = (name) => touch() ? name.replace(/^[^\p{L}\p{N}]+/u, "") : name;  // Android has no ⏵ in its fonts: two empty boxes
+    want.forEach(k => { const o = mk("option", null, plain(st.modes[k] || k)); o.value = k; m.appendChild(o); });
     m.dataset.sig = want.join();
   }
   m.value = st.mode;
@@ -20613,13 +20624,19 @@ def local_ips() -> list[str]:
     """IPv4 komputer ini yang bisa dihubungi perangkat lain (bukan loopback)."""
     import socket
     ips: list[str] = []
+    mac = sys.platform == "darwin"
     with contextlib.suppress(OSError):  # IP keluar utama (tidak ada paket yang benar-benar dikirim)
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("10.255.255.255", 1))
+            s.connect(("192.0.2.1" if mac else "10.255.255.255", 1))
             ips.append(s.getsockname()[0])
-    with contextlib.suppress(OSError):
-        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            ips.append(str(info[4][0]))
+    if mac:  # looking up the computer's own name makes macOS ask "Allow Python to find devices on local networks?"
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            r = subprocess.run(["/sbin/ifconfig"], capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL)
+            ips += re.findall(r"^\s+inet (?!169\.254\.)(\d+\.\d+\.\d+\.\d+) ", r.stdout, re.M)
+    else:
+        with contextlib.suppress(OSError):
+            for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+                ips.append(str(info[4][0]))
     ts = tailscale_ip()
     if ts:
         ips.append(ts)

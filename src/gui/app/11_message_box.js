@@ -136,7 +136,8 @@ function selects() {
   if (st.mode && !want.includes(st.mode)) want.push(st.mode);
   if (m.dataset.sig !== want.join()) {
     m.textContent = "";
-    want.forEach(k => { const o = mk("option", null, st.modes[k] || k); o.value = k; m.appendChild(o); });
+    const plain = (name) => touch() ? name.replace(/^[^\p{L}\p{N}]+/u, "") : name;  // Android has no ⏵ in its fonts: two empty boxes
+    want.forEach(k => { const o = mk("option", null, plain(st.modes[k] || k)); o.value = k; m.appendChild(o); });
     m.dataset.sig = want.join();
   }
   m.value = st.mode;

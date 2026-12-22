@@ -637,13 +637,19 @@ def local_ips() -> list[str]:
     """IPv4 komputer ini yang bisa dihubungi perangkat lain (bukan loopback)."""
     import socket
     ips: list[str] = []
+    mac = sys.platform == "darwin"
     with contextlib.suppress(OSError):  # IP keluar utama (tidak ada paket yang benar-benar dikirim)
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("10.255.255.255", 1))
+            s.connect(("192.0.2.1" if mac else "10.255.255.255", 1))
             ips.append(s.getsockname()[0])
-    with contextlib.suppress(OSError):
-        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            ips.append(str(info[4][0]))
+    if mac:  # looking up the computer's own name makes macOS ask "Allow Python to find devices on local networks?"
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            r = subprocess.run(["/sbin/ifconfig"], capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL)
+            ips += re.findall(r"^\s+inet (?!169\.254\.)(\d+\.\d+\.\d+\.\d+) ", r.stdout, re.M)
+    else:
+        with contextlib.suppress(OSError):
+            for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+                ips.append(str(info[4][0]))
     ts = tailscale_ip()
     if ts:
         ips.append(ts)
