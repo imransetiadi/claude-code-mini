@@ -354,6 +354,8 @@ def _texts_spinner() -> None:
                   "AskUserQuestion": T("Question", "Pertanyaan")}
 
 
+RETRY_NOTE_FROM = 3  # attempt to reach the API again from which a line is printed (about 4 seconds; earlier = a blip)
+RETRY_CALL = 10.0  # seconds a new attempt may take before the status line stops calling it an attempt
 MAX_TASK_LINES = 4  # baris tugas background yang tampil live di bawah prompt / spinner
 TERMINAL_STATUSES = {"completed", "failed", "stopped", "killed"}
 PROMPT_TEXT = "\x1b[1;36m› \x1b[0m"

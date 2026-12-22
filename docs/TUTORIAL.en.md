@@ -607,6 +607,7 @@ in NORMAL, or Ctrl+C, stops Claude as usual.
 | `✗ Stopped: budget limit $5 reached.` | the `--budget` limit was reached |
 | `✗ Stopped: The $5 limit for today is used up …` | a `/budget` limit was reached during the turn (section 22) |
 | `✗ Stopped (…)` | the turn ended with an error; for API errors the next line, after `→`, says what to do |
+| `⚠ Can't reach the Claude API · trying again in 12s (6 of 10)` | your internet connection dropped (or the API is overloaded, limits requests or has an error): Claude tries again by itself for a few minutes; Esc to stop |
 | `🔄 Reconnecting (1/3)…` | the Claude engine crashed or the connection dropped; it is reconnecting automatically |
 
 ## 6. Permissions and permission modes
@@ -1394,7 +1395,8 @@ claude-code-mini --update
 ```
 
 It downloads the latest `claude-code-mini.py` from GitHub into the install folder, then updates the libraries
-(including the Claude Code engine) as `--setup` does. On Windows, close the other claude-code-mini windows first.
+(including the Claude Code engine) as `--setup` does. Windows of claude-code-mini that are open can stay open, but they
+keep using the old version until you close and reopen them.
 
 **Going back.** Every update keeps the version it replaces, with the exact library versions it used. If the new one gives you
 trouble:
@@ -1405,7 +1407,8 @@ claude-code-mini --rollback 1.5.0    # or one specific release
 ```
 
 Running `--rollback` again returns to the newer version. Your conversations, settings and API key are not touched.
-`claude-code-mini --doctor` shows which version is kept.
+`claude-code-mini --doctor` shows which version is kept. When no other version is kept, `--rollback` says so and changes
+nothing; name the version you want, as in the second line.
 
 You don't have to check by hand: about twice a day claude-code-mini looks at GitHub in the background. When a newer
 version is out, it prints `⬆ A new version of claude-code-mini is available. Update with:  claude-code-mini --update`

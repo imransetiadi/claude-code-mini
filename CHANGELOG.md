@@ -9,6 +9,23 @@ To release: bump `VERSION` in `src/00_bootstrap.py`, add a section here, run `py
 tag `vX.Y.Z` on `main`. The release workflow checks that the tag matches `VERSION` and publishes the release with this
 section as its notes.
 
+## [1.6.1] - 2026-12-22
+
+Four problems found by using 1.6.0 on a real Windows computer.
+
+### Fixed
+
+- **Windows: `--update` works while claude-code-mini is open.** It ended with `WinError 32`, although the app and its
+  libraries had been updated. Windows that are open keep the old version until you reopen them; `--update` now says so.
+- **You see it when the connection drops.** The screen only showed "Thinking…" for about three minutes. Now the status line
+  says what is wrong and when the next attempt is (`⚠ Can't reach the Claude API · trying again in 12s (6 of 10)`), in the
+  terminal and in the GUI, and a line in the conversation says that Claude keeps trying. The same goes for an API that is
+  overloaded or limits requests.
+- **`--rollback` no longer claims to have gone back when nothing changed.** After `--rollback 1.5.0` and an `--update`, the
+  kept version was the installed one. It now goes back to 1.5.0 in that case, and says so when there is no other version
+  to go back to. `--doctor` only lists a version that `--rollback` can go back to.
+- **Windows: the folder dialog is sharp** on screens scaled to 125%, 150% and more.
+
 ## [1.6.0] - 2026-12-22
 
 A way back after an update, a history that shows everything, drafts that survive a reload, and a guard that knows cloud

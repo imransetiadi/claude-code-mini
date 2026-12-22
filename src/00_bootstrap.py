@@ -840,6 +840,9 @@ def build_windows_launcher(script: Path) -> Path:
                        f"SCRIPT = {str(script)!r}\n\n\n"
                        "def main():\n"
                        "    os.environ['CCMINI_LAUNCHER'] = '1'\n"
+                       # Python has the .exe (a zip with a script in it) on sys.path, and importlib.metadata keeps every zip
+                       # there open: then --update can't replace the file for as long as the app runs (WinError 32).
+                       "    sys.path[:] = [p for p in sys.path if not p.lower().endswith('.exe')]\n"
                        "    sys.argv[0] = SCRIPT\n"
                        "    runpy.run_path(SCRIPT, run_name='__main__')\n"),
         f"{info}/METADATA": f"Metadata-Version: 2.1\nName: ccmini-launch\nVersion: {ver}\n"
@@ -865,6 +868,28 @@ def build_windows_launcher(script: Path) -> Path:
     if r.returncode != 0 or not exe.is_file():
         raise OSError((r.stdout + r.stderr).strip()[-500:] or T(f"{exe} was not created", f"{exe} tidak terbentuk"))
     return exe
+
+
+def launcher_parts(exe: Path) -> tuple[bytes, dict[str, bytes]]:
+    """What a launcher .exe made by pip consists of: the program with the path of the Python it starts, and the small
+    script in the zip after it. Two that do the same thing are never equal byte for byte: the zip has the time in it."""
+    import io
+    import zipfile
+
+    data = exe.read_bytes()
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        return data[:min(i.header_offset for i in z.infolist())], {i.filename: z.read(i) for i in z.infolist()}
+
+
+def install_windows_launcher(new: Path, dst: Path) -> None:
+    """Put the claude-code-mini.exe that pip made in ~/.local/bin, unless the one there already does the same. Up to 1.6.0
+    the app keeps that file open while it runs, so replacing it fails as long as a window is open; and it rarely changes."""
+    import zipfile
+
+    with contextlib.suppress(OSError, ValueError, zipfile.BadZipFile):
+        if launcher_parts(new) == launcher_parts(dst):
+            return
+    replace_file(new, dst)
 
 
 def replace_file(src: Path, dst: Path) -> None:
@@ -946,7 +971,7 @@ def setup() -> None:
     BIN_DIR.mkdir(parents=True, exist_ok=True)
     try:
         if WINDOWS:
-            replace_file(build_windows_launcher(dst), LAUNCHER)
+            install_windows_launcher(build_windows_launcher(dst), LAUNCHER)
         else:  # ditulis ke file sementara lalu diganti: symlink lama di tempat itu tidak ikut tertimpa isinya
             tmp = LAUNCHER.with_name(".claude-code-mini.new")
             broken = T(f'claude-code-mini: its virtualenv is broken or missing. '
@@ -961,6 +986,9 @@ def setup() -> None:
     except OSError as e:
         _say("✗", T(f"Couldn't create the claude-code-mini command: {e}",
                     f"Gagal membuat perintah claude-code-mini: {e}"), "red")
+        if WINDOWS and isinstance(e, PermissionError):
+            print(T("  Close every claude-code-mini window that is still open, then try again.",
+                    "  Tutup dulu semua jendela claude-code-mini yang masih terbuka, lalu ulangi."))
         print(T(f"  You can still run it with: {quote_arg(str(VENV_PY))} {quote_arg(str(dst))} <repo-folder>",
                 f"  Tetap bisa dijalankan dengan: {quote_arg(str(VENV_PY))} {quote_arg(str(dst))} <folder-repo>"))
         sys.exit(1)
@@ -971,6 +999,8 @@ def setup() -> None:
     if kept:
         _say("✓", T(f"The version you had is kept ({kept}). Go back to it with: claude-code-mini --rollback",
                     f"Versi yang tadi terpasang disimpan ({kept}). Kembali ke sana dengan: claude-code-mini --rollback"), "green")
+        print(T("  Windows that are still open keep using the old version: close and reopen them.",
+                "  Jendela yang masih terbuka tetap memakai versi lama: tutup lalu buka lagi."))
     setup_desktop_app()  # ikon aplikasi (05_desktop_app.py)
     if WINDOWS:
         windows_engine_notes()
@@ -1009,7 +1039,7 @@ def setup() -> None:
 
 # Versi rilis (GitHub Releases, tag vX.Y.Z, CHANGELOG.md). Dinaikkan saat rilis; workflow release memastikan tag dan
 # angka ini sama. --update tetap membandingkan isi file (sha), jadi perbaikan di main juga sampai ke user.
-VERSION = "1.6.0"
+VERSION = "1.6.1"
 GITHUB_REPO = "imransetiadi/claude-code-mini"
 UPDATE_FILE = DATA_DIR / "update-check.json"
 
@@ -1137,7 +1167,8 @@ def update_self() -> None:
 # ---------------------------------------------------------------- the version before the last update (--rollback)
 # previous/       the app file and library versions from before the last update that changed something
 # previous-next/  the same, taken when an update starts; becomes previous/ when that update is done. When an update fails
-#                 halfway it stays, so --rollback goes back to what worked, not to something half new.
+#                 halfway it stays, so --rollback goes back to what worked, not to something half new. --rollback leaves
+#                 the version it installed here: 1.5.0 and older don't keep what their --update replaces.
 PREVIOUS_DIR = DATA_DIR / "previous"
 PREVIOUS_NEXT = DATA_DIR / "previous-next"
 REPLACED_FILE = DATA_DIR / ".claude-code-mini.py.old"  # left by the installers, which replace the app before --setup runs
@@ -1210,6 +1241,16 @@ def commit_previous() -> str:
     return describe_version(info) if info else ""
 
 
+def kept_state(now: dict[str, str]) -> tuple[bytes, dict[str, str]]:
+    """What --rollback goes back to: the version from before an update that failed halfway, otherwise the one from before
+    the last update. Never what is installed now (`now`): going back to that would change nothing."""
+    for folder in (PREVIOUS_NEXT, PREVIOUS_DIR):
+        data, info = read_state(folder)
+        if data and info != now:
+            return data, info
+    return b"", {}
+
+
 def rollback_hint() -> None:
     if read_state(PREVIOUS_NEXT)[0]:
         print(T("  The version that worked before is kept: claude-code-mini --rollback",
@@ -1252,14 +1293,17 @@ def rollback(version: str = "") -> None:
             print(T(f"  All versions: https://github.com/{repo}/releases", f"  Semua versi: https://github.com/{repo}/releases"))
             sys.exit(1)
         info = {"version": app_version(data), "sha": blob_sha(data)}  # its libraries aren't known: they stay as they are
+        if info["sha"] == now_info["sha"]:
+            _say("✓", T(f"Version {info['version']} is already installed; nothing was changed.",
+                        f"Versi {info['version']} memang sudah terpasang; tidak ada yang diubah."), "green")
+            sys.exit(0)
     else:
-        data, info = read_state(PREVIOUS_NEXT)
-        if not data or info == now_info:
-            data, info = read_state(PREVIOUS_DIR)
+        data, info = kept_state(now_info)
         if not data:
-            _say("!", T("No earlier version is kept yet: that happens at the next update. To get one release: "
-                        "claude-code-mini --rollback 1.5.0",
-                        "Belum ada versi lama yang tersimpan: baru disimpan saat update berikutnya. Untuk mengambil satu rilis: "
+            _say("!", T(f"No version other than the installed one ({now_info['version']}) is kept, so nothing was changed: an "
+                        "earlier version is kept at the next update. To get one release: claude-code-mini --rollback 1.5.0",
+                        f"Tidak ada versi lain yang tersimpan selain yang terpasang ({now_info['version']}), jadi tidak ada yang "
+                        "diubah: versi lama baru disimpan saat update berikutnya. Untuk mengambil satu rilis: "
                         "claude-code-mini --rollback 1.5.0"), "yellow")
             sys.exit(1)
     if not pip_exact(info):
@@ -1272,6 +1316,8 @@ def rollback(version: str = "") -> None:
     if blob_sha(now) != info["sha"] or any(info.get(k) and info[k] != now_info.get(k) for k in LIBRARIES):
         write_state(PREVIOUS_DIR, now, now_info)  # the way back again
     shutil.rmtree(PREVIOUS_NEXT, ignore_errors=True)
+    with contextlib.suppress(OSError):
+        write_state(PREVIOUS_NEXT, *installed_state())  # so the next update can be undone, whichever version runs it
     f = install_facts()
     _say("✓", T(f"claude-code-mini is back at version {info['version']} (claude-agent-sdk {f['sdk']}). Close and reopen windows that "
                 "are still running.",
@@ -1381,7 +1427,7 @@ def doctor() -> None:
     else:
         row("✗", T("Libraries", "Library"), T("incomplete in ", "belum lengkap di ") + tilde(VENV_DIR),
             f"{PY_CMD} {quote_arg(os.path.abspath(__file__))} --setup")
-    old = read_state(PREVIOUS_DIR)[1]
+    old = kept_state(installed_state()[1])[1]
     if old:
         row("✓", T("Previous", "Sebelumnya"), T(f"{describe_version(old)} is kept (claude-code-mini --rollback goes back to it)",
                                                 f"{describe_version(old)} masih disimpan (kembali ke sana: claude-code-mini --rollback)"))

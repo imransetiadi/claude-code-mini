@@ -195,6 +195,9 @@ def test_budget_and_errors():
         rc, out = run_p(f"[[err:{code}]]")
         check(f"L8 error API {code}: 'Berhenti (error API)' dan langkah berikutnya",
               rc == 1 and "Berhenti (error API)" in out and words in out and "(success)" not in out, f"rc={rc} {out[-500:]}")
+    rc, out = run_p("[[drop:4]]")
+    check("L9 koneksi putus: diberi tahu sekali bahwa Claude mencoba lagi, lalu jawabannya tetap datang",
+          rc == 0 and out.count("API Claude tidak bisa dihubungi.") == 1 and "TERSAMBUNG LAGI" in out, f"rc={rc} {out[-600:]}")
 
 
 # ---------------------------------------------------------------- mode -p

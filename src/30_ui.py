@@ -186,6 +186,8 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         self.goal_note = ""  # teks spinner sementara, mis. "pemeriksa menilai goal…"
         self.last_result: ResultMessage | None = None
         self.api_error: tuple[str, str] | None = None  # (jenis, teks) error API terakhir di giliran ini
+        self.retrying: tuple[int, int, float, str] | None = None  # the engine waits to call the API again (on_api_retry)
+        self.retry_noted = False  # this turn's "trying again" line has been printed
         self.limit_event: tuple[float, str] | None = None  # rate_limit_event "rejected": (jam reset, jenis)
         self.limit_hit: tuple[float, str] | None = None  # giliran ini berhenti karena limit: (jam reset, jenis)
         # (goal.paused sengaja TIDAK di-reset di sini: giliran "/goal" (status) harus tetap melihatnya;
@@ -205,9 +207,12 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             t.append(T(f"Waiting for {n} background task(s) to finish…", f"Menunggu {n} tugas background selesai…") if n
                      else T("Waiting for Claude to respond…", "Menunggu Claude menanggapi…"), style="cyan")
         else:
-            t.append(f"{self.verb}…", style="cyan")
+            retry = self.retry_text()
+            t.append(retry or f"{self.verb}…", style="yellow" if retry else "cyan")
             agent = self.active_fg_agent()
-            if agent:  # sub-agent foreground sedang bekerja -> tampilkan progresnya
+            if retry:
+                pass  # what Claude was doing matters less than why nothing happens
+            elif agent:  # sub-agent foreground sedang bekerja -> tampilkan progresnya
                 t.append(f" Agent: {clip(agent.desc, 40)}", style="bold")
                 prog = [T(f"{agent.tool_uses} tool uses", f"{agent.tool_uses} tool")] if agent.tool_uses else []
                 if agent.tokens:
@@ -389,11 +394,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
                 self.spinner.update(text=self.status_text())
                 lines.append(self.spinner.render(time.monotonic()))  # type: ignore[arg-type]
             elif self.auto_running():
-                dur = fmt_dur(time.monotonic() - self.auto_start)
-                lines.append(Text(T(f"  ✻ Claude is responding to a background task… ({dur}"
-                                    " · esc to interrupt)",
-                                    f"  ✻ Claude menanggapi tugas background… ({dur}"
-                                    " · esc untuk berhenti)"), style="cyan"))
+                lines.append(Text(f"  {self.auto_text()}", style="cyan"))
             lines += self.queue_rows()
             lines += self.task_rows(width)
             for line in lines:
@@ -401,6 +402,12 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             return ANSI(to_ansi(Text("\n").join(lines), width + 1))
         except Exception:
             return ""
+
+    def auto_text(self) -> str:
+        """The status line while Claude works on its own (a background task finished, a goal goes on)."""
+        dur = fmt_dur(time.monotonic() - self.auto_start)
+        what = self.retry_text() or T("✻ Claude is responding to a background task…", "✻ Claude menanggapi tugas background…")
+        return f"{what} ({dur} · {T('esc to interrupt', 'esc untuk berhenti')})"
 
     def cycle_mode(self) -> None:
         """Shift+Tab: default -> acceptEdits -> plan (dari mode lain balik ke default)."""
@@ -611,6 +618,8 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
 
     # ---------- pesan dari SDK ----------
     def render(self, msg: Any) -> None:
+        if isinstance(msg, (StreamEvent, AssistantMessage, UserMessage, ResultMessage)):
+            self.retrying = None  # an answer (or the final error) came through
         if isinstance(msg, StreamEvent):
             self.on_stream(msg)
             return
@@ -635,6 +644,8 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
                 console.print(T("[dim]✻ Conversation compacted[/]", "[dim]✻ Konteks percakapan dipadatkan (compact)[/]"))
             elif msg.subtype == "notification":
                 self.on_notification(msg.data)
+            elif msg.subtype == "api_retry":
+                self.on_api_retry(msg.data)
             return
 
         parent_id = getattr(msg, "parent_tool_use_id", None)
@@ -717,6 +728,48 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
                     self.checkpoint_label = None
         elif isinstance(msg, ResultMessage):
             self.on_result(msg)
+
+    # ---------- the API can't be reached or is overloaded: the engine tries again by itself ----------
+    def on_api_retry(self, data: dict[str, Any]) -> None:
+        """A call to the API failed and the engine tries again after a pause. All attempts together take minutes, so the
+        status line says what is going on, and from the third attempt on a line stays in the conversation."""
+        def num(key: str) -> int:
+            try:
+                return max(int(data.get(key) or 0), 0)
+            except (TypeError, ValueError):
+                return 0
+
+        n, most, status = num("attempt"), num("max_retries"), num("error_status")
+        kind = str(data.get("error") or "")
+        if status == 429 or kind == "rate_limit":
+            why = T("The Claude API is limiting requests", "API Claude sedang membatasi permintaan")
+        elif status == 529:
+            why = T("The Claude API is overloaded", "API Claude sedang penuh")
+        elif status:
+            why = T(f"The Claude API reports an error ({status})", f"API Claude melaporkan error ({status})")
+        else:
+            why = T("Can't reach the Claude API", "API Claude tidak bisa dihubungi")
+        LOG.warning("API: percobaan ulang %s/%s · status %s · %s", n, most, status or "-", kind)
+        self.retrying = (n, most, time.monotonic() + num("retry_delay_ms") / 1000, why)
+        if n >= RETRY_NOTE_FROM and not self.retry_noted:
+            self.retry_noted = True
+            self.spin_stop()
+            console.print(T(f"[yellow]⚠ {why}.[/] [dim]Claude keeps trying for a few minutes"
+                            + ("" if status else "; check your internet connection or proxy") + ".[/]",
+                            f"[yellow]⚠ {why}.[/] [dim]Claude terus mencoba selama beberapa menit"
+                            + ("" if status else "; cek koneksi internet atau proxy-mu") + ".[/]"))
+            self.spin_start(self.current_tool)
+
+    def retry_text(self) -> str:
+        """For the status line while the engine waits to call the API again; "" when it isn't."""
+        if self.retrying is None:
+            return ""
+        n, most, at, why = self.retrying
+        left = at - time.monotonic()
+        if left < -RETRY_CALL:  # the call has been running for a while: it got through, Claude is just thinking
+            return ""
+        when = T(f"in {fmt_dur(left)}", f"dalam {fmt_dur(left)}") if left >= 1 else T("now", "sekarang")
+        return T(f"⚠ {why} · trying again {when} ({n} of {most})", f"⚠ {why} · dicoba lagi {when} ({n} dari {most})")
 
     # ---------- limit API ----------
     def on_rate_limit(self, info: Any) -> None:

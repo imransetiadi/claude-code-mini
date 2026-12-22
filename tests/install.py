@@ -21,6 +21,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 import urllib.request
 from pathlib import Path
 
@@ -254,6 +255,27 @@ def test_again(download):
               back.returncode == 0 and changed and rc == 0 and "jalan setelah rollback" in said and there.returncode == 0
               and not installed.read_bytes().endswith(b"# diubah tes\n"),
               (back.stdout + back.stderr + there.stdout + there.stderr).decode("utf-8", "replace")[-1200:] + said[-300:])
+        # aplikasi masih terbuka saat --update (Windows: file yang sedang dipakai tidak bisa ditimpa)
+        installed.write_bytes(installed.read_bytes() + b"\n# diubah tes\n")
+        with (OUT / "open-gui.txt").open("wb") as shown:
+            gui = subprocess.Popen([str(LAUNCHER), str(e2e.REPO), "--gui", "--no-browser", "--port", "0"], env=env,
+                                   stdin=subprocess.DEVNULL, stdout=shown, stderr=subprocess.STDOUT)
+            try:
+                for _ in range(300):
+                    if b"http://127.0.0.1:" in (OUT / "open-gui.txt").read_bytes() or gui.poll() is not None:
+                        break
+                    time.sleep(0.2)
+                time.sleep(3)
+                upd = subprocess.run([str(LAUNCHER), "--update"], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=900)
+                still = gui.poll() is None
+            finally:
+                if WIN:  # launcher -> python -> claude.exe
+                    subprocess.run(["taskkill", "/PID", str(gui.pid), "/T", "/F"], capture_output=True)
+                gui.kill()
+        out = (upd.stdout + upd.stderr).decode("utf-8", "replace")
+        check("N13c --update saat GUI masih terbuka: berhasil sampai selesai, versi lama disimpan",
+              still and upd.returncode == 0 and "Versi yang tadi terpasang disimpan" in out and "WinError" not in out
+              and not installed.read_bytes().endswith(b"# diubah tes\n"), f"terbuka={still} {out[-1200:]}")
 
 
 def stored_key():
