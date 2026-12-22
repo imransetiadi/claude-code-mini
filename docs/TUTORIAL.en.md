@@ -206,7 +206,7 @@ Example output on a clean Ubuntu 26.04 machine:
 
 ```text
 → Creating a virtualenv at /home/dev/.local/share/claude-code-mini/venv …
-→ Installing claude-agent-sdk>=0.2.178, rich>=13, prompt_toolkit>=3.0.40 …
+→ Installing claude-agent-sdk>=0.2.178,<0.3, rich>=13,<16, prompt_toolkit>=3.0.40,<4 …
 ✓ Libraries installed (/home/dev/.local/share/claude-code-mini/venv)
 ✓ Created the claude-code-mini command (/home/dev/.local/bin/claude-code-mini → /home/dev/.local/share/claude-code-mini/claude-code-mini.py)
 ! ~/.local/bin isn't on your PATH yet. Run this (just once):
@@ -218,10 +218,7 @@ Try: claude-code-mini /path/to/repo
 Install a new version (after git pull / editing claude-code-mini.py) with: python3 /home/dev/claude-code-mini/claude-code-mini.py --setup
 ```
 
-It created the virtualenv, installed the libraries, and created the `claude-code-mini` command. Then it warns that
-`~/.local/bin` is not on your PATH yet and that `ANTHROPIC_API_KEY` is not set, and shows the command to run for
-each. The last lines suggest a first run and remind you that new versions (after `git pull` or editing the file) are
-installed by running `--setup` again.
+`✓` means done, `!` means something is left for you to do (the command to run is under it), and `✗` means an error.
 
 ### 3.2 Add `~/.local/bin` to your PATH (if asked)
 
@@ -281,26 +278,8 @@ py claude-code-mini.py --setup
 
 `--setup` does the same as in section 3.1, in Windows locations: the libraries and the copy of the script go to
 `%USERPROFILE%\.local\share\claude-code-mini`, and the `claude-code-mini.exe` command to `%USERPROFILE%\.local\bin`.
-The command is an `.exe` (not a `.cmd`), so Ctrl+C never brings up "Terminate batch job". Setup also checks the
-Claude Code engine and Git Bash. Example output on a fresh Windows:
-
-```text
-→ Creating a virtualenv at C:\Users\budi\.local\share\claude-code-mini\venv …
-→ Installing claude-agent-sdk>=0.2.178, rich>=13, prompt_toolkit>=3.0.40 …
-✓ Libraries installed (C:\Users\budi\.local\share\claude-code-mini\venv)
-✓ Created the claude-code-mini command (C:\Users\budi\.local\bin\claude-code-mini.exe → C:\Users\budi\.local\share\claude-code-mini\claude-code-mini.py)
-✓ Claude Code engine: claude.exe bundled with claude-agent-sdk
-✓ Git Bash: C:\Program Files\Git\bin\bash.exe (Claude runs commands through Bash)
-! C:\Users\budi\.local\bin isn't on your PATH yet. Run this in PowerShell (just once):
-    $p = [Environment]::GetEnvironmentVariable("Path", "User"); [Environment]::SetEnvironmentVariable("Path", "$p;$HOME\.local\bin", "User"); $env:Path += ";$HOME\.local\bin"
-! ANTHROPIC_API_KEY isn't set. Save it once with (the key stays hidden):
-    C:\Users\budi\.local\bin\claude-code-mini.exe --set-key
-
-Try: claude-code-mini C:\path\to\repo
-Install a new version (after git pull / editing claude-code-mini.py) with: py C:\Users\budi\claude-code-mini\claude-code-mini.py --setup
-```
-
-Then run the printed commands, once. The first adds `.local\bin` to your user PATH:
+Setup also checks the Claude Code engine and Git Bash, and prints the commands for what is still missing. Run them, once.
+The first adds `.local\bin` to your user PATH:
 
 ```powershell
 $p = [Environment]::GetEnvironmentVariable("Path", "User"); [Environment]::SetEnvironmentVariable("Path", "$p;$HOME\.local\bin", "User"); $env:Path += ";$HOME\.local\bin"
@@ -390,83 +369,41 @@ that is how the app opens Terminal.
 Go to a project folder and start it:
 
 ```bash
-cd ~/proyek/kalkulator
+cd ~/projects/calculator
 claude-code-mini
 ```
 
-You can also run `claude-code-mini ~/proyek/kalkulator` from anywhere. That folder becomes Claude's workspace:
-Claude may read anything inside it, and it asks before reading or changing anything outside it.
+You can also run `claude-code-mini ~/projects/calculator` from anywhere. That folder becomes Claude's workspace:
+Claude may read anything inside it, and it asks before reading or changing anything outside it. Without `--model`, the
+model is Opus; the pictures below use `--model sonnet`, which is cheaper.
 
-A real session on Ubuntu 26.04, in a small project with `kalkulator.py` and its test file (some lines trimmed). The
-prompt is in Indonesian and asks Claude to "run the tests, then fix whatever fails"; Claude answers in the language
-you write in, so its replies are in Indonesian too:
+They come from a real session in a tiny Python project with a bug: `calculator.py` has a function `divide` that
+multiplies, and `test_calculator.py` tests it. Type what you want in plain words, in any language; Claude answers in the
+language you write in.
 
-```text
-$ cd ~/proyek/kalkulator && claude-code-mini --model sonnet --budget 0.5
-╭─────────────────────────────────────────────────────────╮
-│ ⚛ claude-code-mini (Claude Code via API key)            │
-│ 📂 /home/dev/proyek/kalkulator                          │
-│ 🤖 claude-sonnet-5-6 · mode: acceptEdits · budget: $0.5 │
-│ ? help · ! shell · @ file · # memory · Esc stops Claude │
-╰─────────────────────────────────────────────────────────╯
+<img src="images/terminal-permission.svg" width="100%" alt="claude-code-mini in a terminal: the startup banner, the message 'run the tests with python3 -m unittest -v, then fix anything that fails', the Connected line, and the permission panel 'Claude needs your permission' for a Bash command with the choices 1, 2 and 3.">
 
-› jalankan test-nya, lalu perbaiki kalau ada yang gagal
-✓ Connected · model claude-sonnet-5-6 · mode acceptEdits · auth: ANTHROPIC_API_KEY · 32 tools available
-  … (2 attempts trimmed: python & pytest aren't installed on this machine)
-● Bash(python3 -m unittest -v 2>&1 | tail -40; head -20 test_kalkulator.py)
-╭─ 🔐 Claude needs your permission ───────────────────────────────────╮
-│ Bash                                                                │
-│ python3 -m unittest -v 2>&1 | tail -40; head -20 test_kalkulator.py │
-╰─────────────────────────────────────────────────────────────────────╯
-  1 Yes
-  2 Yes, and don't ask again for Bash(python3 -m unittest -v) (saved in .claude/settings.local.json)
-  3 No, and tell Claude what to do differently
-Choose [1/2/3, Enter=1] › 2
-✓ Rule added: Bash(python3 -m unittest -v)
-  ⎿  test_bagi (test_kalkulator.TesKalkulator.test_bagi) ... FAIL
-     test_tambah (test_kalkulator.TesKalkulator.test_tambah) ... ok
-     … +27 lines
-● Read(kalkulator.py)
-  ⎿  Read 7 lines
-
-Bug-nya ketemu: bagi memakai *, padahal seharusnya /. Saya perbaiki sekarang.
-
-● Update(kalkulator.py)
-    Added 1 line, removed 1 line
-    6 -     return a * b
-    6 +     return a / b
-  ⎿  Saved
-● Bash(python3 -m unittest -v 2>&1 | tail -10)
-  ⎿  test_bagi (test_kalkulator.TesKalkulator.test_bagi) ... ok
-     test_tambah (test_kalkulator.TesKalkulator.test_tambah) ... ok
-     … +3 lines
-
-Semua test sekarang lulus (2 dari 2).
-
-Sebelumnya test_bagi gagal karena fungsi bagi di kalkulator.py memakai a * b, jadi bagi(10, 2)
-menghasilkan 20. Saya ganti menjadi a / b. …
-
-✓ Done  ·  8 steps · 14.6s · ↓ 818 tokens · cost: $0.0379 · session total: $0.0379
-```
-
-What happened:
-
-1. Claude ran the tests. Because that is a Bash command, it asked first (`Claude needs your permission`).
-   Answering `2` means "yes, and don't ask again for this command"; the rule is saved in
+1. **The banner** shows the project folder (📂), the model and permission mode (🤖), and the shortcuts.
+2. **`›` is your message**, and `✓ Connected` confirms the model, the mode, and that your API key is being used.
+3. **`🔐 Claude needs your permission`** appears before Claude runs a command. Move the `❯` marker with ↑/↓ and press
+   Enter, or type a number. `2` means "yes, and don't ask again for this command"; the rule is saved in
    `.claude/settings.local.json`.
-2. The tests failed. Claude read `kalkulator.py`, found the bug (`bagi`, "divide", used `*` instead of `/`), and
-   edited the file. The starting mode is `acceptEdits`, so the edit was applied right away, but the diff is still
-   shown.
-3. Claude ran the tests again without asking (already allowed), and this time they passed.
-4. The `✓ Done` line sums up the turn: number of steps, duration, tokens, the cost of this turn, and the
-   total cost of the session.
+
+<img src="images/terminal-result.svg" width="100%" alt="The rest of the turn: the rule is added, the tests run and test_divide fails, Claude greps for def divide, an Update with a line-numbered diff replaces 'return a * b' with 'return a / b', the tests pass, Claude explains the fix, the Done line shows 5 steps, 15.3 seconds, 454 tokens and $0.0297, the '1 file changed' line follows, and the toolbar shows mode, model, context, cost and the git branch.">
+
+4. **The output of each command** appears under it, after `⎿`. Here, `test_divide` fails.
+5. **Edits are shown as diffs.** The starting mode is `acceptEdits`, so edits inside the project are applied right away.
+   You still see every change, and `/rewind` undoes them.
+6. **Claude checks its work**: it runs the tests again, without asking this time, and they pass.
+7. **`✓ Done`** sums up the turn: steps, duration, tokens, the cost of this turn and of the session. The `📝` line under
+   it lists the files the turn changed (section 20).
 
 To quit, press **Ctrl+D**, type `/exit`, or press **Ctrl+C twice**. claude-code-mini then shows the total cost and
 the command to continue this conversation later:
 
 ```text
-Total cost: $0.0379 · Continue later with:
-  claude-code-mini /home/dev/proyek/kalkulator --resume 93d57805-c135-45ea-88ae-2744df32bf27
+Total cost: $0.0410 · Continue later with:
+  claude-code-mini /home/dev/projects/calculator --resume a1530349-b521-4b7a-995a-1e2efcdec637
 ```
 
 ### 4.1 Or use the GUI in your browser
@@ -486,6 +423,11 @@ browser. The terminal stays open and shows the address:
   http://127.0.0.1:8765/?t=…
   The browser is open. Keep this terminal open; Ctrl+C (or /exit in the GUI) to stop.
 ```
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/gui-permission-dark.png">
+  <img src="images/gui-permission.png" width="100%" alt="The GUI asking for permission: the top bar with the project folder and the git branch, the chat history on the left, a Bash card with python3 -m unittest -v and the card 'Claude needs your permission' with three numbered buttons, a status line with a Stop button above the message box, and the model, mode and cost at the bottom.">
+</picture>
 
 Everything works as in the terminal; only the presentation differs:
 
@@ -512,18 +454,22 @@ Everything works as in the terminal; only the presentation differs:
 - **While Claude works.** A working status (the terminal's spinner) appears above the message box, with a
   **■ Stop** button. The message box stays usable, with the same rules as section 7.4: plain messages are read
   after the current step, `/commands` and `!command` queue, and the queue is shown above the message box.
-- **Copy buttons.** Every code block in Claude's answers has a copy button in its top-right corner (tooltip
-  `Copy code · /copy 2`), every answer has one underneath (`Copy answer · /copy`), and a command card (`Bash`)
-  shows one when you point at it. Copied code has no Enter at the end, so it doesn't run as
-  soon as you paste it into a terminal. Typing `/copy` or `/copy 2` in the message box works too (section 7.5).
+- **Buttons under an answer.** **Copy**, **Listen** (reads it aloud with the browser's voice; `/speak on` reads every
+  answer), and **Retry** under the latest one, which sends your last request again. Every code block has a copy button in
+  its corner, and a command card (`Bash`) shows one when you point at it. Copied code has no Enter at the end, so it
+  doesn't run as soon as you paste it into a terminal.
+- **Files the turn changed.** A card such as `1 file changed +3 −0 test_calculator.py`, with **View changes** (the
+  **Changes** panel, section 20) and **Commit**.
 - **History sidebar** (`Chat history`). On the left: the conversations in the project folder, newest first, with the
   open one marked. Click one to continue it, or **+ New** for a new one. Each switch opens a clean page: a new
   conversation starts empty, and a continued one shows its own messages, answers and tool cards from the start, under
-  its title. Reloading the page shows only the open conversation. The `Search conversations…` box above the list
-  filters it by title. Point at a conversation to show ✎ (rename; Enter saves, Esc cancels) and 🗑 (delete for good,
+  its title. The newest 60 are listed; scroll down, or click **Show older conversations**, for the rest. The
+  `Search conversations…` box finds any of them by title and, from three letters on, by what was said (section 22). Point at a conversation to show ✎ (rename; Enter saves, Esc cancels) and 🗑 (delete for good,
   after a confirmation; the open conversation can't be deleted). To hide the sidebar, use the panel button at the top
   left, the ‹ button next to **+ New**, or Ctrl+B (⌘B on a Mac); the choice is remembered. In a narrow window the
   sidebar slides in over the page.
+- **Text you haven't sent yet** stays with its conversation: it is still there after you switch to another one, reload
+  the page or close the browser.
 - **Attachments.** Click 📎 left of the message box, drag files onto the page, or paste an image or screenshot with
   Ctrl+V (wherever the cursor is, not only in the message box). Each file shows as a chip above the message box
   (× removes it), images with a thumbnail. When you send, the files are saved under
@@ -559,18 +505,23 @@ Everything works as in the terminal; only the presentation differs:
 | Tab | pick the `/command` or `@path` suggestion shown while typing |
 | ↑ (empty box) | the last message you sent |
 | Ctrl+B (⌘B on a Mac) | show or hide the history sidebar |
-| Ctrl+V (an image or file on the clipboard) | attach it |
-| 1 / 2 / 3 | answer the permission question on screen, or pick an option in Claude's question card |
+| Ctrl+K (⌘K on a Mac) | open the command palette (section 22) |
+| Ctrl+Shift+G (⌘⇧G on a Mac) | show or hide the **Changes** panel (section 20) |
+| Ctrl+V (an image or file on the clipboard) | attach it, wherever the cursor is |
+| Ctrl+Shift+V | paste a long text as text; otherwise a paste of 32 KB or more becomes a `.txt` attachment |
+| 1 / 2 / 3, or ↑ / ↓ then Enter | answer the permission question on screen, or pick an option in Claude's question card |
 
 All other commands and shortcuts (`!command`, `@file`, `# note`, `/goal`, `/tasks`, `/model`, …) are typed into the
 message box, as in the terminal. Conversations from the GUI and the terminal are stored in the same place, so you can
 continue them either way (`--resume`, `-c`, or the history sidebar).
 
+<img src="images/gui-themes.png" width="100%" alt="Six small screenshots of the same permission card, each in another theme: Neon space (deep navy with blue glow), Midnight (flat near-black), Synthwave (purple with pink neon), Aurora (dark teal with green neon), High contrast (black with white borders and yellow accents) and Paper (cream with brown text).">
+
 To stop, choose **⋯ → Quit**, type `/exit`, or press **Ctrl+C** in its terminal. Reloading the page or opening another
 tab does not interrupt anything: the running conversation shows up again right away.
 
-> **Security.** By default the GUI server only accepts connections from the same computer (see section 16.2 for phones), and every request must carry the
-> random token printed in the terminal (the `?t=…` part of the address). Other web pages you open cannot send
+> **Security.** By default the GUI server only accepts connections from the same computer (see section 16.2 for
+> phones), and every request must carry the random token printed in the terminal (the `?t=…` part of the address). Other web pages you open cannot send
 > commands to Claude through it. Don't share the full address.
 
 Extra options: `--port 9000` uses another port (default `8765`; if it is taken, the next free one is used), and
@@ -582,9 +533,9 @@ Extra options: `--port 9000` uses another port (default `8765`; if it is taken, 
 
 | On screen | Meaning |
 |---|---|
-| `● Read(kalkulator.py)` | Claude reads a file |
+| `● Read(calculator.py)` | Claude reads a file |
 | `● Bash(python3 -m unittest -v)` | Claude runs a command |
-| `● Update(kalkulator.py)` + diff | Claude edits a file (`-` removed, `+` added, with line numbers) |
+| `● Update(calculator.py)` + diff | Claude edits a file (`-` removed, `+` added, with line numbers) |
 | `● Write(…)` | Claude creates or overwrites a file |
 | `● Update Todos` + checklist | Claude updates its todo list |
 | `⎿ …` | the result of the tool above; long results are trimmed (`… +27 lines`) |
@@ -650,7 +601,7 @@ in NORMAL, or Ctrl+C, stops Claude as usual.
 
 | Line | Meaning |
 |---|---|
-| `✓ Done · 8 steps · 14.6s · ↓ 818 tokens · cost: $0.0379 · session total: $0.0379` | the turn finished normally (steps, seconds, tokens, cost, session total) |
+| `✓ Done · 5 steps · 15.3s · ↑ 41.2k · ↓ 454 tokens · cost: $0.0297 · session total: $0.0297` | the turn finished normally: steps, duration, tokens read (↑) and written (↓), cost, session total |
 | `⏹ Interrupted by user · type new instructions, or 'continue'` | you pressed Esc or Ctrl+C |
 | `⏹ Interrupted by user · moving on to the follow-up message` | you pressed Esc while a follow-up message was still unread; Claude goes straight on to that message (see 7.4) |
 | `✗ Stopped: budget limit $5 reached.` | the `--budget` limit was reached |
@@ -741,8 +692,9 @@ report to CSV".
 
 ### 6.5 YOLO mode
 
-`--yolo` lets every tool run without asking, including `rm`, `git push`, and the like. Use it only in a disposable
-container/VM, or in a repository that is safe to reset.
+`--yolo` lets every tool run without asking, including `rm`, `git push`, and the like. Only the commands the guard
+catches still wait for your yes (section 6.8). Use it only in a disposable container/VM, or in a repository that is safe
+to reset.
 
 Claude Code refuses YOLO mode when run as root/sudo. Run it as a normal user. For disposable containers/VMs only,
 there is a shortcut: `IS_SANDBOX=1 claude-code-mini . --yolo`.
@@ -791,6 +743,31 @@ Answer [1-3, Enter=1, or just type your answer] › 2
 
 In the GUI the question appears as a card with buttons (section 4.1).
 
+### 6.8 The guard for dangerous commands
+
+Some commands destroy work and can't be undone. claude-code-mini shows them on a red card and waits for your yes, in
+every permission mode, `auto` and `--yolo` included, and also when a saved rule would allow them:
+
+- **On this computer:** `rm -rf ~`, `mkfs`, `curl … | sh`, and the like.
+- **In git:** `git reset --hard`, `git push --force`, `git clean -f`, …
+- **In the cloud and in clusters:** `terraform destroy`, `kubectl delete namespace`, `helm uninstall`, deleting buckets,
+  databases or whole projects with `aws`, `gcloud`, `az` and similar tools.
+- **In databases:** `DROP TABLE`, `prisma migrate reset`, `redis-cli flushall`, …
+
+Without anyone to ask (`-p` in a script) such a command is blocked, and Claude is told why. The guard is a list, not a
+sandbox: it doesn't know every way to do damage.
+
+**Your project's own list.** Add commands that your team wants to be asked about to `.claude-code-mini.json` in the
+project folder. `*` stands for anything, and `why` finishes the sentence "This command …":
+
+```json
+{ "guard": [ "./deploy.sh prod", { "command": "npm run release*", "why": "publishes the package for everyone" } ] }
+```
+
+The list can only add commands to ask about, so a repository can't use it to switch the guard off. `/guard` shows the
+state and the project's list. `/guard off` turns the guard off and is remembered; `--no-guard` or `CCMINI_GUARD=off` does
+it for one run.
+
 ## 7. Typing messages
 
 | Type | What it does |
@@ -798,6 +775,7 @@ In the GUI the question appears as a card with buttons (section 4.1).
 | Enter | send the message |
 | `\` at the end of a line, then Enter, or Alt+Enter | new line (multi-line message) |
 | ↑ / ↓ | message history (stored in `~/.claude-code-mini_history`) |
+| `/` | open the menu with commands; Tab picks one (see below) |
 | Tab | complete `/commands` and `@paths` |
 | Ctrl+V (Windows Terminal: Alt+V) | paste the clipboard image as an attachment (section 7.2) |
 | `?` | same as `/help` |
@@ -809,12 +787,16 @@ Pasted multi-line text becomes a single message automatically. In the macOS Term
 after you enable "Use Option as Meta key" (in iTerm2: Option key → Esc+). Otherwise, use `\` and then Enter. In
 Windows Terminal, Alt+Enter toggles full screen, so use `\` and then Enter.
 
+**The "/" menu** is grouped by what you want to do: conversation, changes and Git, models and cost, and so on. The commands
+you use most come first. Type a few letters to filter it: names that start with them come first, then names that contain
+them. `/new` works for `/clear`.
+
 ### 7.1 `!command`: run a command yourself
 
 ```text
 › !git status --short
 ! git status --short
-  ⎿ M kalkulator.py
+  ⎿ M calculator.py
   (the output will be sent to Claude with your next message)
 › summarize these changes and suggest a commit message
 ```
@@ -887,6 +869,8 @@ editor.
 
 ### 7.4 Typing while Claude works
 
+<img src="images/terminal-typing.svg" width="100%" alt="Claude is working on the next request. The prompt is still usable, the spinner line shows 'Tinkering… (2s · ↓ 16 tokens · esc to interrupt)', and a follow-up waits under it: 'read by Claude after this step: use assertRaises please'.">
+
 The chat field is never locked. While Claude works, the prompt stays at the bottom of the screen, and whatever you
 type there is handled the way Claude Code handles it:
 
@@ -913,9 +897,9 @@ printed as `› /clear` as if you had just typed them. Once something is queued,
 queue behind it too, so the order stays the order you typed. Queued something by mistake? Press **↑** in the empty
 field to pull the last queued entry back into the prompt, then edit or delete it.
 
-**A few commands run immediately.** `/tasks`, `/help` (or `?`), `/status`, `/cost`, `/allow`, `/stop` and `/mode`
-only read or change settings, so they run on the spot, their output is printed above the prompt, and Claude keeps
-working.
+**Some commands run immediately**, because they only read something or change a setting: `/tasks`, `/stop`, `/help` (or
+`?`), `/status`, `/cost`, `/wrapped`, `/copy`, `/mode`, `/allow`, `/guard`, `/limit`, `/poke`, `/autoreview`, `/speak`,
+`/btw` and `/catchup`. Their output is printed above the prompt, and Claude keeps working.
 
 **Everything else works as usual.** Text you have not sent yet is never lost: permission questions (section 6)
 appear above the prompt and your draft comes back once you have answered, and the same happens while the queue is
@@ -1030,6 +1014,17 @@ the `--resume` command to continue are printed.
 
 Note: an empty credit balance ("credit balance is too low") is not a limit with a reset time. Top up in the Console.
 
+### 8.6 Side questions, nudges, and catching up
+
+- **`/btw <question>`** asks something on the side while Claude keeps working, for example
+  `/btw what does parse_limit do?`. The answer comes from a separate process that knows the conversation but can only read
+  files. It appears in its own panel and stays out of the conversation.
+- **A nudge when Claude stops halfway.** When a turn ends with items on Claude's todo list still open, Claude is asked to
+  continue them: at most twice per message, and not when it asked you a question or while a goal or a background task is
+  running. `/poke off` turns this off.
+- **`/catchup`** tells you what happened while you were looking elsewhere: in the GUI, the state, last answer and edited
+  files of every other conversation; in the terminal, the background tasks and `/paralel` runs that finished.
+
 ## 9. Managing conversations
 
 Claude Code saves every conversation automatically, per folder, in `~/.claude/projects/`.
@@ -1040,7 +1035,8 @@ Claude Code saves every conversation automatically, per folder, in `~/.claude/pr
 | `claude-code-mini -r` | pick from a list of older conversations |
 | `claude-code-mini --resume <ID>` | continue a specific conversation (the ID is shown when you quit) |
 | `/resume` | switch to an older conversation without quitting |
-| `/clear` | start a new conversation (the old context is dropped) |
+| `/clear` (or `/new`) | start a new conversation (the old context is dropped) |
+| `/fork` | carry on in a copy of this conversation and try another direction; the original stays in the history |
 | `/compact [instructions]` | summarize the conversation to free up context (a Claude Code command) |
 | `/context` | show context usage, broken down by category |
 | `/export` / `/export notes.md` | save this conversation as a Markdown file in the project folder |
@@ -1053,6 +1049,9 @@ Earlier conversations in this folder:
    2    2 hours ago  add a CSV export feature ⎇ feature/csv
 Choose (↑↓ then Enter, or a number · Esc to cancel) ›
 ```
+
+The list shows the 20 newest, or the 200 newest when you can move through it with ↑/↓. `/search` finds older ones by
+what was said in them (section 22), and `/resume ID` opens any of them.
 
 When a conversation is continued, its last few messages are shown as a reminder. Claude Code's auto-compact stays
 on: when the context is nearly full, the conversation is summarized automatically.
@@ -1093,10 +1092,16 @@ one (Sonnet 5.5 used `high`): raise it with `/effort high` for difficult work.
 - `--budget 5` caps this session's cost at $5. When it is reached, Claude stops with
   `✗ Stopped: budget limit $5 reached.`
 - `/cost` shows this session's total, then a summary from the record on your computer: today, the last 7 and the
-  last 30 days, and per model. The record is `~/.local/share/claude-code-mini/usage.jsonl` (only time, cost, model
-  and folder name; no conversation content).
-- The first line of `/cost` is still the session total. `/status` summarizes the session: folder, model, mode, auth source, session ID,
+  last 30 days, and per model. The record is `~/.local/share/claude-code-mini/usage.jsonl` (time, cost, tokens, model
+  and folder; no conversation content).
+- `/wrapped` shows your usage at a glance: turns, spend, busiest day, longest streak, favourite model and project
+  (`/wrapped year`, `/wrapped all`; add `save` for a Markdown file).
+- `/status` summarizes the session: folder, model, mode, auth source, session ID,
   Claude Code version, background tasks, goal, and cost.
+
+**When the cache went cold.** Anthropic keeps the context of a conversation in a cache for about 5 minutes, which makes the
+next message much cheaper. When you come back later than that, the whole context is read at full price again;
+claude-code-mini then says so, with the number of tokens and the extra cost. `CCMINI_NO_CACHE_NOTICE=1` hides the notice.
 
 Saving money:
 
@@ -1107,7 +1112,8 @@ Saving money:
 
 **Cost dashboard (GUI).** Click the cost in the bottom bar (or type `/cost`): today, 7 and 30 days and the number of
 turns, a daily chart (point at or Tab to a day for its numbers), and the split per model and per project folder, with
-a table view. It reads the local `usage.jsonl`; the official bill is still the Anthropic console.
+a table view. It also shows your daily and monthly limits and what the prompt cache saved. It reads the local
+`usage.jsonl`; the official bill is still the Anthropic console.
 
 ## 11. Background agents and commands
 
@@ -1296,6 +1302,7 @@ By default claude-code-mini reads **project-level** settings only:
 | `.claude/settings.json` | shared permission rules (fine to commit) |
 | `.claude/settings.local.json` | personal permission rules; answers of "2 (don't ask again)" are saved here. Best added to `.gitignore`. |
 | `.claude/commands/*.md` | custom commands (section 14) |
+| `.claude-code-mini.json` | project actions for `/run` (section 20), ready-made prompts (section 22), and commands the guard asks about (section 6.8) |
 
 User-level settings (`~/.claude/settings.json`, `~/.claude/CLAUDE.md`, and the skills, agents, commands and
 plugins in `~/.claude/`) are not used, so hooks or plugins from a regular Claude Code installation don't run (and
@@ -1375,6 +1382,9 @@ open it on the phone. Anyone with that address can drive Claude on this computer
 don't share it, and don't combine it with `--yolo`. Host names other than this computer's are refused (DNS rebinding
 protection); add a Tailscale MagicDNS name with `--allow-host name.tailnet.ts.net` to use it.
 
+The address is also shown as a QR code to scan with your phone, in the terminal (`CCMINI_NO_QR=1` hides it) and under
+**⋯ → Open on your phone**.
+
 ## 17. Updating and uninstalling
 
 Updating to the newest version takes one command:
@@ -1385,6 +1395,17 @@ claude-code-mini --update
 
 It downloads the latest `claude-code-mini.py` from GitHub into the install folder, then updates the libraries
 (including the Claude Code engine) as `--setup` does. On Windows, close the other claude-code-mini windows first.
+
+**Going back.** Every update keeps the version it replaces, with the exact library versions it used. If the new one gives you
+trouble:
+
+```bash
+claude-code-mini --rollback          # the version you had before the update
+claude-code-mini --rollback 1.5.0    # or one specific release
+```
+
+Running `--rollback` again returns to the newer version. Your conversations, settings and API key are not touched.
+`claude-code-mini --doctor` shows which version is kept.
 
 You don't have to check by hand: about twice a day claude-code-mini looks at GitHub in the background. When a newer
 version is out, it prints `⬆ A new version of claude-code-mini is available. Update with:  claude-code-mini --update`
@@ -1402,15 +1423,16 @@ git pull
 python3 claude-code-mini.py --setup
 ```
 
-To update only the libraries (e.g. `claude-agent-sdk`, which brings the latest Claude Code engine):
+To update only the libraries (e.g. `claude-agent-sdk`, which brings a newer Claude Code engine):
 
 ```bash
 claude-code-mini --setup
 ```
 
-Uninstall:
+To uninstall, remove the app icon first (section 3.7), then the files:
 
 ```bash
+claude-code-mini --remove-app
 rm -f ~/.local/bin/claude-code-mini ~/.claude-code-mini_history
 rm -rf ~/.local/share/claude-code-mini ~/.config/claude-code-mini
 ```
@@ -1431,6 +1453,7 @@ Close any other claude-code-mini windows before updating, because Windows cannot
 use. To uninstall:
 
 ```powershell
+claude-code-mini --remove-app
 Remove-Item "$HOME\.local\bin\claude-code-mini.exe*", "$HOME\.claude-code-mini_history" -ErrorAction SilentlyContinue
 Remove-Item -Recurse -Force "$HOME\.local\share\claude-code-mini"
 [Environment]::SetEnvironmentVariable("ANTHROPIC_API_KEY", $null, "User")    # if you no longer need the key
@@ -1485,13 +1508,16 @@ claude-code-mini --doctor
 
 ```text
 ⚛ claude-code-mini --doctor
-✓ Version    5d6dbc3 (~/.local/share/claude-code-mini/claude-code-mini.py) · same as GitHub
+✓ Version    1.6.0 (5d6dbc3, ~/.local/share/claude-code-mini/claude-code-mini.py) · same as GitHub
 ✓ System     Darwin 25.6.0 · arm64 · Python 3.13.5 (…/venv/bin/python)
-✓ Libraries  claude-agent-sdk 0.2.189 · rich 15.0.0 · prompt_toolkit 3.0.53
-✓ Engine     Claude Code 2.1.332 (bundled with claude-agent-sdk)
+✓ Libraries  claude-agent-sdk 0.2.201 · rich 15.0.0 · prompt_toolkit 3.0.53
+✓ Previous   1.5.0, claude-agent-sdk 0.2.189 is kept (claude-code-mini --rollback goes back to it)
+✓ Engine     Claude Code 2.1.354 (bundled with claude-agent-sdk)
 ✓ Command    ~/.local/bin/claude-code-mini (on PATH)
+✓ App icon   ~/Applications/Claude Code Mini.app
 ✓ API key    sk-ant-…a1b2 (saved) · accepted by Anthropic
 ✓ Git        installed
+✓ Log        ~/.local/share/claude-code-mini/logs/claude-code-mini.log · 12 KB
 
 ✓ All good.
 ```
@@ -1521,7 +1547,11 @@ zip file in the current folder, ready to attach to a bug report. Turn logging of
 | `Claude Code binary not found.` | The library install is incomplete. Run `python3 claude-code-mini.py --setup`. |
 | `✗ The Claude Code engine failed to start` | Check internet/proxy access to `api.anthropic.com` and that the API key is valid, then update with `--setup`. Details from the engine appear above this message. |
 | `Tool output is too large for the buffer (64 MB)` | Start with `--buffer-mb 128`, or ask Claude to read files in parts. |
-| `⚠ Rate limit: …` | Your account's API limit was reached. Wait a moment, or check your limits in the Claude Console. |
+| `✗ Stopped (API error)` | The line after `→` says what to do: save a working key, [add credit](https://platform.claude.com/settings/billing), pick another model with `/model`, or check your connection with `claude-code-mini --doctor`. |
+| `⚠ Rate limit: …`, or `API limit reached. How should we continue?` | Your account's API limit was reached. Continue automatically when it resets, or later yourself (section 8.5), and check your limits in the Claude Console. |
+| GUI: `This conversation stopped: …` | Only this conversation stopped. Fix what the message says (for example, put the project folder back) and press **Try again**. |
+| `⚠ … was damaged` when it starts | A settings file (`prefs.json` or `config.json`) couldn't be read, for example after a power cut. It is kept next to the new one as `….damaged-….json`: copy what you still need from it, then delete it. |
+| Something broke after an update | `claude-code-mini --rollback` goes back to the version you had (section 17). |
 | `Claude Code refuses YOLO mode when run as root/sudo` | Run as a normal user. In disposable containers/VMs only: `IS_SANDBOX=1`. |
 | Alt+Enter doesn't add a new line (macOS) | Enable "Use Option as Meta key" in Terminal, or end the line with `\`. |
 | Alt+Enter switches to full screen (Windows Terminal) | That is a Windows Terminal key. End the line with `\` and press Enter. |
@@ -1538,7 +1568,7 @@ zip file in the current folder, ready to attach to a bug report. Turn logging of
 **How much does it cost?**
 It depends on the model and the length of the work; Anthropic bills per token. The cost per turn and the session
 total are always visible (in the toolbar, on the `✓ Done` line, and via `/cost`). The example in section 4
-(Sonnet, 8 steps) cost about $0.04. Cap it with `--budget`.
+(Sonnet, 5 steps) cost about $0.03. Cap it with `--budget`.
 
 **Does it use my Claude Pro/Max subscription quota?**
 No. claude-code-mini only runs with `ANTHROPIC_API_KEY`; if it detects any other login source, it stops.
@@ -1549,7 +1579,8 @@ Yes: `claude-code-mini --gui` opens the interface in your browser, with the same
 **How is it different from the official Claude Code?**
 The engine is the same. claude-code-mini adds an English or Indonesian interface, live cost and token info,
 background-task monitoring in the toolbar, and the API key safeguard. On the other hand, a few things are not
-available: IDE integration, subscription login, and user-level settings.
+available: IDE integration and subscription login. Your user-level settings are only loaded with `--user-settings`
+(section 15).
 
 **Does it work on Windows?**
 Yes, on Windows 11 (sections 2.3 and 3.5). Git for Windows is recommended so that Claude can use Bash. WSL (Ubuntu)
@@ -1560,11 +1591,11 @@ In `~/.claude/projects/`, in Claude Code's format. Your typing history is in `~/
 
 ## 20. Git: changes, commits, pull requests, worktrees
 
-claude-code-mini records what each turn changed (with git, without touching your staging area or history). When files
-changed, the turn ends with a line like:
+claude-code-mini records what each turn changed (with git, without touching your staging area or history; files in
+`.gitignore` are skipped). When files changed, the turn ends with a line like:
 
 ```text
-📝 2 file(s) changed +6 −1 · kalkulator.py, test_kalkulator.py · /diff turn for details · /commit to commit
+📝 2 file(s) changed +6 −1 · calculator.py, test_calculator.py · /diff turn for details · /commit to commit
 ```
 
 | Command | What it does |
@@ -1580,6 +1611,13 @@ changed, the turn ends with a line like:
 After `/pr` creates a branch from main, **local main is reset to `origin/main`** (the commits now live on the new
 branch), so your next `git pull` stays clean. When the branch **already has an open pull request**, `/pr` just pushes
 the new commits to it.
+
+In a huge folder where this takes more than 3 seconds, the line after each turn turns itself off for that session; `/diff`
+keeps working. `CCMINI_NO_TURN_DIFF=1` turns it off for good.
+
+**A second pair of eyes (`/autoreview`).** After each turn that changes files, a second, cheaper model (Haiku) reads the
+diff in the background and lists real bugs it sees, or says it found none. `/autoreview on` is remembered,
+`/autoreview now` reviews the last turn once. It costs a little per turn, so it is off by default.
 
 **Watch CI (`/pr watch`).** Checks this branch's pull request (or `/pr watch 12` for PR 12) every 30 seconds. When a
 check fails, Claude gets the failure log and is asked to fix it and push to the same branch (up to 3 times, once per
@@ -1609,7 +1647,7 @@ too):
 ```
 
 `/run` lists them, `/run test` or `/run 2` runs one (its output goes to Claude). Actions with `runOnWorktreeCreate` run
-once when a new worktree is created. In the GUI they are in the **▶ Actions** menu, and changes are in the **Changes**
+once when a new worktree is created, after you have confirmed them (section 22). In the GUI they are in the **▶ Actions** menu, and changes are in the **Changes**
 panel (the branch button in the top bar, or Ctrl+Shift+G).
 
 ## 21. Parallel conversations (GUI and terminal)
@@ -1637,6 +1675,13 @@ shows in the cost dashboard and `/cost`, not in the session total in the toolbar
 **When one of them fails** (its folder was moved, or its Claude process keeps stopping), only that conversation stops: it
 says why and shows a **Try again** button, and the others keep working. Its unsent message goes back to the message box.
 
+**They don't trip over each other.** When one conversation changes a file that another open one has read, the other shows a
+notice, and Claude there is told to read the file again with your next message.
+
+**Idle conversations sleep.** After 30 minutes without work, a conversation stops its Claude process to free memory. It
+wakes up, with everything it knew, when you send the next message (a few seconds). `CCMINI_HIBERNATE_MIN` sets the
+minutes; `0` turns it off.
+
 **The budget covers all of them.** `--budget 5` in the GUI caps the *total* of all conversations, including closed
 ones. The bottom bar shows `this conversation's cost · all $…`. Once the total is used up, running turns are
 stopped and new messages are refused.
@@ -1655,8 +1700,8 @@ session on this computer:
 
 You get a warning at 80%. At 100% the turn that is running stops after its current step (background agents too), and
 new messages are refused until the next day or month, or until you raise the limit; what you typed is put back in the
-message box. The step that crosses the limit is still paid for, so the total can end up slightly above it. Amounts come from the local
-cost record, so they are an estimate, and your official bill is in the Anthropic Console. `CCMINI_BUDGET_DAY` and
+message box. The step that crosses the limit is still paid for, so the total can end up slightly above it. Amounts come
+from the local cost record, so they are an estimate, and your official bill is in the Anthropic Console. `CCMINI_BUDGET_DAY` and
 `CCMINI_BUDGET_MONTH` set the same limits from the environment, handy for scripts and CI.
 
 **Notifications on your phone.** `/notify` sends a short message when Claude finishes a long turn, needs your answer,
@@ -1666,6 +1711,7 @@ or a spending limit is reached:
 /notify ntfy:my-secret-topic                    the free ntfy app (subscribe to the same topic on your phone)
 /notify telegram:<bot token>/<chat id>          a Telegram bot
 /notify https://hooks.slack.com/services/...    Slack, Discord, or any webhook URL (it gets JSON)
+/notify email:you@example.com                   e-mail, through the server in CCMINI_SMTP_URL
 /notify test                                    send one now
 /notify off
 ```
@@ -1674,6 +1720,10 @@ The message holds only the project folder's name, how long the turn took and wha
 Claude's answers. The address is a secret (anyone who knows an ntfy topic can read it), so it is stored in a file
 only you can read and is masked in `--doctor --bundle`. `CCMINI_NOTIFY_URL` sets it from the environment and
 `CCMINI_NO_NOTIFY=1` turns it off.
+
+E-mail needs a mail server, given in the environment so the password stays out of claude-code-mini's files:
+`CCMINI_SMTP_URL=smtps://you%40gmail.com:app-password@smtp.gmail.com:465` (or `smtp://…:587`, which must offer STARTTLS
+before the password is sent). `CCMINI_SMTP_FROM` sets the sender; by default it is the user name.
 
 **Find an old conversation by what was said.** `/search login bug` lists the conversations in this folder that
 contain all those words, with the matching line; `/search --all login bug` looks in every project folder. Pick one
@@ -1741,8 +1791,8 @@ ask (`-p`, `--queue`) they are not run. `CCMINI_TRUST_SETUP=1` skips the questio
 trust.
 
 **The cost record stays small.** `usage.jsonl` is trimmed automatically once it passes 2 MB: entries older than 400
-days go first. It now also records token counts, so `/cost` and the GUI dashboard show how much of your input was
-read from the prompt cache and roughly what that saved.
+days go first. It also records token counts, so `/cost` and the GUI dashboard show how much of your input was read from
+the prompt cache and roughly what that saved.
 
 **More in the GUI.**
 
@@ -1755,6 +1805,11 @@ read from the prompt cache and roughly what that saved.
 - **File viewer**: click a file name in Claude's answer (such as `src/app.py:42`) to read the file with line
   numbers, scrolled to that line. Click a line number to reference it in your message. Only files inside the project
   folder open.
+- **Markdown and PDF files**: a `.md` file opens rendered, with a button for its source; a `.pdf` opens in the browser's
+  own viewer.
+- **Formulas, diagrams and HTML previews**: `$E=mc^2$` and `$$…$$` in an answer are drawn as formulas, a ` ```mermaid `
+  block as a diagram, and a ` ```html ` block gets a **Preview** button that shows the page in a sealed frame without
+  network access. The formula and diagram libraries come from cdn.jsdelivr.net; offline, the code is shown instead.
 - **Line numbers from the keyboard**: in a diff or the file viewer, Tab to a line number, move with ↑/↓ (Page
   Up/Down, Home, End), and press Enter to reference that line.
 - **Voice input**: the microphone button dictates into the message box, in the interface language. It uses the
@@ -1766,7 +1821,6 @@ read from the prompt cache and roughly what that saved.
 - **MCP servers** and **Open on your phone** under **⋯**: add, switch off or remove MCP servers; and with `--host`,
   a QR code of the address to scan with your phone. The same QR code is printed in the terminal at start
   (`CCMINI_NO_QR=1` turns that off).
-- **Cost dashboard**: also shows your daily and monthly limits and the prompt-cache savings.
 
 ---
 
@@ -1777,15 +1831,14 @@ read from the prompt cache and roughly what that saved.
 ```text
 usage: claude-code-mini [-h] [--model MODEL]
                         [--mode {default,acceptEdits,plan,auto,bypassPermissions,dontAsk}]
-                        [--effort {low,medium,high,xhigh,max,auto}]
-                        [--budget BUDGET] [--on-limit {auto,manual,ask}]
-                        [--lang {en,id}] [--yolo] [-c] [-r [SESSION_ID]]
-                        [-p PROMPT] [--output-format {text,json}]
-                        [--buffer-mb BUFFER_MB] [--setup] [--update]
-                        [--set-key] [--doctor] [--bundle] [--user-settings]
-                        [--version] [--gui] [--port PORT] [--no-browser]
-                        [--host ADDRESS] [--allow-host NAME] [-w [NAME]]
-                        [--queue FILE]
+                        [--effort {low,medium,high,xhigh,max,auto}] [--budget BUDGET]
+                        [--on-limit {auto,manual,ask}] [--lang {en,id}] [--yolo]
+                        [--no-guard] [-c] [-r [SESSION_ID]] [-p PROMPT] [--queue FILE]
+                        [--output-format {text,json}] [--buffer-mb BUFFER_MB] [--setup]
+                        [--update] [--rollback [VERSION]] [--set-key] [--doctor]
+                        [--bundle] [--user-settings] [--version] [--app] [--remove-app]
+                        [--gui] [--port PORT] [--no-browser] [--host ADDRESS]
+                        [--allow-host NAME] [-w [NAME]]
                         [repo]
 ```
 
@@ -1798,7 +1851,8 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `--budget USD` | cost limit, e.g. `5` (in the GUI: the total of all conversations, section 21) |
 | `--on-limit auto\|manual\|ask` | on an API limit: continue automatically at reset, manually, or ask (section 8.5) |
 | `--lang en\|id` | the interface language for this run (section 3.6) |
-| `--yolo` | every tool without asking (`bypassPermissions`) |
+| `--yolo` | every tool without asking (`bypassPermissions`), except what the guard catches |
+| `--no-guard` | don't ask before dangerous commands, for this run (section 6.8) |
 | `-c`, `--continue` | continue the last conversation |
 | `-r`, `--resume [ID]` | continue an older conversation (without an ID: pick from a list) |
 | `-p`, `--print PROMPT` | one-shot, then exit (exit codes in section 13); `-p -` = prompt from the pipe |
@@ -1806,6 +1860,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `--buffer-mb MB` | the tool-output size limit (default: 64) |
 | `--setup` | install/update the libraries and the `claude-code-mini` command |
 | `--update` | download the newest version from GitHub, then update the libraries (section 17) |
+| `--rollback [VERSION]` | go back to the version from before the last update, or to one release (section 17) |
 | `--set-key` | save or replace the API key; checked with Anthropic first, never shown on screen (section 17.1) |
 | `--doctor` | check the installation end to end and show how to fix what is wrong (section 18) |
 | `--doctor --bundle` | the same, then save its output and the logs to a zip file for a bug report (section 18) |
@@ -1828,11 +1883,10 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `/help` (or `?`) | help |
 | `/status` | session info: model, mode, folder, session ID, auth, Claude Code version, background tasks, goal, cost |
 | `/cost` | the session's total cost, plus today / 7 days / 30 days |
-| `/mcp` | this project's MCP servers (from `.mcp.json`) and their status |
 | `/context` | context window usage |
 | `/model [alias or ID]` | show the models and prices, or switch the model |
 | `/effort [level]` | show or change the effort: low, medium, high, xhigh, max, auto (section 10) |
-| `/export [file]` | save the conversation as a Markdown file (section 9) |
+| `/export [file]` | save the conversation as a Markdown file, or as a web page when the name ends in `.html` (sections 9 and 22) |
 | `/mode [name]` | show or switch the permission mode |
 | `/allow` / `/allow reset` | show permissions / clear this session's permissions |
 | `/permissions` / `/permissions remove N` | saved permission rules, numbered / revoke rule N (section 6.6) |
@@ -1866,7 +1920,15 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `/queue [add <task>\|load <file>\|run\|stop\|clear]` | tasks run one after another in the background (section 22) |
 | `/compare <model> <model> <task>` / `/compare diff <n>` / `/compare pick <n>` | one task, two models (section 22) |
 | `/mcp [add\|remove\|on\|off\|reconnect] …` | MCP servers and their status (section 22) |
-| `/clear` | start a new conversation |
+| `/clear` (alias `/new`) | start a new conversation |
+| `/fork` | carry on in a copy of this conversation (section 9) |
+| `/btw <question>` | a side question while Claude keeps working (section 8.6) |
+| `/catchup` | what happened elsewhere since you last looked (section 8.6) |
+| `/poke [on\|off]` | nudge Claude when it stops with todos unfinished (section 8.6) |
+| `/guard [on\|off]` | ask before dangerous commands (section 6.8) |
+| `/autoreview [on\|off\|now]` | a second model reviews each turn's changes (section 20) |
+| `/wrapped [year\|all] [save]` | your usage at a glance (section 10) |
+| `/speak [on\|off]` | GUI: read every answer aloud |
 | `/exit` (or `/quit`) | quit |
 
 ### C. Keys
@@ -1894,12 +1956,13 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `~/.local/share/claude-code-mini/venv/` | libraries: claude-agent-sdk (with the Claude Code engine), rich, prompt_toolkit |
 | `~/.local/share/claude-code-mini/uploads/` | attachments from the GUI (deleted after 14 days) |
 | `~/.local/share/claude-code-mini/update-check.json` | the result of the last version check |
-| `~/.local/share/claude-code-mini/usage.jsonl` | cost per turn for `/cost` (time, cost, model, folder name) |
+| `~/.local/share/claude-code-mini/previous/` | the version before the last update, for `--rollback` (section 17) |
+| `~/.local/share/claude-code-mini/usage.jsonl` | cost per turn for `/cost` (time, cost, tokens, model, folder) |
 | `~/.local/share/claude-code-mini/logs/` | event log (no message content; API keys masked) for tracking down problems (section 18) |
 | `~/.config/claude-code-mini/config.json` | your interface language (section 3.6) |
-| `~/.config/claude-code-mini/prefs.json` | remembered choices: `/limit`, `/statusline`, `/vim` |
+| `~/.config/claude-code-mini/prefs.json` | remembered choices: model, effort, mode, `/limit`, `/budget`, `/notify`, `/prompts`, `/guard`, `/statusline`, pinned conversations, … (readable only by your account) |
 | `~/.local/share/claude-code-mini/worktrees/` | worktrees from `--worktree` and parallel conversations (section 20) |
-| `<project>/.claude-code-mini.json` | project actions for `/run` (section 20) |
+| `<project>/.claude-code-mini.json` | the project's actions, prompts and guard list (section 15) |
 | `~/.config/claude-code-mini/api_key` | the API key (macOS/Linux; readable only by your account) |
 | `~/.config/claude-code-mini/rotated_keys` | SHA-256 fingerprints of replaced keys (not the keys) |
 | `~/.claude-code-mini_history` | your typing history |
@@ -1915,7 +1978,7 @@ If `XDG_DATA_HOME` is set, the data folder moves to `$XDG_DATA_HOME/claude-code-
 |---|---|
 | `ANTHROPIC_API_KEY` | the API key (required) |
 | `CCMINI_LANG=id` | the interface language (`en` or `id`); the installers read it too (section 3.6) |
-| `CCMINI_NO_APP=1` | `--setup` / the installer don't add the app icon (section 3.7) |
+| `CCMINI_NO_APP=1` | `--setup` / the installer don't add the app icon (section 3.7); on Windows, `CCMINI_NO_DESKTOP_ICON=1` only leaves out the one on the desktop |
 | `CCMINI_NO_CAFFEINATE=1` | macOS/Windows: don't keep the computer awake |
 | `CCMINI_NO_BELL=1` | don't ring the terminal bell when Claude finishes or asks (section 8.4) |
 | `CCMINI_ON_LIMIT=auto` | the default on an API limit: `auto`, `manual`, or `ask` (section 8.5) |
@@ -1927,13 +1990,30 @@ If `XDG_DATA_HOME` is set, the data folder moves to `$XDG_DATA_HOME/claude-code-
 | `IS_SANDBOX=1` | allow YOLO mode as root (disposable containers/VMs only) |
 | `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` | the limit on consecutive `/goal` rejections (Claude Code default: 8) |
 | `XDG_DATA_HOME` | where the data folder lives (default: `~/.local/share`) |
+| `CCMINI_GUARD=off` | don't ask before dangerous commands (section 6.8) |
+| `CCMINI_AUTOREVIEW=on` | review every turn's changes, or never with `off`, whatever `/autoreview` says (section 20) |
+| `CCMINI_NO_CACHE_NOTICE=1` | don't say when the prompt cache went cold (section 10) |
+| `CCMINI_HIBERNATE_MIN=30` | GUI: minutes until an idle conversation sleeps; `0` = never (section 21) |
+| `CCMINI_LIMIT_WAIT=60` | seconds to wait after a rate limit that doesn't say when it resets (section 8.5) |
+| `CCMINI_CLIPBOARD=osc52` | copy through the terminal instead of the system clipboard; `none` = only print the text (section 7.5) |
 | `CCMINI_NO_ARROWS=1` | use the plain typed prompt instead of arrow-key menus |
 | `CCMINI_NO_TURN_DIFF=1` | turn off the per-turn change summary (section 20) |
 | `CCMINI_BUDGET_DAY`, `CCMINI_BUDGET_MONTH` | daily and monthly spending limits in dollars (section 22) |
 | `CCMINI_NOTIFY_URL` | where phone notifications go; `CCMINI_NO_NOTIFY=1` turns them off (section 22) |
+| `CCMINI_SMTP_URL`, `CCMINI_SMTP_FROM` | the mail server and sender for notifications by e-mail (section 22) |
 | `CCMINI_FORGE=gitlab` | use GitLab (`glab`) or `github` (`gh`) for `/pr` and `/issue`, whatever the remote looks like |
 | `CCMINI_TRUST_SETUP=1` | run `runOnWorktreeCreate` commands without asking (section 22) |
 | `CCMINI_NO_QR=1` | don't print the QR code in the terminal with `--gui --host` |
+
+For the installer and `--update`:
+
+| Variable | What it does |
+|---|---|
+| `CCMINI_REF` | the branch, tag or commit to download (default: `main`) |
+| `CCMINI_REPO` | the GitHub repository to download from, for a fork (default: `imransetiadi/claude-code-mini`) |
+| `CCMINI_PYTHON` | installer only: the Python to use (full path), instead of looking for one |
+| `CCMINI_NEW_KEY=1` | installer only: ask for an API key even if one is saved |
+| `CCMINI_SOURCE` | installer only: install this local `claude-code-mini.py` instead of downloading it |
 
 ## License
 

@@ -1009,7 +1009,7 @@ def setup() -> None:
 
 # Versi rilis (GitHub Releases, tag vX.Y.Z, CHANGELOG.md). Dinaikkan saat rilis; workflow release memastikan tag dan
 # angka ini sama. --update tetap membandingkan isi file (sha), jadi perbaikan di main juga sampai ke user.
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 GITHUB_REPO = "imransetiadi/claude-code-mini"
 UPDATE_FILE = DATA_DIR / "update-check.json"
 
@@ -1140,6 +1140,7 @@ def update_self() -> None:
 #                 halfway it stays, so --rollback goes back to what worked, not to something half new.
 PREVIOUS_DIR = DATA_DIR / "previous"
 PREVIOUS_NEXT = DATA_DIR / "previous-next"
+REPLACED_FILE = DATA_DIR / ".claude-code-mini.py.old"  # left by the installers, which replace the app before --setup runs
 LIBRARIES = {"sdk": "claude-agent-sdk", "rich": "rich", "prompt_toolkit": "prompt_toolkit"}
 
 
@@ -1181,12 +1182,15 @@ def read_state(folder: Path) -> tuple[bytes, dict[str, str]]:
 def stage_previous() -> None:
     """Before an update or --setup changes anything. One that was left by a failed update stays: it is the last state
     that worked."""
-    if read_state(PREVIOUS_NEXT)[0]:
-        return
     with contextlib.suppress(OSError):
-        data, info = installed_state()
-        if data and info.get("sdk"):
-            write_state(PREVIOUS_NEXT, data, info)
+        if not read_state(PREVIOUS_NEXT)[0]:
+            data, info = installed_state()
+            if REPLACED_FILE.is_file():
+                data = REPLACED_FILE.read_bytes()
+                info.update(version=app_version(data), sha=blob_sha(data))
+            if data and info.get("sdk"):
+                write_state(PREVIOUS_NEXT, data, info)
+        REPLACED_FILE.unlink(missing_ok=True)
 
 
 def commit_previous() -> str:

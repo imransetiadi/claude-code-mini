@@ -267,6 +267,10 @@
             Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue
             Stop-Install (T 'The downloaded claude-code-mini.py is incomplete. Try running this installer again.' 'File claude-code-mini.py yang didapat tidak utuh. Coba jalankan installer ini lagi.')
         }
+        # the version that is replaced: --setup keeps it for claude-code-mini --rollback
+        if (Test-Path -LiteralPath $Script) {
+            Copy-Item -LiteralPath $Script -Destination (Join-Path $DataDir '.claude-code-mini.py.old') -Force -ErrorAction SilentlyContinue
+        }
         Move-Item -LiteralPath $new -Destination $Script -Force -ErrorAction Stop
 
         # 4. --setup (library terkunci kalau claude-code-mini masih jalan di jendela lain)

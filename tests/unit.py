@@ -2402,8 +2402,8 @@ for _t in ('{"guard": "rm"}', '{"guard": [5]}', "{broken", '{"scripts": []}'):
 check("GC4 guard: a list that can't be used is reported, not skipped in silence", all(r[0] == [] and r[1] for r in _res[:3]) and _res[3] == ([], ""), repr(_res))
 
 # 10. the version before the last update (--rollback)
-_pd = Path(_tf.mkdtemp()); _old10 = (ng.DATA_DIR, ng.PREVIOUS_DIR, ng.PREVIOUS_NEXT, ng.install_facts)
-ng.DATA_DIR, ng.PREVIOUS_DIR, ng.PREVIOUS_NEXT = _pd, _pd / "previous", _pd / "previous-next"
+_pd = Path(_tf.mkdtemp()); _old10 = (ng.DATA_DIR, ng.PREVIOUS_DIR, ng.PREVIOUS_NEXT, ng.REPLACED_FILE, ng.install_facts)
+ng.DATA_DIR, ng.PREVIOUS_DIR, ng.PREVIOUS_NEXT, ng.REPLACED_FILE = _pd, _pd / "previous", _pd / "previous-next", _pd / "replaced.py"
 _libs = {"sdk": "0.2.189", "rich": "15.0.0", "prompt_toolkit": "3.0.53", "script": "x", "engine": "y"}
 ng.install_facts = lambda: dict(_libs)
 _ver = lambda v: f'VERSION = "{v}"\ndef bootstrap(): pass\n'.encode()
@@ -2416,9 +2416,12 @@ check("RB2 after an update the old app file and its exact library versions are k
       _kept10[0] == _ver("1.0.0") and _kept10[1]["sdk"] == "0.2.189" and _kept10[1]["version"] == "1.0.0" and "1.0.0" in _said, repr((_said, _kept10[1])))
 ng.stage_previous(); ng.commit_previous()
 check("RB3 checking for updates again doesn't replace the kept version", ng.read_state(ng.PREVIOUS_DIR) == _kept10)
+ng.REPLACED_FILE.write_bytes(_ver("0.9.0")); ng.stage_previous(); ng.commit_previous()
+check("RB6 an installer replaces the app before --setup: the version it replaced is the one that is kept",
+      ng.read_state(ng.PREVIOUS_DIR)[1].get("version") == "0.9.0" and not ng.REPLACED_FILE.exists(), repr(ng.read_state(ng.PREVIOUS_DIR)[1]))
 (ng.PREVIOUS_DIR / "claude-code-mini.py").write_bytes(b"half")
 check("RB4 a damaged copy is never installed", ng.read_state(ng.PREVIOUS_DIR) == (b"", {}))
-ng.DATA_DIR, ng.PREVIOUS_DIR, ng.PREVIOUS_NEXT, ng.install_facts = _old10
+ng.DATA_DIR, ng.PREVIOUS_DIR, ng.PREVIOUS_NEXT, ng.REPLACED_FILE, ng.install_facts = _old10
 check("RB5 the SDK stays within the tested series", any(r.startswith("claude-agent-sdk") and "<0.3" in r for r in ng.REQUIREMENTS))
 
 # found by the browser tests: a mode picked while the engine is still starting
@@ -2435,6 +2438,34 @@ check("MO1 a mode or model picked while the engine starts still reaches it", _mo
 _mo.client = _Engine(fail=True); _mo.args.mode = "default"
 _out = capture(lambda: run(_mo.push_mode("default", "acceptEdits")))
 check("MO2 a mode the engine refuses isn't shown as if it were on", _mo.args.mode == "acceptEdits" and "acceptEdits" in _out and "no" in _out, _out)
+
+# finding 13: the documentation can't silently fall behind the app
+_root = Path(__file__).resolve().parent.parent
+_docs = {n: (_root / n).read_text(encoding="utf-8") for n in ("README.md", "docs/DEVELOPING.md", "docs/TUTORIAL.en.md", "docs/TUTORIAL.md")}
+_guides = {n: t for n, t in _docs.items() if "TUTORIAL" in n}
+def _prose(text): return _re.sub(r"^```.*?^```", "", text, flags=_re.S | _re.M)
+def _anchors(text):  # the way GitHub makes them
+    return {_re.sub(r"[^\w\- ]", "", h.strip().lower()).replace(" ", "-") for h in _re.findall(r"^#{1,6} (.+)$", _prose(text), _re.M)}
+_bad = []
+for _n, _t in _docs.items():
+    for _link in _re.findall(r"\]\(([^)\s]+)\)", _prose(_t)) + _re.findall(r'(?:src|srcset)="([^"]+)"', _t):
+        if _link.startswith(("http:", "https:")): continue
+        _file, _, _anchor = _link.partition("#")
+        _to = (_root / _n).parent / _file if _file else _root / _n
+        if not _to.exists() or (_anchor and _anchor not in _anchors(_to.read_text(encoding="utf-8"))): _bad.append(f"{_n}: {_link}")
+check("DOC1 every link and picture in the documentation exists", not _bad, _bad)
+_missing = [(n, c) for n, t in _guides.items() for c in (*ng.LOCAL_COMMANDS, *ng.COMMAND_ALIASES) if not _re.search(r"`" + _re.escape(c) + r"[ `]", t.split("### B. ")[1].split("### C. ")[0])]
+check("DOC2 both guides list every command", not _missing, _missing)
+_opts = set(_re.findall(r'add_argument\((?:"-\w", )?"(--[a-z-]+)"', (_root / "src/90_main.py").read_text(encoding="utf-8")))
+_missing = [(n, o) for n, t in _guides.items() for o in _opts if not _re.search(r"^\| .*`(?:-\w`, `)?(?:--doctor )?" + o + r"[ `]", t.split("### A. ")[1].split("### B. ")[0], _re.M)]
+check("DOC3 both guides list every command-line option", len(_opts) > 25 and not _missing, _missing)
+_internal = {"CCMINI_BOOTSTRAPPED", "CCMINI_INSTALLER", "CCMINI_LAUNCHER", "CCMINI_PASTE_OUT", "CCMINI_SESSION_FILE", "CCMINI_CLIPBOARD_IMAGE"}
+_vars = set().union(*(_re.findall(r'"(CCMINI_[A-Z_]+)"', f.read_text(encoding="utf-8")) for f in (_root / "src").glob("*.py"))) - _internal
+_missing = [(n, v) for n, t in _guides.items() for v in _vars if v not in t.split("### E. ")[1]]
+check("DOC4 both guides list every CCMINI_ variable", len(_vars) > 25 and not _missing, _missing)
+check("DOC5 the guides show the library versions --setup installs", all(t.count(", ".join(ng.REQUIREMENTS)) == 1 for t in _guides.values()))
+_nums = [_re.findall(r"^#{2,3} (\d+(?:\.\d+)?|[A-E])\.? ", _prose(t), _re.M) for t in _guides.values()]
+check("DOC6 both languages have the same sections", _nums[0] == _nums[1] and len(_nums[0]) > 50, repr(set(_nums[0]) ^ set(_nums[1])))
 
 print("\nFAILS (findings 6-13):", fails[nfails:] or "none")
 
