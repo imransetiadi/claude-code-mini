@@ -4,7 +4,7 @@ Atomnya disederhanakan sampai ke intinya: orbit menjadi dua kurung sudut tebal b
 penuh berwarna aksen. Hanya dua bentuk, tanpa mask dan tanpa garis tipis, jadi tetap tegas di 16px.
 
 Satu sumber untuk semua versi logo. Skrip ini menulis docs/images/logo.svg dan mengganti logo yang tertanam di
-src/gui/page.html (favicon + tanda di bar atas), src/gui/app.js (layar kosong), dan src/80_gui_render.py (halaman login).
+src/gui/page.html (favicon + tanda di bar atas), src/gui/app/05_sidebar.js (layar kosong), dan src/80_gui_render.py (halaman login).
 
     python tools/logo.py            # tulis ulang semua logo, lalu python tools/app_icon.py dan python tools/build.py
     python tools/logo.py --preview  # tulis /tmp/ccm-logo-preview.html (semua ukuran, terang & gelap)
@@ -75,12 +75,12 @@ def main() -> None:
     sub(page, r'<link rel="icon" href="data:image/svg\+xml,[^"]*">', f'<link rel="icon" href="{favicon()}">')
     sub(page, r'(<div class="brand">)<svg class="logo" viewBox="0 0 256 256" aria-hidden="true">.*?</svg>',
         '<div class="brand"><svg class="logo" viewBox="0 0 256 256" aria-hidden="true">' + mark(**SMALL) + "</svg>")
-    sub(ROOT / "src/gui/app.js", r"const LOGO = '<svg class=\"logo\" viewBox=\"0 0 256 256\" aria-hidden=\"true\">.*?</svg>';",
+    sub(ROOT / "src/gui/app/05_sidebar.js", r"const LOGO = '<svg class=\"logo\" viewBox=\"0 0 256 256\" aria-hidden=\"true\">.*?</svg>';",
         "const LOGO = '<svg class=\"logo\" viewBox=\"0 0 256 256\" aria-hidden=\"true\">" + mark(**BIG) + "</svg>';")
     sub(ROOT / "src/80_gui_render.py", r'(<svg viewBox="0 0 256 256" width="24" height="24" aria-hidden="true" style="vertical-align:-5px;margin-right:8px">).*?</svg>',
         '<svg viewBox="0 0 256 256" width="24" height="24" aria-hidden="true" style="vertical-align:-5px;margin-right:8px">'
         + mark(fg=LOGIN_FG, accent=LOGIN_ACCENT, **SMALL) + "</svg>")
-    print("✓ logo diperbarui: docs/images/logo.svg, src/gui/page.html, src/gui/app.js, src/80_gui_render.py")
+    print("✓ logo diperbarui: docs/images/logo.svg, src/gui/page.html, src/gui/app/05_sidebar.js, src/80_gui_render.py")
 
 
 if __name__ == "__main__":

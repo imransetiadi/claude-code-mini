@@ -1,0 +1,10 @@
+buildThemes();
+applyTheme();
+langSelect();
+buildMore();
+chat.appendChild(emptyState());
+autosize();
+setChanges(false);
+connect();
+loadActions();
+loadPrompts();
