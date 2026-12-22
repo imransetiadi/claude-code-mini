@@ -1,0 +1,112 @@
+name: devices (temporary)
+
+# Real macOS, Safari, iPhone Simulator and Android emulator checks, from this branch only. Removed before merging.
+on:
+  push:
+    branches: ["claude/project-thread-wzryqn"]
+    paths: ["tests/devices/**", ".github/workflows/devices.yml", "src/**"]
+
+concurrency:
+  group: devices
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    name: macOS · install, update, rollback, Terminal, Safari
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.13"}
+      - name: Install, update, roll back as a user would
+        if: ${{ !cancelled() }}
+        run: bash tests/devices/mac_install.sh 2>&1 | tee "$RUNNER_TEMP/mac_install.log"
+        env: {SHOTS: "${{ github.workspace }}/shots"}
+      - name: This branch's version
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p shots; cp "$RUNNER_TEMP/mac_install.log" shots/ || true
+          python -m pip install -q "pyte>=0.8.2" "ptyprocess>=0.7" selenium
+          python tools/build.py && python claude-code-mini.py --setup
+      - name: Safari
+        if: ${{ !cancelled() }}
+        run: sudo safaridriver --enable; python tests/devices/safari.py mac 2>&1 | tee shots/safari-mac.log
+        env: {CCMINI_OUT: "${{ runner.temp }}/out-safari", SHOTS: "${{ github.workspace }}/shots"}
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with: {name: shots-mac, path: shots}
+
+  iphone:
+    name: iPhone Simulator (Mobile Safari) + WebKit
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.13"}
+      - name: Simulator starts booting
+        run: |
+          mkdir -p shots; sw_vers; xcodebuild -version; xcrun simctl list devices available | grep -i "ios\|iphone" | head -30
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+          UDID=$(xcrun simctl list devices available -j | python -c "import json,sys;d=json.load(sys.stdin)['devices'];l=[(k,x) for k in sorted(d) if 'iOS' in k for x in d[k] if 'iPhone' in x['name'] and 'Pro' not in x['name'] and 'SE' not in x['name']];print(l[-1][1]['udid']);print(l[-1],file=sys.stderr)")
+          echo "UDID=$UDID" >> "$GITHUB_ENV"; xcrun simctl boot "$UDID"; open -a Simulator --args -CurrentDeviceUDID "$UDID" || true
+      - name: This branch's version
+        run: |
+          python -m pip install -q "pyte>=0.8.2" "ptyprocess>=0.7" selenium
+          python tools/build.py && python claude-code-mini.py --setup
+          npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/browser" playwright@1.63.0
+          "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install webkit
+      - name: WebKit as an iPhone
+        if: ${{ !cancelled() }}
+        run: |
+          CCMINI_OUT="$RUNNER_TEMP/out-webkit" nohup python tests/devices/serve.py --host 0.0.0.0 > shots/serve-webkit.log 2>&1 &
+          for i in $(seq 60); do [ -f "$RUNNER_TEMP/out-webkit/url.json" ] && break; sleep 1; done; sleep 3
+          NODE_PATH="$RUNNER_TEMP/browser/node_modules" node tests/devices/webkit.js "$RUNNER_TEMP/out-webkit" shots 2>&1 | tee shots/webkit.log
+      - name: Mobile Safari in the Simulator
+        if: ${{ !cancelled() }}
+        run: xcrun simctl bootstatus "$UDID" -b | tail -2; sudo safaridriver --enable; python tests/devices/safari.py ios 2>&1 | tee shots/safari-ios.log
+        env: {CCMINI_OUT: "${{ runner.temp }}/out-ios", SHOTS: "${{ github.workspace }}/shots"}
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with: {name: shots-iphone, path: shots}
+
+  android:
+    name: Android emulator (Chrome)
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.13"}
+      - name: Emulator
+        run: |
+          mkdir -p shots
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+          SDK="$ANDROID_HOME/cmdline-tools/latest/bin"; IMG="system-images;android-35;google_apis_playstore;x86_64"
+          yes | "$SDK/sdkmanager" --install emulator platform-tools "$IMG" > /tmp/sdk.log 2>&1 || tail -20 /tmp/sdk.log
+          echo no | "$SDK/avdmanager" create avd -n phone -k "$IMG" -d pixel_7
+          echo "hw.keyboard=no" >> ~/.android/avd/phone.avd/config.ini || find / -name "phone.avd" -maxdepth 5 2>/dev/null
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -memory 4096 -cores 4 > shots/emulator.log 2>&1 &
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - name: This branch's version
+        run: |
+          python -m pip install -q "pyte>=0.8.2" "ptyprocess>=0.7"
+          python tools/build.py && python claude-code-mini.py --setup
+          npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/browser" playwright@1.63.0
+          "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install android
+      - name: Wait for Android
+        run: |
+          timeout 420 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          adb shell getprop ro.build.version.release; adb shell dumpsys package com.android.chrome | grep -m1 versionName; adb shell settings get secure default_input_method
+          adb shell settings put secure show_ime_with_hard_keyboard 1
+      - name: Chrome on Android
+        if: ${{ !cancelled() }}
+        run: |
+          CCMINI_OUT="$RUNNER_TEMP/out-android" nohup python tests/devices/serve.py --host 0.0.0.0 > shots/serve-android.log 2>&1 &
+          for i in $(seq 60); do [ -f "$RUNNER_TEMP/out-android/url.json" ] && break; sleep 1; done; sleep 3
+          NODE_PATH="$RUNNER_TEMP/browser/node_modules" node tests/devices/android.js "$RUNNER_TEMP/out-android" shots 2>&1 | tee shots/android.log
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with: {name: shots-android, path: shots}
