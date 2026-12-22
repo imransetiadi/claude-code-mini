@@ -44,6 +44,7 @@ Pakai:
     claude-code-mini /path/ke/repo --gui --no-browser   # di server: buka URL-nya lewat ssh -L 8765:127.0.0.1:8765
     claude-code-mini --setup                     # update library (claude-agent-sdk dkk.)
     git pull && python3 claude-code-mini.py --setup   # di folder clone: update script-nya juga
+    claude-code-mini --rollback                  # kembali ke versi sebelum update terakhir
 
 Di dalam sesi (ketik ? atau /help):
     !ls -la          jalankan command shell langsung, output-nya masuk konteks Claude
@@ -142,7 +143,8 @@ BIN_DIR = Path.home() / ".local" / "bin"
 # Windows: launcher .exe (dibuat pip), bukan .cmd: Ctrl+C di file .cmd memunculkan "Terminate batch job (Y/N)?".
 LAUNCHER = BIN_DIR / ("claude-code-mini.exe" if WINDOWS else "claude-code-mini")
 PY_CMD = "py" if WINDOWS else "python3"  # cara memanggil Python di petunjuk yang dicetak
-REQUIREMENTS = ["claude-agent-sdk>=0.2.178", "rich>=13", "prompt_toolkit>=3.0.40"]
+# Below 0.3: a new series of the SDK may change what this app builds on; it is allowed in once it has been tested.
+REQUIREMENTS = ["claude-agent-sdk>=0.2.178,<0.3", "rich>=13,<16", "prompt_toolkit>=3.0.40,<4"]
 # Opsional (macOS): hanya dari wheel siap pakai. Untuk Python yang sangat baru (mis. 3.15 dari Homebrew) wheel-nya
 # belum ada, dan membangunnya butuh compiler C (Xcode Command Line Tools); gagal = dilewati, readline bawaan dipakai.
 OPTIONAL_REQUIREMENTS = ["gnureadline"] if sys.platform == "darwin" else []
@@ -929,7 +931,9 @@ def setup() -> None:
     Sengaja cuma memakai library bawaan Python dan dijalankan sebelum rich/claude-agent-sdk di-import: di Windows,
     file library yang sedang dipakai proses ini tidak bisa ditimpa pip."""
     setup_windows_console()
+    stage_previous()
     if not install_deps():
+        rollback_hint()
         sys.exit(1)
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     src, dst = Path(__file__).resolve(), DATA_DIR / "claude-code-mini.py"
@@ -963,6 +967,10 @@ def setup() -> None:
     _say("✓", T(f"Libraries installed ({VENV_DIR})", f"Library terpasang ({VENV_DIR})"), "green")
     _say("✓", T(f"Created the claude-code-mini command ({LAUNCHER} → {dst})",
                 f"Perintah claude-code-mini dibuat ({LAUNCHER} → {dst})"), "green")
+    kept = commit_previous()
+    if kept:
+        _say("✓", T(f"The version you had is kept ({kept}). Go back to it with: claude-code-mini --rollback",
+                    f"Versi yang tadi terpasang disimpan ({kept}). Kembali ke sana dengan: claude-code-mini --rollback"), "green")
     setup_desktop_app()  # ikon aplikasi (05_desktop_app.py)
     if WINDOWS:
         windows_engine_notes()
@@ -1115,6 +1123,7 @@ def update_self() -> None:
         _say("✓", T("Already up to date. Libraries are still checked and updated.",
                     "Sudah versi terbaru. Library tetap diperiksa dan diperbarui."), "green")
     else:
+        stage_previous()
         tmp = DATA_DIR / ".claude-code-mini.py.new"
         tmp.write_bytes(data)
         os.replace(tmp, dst)
@@ -1123,6 +1132,149 @@ def update_self() -> None:
     with contextlib.suppress(OSError):
         UPDATE_FILE.write_text(json.dumps({"checked": time.time(), "remote": new_sha}), encoding="utf-8")
     sys.exit(subprocess.call([sys.executable, str(dst), "--setup"], env={**os.environ, "CCMINI_LANG": LANG}))
+
+
+# ---------------------------------------------------------------- the version before the last update (--rollback)
+# previous/       the app file and library versions from before the last update that changed something
+# previous-next/  the same, taken when an update starts; becomes previous/ when that update is done. When an update fails
+#                 halfway it stays, so --rollback goes back to what worked, not to something half new.
+PREVIOUS_DIR = DATA_DIR / "previous"
+PREVIOUS_NEXT = DATA_DIR / "previous-next"
+LIBRARIES = {"sdk": "claude-agent-sdk", "rich": "rich", "prompt_toolkit": "prompt_toolkit"}
+
+
+def app_version(data: bytes) -> str:
+    m = re.search(rb'^VERSION = "([\w.-]{1,40})"', data, re.M)
+    return m.group(1).decode() if m else "?"
+
+
+def describe_version(info: dict[str, str]) -> str:
+    return f"{info.get('version') or '?'}, claude-agent-sdk {info.get('sdk') or '?'}"
+
+
+def installed_state() -> tuple[bytes, dict[str, str]]:
+    """The installed app file and its library versions; (b"", {}) when nothing is installed yet."""
+    app = DATA_DIR / "claude-code-mini.py"
+    try:
+        data = app.read_bytes()
+    except OSError:
+        return b"", {}
+    facts = install_facts()
+    return data, {"version": app_version(data), "sha": blob_sha(data), **{k: facts.get(k, "") for k in LIBRARIES}}
+
+
+def write_state(folder: Path, data: bytes, info: dict[str, str]) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "claude-code-mini.py").write_bytes(data)
+    (folder / "versions.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")  # last: a state is complete with it
+
+
+def read_state(folder: Path) -> tuple[bytes, dict[str, str]]:
+    try:
+        info = json.loads((folder / "versions.json").read_text(encoding="utf-8"))
+        data = (folder / "claude-code-mini.py").read_bytes()
+    except (OSError, ValueError):
+        return b"", {}
+    return (data, {str(k): str(v) for k, v in info.items()}) if isinstance(info, dict) and info.get("sha") == blob_sha(data) else (b"", {})
+
+
+def stage_previous() -> None:
+    """Before an update or --setup changes anything. One that was left by a failed update stays: it is the last state
+    that worked."""
+    if read_state(PREVIOUS_NEXT)[0]:
+        return
+    with contextlib.suppress(OSError):
+        data, info = installed_state()
+        if data and info.get("sdk"):
+            write_state(PREVIOUS_NEXT, data, info)
+
+
+def commit_previous() -> str:
+    """After a successful update: what was there before becomes the version --rollback goes back to. Returns what was
+    kept, or "" when nothing changed (then the older one stays)."""
+    data, info = read_state(PREVIOUS_NEXT)
+    if not data:
+        return ""
+    try:
+        if installed_state()[1] == info:
+            info = {}
+        else:
+            write_state(PREVIOUS_DIR, data, info)
+        shutil.rmtree(PREVIOUS_NEXT, ignore_errors=True)
+    except OSError:
+        return ""
+    return describe_version(info) if info else ""
+
+
+def rollback_hint() -> None:
+    if read_state(PREVIOUS_NEXT)[0]:
+        print(T("  The version that worked before is kept: claude-code-mini --rollback",
+                "  Versi yang tadinya jalan masih disimpan: claude-code-mini --rollback"))
+
+
+def pip_exact(info: dict[str, str]) -> bool:
+    """Exactly these library versions (only the ones that differ from what is installed)."""
+    have = install_facts()
+    want = [f"{name}=={info[k]}" for k, name in LIBRARIES.items() if info.get(k) and info[k] != have.get(k)]
+    if not want:
+        return True
+    print(T(f"→ Installing {', '.join(want)} …", f"→ Memasang {', '.join(want)} …"), flush=True)
+    return subprocess.run([str(VENV_PY), "-m", "pip", "install", "-q", "--disable-pip-version-check", *want]).returncode == 0
+
+
+def rollback(version: str = "") -> None:
+    """--rollback: back to the app and library versions from before the last update (run it again to undo that), or to
+    one release: --rollback 1.5.0. Only Python's own library, like --setup and --update."""
+    import urllib.request
+
+    setup_windows_console()
+    app = DATA_DIR / "claude-code-mini.py"
+    now, now_info = installed_state()
+    if not now:
+        _say("✗", T("claude-code-mini isn't installed yet (--setup), so there is no version to go back to.",
+                    "claude-code-mini belum terpasang (--setup), jadi belum ada versi untuk kembali."), "red")
+        sys.exit(1)
+    if version:
+        repo = os.environ.get("CCMINI_REPO") or GITHUB_REPO
+        url = f"https://raw.githubusercontent.com/{repo}/v{version}/claude-code-mini.py"
+        print(T(f"→ Downloading version {version} …", f"→ Mengunduh versi {version} …"), flush=True)
+        try:
+            with http_open(urllib.request.Request(url, headers={"User-Agent": "claude-code-mini"}), 60) as r:
+                data = r.read()
+            if b"def bootstrap" not in data:
+                raise ValueError(T("not claude-code-mini.py", "bukan claude-code-mini.py"))
+        except Exception as e:
+            _say("✗", T(f"Couldn't fetch version {version}: {e}", f"Versi {version} tidak bisa diambil: {e}"), "red")
+            print(T(f"  All versions: https://github.com/{repo}/releases", f"  Semua versi: https://github.com/{repo}/releases"))
+            sys.exit(1)
+        info = {"version": app_version(data), "sha": blob_sha(data)}  # its libraries aren't known: they stay as they are
+    else:
+        data, info = read_state(PREVIOUS_NEXT)
+        if not data or info == now_info:
+            data, info = read_state(PREVIOUS_DIR)
+        if not data:
+            _say("!", T("No earlier version is kept yet: that happens at the next update. To get one release: "
+                        "claude-code-mini --rollback 1.5.0",
+                        "Belum ada versi lama yang tersimpan: baru disimpan saat update berikutnya. Untuk mengambil satu rilis: "
+                        "claude-code-mini --rollback 1.5.0"), "yellow")
+            sys.exit(1)
+    if not pip_exact(info):
+        _say("✗", T("The libraries couldn't be installed (see above), so nothing was changed in claude-code-mini itself.",
+                    "Library-nya tidak bisa dipasang (lihat di atas), jadi claude-code-mini sendiri tidak diubah."), "red")
+        sys.exit(1)
+    tmp = DATA_DIR / ".claude-code-mini.py.new"
+    tmp.write_bytes(data)
+    os.replace(tmp, app)
+    if blob_sha(now) != info["sha"] or any(info.get(k) and info[k] != now_info.get(k) for k in LIBRARIES):
+        write_state(PREVIOUS_DIR, now, now_info)  # the way back again
+    shutil.rmtree(PREVIOUS_NEXT, ignore_errors=True)
+    f = install_facts()
+    _say("✓", T(f"claude-code-mini is back at version {info['version']} (claude-agent-sdk {f['sdk']}). Close and reopen windows that "
+                "are still running.",
+                f"claude-code-mini kembali ke versi {info['version']} (claude-agent-sdk {f['sdk']}). Tutup lalu buka lagi jendela "
+                "yang masih jalan."), "green")
+    print(T("  To the latest version again: claude-code-mini --update", "  Ke versi terbaru lagi: claude-code-mini --update"))
+    sys.exit(0)
 
 
 def install_facts() -> dict[str, str]:
@@ -1225,6 +1377,10 @@ def doctor() -> None:
     else:
         row("✗", T("Libraries", "Library"), T("incomplete in ", "belum lengkap di ") + tilde(VENV_DIR),
             f"{PY_CMD} {quote_arg(os.path.abspath(__file__))} --setup")
+    old = read_state(PREVIOUS_DIR)[1]
+    if old:
+        row("✓", T("Previous", "Sebelumnya"), T(f"{describe_version(old)} is kept (claude-code-mini --rollback goes back to it)",
+                                                f"{describe_version(old)} masih disimpan (kembali ke sana: claude-code-mini --rollback)"))
     if f["engine"]:
         row("✓", T("Engine", "Mesin"), T(f"Claude Code {f['engine']} (bundled with claude-agent-sdk)",
                                          f"Claude Code {f['engine']} (bawaan claude-agent-sdk)"))
@@ -1334,6 +1490,13 @@ def bootstrap() -> None:
         sys.exit(0)
     if "--update" in sys.argv[1:]:
         update_self()
+    if any(a == "--rollback" or a.startswith("--rollback=") for a in sys.argv[1:]):
+        rest = " ".join(sys.argv[1:]).partition("--rollback")[2].lstrip(" =").split()
+        version = rest[0].removeprefix("v") if rest else ""
+        if version and not re.fullmatch(r"\d+\.\d+\.\d+", version):
+            sys.exit(T(f"✗ --rollback takes a version such as 1.5.0, not {version!r}.",
+                       f"✗ --rollback menerima versi seperti 1.5.0, bukan {version!r}."))
+        rollback(version)
     if "--remove-app" in sys.argv[1:]:
         remove_desktop_app()
     if "--set-key" in sys.argv[1:]:  # cuma library bawaan: tetap jalan walau library belum terpasang

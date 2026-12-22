@@ -1,3 +1,18 @@
+async def catch_up_choices(client: Any, ui: UI, mode: str, model: str, effort: str | None) -> None:
+    """The engine takes a second or two to start. A mode, model or effort picked in that time (GUI menus, Shift+Tab)
+    must reach it too: otherwise the screen says "ask first" while Claude still edits without asking."""
+    if ui.args.mode != mode:
+        await ui.push_mode(ui.args.mode, mode)
+    try:
+        if ui.args.model != model:
+            await client.set_model(ui.args.model)
+        if (ui.args.effort or "") != (effort or ""):
+            await apply_flags(client, ui, effortLevel=ui.args.effort or None)
+    except Exception as e:
+        err = rich_escape(str(e) or type(e).__name__)
+        console.print(T(f"[red]✗ Could not switch the model or effort: {err}[/]", f"[red]✗ Gagal mengganti model atau effort: {err}[/]"))
+
+
 async def session(ui: UI, resume_id: str | None, continue_last: bool = False) -> Any:
     """Satu proses Claude. Return "exit", "clear", "recover" (error), atau ("resume", id)."""
     # asyncio.run (Python 3.11+) membatalkan seluruh sesi saat Ctrl+C; kita mau perilaku klasik:
@@ -8,6 +23,7 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
             signal.signal(signal.SIGINT, signal.default_int_handler)
     tell_settings_notes()
     client = ClaudeSDKClient(options=build_options(ui, resume_id, continue_last))
+    started = (ui.args.mode, ui.args.model, ui.args.effort)  # what this process starts with
     reader: asyncio.Future | None = None
     watch: asyncio.Future | None = None
     try:
@@ -30,6 +46,7 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
                  " (lanjut percakapan terakhir)" if continue_last else "")
         ui.attach(client)
         ui.was_connected = True  # type: ignore[attr-defined]
+        await catch_up_choices(client, ui, *started)
         reader = asyncio.ensure_future(pump(client, ui))
         watch = asyncio.ensure_future(budget_watch(ui))  # /budget limits also hold in the middle of a turn
         await load_commands(client, ui)

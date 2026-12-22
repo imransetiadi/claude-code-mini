@@ -460,7 +460,7 @@ class WebUI(UI):
         working = re.sub(rf"\s*·\s*{esc}(?=\))|\s*\({esc}\)", "", working)
         g = self.goal
         return {
-            "busy": self.busy() or auto, "working": working, "asking": bool(self.waiters),
+            "busy": self.working(), "working": working, "asking": bool(self.waiters),
             "mode": self.args.mode, "mode_label": MODE_LABEL.get(self.args.mode, self.args.mode), "model": self.args.model, "effort": self.args.effort or "",
             "cost": f"${self.cost_total:.4f}", "ctx": None if self.ctx_pct is None else round(self.ctx_pct),
             "goal": (f"🎯 {clip(oneline(g.condition), 60)} · {g.checks} {T('checks', 'cek')}"
@@ -524,10 +524,10 @@ class WebUI(UI):
             if mode == "cycle":
                 self.cycle_mode()
             elif mode in MODES:
-                self.args.mode = mode
+                before, self.args.mode = self.args.mode, mode
                 remember_choice(self, "mode", mode)
                 if self.client:
-                    asyncio.ensure_future(self._call(self.client.set_permission_mode(mode)))
+                    asyncio.ensure_future(self.push_mode(mode, before))
         elif action == "model":
             model = str(body.get("model") or "")
             model, alias = resolve_model(model)

@@ -239,6 +239,14 @@ def test_again(download):
         check("N13 claude-code-mini --update: versi GitHub dipasang, lalu 'sudah versi terbaru'",
               upd.returncode == 0 and "diperbarui" in out and same and again.returncode == 0
               and "Sudah versi terbaru" in out2, (out + out2)[-1200:])
+        back = subprocess.run([str(LAUNCHER), "--rollback"], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=900)
+        changed = installed.read_bytes().endswith(b"# diubah tes\n")
+        rc, said = run_installed("[[say:jalan setelah rollback]]")
+        there = subprocess.run([str(LAUNCHER), "--rollback"], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=900)
+        check("N13b --rollback: kembali ke versi sebelum update dan tetap jalan; sekali lagi = versi yang baru",
+              back.returncode == 0 and changed and rc == 0 and "jalan setelah rollback" in said and there.returncode == 0
+              and not installed.read_bytes().endswith(b"# diubah tes\n"),
+              (back.stdout + back.stderr + there.stdout + there.stderr).decode("utf-8", "replace")[-1200:] + said[-300:])
 
 
 def stored_key():

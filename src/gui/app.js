@@ -1197,6 +1197,7 @@ const H = {
 function handle(ev) {
   if (ev.type === "hello") {
     if (ev.slot) st.slot = ev.slot;
+    try { sessionStorage.setItem("ccmini.slot", RUN + st.slot); } catch (e) { /* no storage */ }
     st.repo = ev.repo || ""; draftConv = "";
     LANG = ev.lang === "id" ? "id" : "en";  // before anything is drawn
     st.langs = ev.langs || st.langs;
@@ -1229,6 +1230,9 @@ function connLabel(state) {  // status koneksi di footer (teksnya mengikuti baha
     lost: t("disconnected", "terputus"), stopped: t("stopped", "berhenti") }[connState];
   c.classList.toggle("lost", connState === "lost" || connState === "stopped");
 }
+// A reload stays in the conversation this tab was showing (parallel conversations), as long as the app is the same run.
+const RUN = TOKEN.slice(0, 8) + ":";
+try { const was = sessionStorage.getItem("ccmini.slot") || ""; if (was.startsWith(RUN)) st.slot = was.slice(RUN.length); } catch (e) { /* no storage */ }
 function connect() {
   es = new EventSource("/events?t=" + encodeURIComponent(TOKEN) + (st.slot ? "&s=" + encodeURIComponent(st.slot) : ""));
   es.onopen = () => { connLabel("connected"); if (!closed) { banner(""); st.stuck = ""; } };
@@ -1863,7 +1867,7 @@ H.open_changes = (ev) => { if (!replaying) setChanges(true, ev.view || "uncommit
 }
 // ---------- dashboard biaya (/cost): data dari catatan lokal usage.jsonl ----------
 const fmtUsd = (v) => v > 0 && v < 0.01 ? "<$0.01" : "$" + (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2));
-const fmtDay = (d) => { const [y, m, dd] = d.split("-").map(Number);
+const fmtDay = (d) => { const [, m, dd] = d.split("-").map(Number);
   return dd + " " + (LANG === "id" ? ["Jan","Feb","Mar","Apr","Mei","Jun","Jul","Agu","Sep","Okt","Nov","Des"] : ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"])[m - 1]; };
 function niceMax(v) { if (v <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(v))); for (const k of [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (k * p >= v) return k * p; return 10 * p; }
 const fmtTick = (v, max) => "$" + (max >= 10 ? Math.round(v) : max >= 1 ? v.toFixed(1) : v.toFixed(2));  // satu gaya per sumbu

@@ -467,7 +467,7 @@ class GuiApp:
             out.append({"id": sl.id, "title": ui.slot_title or T("New conversation", "Percakapan baru"), "session": ui.session_id or "",
                         "worktree": (ui.worktree or {}).get("name", ""),
                         "folder": "" if ui.repo == self.repo or ui.worktree else ui.repo.name,  # another project
-                        "busy": bool(ui.busy() or ui.auto_running()), "asking": bool(ui.waiters),
+                        "busy": bool(ui.working()), "asking": bool(ui.waiters),
                         "sleeping": bool(getattr(ui, "sleeping", False)), "stuck": getattr(ui, "stuck", ""),
                         "tasks": len(ui.running_bg()), "cost": f"${ui.cost_total:.4f}"})
         return out

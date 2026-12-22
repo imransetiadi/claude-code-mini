@@ -195,7 +195,7 @@ except Exception as e:
 check("R6a ganti goal: kondisi dengan [/tag] aman", ok, out)
 try:
     row = ng.goal_status_row(ui); capture(lambda: ng.console.print(f"  🎯 Goal {row}")); ok = "[/api/health]" in row or "\\[" in row
-except Exception as e:
+except Exception:
     ok = False
 check("R6b /status: kondisi dengan [/tag] aman", ok)
 # R7: hasil lokal dengan biaya (mis. /compact, setelah ada giliran di proses ini) tetap menampilkan ✓ Selesai + biaya;
@@ -951,7 +951,9 @@ try:
         await ui.limit_task
         return status
     status = None
-    out = capture(lambda: globals().__setitem__("_st", run(_auto())))
+    _got = []
+    out = capture(lambda: _got.append(run(_auto())))
+    _st = _got[0]
     check("Z29 kena limit + mode otomatis: toolbar menghitung mundur, lalu 'lanjutkan' dikirim sendiri saat reset",
           list(ui.prompt.queue) == ["lanjutkan"] and "lanjut otomatis" in _st and ui.limit_at == 0 and ui.limit_streak == 1
           and rang and "melanjutkan" in out, repr((list(ui.prompt.queue), _st, out[-300:], rang)))
@@ -989,8 +991,9 @@ check("M3 /help menampilkan alias", "(juga /quit)" in out and "(juga /parallel)"
 ui.tasks = {}
 res = run(ng.handle_command("/quit", None, ui))
 check("M4 alias /quit = /exit", res == "exit", repr(res))
-out = capture(lambda: globals().__setitem__("_r", run(ng.handle_command("/tidakada", None, ui))))
-check("M5 perintah tak dikenal", _r is None and "Perintah tidak dikenal" in out, out)
+_got = []
+out = capture(lambda: _got.append(run(ng.handle_command("/tidakada", None, ui))))
+check("M5 perintah tak dikenal", _got == [None] and "Perintah tidak dikenal" in out, out)
 check("M6 path di awal pesan dikirim sebagai pesan biasa", run(ng.handle_command("/Users/x/gambar.png", None, ui)) == "prompt")
 
 # --user-settings: bawaan hanya setelan proyek
@@ -1007,7 +1010,7 @@ opts = ng.build_options(ui)
 check("M10 build_options memakai setting_sources", opts.setting_sources == ["user", "project", "local"], repr(opts.setting_sources))
 
 # /memory
-import shutil as _sh, subprocess as _sp
+import shutil as _sh
 mem = Path(_tf.mkdtemp()).resolve()
 try:
     ng.USER_CLAUDE_DIR = mem / "home-claude"
@@ -2397,6 +2400,41 @@ _res = []
 for _t in ('{"guard": "rm"}', '{"guard": [5]}', "{broken", '{"scripts": []}'):
     _gj.write_text(_t, encoding="utf-8"); _res.append(ng.guard_rules(_gp))
 check("GC4 guard: a list that can't be used is reported, not skipped in silence", all(r[0] == [] and r[1] for r in _res[:3]) and _res[3] == ([], ""), repr(_res))
+
+# 10. the version before the last update (--rollback)
+_pd = Path(_tf.mkdtemp()); _old10 = (ng.DATA_DIR, ng.PREVIOUS_DIR, ng.PREVIOUS_NEXT, ng.install_facts)
+ng.DATA_DIR, ng.PREVIOUS_DIR, ng.PREVIOUS_NEXT = _pd, _pd / "previous", _pd / "previous-next"
+_libs = {"sdk": "0.2.189", "rich": "15.0.0", "prompt_toolkit": "3.0.53", "script": "x", "engine": "y"}
+ng.install_facts = lambda: dict(_libs)
+_ver = lambda v: f'VERSION = "{v}"\ndef bootstrap(): pass\n'.encode()
+ng.stage_previous(); _none = not ng.PREVIOUS_NEXT.exists()
+(_pd / "claude-code-mini.py").write_bytes(_ver("1.0.0")); ng.stage_previous(); _same = ng.commit_previous()
+check("RB1 nothing installed or nothing changed: no version is kept", _none and _same == "" and not ng.PREVIOUS_DIR.exists() and not ng.PREVIOUS_NEXT.exists())
+ng.stage_previous(); (_pd / "claude-code-mini.py").write_bytes(_ver("1.1.0")); ng.stage_previous(); _libs["sdk"] = "0.2.201"
+_said = ng.commit_previous(); _kept10 = ng.read_state(ng.PREVIOUS_DIR)
+check("RB2 after an update the old app file and its exact library versions are kept, also when the update needed two tries",
+      _kept10[0] == _ver("1.0.0") and _kept10[1]["sdk"] == "0.2.189" and _kept10[1]["version"] == "1.0.0" and "1.0.0" in _said, repr((_said, _kept10[1])))
+ng.stage_previous(); ng.commit_previous()
+check("RB3 checking for updates again doesn't replace the kept version", ng.read_state(ng.PREVIOUS_DIR) == _kept10)
+(ng.PREVIOUS_DIR / "claude-code-mini.py").write_bytes(b"half")
+check("RB4 a damaged copy is never installed", ng.read_state(ng.PREVIOUS_DIR) == (b"", {}))
+ng.DATA_DIR, ng.PREVIOUS_DIR, ng.PREVIOUS_NEXT, ng.install_facts = _old10
+check("RB5 the SDK stays within the tested series", any(r.startswith("claude-agent-sdk") and "<0.3" in r for r in ng.REQUIREMENTS))
+
+# found by the browser tests: a mode picked while the engine is still starting
+class _Engine:
+    def __init__(self, fail=False): self.calls, self.fail = [], fail
+    async def set_permission_mode(self, m):
+        if self.fail: raise RuntimeError("no")
+        self.calls.append(("mode", m))
+    async def set_model(self, m): self.calls.append(("model", m))
+_mo = mkui("acceptEdits"); _start = (_mo.args.mode, _mo.args.model, _mo.args.effort); _mo.client = _Engine()
+_mo.args.mode, _mo.args.model = "default", "claude-x"
+run(ng.catch_up_choices(_mo.client, _mo, *_start))
+check("MO1 a mode or model picked while the engine starts still reaches it", _mo.client.calls == [("mode", "default"), ("model", "claude-x")], repr(_mo.client.calls))
+_mo.client = _Engine(fail=True); _mo.args.mode = "default"
+_out = capture(lambda: run(_mo.push_mode("default", "acceptEdits")))
+check("MO2 a mode the engine refuses isn't shown as if it were on", _mo.args.mode == "acceptEdits" and "acceptEdits" in _out and "no" in _out, _out)
 
 print("\nFAILS (findings 6-13):", fails[nfails:] or "none")
 

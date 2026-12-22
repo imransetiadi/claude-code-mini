@@ -159,6 +159,9 @@ def main() -> None:
     p.add_argument("--update", action="store_true",
                    help=T("update to the latest version from GitHub (script + libraries)",
                           "update ke versi terbaru dari GitHub (script + library)"))
+    p.add_argument("--rollback", nargs="?", const="", metavar="VERSION",
+                   help=T("go back to the version from before the last update, or to one release (--rollback 1.5.0)",
+                          "kembali ke versi sebelum update terakhir, atau ke satu rilis (--rollback 1.5.0)"))
     p.add_argument("--set-key", action="store_true",
                    help=T("save / replace the API key (rotate); the key is checked with Anthropic first and never "
                           "shown on screen",

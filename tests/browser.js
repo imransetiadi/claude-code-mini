@@ -7,7 +7,6 @@ const { chromium } = require("playwright");
 
 const [url, out, factsJson] = process.argv.slice(2);
 const facts = JSON.parse(factsJson);  // what browser.py prepared: {old: number of older conversations, pinned: id, ...}
-const MOD = process.platform === "darwin" ? "Meta" : "Control";
 let page, failed = 0, shots = 0;
 
 async function check(name, test) {  // test: async function; it passes unless it throws or returns false
@@ -24,7 +23,6 @@ function same(got, want, what) {
 }
 const box = () => page.locator("#input");
 const idle = () => page.waitForFunction(() => document.getElementById("working").hidden, null, { timeout: 60000 });
-const answers = () => page.locator("#chat .reply .md").allInnerTexts();
 async function say(text) {
   await box().fill(text);
   await box().press("Enter");
@@ -147,6 +145,7 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
     await row("First chat").click();
     await page.locator("#chat .reply .md", { hasText: "Hello world" }).waitFor({ timeout: 60000 });
     same(await box().inputValue(), "draft one\nsecond line", "message box after going back");
+    same(await page.locator("#runlist .sess").count(), 0, "conversations opened in parallel by quick clicks");
   });
   await check("B12 text that was sent doesn't come back", async () => {
     await box().press("End");
@@ -192,6 +191,22 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
     same(await chosen(), "/clear", "suggested command");
     await box().press("Enter");
     await page.locator("#chat .empty").waitFor({ timeout: 60000 });
+  });
+
+  // ---- two conversations at the same time
+  await check("B17 a new conversation while Claude waits for an answer runs next to it, and a reload stays in it", async () => {
+    await say("[[sh:echo three > parallel.txt]]");
+    await page.locator(".ask:not(.done)").waitFor({ timeout: 60000 });
+    await page.locator("#sidenew").click();
+    await page.locator('#choiceopts button[value="same"]').click();
+    await page.locator("#runlist .sess").nth(1).waitFor({ timeout: 30000 });
+    await page.locator("#chat .empty").waitFor({ timeout: 60000 });
+    await reload();
+    same(await page.locator("#chat .empty").count(), 1, "start page after the reload");
+    await page.locator("#runlist .sess:not(.on) .open").click();
+    await page.locator(".ask:not(.done)").waitFor({ timeout: 30000 });
+    await page.keyboard.press("1");
+    await answered("SELESAI");
   });
 
   // ---- a phone-sized window

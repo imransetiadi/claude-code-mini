@@ -183,7 +183,7 @@ def main() -> None:
         export(lines, "claude-code-mini", dest / "terminal-session.svg", real)
         start = find(lines, r"Choose \[1/2/3")
         export(lines[max(start, 0):], "claude-code-mini · result", dest / "terminal-result.svg", real)
-        n, done, acts = len(lines), t.count(r"✓ Done"), t.count(r"● (Read|Bash|Update)")
+        done, acts = t.count(r"✓ Done"), t.count(r"● (Read|Bash|Update)")
         t.type(PROMPT2)
         t.key("Enter")
         t.wait(r"● (Read|Bash|Update)", after=acts, timeout=240)

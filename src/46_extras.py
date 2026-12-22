@@ -590,7 +590,7 @@ def _qr_ec(data: list[int], n: int) -> list[int]:
 
 def _qr_penalty(m: list[list[bool]]) -> int:
     n, score = len(m), 0
-    for rows in (m, [list(col) for col in zip(*m)]):
+    for rows in (m, [list(col) for col in zip(*m, strict=True)]):
         for row in rows:
             run, prev = 0, None
             for v in row:

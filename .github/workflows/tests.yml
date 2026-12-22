@@ -7,10 +7,12 @@ on:
     paths-ignore: ["**.md", "LICENSE", ".gitignore"]
   pull_request:
     paths-ignore: ["**.md", "LICENSE", ".gitignore"]
+  schedule:  # every Monday: new versions of claude-agent-sdk and the other libraries come out without any change here
+    - cron: "23 4 * * 1"
   workflow_dispatch:
 
 concurrency:
-  group: tests-${{ github.ref }}
+  group: tests-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -86,6 +88,43 @@ jobs:
         if: ${{ failure() }}
         with:
           name: test-out-${{ matrix.os }}-py${{ matrix.python }}
+          path: test-out
+
+  lint:
+    name: linters · Python + JavaScript
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: ruff (claude-code-mini.py, tests, tools)
+        run: pipx run ruff==0.17.8 check --output-format github
+      - name: eslint (the page's script and the browser tests)
+        run: npx --yes eslint@10.17.0 src/gui/app.js tests/browser.js
+
+  browser:
+    # the page itself in Chromium: send a message, answer a permission, view changes, switch conversations, drafts, menu
+    name: GUI in a real browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install claude-code-mini, test tools and Chromium
+        run: |
+          python -m pip install --disable-pip-version-check "pyte>=0.8.2" "ptyprocess>=0.7"
+          python claude-code-mini.py --setup
+          npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/browser" playwright@1.63.0
+          "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install --with-deps --only-shell chromium
+      - name: Browser tests
+        run: NODE_PATH="$RUNNER_TEMP/browser/node_modules" python tests/browser.py
+        env:
+          CCMINI_OUT: ${{ github.workspace }}/test-out/browser
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() }}
+        with:
+          name: test-out-browser
           path: test-out
 
   fresh-ubuntu:
