@@ -226,7 +226,7 @@ const H = {
     if (s.session !== st.session || (st.busy && !s.busy)) refreshSessions();
     st.lastStatus = s;
     if (st.busy && !s.busy && !s.asking) { notify(t("✓ Claude is done", "✓ Claude selesai"), st.name || "claude-code-mini"); if (!replaying) announce(t("Claude is done", "Claude selesai")); }
-    const turned = st.busy !== s.busy;
+    const turned = st.busy !== s.busy || st.asking !== s.asking;
     chat.setAttribute("aria-busy", s.busy && !s.asking ? "true" : "false");
     st.session = s.session;
     st.connNote = s.conn || ""; if (connState === "connected") $("conn").title = st.connNote;
@@ -247,7 +247,8 @@ const H = {
     (s.tasks || []).forEach(x => rows.appendChild(mk("div", null, x)));
     selects();
     $("edits").textContent = s.edits || "";
-    $("ctx").textContent = s.ctx == null ? "" : t("context ", "konteks ") + s.ctx + "%";
+    $("ctx").textContent = "";
+    if (s.ctx != null) $("ctx").append(mk("span", "lbl", t("context ", "konteks ")), s.ctx + "%");
     $("ctx").style.setProperty("--pct", s.ctx == null ? 0 : Math.min(100, s.ctx));
     $("ctx").classList.toggle("high", s.ctx != null && s.ctx >= 80);
     st.isGit = !!s.is_git;

@@ -15,13 +15,14 @@ function drawNav() {
   const text = questionText(list[at]) || t("(attachment)", "(lampiran)");
   $("qtext").textContent = text; $("qtext").title = t("Go to this question", "Ke pertanyaan ini") + ": " + text;
   $("qcount").textContent = (at + 1) + "/" + list.length;
-  $("qprev").disabled = false; $("qnext").disabled = at >= list.length - 1;
+  box.classList.toggle("one", list.length === 1);
+  $("qnext").disabled = at >= list.length - 1;
 }
 function navSoon() { if (!qnav.busy) { qnav.busy = true; requestAnimationFrame(drawNav); } }
 function toQuestion(el) {
   if (!el) return;
   stuck = false; readerScrolls = performance.now();
-  main.scrollTo({ top: Math.max(0, el.offsetTop - 12), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  main.scrollTo({ top: Math.max(0, el.offsetTop - 12), behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   el.classList.remove("found"); void el.offsetWidth; el.classList.add("found");
 }
 function stepQuestion(d) {  // -1 = the question above what is in view, 1 = the next one below

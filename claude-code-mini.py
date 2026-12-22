@@ -14075,7 +14075,7 @@ main { flex: 1; overflow-y: auto; position: relative; scroll-behavior: smooth; }
 #qtext:hover { background: none; border-color: transparent; text-decoration: underline; text-decoration-color: var(--border2); text-underline-offset: 4px; }
 #qtext:focus-visible { outline-offset: -2px; }
 #qcount { flex: none; font: 400 12px/16px var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; padding: 0 4px; }
-#qnav .iconbtn svg { width: 16px; height: 16px; }
+#qnav .iconbtn svg { width: 16px; height: 16px; } #qnav.one :is(#qcount, #qnext) { display: none; }
 .user.found { animation: found 1.2s var(--ease); }
 @keyframes found { 30% { box-shadow: 0 0 0 3px var(--accent-line); } }
 #chat { max-width: 960px; margin: 0 auto; padding: 24px 16px 32px; display: flex; flex-direction: column; gap: 12px;
@@ -14181,8 +14181,8 @@ iframe.pdfview { display: block; width: 100%; height: calc(100vh - 208px); min-h
 #body { flex: 1; display: flex; min-height: 0; }
 #pane { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; }
 #side { display: flex; width: 0; flex: none; min-height: 0; overflow: hidden; background: var(--panel); border-right: 0 solid var(--border); }
-body.side-open #side { width: 272px; border-right-width: 1px; }
-.side-inner { width: 272px; flex: none; display: flex; flex-direction: column; min-height: 0; }
+body.side-open #side { width: 296px; border-right-width: 1px; }
+.side-inner { width: 296px; flex: none; display: flex; flex-direction: column; min-height: 0; }
 body.side-open .side-inner { animation: slidein var(--t-move) both; }
 @keyframes slidein { from { opacity: 0; transform: translateX(-16px); } }
 /* Title 4: 14/20 medium, sentence case */
@@ -14377,8 +14377,9 @@ pre.log { padding: 0 2px; color: var(--muted); }
 .dl .gap { color: var(--faint); }
 .dl.folded .rest { display: none; }
 .diffwrap .morerows { margin: 0 4px 4px 40px; }
-.dl .a .ch { background: color-mix(in srgb, var(--ok) 34%, transparent); border-radius: 2px; }
-.dl .r .ch { background: color-mix(in srgb, var(--err) 34%, transparent); border-radius: 2px; }
+.dl .a .ch { background: color-mix(in srgb, var(--ok) var(--mark, 34%), transparent); border-radius: 2px; }
+.dl .r .ch { background: color-mix(in srgb, var(--err) var(--mark, 34%), transparent); border-radius: 2px; }
+:root:is([data-theme="light"], [data-theme="paper"]) { --mark: 20%; }
 /* colours in code */
 .xc { color: var(--faint); } .xs { color: var(--c2); } .xn { color: var(--c3); } .xk { color: var(--c5); } .xf { color: var(--c4); } .xt, .xa { color: var(--c6); }
 .dline { display: block; } .dline.a { background: color-mix(in srgb, var(--ok) 14%, transparent); } .dline.r { background: color-mix(in srgb, var(--err) 14%, transparent); }
@@ -14550,7 +14551,7 @@ footer .fstat { display: inline-flex; align-items: center; gap: 8px; flex-wrap: 
 .c0{color:var(--c0)}.c1{color:var(--c1)}.c2{color:var(--c2)}.c3{color:var(--c3)}.c4{color:var(--c4)}.c5{color:var(--c5)}.c6{color:var(--c6)}.c7{color:var(--c7)}.c8{color:var(--c8)}.c9{color:var(--c9)}.c10{color:var(--c10)}.c11{color:var(--c11)}.c12{color:var(--c12)}.c13{color:var(--c13)}.c14{color:var(--c14)}.c15{color:var(--c15)}.bg0{background:var(--c0)}.bg1{background:var(--c1)}.bg2{background:var(--c2)}.bg3{background:var(--c3)}.bg4{background:var(--c4)}.bg5{background:var(--c5)}.bg6{background:var(--c6)}.bg7{background:var(--c7)}.bg8{background:var(--c8)}.bg9{background:var(--c9)}.bg10{background:var(--c10)}.bg11{background:var(--c11)}.bg12{background:var(--c12)}.bg13{background:var(--c13)}.bg14{background:var(--c14)}.bg15{background:var(--c15)}
 @media (max-width: 640px) {
   body { font-size: 14px; line-height: 20px; } textarea { font-size: 16px; } .user { max-width: 96%; } .tool.nested { margin-left: 16px; }
-  .tool .more { padding-left: 0; } .steps .ask:not(.done) { margin-left: 0; } #chat { padding: 16px 12px 24px; } #dock .inner { padding: 8px 12px 12px; }
+  .tool .more { padding-left: 0; } .tool.show::before { display: none; } .steps .ask:not(.done) { margin-left: 0; } #chat { padding: 16px 12px 24px; } #dock .inner { padding: 8px 12px 12px; }
   .actions button span { display: none; } .actions button { padding: 8px; } .repo { display: none; }
   .empty .ideas { grid-template-columns: 1fr; } .empty { margin-top: 32px; } .empty h2 { font-size: 24px; line-height: 32px; }
  header { gap: 8px; padding: 8px 12px; flex-wrap: nowrap; } .actions { flex-wrap: nowrap; gap: 4px; margin-left: auto; }
@@ -14562,7 +14563,9 @@ footer .fstat { display: inline-flex; align-items: center; gap: 8px; flex-wrap: 
   .hintkeys { display: none; }  /* layar sentuh: tanpa pintasan keyboard */
   header .actions button { padding: 4px; min-width: 32px; min-height: 32px; justify-content: center; }
   #changes .chg-foot button span { display: inline; }
-  footer { gap: 8px; } footer .fstat { margin-left: 0; }
+  footer { gap: 8px; flex-wrap: nowrap; } footer .fstat { flex-wrap: nowrap; min-width: 0; }  /* one row: what does not fit is in the menu and the tooltips */
+  #setbtn { flex: 0 1 auto; min-width: 0; } #edits, #ctx .lbl { display: none; } #conn:not(.lost) { font-size: 0; gap: 0; }
+  #limit, #goal, #ci { max-width: 30vw; overflow: hidden; }
 }
 @media (max-width: 460px) { .brand .name { display: none; } }
 @media (prefers-reduced-motion: reduce) {
@@ -15326,7 +15329,7 @@ function emptyState() {
   return d;
 }
 function startRecent(items) {
-  const box = mk("section", "startbox"); box.appendChild(mk("h3", null, t("Pick up where you left off", "Lanjutkan yang kemarin")));
+  const box = mk("section", "startbox"); box.appendChild(mk("h3", null, t("Continue a conversation", "Lanjutkan percakapan")));
   items.forEach(it => {
     const b = mk("button", "again"); b.type = "button"; b.title = it.title + " · " + it.when;
     b.append(mk("span", "t", it.title), mk("span", "w", shortAgo(it.ts) || it.when));
@@ -16199,7 +16202,7 @@ function drawPlan() {
   row.appendChild(line);
   if (!st.busy) row.appendChild(iconBtn(ICON_X, t("Hide this plan", "Tutup rencana ini"), () => { planGone = planKey(); drawPlan(); input.focus(); }));
   box.textContent = ""; box.classList.toggle("busy", st.busy); box.classList.toggle("over", over);
-  if (planOpen) {
+  if (planOpen && !(st.asking && !sideWide())) {  // on a phone a question needs the room more
     const list = mk("ol", "plan-list");
     plan.forEach(x => {
       const li = mk("li", x.status), mark = mk("span", "mark");
@@ -16381,8 +16384,10 @@ function toolRow(ev) {  // event "tool" -> its line
     card.dataset.desc = ev.desc || "";
     if (ev.desc) stepMore(card, mk("p", "desc", ev.desc));
     if (ev.copy) {
-      const cmd = mk("pre", "cmd"); cmd.appendChild(mk("code", "language-sh", ev.copy)); hlBlock(cmd);
-      stepMore(card, cmd);
+      if (ev.copy.length > 72 || ev.copy.includes("\n")) {  // a short one is already on the line itself
+        const cmd = mk("pre", "cmd"); cmd.appendChild(mk("code", "language-sh", ev.copy)); hlBlock(cmd);
+        stepMore(card, cmd);
+      }
       card.querySelector(".head").appendChild(copyBtn(t("Copy command", "Salin command"), () => ev.copy));
     }
   }
@@ -16678,7 +16683,7 @@ const H = {
     if (s.session !== st.session || (st.busy && !s.busy)) refreshSessions();
     st.lastStatus = s;
     if (st.busy && !s.busy && !s.asking) { notify(t("✓ Claude is done", "✓ Claude selesai"), st.name || "claude-code-mini"); if (!replaying) announce(t("Claude is done", "Claude selesai")); }
-    const turned = st.busy !== s.busy;
+    const turned = st.busy !== s.busy || st.asking !== s.asking;
     chat.setAttribute("aria-busy", s.busy && !s.asking ? "true" : "false");
     st.session = s.session;
     st.connNote = s.conn || ""; if (connState === "connected") $("conn").title = st.connNote;
@@ -16699,7 +16704,8 @@ const H = {
     (s.tasks || []).forEach(x => rows.appendChild(mk("div", null, x)));
     selects();
     $("edits").textContent = s.edits || "";
-    $("ctx").textContent = s.ctx == null ? "" : t("context ", "konteks ") + s.ctx + "%";
+    $("ctx").textContent = "";
+    if (s.ctx != null) $("ctx").append(mk("span", "lbl", t("context ", "konteks ")), s.ctx + "%");
     $("ctx").style.setProperty("--pct", s.ctx == null ? 0 : Math.min(100, s.ctx));
     $("ctx").classList.toggle("high", s.ctx != null && s.ctx >= 80);
     st.isGit = !!s.is_git;
@@ -17534,13 +17540,14 @@ function drawNav() {
   const text = questionText(list[at]) || t("(attachment)", "(lampiran)");
   $("qtext").textContent = text; $("qtext").title = t("Go to this question", "Ke pertanyaan ini") + ": " + text;
   $("qcount").textContent = (at + 1) + "/" + list.length;
-  $("qprev").disabled = false; $("qnext").disabled = at >= list.length - 1;
+  box.classList.toggle("one", list.length === 1);
+  $("qnext").disabled = at >= list.length - 1;
 }
 function navSoon() { if (!qnav.busy) { qnav.busy = true; requestAnimationFrame(drawNav); } }
 function toQuestion(el) {
   if (!el) return;
   stuck = false; readerScrolls = performance.now();
-  main.scrollTo({ top: Math.max(0, el.offsetTop - 12), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  main.scrollTo({ top: Math.max(0, el.offsetTop - 12), behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   el.classList.remove("found"); void el.offsetWidth; el.classList.add("found");
 }
 function stepQuestion(d) {  // -1 = the question above what is in view, 1 = the next one below

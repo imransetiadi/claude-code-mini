@@ -27,7 +27,7 @@ function drawPlan() {
   row.appendChild(line);
   if (!st.busy) row.appendChild(iconBtn(ICON_X, t("Hide this plan", "Tutup rencana ini"), () => { planGone = planKey(); drawPlan(); input.focus(); }));
   box.textContent = ""; box.classList.toggle("busy", st.busy); box.classList.toggle("over", over);
-  if (planOpen) {
+  if (planOpen && !(st.asking && !sideWide())) {  // on a phone a question needs the room more
     const list = mk("ol", "plan-list");
     plan.forEach(x => {
       const li = mk("li", x.status), mark = mk("span", "mark");

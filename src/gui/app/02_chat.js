@@ -100,7 +100,7 @@ function emptyState() {
   return d;
 }
 function startRecent(items) {
-  const box = mk("section", "startbox"); box.appendChild(mk("h3", null, t("Pick up where you left off", "Lanjutkan yang kemarin")));
+  const box = mk("section", "startbox"); box.appendChild(mk("h3", null, t("Continue a conversation", "Lanjutkan percakapan")));
   items.forEach(it => {
     const b = mk("button", "again"); b.type = "button"; b.title = it.title + " · " + it.when;
     b.append(mk("span", "t", it.title), mk("span", "w", shortAgo(it.ts) || it.when));

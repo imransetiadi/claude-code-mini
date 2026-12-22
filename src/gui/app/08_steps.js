@@ -165,8 +165,10 @@ function toolRow(ev) {  // event "tool" -> its line
     card.dataset.desc = ev.desc || "";
     if (ev.desc) stepMore(card, mk("p", "desc", ev.desc));
     if (ev.copy) {
-      const cmd = mk("pre", "cmd"); cmd.appendChild(mk("code", "language-sh", ev.copy)); hlBlock(cmd);
-      stepMore(card, cmd);
+      if (ev.copy.length > 72 || ev.copy.includes("\n")) {  // a short one is already on the line itself
+        const cmd = mk("pre", "cmd"); cmd.appendChild(mk("code", "language-sh", ev.copy)); hlBlock(cmd);
+        stepMore(card, cmd);
+      }
       card.querySelector(".head").appendChild(copyBtn(t("Copy command", "Salin command"), () => ev.copy));
     }
   }
