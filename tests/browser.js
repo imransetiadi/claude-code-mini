@@ -295,11 +295,11 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
   });
   await check("B25c phone: an own answer to the first of two questions stays in view when the keyboard opens", async () => {
     const full = page.viewportSize();
-    await box().fill("[[ask:Which colour?|Blue|Green||*Which sizes?|Small|Large]]");
+    await box().fill("[[ask:Which colour?|Blue|Green||*Which sizes?|Small|Medium|Large|Huge]]");
     await page.locator("#send").tap();
     const own = page.locator(".ask.questions:not(.done) .other").first();
     await own.tap({ timeout: 60000 });
-    await page.setViewportSize({ width: full.width, height: 420 });
+    await page.setViewportSize({ width: full.width, height: 380 });
     await page.waitForTimeout(300);
     same(await inView(own), true, "field in view");
     await page.setViewportSize(full);
