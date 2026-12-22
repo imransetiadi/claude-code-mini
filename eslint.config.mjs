@@ -28,7 +28,8 @@ export default [
   },
   {
     files: ["tests/*.js"],
-    languageOptions: { ecmaVersion: 2022, sourceType: "commonjs", globals: readonly("require", "process", "console", "document", "window") },
+    languageOptions: { ecmaVersion: 2022, sourceType: "commonjs", globals: readonly("require", "process", "console", "document", "window", "URL", "Event", "fetch",
+      "setTimeout", "getComputedStyle", "innerHeight") },
     rules,
   },
 ];

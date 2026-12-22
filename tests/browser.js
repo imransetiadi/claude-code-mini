@@ -2,8 +2,9 @@
 //   node browser.js <url> <output folder> <facts as JSON>
 // Prints "ok   name" / "FAIL name" lines, like the other suites. A failed check also leaves a screenshot.
 "use strict";
+const net = require("net");
 const path = require("path");
-const { chromium } = require("playwright");
+const { chromium, devices } = require("playwright");
 
 const [url, out, factsJson] = process.argv.slice(2);
 const facts = JSON.parse(factsJson);  // what browser.py prepared: {old: number of older conversations, pinned: id, ...}
@@ -39,6 +40,23 @@ async function reload() {
   await page.reload();
   await page.locator("#conn", { hasText: "connected" }).waitFor({ timeout: 30000 });
   await page.waitForTimeout(300);  // the replay of the conversation
+}
+// A connection to the app that can go silent the way it does for a phone whose screen is off: nothing arrives any more, and
+// nobody is told (no FIN, no RST). wake() lets new connections through; the old ones stay dead.
+function sleepyConnection(port) {
+  let asleep = false;
+  const pairs = new Set();
+  const server = net.createServer((phone) => {
+    const app = net.connect(port, "127.0.0.1"), pair = { dead: false };
+    pairs.add(pair);
+    phone.on("data", (d) => { if (!pair.dead && !asleep) app.write(d); });
+    app.on("data", (d) => { if (!pair.dead && !asleep) phone.write(d); });
+    phone.on("close", () => app.destroy());
+    app.on("close", () => { if (!pair.dead) phone.destroy(); });
+    for (const s of [phone, app]) s.on("error", () => { /* closed by the other side */ });
+  });
+  return new Promise((done) => server.listen(0, "127.0.0.1", () => done({
+    port: server.address().port, sleep() { asleep = true; for (const p of pairs) p.dead = true; }, wake() { asleep = false; }, close() { server.close(); } })));
 }
 const rows = () => page.locator("#sessions .sess").count();
 const row = (title) => page.locator("#sessions .sess .open", { hasText: title }).first();
@@ -217,6 +235,67 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
     same(wide, 0, "pixels too wide");
     await page.setViewportSize({ width: 1280, height: 800 });
   });
+  // ---- a phone: touch, on-screen keyboard, screen off, dictation
+  const app = new URL(url), line = await sleepyConnection(Number(app.port)), desktop = page;
+  const phone = await browser.newContext({ ...devices["Pixel 7"], locale: "en-US" });
+  await phone.addInitScript(() => {  // dictation as Chrome on Android reports it: every guess is final and repeats the one before
+    window.SpeechRecognition = class {
+      start() {
+        const say = (...all) => this.onresult({ resultIndex: 0, results: all.map(([transcript, confidence]) => Object.assign([{ transcript, confidence }], { isFinal: true })) });
+        setTimeout(() => { say(["open", 0]); say(["open", 0], ["open the", 0]); say(["open", 0], ["open the", 0], ["open the file", 0.9]); this.onend(); }, 50);
+      }
+      stop() { /* it ends by itself */ }
+    };
+  });
+  page = await phone.newPage();
+  page.on("pageerror", (e) => errors.push("phone: " + e));
+  app.port = String(line.port);
+  await page.goto(app.href);
+  await page.locator("#conn", { hasText: "connected" }).waitFor({ timeout: 30000 });
+  const focused = () => page.evaluate(() => document.activeElement.id || document.activeElement.tagName);
+  await check("B24 phone: answering a permission doesn't bring up the keyboard", async () => {
+    await box().fill("[[sh:echo four > from-phone.txt]]");
+    await page.locator("#send").tap();
+    await page.locator(".ask:not(.done) .opts button").first().tap({ timeout: 60000 });
+    await answered("SELESAI");
+    if (await focused() === "input") throw new Error("the message box has the focus");
+  });
+  await check("B25 phone: with the on-screen keyboard open the message box is in view, and Enter starts a new line", async () => {
+    const full = page.viewportSize();
+    await box().tap();
+    await page.setViewportSize({ width: full.width, height: full.height - 300 });
+    await page.locator("html.kb").waitFor({ timeout: 5000 });
+    await box().pressSequentially("one");
+    await box().press("Enter");
+    await box().pressSequentially("two");
+    same(await box().inputValue(), "one\ntwo", "message box");
+    const low = await page.evaluate(() => document.querySelector(".composer").getBoundingClientRect().bottom - innerHeight);
+    if (low > 0) throw new Error("the message box ends " + low + "px below the visible part");
+    await page.setViewportSize(full);
+    await page.locator("html:not(.kb)").waitFor({ timeout: 5000 });
+  });
+  await check("B26 phone: fields are large enough that iPhones don't zoom in", async () => {
+    const small = await page.evaluate(() => [...document.querySelectorAll("input:not([type=file]), select, textarea")].filter(x => parseFloat(getComputedStyle(x).fontSize) < 16).map(x => x.id));
+    same(small, [], "fields with small letters");
+  });
+  await check("B27 phone: after the screen was off, what Claude wrote in the meantime appears, and unsent text stays", async () => {
+    line.sleep();
+    const r = await fetch("http://127.0.0.1:" + new URL(url).port + "/api/send", { method: "POST", body: JSON.stringify({ text: "[[say:written while asleep]]" }),
+      headers: { "Content-Type": "application/json", "X-CCMini-Token": new URL(url).searchParams.get("t") } });
+    same(r.status, 200, "sent from somewhere else");
+    await page.waitForTimeout(1500);
+    line.wake();
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await page.locator("#chat .reply .md", { hasText: "written while asleep" }).waitFor({ timeout: 15000 });
+    same(await box().inputValue(), "one\ntwo", "message box");
+  });
+  await check("B28 phone: dictation on Android doesn't repeat words", async () => {
+    await box().fill("");
+    await page.locator("#mic").tap();
+    await page.waitForFunction(() => document.getElementById("input").value.includes("file"));
+    same(await box().inputValue(), "open the file", "message box");
+  });
+  line.close(); page = desktop;
   await check("B21 no script errors or blocked resources along the way", async () => { same(errors, [], "errors"); });
   await browser.close();
   process.exit(failed ? 1 : 0);

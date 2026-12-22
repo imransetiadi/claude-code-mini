@@ -1395,7 +1395,19 @@ don't share it, and don't combine it with `--yolo`. Host names other than this c
 protection); add a Tailscale MagicDNS name with `--allow-host name.tailnet.ts.net` to use it.
 
 The address is also shown as a QR code to scan with your phone, in the terminal (`CCMINI_NO_QR=1` hides it) and under
-**⋯ → Open on your phone**.
+**⋯ → Open on your phone**. On the computer itself the window opens as usual.
+
+If the page doesn't open on the phone: check that the phone is on the same Wi-Fi (or that Tailscale is on). On Windows,
+when the firewall asks about Python the first time, choose **Allow** for private networks.
+
+What is different on a phone:
+
+- **Enter on the on-screen keyboard** starts a new line; the arrow button sends the message.
+- **The screen turning off, or a change of network,** doesn't stop Claude. When you open the page again it reconnects by
+  itself and shows what happened in the meantime.
+- **The microphone button is hidden** on an `http://` address with an IP number, because browsers only allow the
+  microphone on `https` or `localhost`. Use the microphone key of the phone's keyboard.
+- **Notifications** while the page isn't open: set them up with `/notify` (section 22), for example through the ntfy app.
 
 ## 17. Updating and uninstalling
 
