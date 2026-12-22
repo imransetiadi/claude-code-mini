@@ -105,6 +105,7 @@ const MORE = () => [
   [() => openPalette("file"), icon("file-text"), t("Open a file", "Buka file"), t("View a project file with line numbers", "Lihat file proyek dengan nomor baris")],
   [openMcp, ICON_PLUG, t("MCP servers", "Server MCP"), t("See, add, switch off, or remove", "Lihat, tambah, matikan, atau hapus")],
   [openShare, ICON_PHONE, t("Open on your phone", "Buka di ponsel"), t("QR code of this window's address", "Kode QR alamat jendela ini")],
+  [openBackup, icon("archive"), t("Back up and restore", "Backup dan pulihkan"), t("Everything in one file, also for another computer", "Semuanya dalam satu file, juga untuk komputer lain")],
   [checkUpdate, icon("download-simple"), t("Check for updates", "Cek versi baru"), t("Install a new version from here", "Pasang versi baru dari sini")],
   ["/help", icon("question"), t("Help", "Bantuan"), t("Commands and shortcuts", "Perintah dan pintasan")],
   null,

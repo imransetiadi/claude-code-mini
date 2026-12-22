@@ -1,7 +1,7 @@
 def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | None = None,
                   extra_hosts: set[str] | None = None, any_ip: bool = False) -> Any:
     from starlette.applications import Starlette
-    from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
+    from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
     from starlette.routing import Route
 
     loopback = {"127.0.0.1", "localhost", "::1"}
@@ -137,6 +137,19 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
             "Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff",
             "Content-Security-Policy": "default-src 'none'", "Content-Disposition": "inline"})
 
+    async def backup_download(request: Any) -> Any:
+        """The backup file that the GUI's sheet just made (86_backup): a download, so the cookie is the permission."""
+        file = backup_file(request.path_params.get("fid")) if host_ok(request) and token_ok(request.cookies.get(cookie)) else None
+        if file is None:
+            return PlainTextResponse("not found", status_code=404)
+        return FileResponse(file, media_type="application/zip", filename=backup_name(), headers={
+            "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+    async def restore_upload(request: Any) -> Any:
+        if not (host_ok(request) and token_ok(request.headers.get("x-ccmini-token"))):
+            return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
+        return JSONResponse(await receive_backup(request))
+
     async def preview(request: Any) -> Any:
         """A diagram, HTML preview or PDF (84_gui_preview). No token: the long random id is the permission, so the
         sandboxed frame never sees the token."""
@@ -159,7 +172,8 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
             "Cache-Control": "public, max-age=604800, immutable", "X-Content-Type-Options": "nosniff"})
 
     return Starlette(routes=[Route("/", page), Route("/events", events), Route("/upload", upload_file), Route("/font/{name}", font), Route("/preview/{pid}", preview),
-                             Route("/preview/{pid}/{name}", preview),
+                             Route("/preview/{pid}/{name}", preview), Route("/backup/{fid}", backup_download),
+                             Route("/restore", restore_upload, methods=["POST"]),
                              Route("/api/{action}", api, methods=["POST"])])
 
 
@@ -494,6 +508,8 @@ class GuiApp:
             return {"ok": True, "items": self.summary()}
         if action == "update":  # the bar at the top: look for a new version, install it, restart
             return await self.update.api(str(body.get("op") or ""), body)
+        if action == "backup":  # menu "Back up and restore"
+            return await gui_backup_api(self, body)
         if action == "lang":  # one language for the whole app: every conversation tab switches together
             code = lang_code(body.get("lang"))
             if code is None:

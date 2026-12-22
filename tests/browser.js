@@ -238,6 +238,46 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
     await box().fill("");
   });
 
+  // ---- back up and restore
+  await check("B19 the backup is a download, and its own conversations aren't restored twice", async () => {
+    await page.locator("#morebtn").click();
+    await page.locator("#moremenu button", { hasText: "Back up and restore" }).click();
+    await page.locator("#sheet .bk-list .bk-check").first().waitFor();
+    if (!(await page.locator("#sheet .bk-out").first().innerText()).includes("API key")) throw new Error("doesn't say what is left out");
+    const download = page.waitForEvent("download");
+    await page.locator("#sheet button", { hasText: "Download the backup" }).click();
+    const file = path.join(out, "from-browser.zip");
+    await (await download).saveAs(file);
+    await page.setInputFiles("#backupfile", file);
+    await page.locator("#sheet button.primary", { hasText: "Restore" }).click();
+    await page.locator("#sheet .bk-out.ok", { hasText: "0 conversations restored" }).waitFor();
+    if (!/(\d+) conversations were here already/.test(await page.locator("#sheet .bk-out.ok").innerText())) throw new Error("doesn't say they are here");
+    await page.locator("#sheet button.primary", { hasText: "Done" }).click();
+    same(await page.locator("#sheet").isVisible(), false, "dialog open");
+  });
+  await check("B26 a file from another computer: folder to choose, risky settings one by one, and its names are only text", async () => {
+    await page.locator("#morebtn").click();
+    await page.locator("#moremenu button", { hasText: "Back up and restore" }).click();
+    await page.locator("#sheet button", { hasText: "Choose a backup file" }).waitFor();
+    await page.setInputFiles("#backupfile", facts.file);
+    await page.locator("#sheet .empty-u", { hasText: "can't be restored" }).waitFor();
+    await page.locator("#sheet button", { hasText: "Back" }).click();
+    await page.locator("#sheet button", { hasText: "Choose a backup file" }).waitFor();
+    await page.setInputFiles("#backupfile", facts.backup);
+    const folder = page.locator("#sheet .bk-to input");
+    await folder.waitFor();
+    same(await folder.inputValue(), path.join(facts.home, "shop"), "proposed folder");
+    await folder.fill(path.join(facts.home, "shop two"));
+    const risky = page.locator("#sheet .bk-check", { hasText: "Makes Claude ask less" });
+    same(await risky.count(), 2, "risky settings");
+    same(await risky.locator("input").evaluateAll((l) => l.map((x) => x.checked)), [false, false], "ticked by themselves");
+    await risky.filter({ hasText: "/guard" }).locator("input").check();
+    await page.locator("#sheet button.primary", { hasText: "Restore" }).click();
+    await page.locator("#sheet .bk-out.ok", { hasText: "1 conversations restored" }).waitFor();
+    same(await page.locator("#sheet img").count(), 0, "pictures from a name");
+    await page.locator("#sheet button.primary", { hasText: "Done" }).click();
+  });
+
   // ---- a phone-sized window
   await check("B20 nothing sticks out sideways on a phone", async () => {
     await page.setViewportSize({ width: 390, height: 844 });

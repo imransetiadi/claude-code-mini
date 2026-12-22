@@ -165,6 +165,17 @@ def main() -> None:
     p.add_argument("--rollback", nargs="?", const="", metavar="VERSION",
                    help=T("go back to the version from before the last update, or to one release (--rollback 1.5.0)",
                           "kembali ke versi sebelum update terakhir, atau ke satu rilis (--rollback 1.5.0)"))
+    p.add_argument("--backup", nargs="?", const="", metavar="FILE",
+                   help=T("save your settings, saved prompts and conversations in one file (default: in your home folder); "
+                          "the API key is never in it",
+                          "simpan setelan, prompt simpanan, dan percakapan dalam satu file (bawaan: di folder home); API key "
+                          "tidak pernah ikut"))
+    p.add_argument("--restore", metavar="FILE",
+                   help=T("put a backup back, also on another computer; shows what is in it and asks first",
+                          "kembalikan sebuah backup, juga di komputer lain; isinya ditampilkan dan ditanya dulu"))
+    p.add_argument("--map", action="append", metavar=T("OLD=NEW", "LAMA=BARU"),
+                   help=T("with --restore: the conversations of the folder OLD belong to the folder NEW on this computer",
+                          "dengan --restore: percakapan dari folder LAMA menjadi milik folder BARU di komputer ini"))
     p.add_argument("--set-key", action="store_true",
                    help=T("save / replace the API key (rotate); the key is checked with Anthropic first and never "
                           "shown on screen",
@@ -270,9 +281,17 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
         p.error(T("--gui can't be combined with -p", "--gui tidak bisa digabung dengan -p"))
     if (args.host or args.allow_host) and not args.gui:
         p.error(T("--host and --allow-host only work with --gui", "--host dan --allow-host hanya untuk --gui"))
+    if args.map and args.restore is None:
+        p.error(T("--map only works with --restore", "--map hanya untuk --restore"))
     if args.yolo:
         args.mode = "bypassPermissions"
     check_settings()
+    if args.backup is not None:
+        backup_cli(args.backup)
+        return
+    if args.restore is not None:
+        restore_cli(args.restore, args.map or [])
+        return
     start_choices(args)
     args.model, args.model_alias = resolve_model(args.model)
 

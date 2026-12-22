@@ -54,6 +54,7 @@ PARTS = [
     "83_gui_extra.py",  # GUI: file viewer, discard a change, projects, pins, MCP panel, QR
     "84_gui_preview.py",  # GUI: Mermaid diagrams, formulas (KaTeX), HTML previews, Markdown and PDF files
     "85_gui_update.py",  # GUI: update button, restart that brings the conversations back
+    "86_backup.py",  # --backup / --restore and the same in the GUI
     "90_main.py",
 ]
 GUI_OPEN, GUI_CLOSE = "GUI_HTML = r'''", "\n'''\n"

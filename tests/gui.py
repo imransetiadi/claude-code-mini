@@ -28,8 +28,8 @@ URL_RE = re.compile(r"http://127\.0\.0\.1:(\d+)/\?t=([\w-]+)")
 class Gui:
     """claude-code-mini --gui sebagai proses anak + klien SSE yang mencatat semua event."""
 
-    def __init__(self, app=None, environ=None, **extra_env):  # app, environ: another installation (tests/install.py)
-        self.proc = subprocess.Popen((app or APP) + [str(REPO), "--model", "haiku", "--gui", "--no-browser", "--port", "0"],
+    def __init__(self, app=None, environ=None, repo=True, **extra_env):  # app, environ: another installation (tests/install.py)
+        self.proc = subprocess.Popen((app or APP) + ([str(REPO)] if repo else []) + ["--model", "haiku", "--gui", "--no-browser", "--port", "0"],
                                      env=environ or env(CCMINI_LIMIT_WAIT="4", CCMINI_ON_LIMIT=None, **extra_env), stdin=subprocess.DEVNULL,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.out: list[str] = []
@@ -1006,6 +1006,54 @@ def test_english():
             cfg.unlink()
 
 
+def test_backup():
+    """--backup on one computer, --restore on another one (its own home folder, the project in another place), and Claude
+    goes on with the conversation there: the real engine reads the restored file."""
+    old, new, zipped = OUT / "pc-old", OUT / "pc-new", OUT / "backup.zip"
+    moved = OUT / "pc-new" / "code" / "project two"
+    for d in (old, new):
+        shutil.rmtree(d, ignore_errors=True)
+        d.mkdir(parents=True)
+    moved.mkdir(parents=True)
+    zipped.unlink(missing_ok=True)
+    home = "USERPROFILE" if e2e.WIN else "HOME"
+
+    def run(folder, *args, say=""):
+        r = subprocess.run([*APP, *args], env=env(CCMINI_LANG="en", **{home: str(folder)}), input=say.encode(), capture_output=True, timeout=120)
+        return r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace")
+
+    g = None
+    try:
+        r = subprocess.run([*APP, str(REPO), "--model", "haiku", "-p", "[[say:first-answer]] my key is ghp_" + "a1B2" * 9], capture_output=True, timeout=120,
+                           env=env(CCMINI_LANG="en", **{home: str(old)}), stdin=subprocess.DEVNULL)
+        check("GB1 a conversation on the old computer", b"first-answer" in r.stdout, r.stdout.decode("utf-8", "replace")[-600:])
+        code, out = run(old, "--backup", str(zipped))
+        check("GB2 --backup works without a project or a question, and says what was removed", code == 0 and "1 conversations from 1 projects" in out
+              and "keys or tokens inside conversations were removed" in out, out[-900:])
+        code, out = run(new, "--restore", str(zipped), "--map", f"{REPO}={moved}")
+        check("GB3 --restore without an answer changes nothing", code == 1 and "Nothing was changed" in out and not (new / ".claude").exists(), out[-900:])
+        code, out = run(new, "--restore", str(zipped), "--map", f"{REPO}={moved}", say="y\n")
+        check("GB4 --restore puts it back under the new folder", code == 0 and "1 conversations restored" in out, out[-900:])
+        g = Gui([*APP, str(moved)], env(CCMINI_LANG="en", **{home: str(new)}), repo=False)
+        items = g.api("sessions", {}).get("items", [])
+        check("GB5 the new computer lists it", len(items) == 1 and "first-answer" in items[0]["title"], json.dumps(items)[:600])
+        n = g.mark()
+        g.api("send", {"text": "/resume " + items[0]["id"]})
+        g.wait(lambda e: "first-answer" in json.dumps(e) and e["type"] in ("reply", "log", "answer", "md", "assistant"), 60, n)
+        n = g.mark()
+        g.api("send", {"text": "[[say:second-answer]]"})
+        g.turn_done(n)
+        last = [x for x in (OUT / "fakeapi.log").read_text(encoding="utf-8").splitlines() if "second-answer" in x][-1]
+        there = "".join(f.read_text(encoding="utf-8") for f in (new / ".claude" / "projects").rglob("*.jsonl"))
+        check("GB6 and Claude goes on with it: the old messages are sent along, and the key isn't there", "first-answer" in last
+              and there.count("second-answer") >= 2 and "secret removed from the backup" in there and "ghp_" not in there, last[-1500:])
+    except Exception as e:
+        check("GB (exception)", False, str(e)[-1500:])
+    finally:
+        if g is not None and g.proc.poll() is None:
+            g.proc.kill()
+
+
 def test_ctrl_c():
     """Ctrl+C di terminal: GUI ditutup rapi (tanpa traceback), exit 0."""
     t = Term(APP + [str(REPO), "--model", "haiku", "--gui", "--no-browser", "--port", "0"], env=env(),
@@ -1047,6 +1095,7 @@ def main():
         test_extras()
         test_stopped_conversation()
         test_english()
+        test_backup()
         test_ctrl_c()
     finally:
         fake.terminate()

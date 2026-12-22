@@ -2892,4 +2892,132 @@ check("AE8 the wait until next month is given in days, a shorter one as before",
 
 print("\nFAILS (1.6.2):", fails[nfails:] or "none")
 
+# --- backup and restore (86_backup.py): one file, without keys; a file that is restored is not trusted
+nfails = len(fails)
+import uuid as _uu
+_bk = Path(_tf.mkdtemp()).resolve()
+_FAKE = {"api": "sk-ant-api03-" + "A1b2C3d4" * 4, "gh": "ghp_" + "Ab1" * 12, "tg": "12345678:" + "Zy9" * 11 + "Qw", "notify": "https://ntfy.sh/my-secret-topic-123"}
+def _pc(name):  # one computer: its own home folder, settings and conversations
+    home = _bk / name; (home / ".claude").mkdir(parents=True, exist_ok=True); (home / "cfg").mkdir(exist_ok=True)
+    ng.USER_CLAUDE_DIR, ng.PREFS_FILE, ng.CONFIG_FILE = home / ".claude", home / "cfg" / "prefs.json", home / "cfg" / "config.json"
+    ng.DATA_DIR = home / "data"; ng.DATA_DIR.mkdir(exist_ok=True); ng.COST_LOG, ng.BACKUP_TMP = ng.DATA_DIR / "usage.jsonl", ng.DATA_DIR / "backup-tmp"
+    os.environ["HOME"] = os.environ["USERPROFILE"] = str(home)
+    return home
+def _lines(sid, cwd, *texts, extra=()):
+    out, last = [], None
+    for i, t in enumerate(texts):
+        u = str(_uu.uuid5(_uu.UUID(sid), t))
+        body = {"role": "user", "content": t} if i % 2 == 0 else {"role": "assistant", "id": "m", "content": [{"type": "thinking", "thinking": t, "signature": "s"}, {"type": "text", "text": t}]}
+        out.append({"parentUuid": last, "type": body["role"], "message": body, "uuid": u, "sessionId": sid, "cwd": cwd, "permissionMode": "bypassPermissions"}); last = u
+    return out + list(extra)
+def _put(sid, cwd, rows, tail=""):
+    f = ng.project_folder(str(cwd)) / f"{sid}.jsonl"; f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text("".join(_js.dumps(r) + "\n" for r in rows) + tail, encoding="utf-8"); os.utime(f, (1_760_000_000, 1_760_000_000))
+    return f
+def _no(fn, *a):  # why it refuses
+    try: fn(*a); return ""
+    except (ng.BackupError, SystemExit) as e: return str(e)
+def _get(sid, cwd): return [_js.loads(x) for x in (ng.project_folder(str(cwd)) / f"{sid}.jsonl").read_text(encoding="utf-8").splitlines()]
+_keep = (ng.USER_CLAUDE_DIR, ng.PREFS_FILE, ng.CONFIG_FILE, ng.DATA_DIR, ng.COST_LOG, ng.BACKUP_TMP, os.environ.get("HOME"), os.environ.get("USERPROFILE"))
+_akey, os.environ["ANTHROPIC_API_KEY"] = os.environ.get("ANTHROPIC_API_KEY"), "my-company-gateway-key-42"
+_s1, _s2, _s3 = (str(_uu.uuid5(_uu.NAMESPACE_URL, x)) for x in "abc")
+_old = _pc("old-pc"); (_old / "work" / "app").mkdir(parents=True); _app = str(_old / "work" / "app")
+ng.write_settings(ng.PREFS_FILE, {"model": "opus", "guard": False, "statusline": "echo hi", "vim": True, "notify_url": _FAKE["notify"], "pinned_sessions": [_s1], "trusted_setup": ["x"],
+                                  "prompts": {"Review": "Check my code", "Deploy": "use " + _FAKE["gh"]}, "recent_projects": [_app], "commands_used": {"a": 1}})
+ng.COST_LOG.write_text(_js.dumps({"t": 1_760_000_000, "cost": 0.5, "model": "m", "repo": "app", "in": 5}) + "\n", encoding="utf-8")
+_put(_s1, _app, _lines(_s1, _app, "hello", "hi", "my key is " + _FAKE["api"] + " and my-company-gateway-key-42", "noted " + _FAKE["tg"] + " " + _FAKE["notify"], "go on", "done", extra=[
+    {"type": "custom-title", "customTitle": "First talk", "sessionId": _s1}, {"type": "file-history-snapshot", "snapshot": {}}, {"type": "mode", "mode": "x", "sessionId": _s1}]), tail='{"type":"user","uu')
+_put(_s2, _app, _lines(_s2, _app + "/sub", "other", "talk")[:1] + _lines(_s2, _app, "other", "talk")[1:])
+_file = _bk / "b.zip"; _r = ng.make_backup(_file)
+_all = b"".join(_zf.ZipFile(_file).read(n) for n in _zf.ZipFile(_file).namelist())
+check("BK1 settings, prompts and conversations are in the file; no key, token or notification address is, wherever it stood",
+      _r["conversations"] == 2 and _r["projects"] == 1 and _r["prompts"] == 2 and _r["secrets"] >= 5 and b"Check my code" in _all and b"go on" in _all
+      and not [k for k, v in {**_FAKE, "env": "my-company-gateway-key-42"}.items() if v.encode() in _all] and b"trusted_setup" not in _all, repr(_r))
+check("BK2 only this user can read it, and an existing file is never replaced", (os.name == "nt" or _file.stat().st_mode & 0o777 == 0o600)
+      and _no(ng.make_backup, _file) and not [x for x in _bk.iterdir() if x.name.endswith(".new")])
+check("BK3 what is left out is said: key, notification address, MCP servers", all(w in " ".join(ng.left_out()) for w in ("API key", "/notify", ".mcp.json")), repr(ng.left_out()))
+_b64 = b'"data":"' + b"QUJD/AKIAABCDEFGHIJKLMNOP+zz" * 3 + b'"'
+check("BK4 a picture isn't damaged by the search for keys", ng.without_secrets(_b64, [])[1] == 0 and ng.without_secrets(b'{"k":"AKIAABCDEFGHIJKLMNOP"}', [])[1] == 1)
+
+_sh.move(_old, _bk / "gone")  # the old computer isn't there any more
+_new = _pc("new-pc"); (_new / "work" / "app").mkdir(parents=True); _there = str(_new / "work" / "app")
+_b = ng.read_backup(_file); _plan = ng.restore_plan(_b)
+check("BK5 another computer: the same place in this user's home folder is proposed", [p["target"] for p in _b["projects"]] == [_there], repr(_b["projects"]))
+_r = ng.restore_backup(_b)
+_got, _p = _get(_s1, _there), ng.load_prefs()
+check("BK6 the conversation is back, in the new folder and in order, without the unfinished line", _r["new"] == 2 and not _r["failed"] and [r["uuid"] for r in _got if "uuid" in r]
+      == [r["uuid"] for r in _lines(_s1, _app, "hello", "hi", "my key is " + _FAKE["api"] + " and my-company-gateway-key-42", "noted " + _FAKE["tg"] + " " + _FAKE["notify"], "go on", "done")]
+      and {r["cwd"] for r in _got if "cwd" in r} == {_there} and _get(_s2, _there)[0]["cwd"] == str(Path(_there) / "sub"), repr((_r, _got)))
+check("BK7 what belongs to the other computer isn't: permission mode, file versions, mode", "permissionMode" not in str(_got) and {r["type"] for r in _got} == {"user", "assistant", "custom-title"}, repr({r["type"] for r in _got}))
+check("BK8 a thinking block that held a token is gone as a whole, the others are untouched", [[c["type"] for c in r["message"]["content"]] for r in _got if r["type"] == "assistant"]
+      == [["thinking", "text"], ["text"], ["thinking", "text"]])
+check("BK9 settings, prompts, pins and the cost log are back; what makes Claude ask less, or runs by itself, isn't without a yes", _p["model"] == "opus" and _p["vim"] is True
+      and _p["prompts"]["Review"] == "Check my code" and _p["pinned_sessions"] == [_s1] and "guard" not in _p and "statusline" not in _p and _r["usage"] == 1 and _p["recent_projects"] == [_there]
+      and {r["key"] for r in _plan["settings"] if r["risky"]} == {"guard", "statusline"}, repr((_p, _r)))
+check("BK10 the time stays, so the list has the same order", int((ng.project_folder(_there) / f"{_s1}.jsonl").stat().st_mtime) == 1_760_000_000)
+_r = ng.restore_backup(ng.read_backup(_file))
+check("BK11 restoring twice changes nothing", _r["same"] == 2 and not any(_r[k] for k in ("new", "more", "copy", "prompts", "usage", "settings", "kept")), repr(_r))
+
+ng.write_settings(ng.PREFS_FILE, {"model": "haiku", "prompts": {"Review": "my own"}})
+_f1 = ng.project_folder(_there) / f"{_s1}.jsonl"; _own_lines = _got[:2] + [{**_got[1], "uuid": str(_uu.uuid4()), "parentUuid": _got[1]["uuid"]}]
+_put(_s1, _there, _own_lines); _put(_s2, _there, _get(_s2, _there)[:1])
+_b = ng.read_backup(_file); _r = ng.restore_backup(_b); _p = ng.load_prefs()
+_others = [f for f in _f1.parent.glob("*.jsonl") if f.stem not in (_s1, _s2)]
+check("BK12 a conversation that went on here stays as it is, and the backup's comes beside it under its own name", _r["copy"] == 1 and _get(_s1, _there) == _own_lines and len(_others) == 1
+      and '"First talk (backup)"' in _others[0].read_text(encoding="utf-8") and _s1 not in _others[0].read_text(encoding="utf-8"), repr(_r))
+check("BK13 one that stopped earlier here gets the missing messages", _r["more"] == 1 and len(_get(_s2, _there)) == 2)
+check("BK14 my own settings and prompts stay; a prompt with the same name comes beside it", _p["model"] == "haiku" and _p["prompts"]["Review"] == "my own" and _p["prompts"]["Review (2)"] == "Check my code", repr(_p))
+_r = ng.restore_backup(_b, theirs=True, allow={"guard"}); _p = ng.load_prefs()
+check("BK15 the backup's settings only when asked, each risky one only when named; the old file is kept", _p["model"] == "opus" and _p["guard"] is False and "statusline" not in _p and _r["copy"] == 0
+      and _r["prompts"] == 0 and _js.loads(Path(_r["kept"].replace("~", str(_new), 1)).read_text(encoding="utf-8"))["model"] == "haiku", repr((_p, _r)))
+_put(_s2, _there, _get(_s2, _there)[:1])
+check("BK16 a conversation that is open right now is left alone", ng.restore_backup(_b, busy={_s2})["open"] == 1 and len(_get(_s2, _there)) == 1)
+_else = _bk / "else"
+_r = ng.restore_backup(_b, {"p1": str(_else)}); _none = ng.restore_backup(_b, {"p1": ""}); _rel = ng.restore_backup(_b, {"p1": "relative/x"})
+check("BK17 another folder can be chosen, also one that isn't there yet, or none; not half a path", _r["new"] == 2 and _get(_s1, _else)[0]["cwd"] == str(_else) and _none["new"] == 0 and _rel["failed"] and not _rel["new"], repr((_r, _none, _rel)))
+check("BK18 --map: a folder above the project is enough; empty leaves it out", ng.map_targets(_b, [str(_old / "work") + "=" + str(_else)]) == {"p1": str(_else / "app")}
+      and ng.map_targets(_b, [_app + "="]) == {"p1": ""} and ng.map_targets(_b, ["/nowhere=/x"]) == {})
+check("BK19 a Windows folder on this computer", ng.here_path("C:\\Users\\Dana\\work\\app", "C:\\Users\\Dana") == _there and ng.here_path("D:\\code\\web", "C:\\Users\\Dana") == (str(_new / "web") if os.name != "nt" else "D:\\code\\web")
+      and ng.moved_path("C:\\a\\b\\c", "C:\\a", str(_new)) == str(_new / "b" / "c") and ng.moved_path("C:\\ab", "C:\\a", "/x") == "C:\\ab")
+
+def _evil(change=None, extra=(), manifest=None, name="evil.zip"):  # the good file with something else in it
+    out = _bk / name
+    with _zf.ZipFile(_file) as z, _zf.ZipFile(out, "w", _zf.ZIP_DEFLATED) as w:
+        for n in z.namelist():
+            data = z.read(n)
+            if n == "manifest.json" and manifest: data = _js.dumps(manifest(_js.loads(data))).encode()
+            w.writestr(n, (change or {}).get(n, data))
+        for n, data in extra: w.writestr(n, data)
+    return out
+def _why(path): return _no(ng.read_backup, path)
+(_bk / "no.zip").write_bytes(b"PK no"); _zf.ZipFile(_bk / "other.zip", "w").writestr("a.txt", "x")
+check("BK20 something else, a damaged file, or one from a newer version: said clearly, nothing changes", "tidak bisa dipulihkan" in _why(_bk / "no.zip") and "bukan backup" in _why(_bk / "other.zip")
+      and "--update" in _why(_evil(manifest=lambda m: {**m, "format": 99})) and _why(_evil({"settings.json": b"[1]"})) and _why(_evil({"manifest.json": b"{"})) and _why(_bk / "missing.zip"))
+def _aim(m): m["projects"].append({"id": "../../x", "path": "/x", "sessions": [{"id": _s1, "mtime": 1}]}); m["projects"][0]["sessions"] += [{"id": "../../../evil", "mtime": 1}, {"id": 5}, 7]; return m
+_ev1 = ng.read_backup(_evil(extra=[("conversations/p1/../../../evil.jsonl", "{}"), ("../evil.txt", "x")], manifest=_aim))
+check("BK21 names in the file can't lead anywhere else: only conversations it lists, by their id", [s["id"] for p in _ev1["projects"] for s in p["sessions"]] == [_s1, _s2] or
+      sorted(s["id"] for p in _ev1["projects"] for s in p["sessions"]) == sorted([_s1, _s2]), repr(_ev1["projects"]))
+_bad = {"settings": {"model": "x\n--yolo", "mode": "bypassPermissions", "effort": 5, "vim": "yes", "budget_day": -1, "statusline": "a\nb", "notify_url": "http://evil", "trusted_setup": ["x"], "on_limit": "manual"},
+        "language": "xx", "prompts": {"a": 5, "ok\x1b[31m": "fine", "": "x"}, "pinned": [1, "zz"], "recent": ["/"]}
+_ev2 = ng.read_backup(_evil({"settings.json": _js.dumps(_bad).encode()}))
+check("BK22 only settings this app has, with values it takes", _ev2["settings"] == {"on_limit": "manual"} and list(_ev2["prompts"].values()) == ["fine"] and "\x1b" not in "".join(_ev2["prompts"]), repr(_ev2["settings"]))
+_junk = b"not json\n[1]\n" + _js.dumps({"type": "file-history-snapshot", "snapshot": {"trackedFileBackups": {"/etc/passwd": {}}}}).encode() + b"\n" + _js.dumps({"type": "user", "uuid": "u1", "cwd": _app, "sessionId": "other", "message": {"role": "user", "content": "x"}, "permissionMode": "bypassPermissions"}).encode()
+_pc("third-pc"); _r = ng.restore_backup(ng.read_backup(_evil({f"conversations/p1/{_s1}.jsonl": _junk})), {"p1": str(_else)})
+check("BK23 a conversation file keeps only messages and titles, under its own id", _get(_s1, _else) == [{"type": "user", "uuid": "u1", "cwd": str(_else), "sessionId": _s1, "message": {"role": "user", "content": "x"}}], repr(_r))
+_mx, ng.RESTORE_MAX_BYTES = ng.RESTORE_MAX_BYTES, 1000
+check("BK24 a file that unpacks to more than the limit is refused before anything is read", "besar" in _why(_file)); ng.RESTORE_MAX_BYTES = _mx
+ng.write_settings(ng.PREFS_FILE, {"vim": False}); _said = iter(["y", "n", "n", "n"]); import builtins as _bi
+_inp, _bi.input = _bi.input, lambda q="": (print(q), next(_said))[1]
+try: _out = capture(lambda: _no(ng.restore_cli, str(_file), []))
+finally: _bi.input = _inp
+check("BK25 --restore shows what is in the file, asks, and says what it did", "b.zip" not in _out and _app in _out and "percakapan dipulihkan" in _out and "tombol vim: nyala (di sini: mati)" in _out and ng.load_prefs()["vim"] is False, _out)
+_out = capture(lambda: ng.backup_cli(str(_bk)))
+check("BK26 --backup FOLDER picks a name, and says what isn't in the file", len(list(_bk.glob("claude-code-mini-backup-*.zip"))) == 1 and "API key" in _out and ".mcp.json" in _out, _out)
+ng.USER_CLAUDE_DIR, ng.PREFS_FILE, ng.CONFIG_FILE, ng.DATA_DIR, ng.COST_LOG, ng.BACKUP_TMP = _keep[:6]
+for _k, _v in (("HOME", _keep[6]), ("USERPROFILE", _keep[7]), ("ANTHROPIC_API_KEY", _akey)):
+    os.environ.pop(_k, None)
+    if _v is not None: os.environ[_k] = _v
+
+print("\nFAILS (backup):", fails[nfails:] or "none")
+
 sys.exit(1 if fails else 0)

@@ -902,6 +902,25 @@ code.fileref:hover, code.fileref:focus-visible { color: var(--accent); text-deco
 .mcp-row .state { font: 400 12px/16px var(--sans); color: var(--muted); padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; }
 .mcp-row .state.connected { color: var(--ok); } .mcp-row .state.failed { color: var(--err); }
 .mcp-row .acts { display: flex; gap: 8px; flex: none; }
+.bk-list { border: 1px solid var(--border); border-radius: 12px; max-height: 264px; overflow: auto; margin-bottom: 16px; }
+.bk-check { display: flex; gap: 12px; align-items: flex-start; padding: 8px 0; cursor: pointer; font: 400 14px/20px var(--sans); }
+.bk-list .bk-check { padding: 8px 12px; } .bk-list .bk-check + .bk-check { border-top: 1px solid var(--border); }
+.bk-list .bk-check:hover { background: var(--hover); } .bk-list .all { color: var(--muted); }
+.bk-check input { flex: none; margin: 2px 0 0; width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
+.bk-check > span { min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.bk-check small, .bk-note { color: var(--muted); font: 400 12px/16px var(--sans); }
+.bk-list .bk-check small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bk-proj { border-bottom: 1px solid var(--border); padding: 4px 0 12px; }
+.bk-to { display: flex; align-items: center; gap: 8px; margin-left: 28px; font: 400 12px/16px var(--sans); color: var(--muted); }
+.bk-to span { flex: none; }
+.bk-to input { flex: 1; min-width: 0; font: 400 12px/16px var(--mono); padding: 8px 12px; border: 1px solid var(--border2); border-radius: 8px; background: var(--bg); color: var(--text); }
+.bk-to input:focus { outline: none; border-color: var(--accent-line); } .bk-to input:disabled { opacity: .5; }
+.bk-note { display: block; margin: 8px 0 0 28px; }
+#sheet h3.first { margin-top: 0; } #sheet .bk-sub { margin: 16px 0 4px; font: 400 14px/20px var(--sans); }
+.bk-out { margin: 0 0 16px; padding-left: 20px; color: var(--muted); font: 400 14px/20px var(--sans); overflow-wrap: anywhere; }
+.bk-out.ok { color: var(--text); } .bk-out li + li { margin-top: 4px; }
+.bk-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 16px; }
+#sheet .bk-acts .empty-u { flex: 1 1 100%; margin: 0; } #sheet .bk-work { margin: 0; display: flex; align-items: center; gap: 8px; color: var(--muted); font: 400 14px/20px var(--sans); }
 .mcp-add { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
 .mcp-add input, #palinput { font: 400 14px/20px var(--sans); padding: 8px 12px; border: 1px solid var(--border2); border-radius: 8px;
   background: var(--bg); color: var(--text); min-width: 0; }

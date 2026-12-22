@@ -79,9 +79,11 @@ import contextlib
 import contextvars
 import copy
 import difflib
+import errno
 import html as htmllib
 import inspect
 import io
+import itertools
 import json
 import logging
 import os
