@@ -184,11 +184,13 @@ async def btw_ask(ui: Any, question: str, model: str | None = None, fork: bool =
     """Ask in a separate Claude process that forks the current conversation (so it knows the context) and may only
     read files. The fork is deleted afterwards, so it doesn't show up in the history."""
     async def deny(tool: str, inp: dict[str, Any], ctx: Any) -> Any:
-        return PermissionResultDeny(message=T("Side questions can only read files.", "Pertanyaan sampingan hanya boleh membaca file."))
+        return PermissionResultDeny(message=T("Side questions can only read files in the project folder.",
+                                              "Pertanyaan sampingan hanya boleh membaca file di folder proyek."))
 
     a = ui.args
     kwargs: dict[str, Any] = dict(cwd=str(ui.repo), model=model or a.model, system_prompt={"type": "preset", "preset": "claude_code"},
-                                  setting_sources=setting_sources(a), allowed_tools=["Read", "Glob", "Grep"] if tools else [],
+                                  setting_sources=setting_sources(a), allowed_tools=READ_RULES if tools else [],
+                                  add_dirs=readable_dirs(ui) if tools else [],
                                   disallowed_tools=["Write", "Edit", "MultiEdit", "NotebookEdit", "Bash", "PowerShell",
                                                     "Task", "Agent", *([] if tools else ["Read", "Glob", "Grep", "WebFetch", "WebSearch", "TodoWrite"])],
                                   permission_mode="default", can_use_tool=deny, max_turns=8 if tools else 3, stderr=on_cli_stderr)

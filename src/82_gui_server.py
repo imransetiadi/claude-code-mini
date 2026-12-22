@@ -254,6 +254,7 @@ async def status_ticker(ui: WebUI, hub: WebHub) -> None:
         await asyncio.sleep(0.25)
 
 
+REOPEN = object()  # in a stopped conversation's message box: "Try again" was pressed
 MAX_SLOTS = 8  # percakapan paralel di GUI (tiap percakapan = satu proses Claude Code)
 
 
@@ -287,7 +288,7 @@ class GuiApp:
 
     def total_cost(self) -> float:
         """Biaya semua percakapan GUI di run ini (yang terbuka + yang sudah ditutup)."""
-        return self.closed_cost + sum(sl.ui.cost_total for sl in self.slots.values())
+        return self.closed_cost + sum(sl.ui.cost_total + sl.ui.cost_live for sl in self.slots.values())
 
     def budget_left(self) -> float | None:
         return None if not self.args.budget else self.args.budget - self.total_cost()
@@ -352,12 +353,19 @@ class GuiApp:
             if rid:
                 ui.new_view("resume", rid)
             while True:
-                ui.awake_since = time.time()
-                action = await session(ui, rid, cont)
+                try:
+                    ui.awake_since = time.time()
+                    action = await session(ui, rid, cont)
+                    done, rid = after_session(ui, action, self.repo)
+                    if isinstance(action, tuple) and action[0] == "sleep":
+                        done = not await hibernate_wait(ui)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:
+                    if self.stops_everything(slot, e):
+                        raise
+                    done, rid = await self.slot_stuck(slot, e, ui.session_id or rid)
                 cont = False
-                done, rid = after_session(ui, action, self.repo)
-                if isinstance(action, tuple) and action[0] == "sleep":
-                    await hibernate_wait(ui)
                 if done:  # /exit (tombol Keluar) dari percakapan mana pun menutup seluruh GUI
                     self.finish()
                     return
@@ -372,6 +380,62 @@ class GuiApp:
         finally:
             ticker.cancel()
             sleeper.cancel()
+
+    def stops_everything(self, slot: GuiSlot, err: BaseException) -> bool:
+        """Close the whole GUI for this error? Only when no conversation can run: the wrong account would be billed,
+        the engine is missing, or the first conversation never got going (the terminal then shows what to check)."""
+        if isinstance(err, (WrongAuthSource, CLINotFoundError)):
+            return True
+        return len(self.slots) == 1 and not getattr(slot.ui, "was_connected", False)
+
+    async def slot_stuck(self, slot: GuiSlot, err: Exception, rid: str | None) -> tuple[bool, str | None]:
+        """One conversation can't go on (its folder is gone, its Claude process keeps stopping): say why in that
+        conversation, keep the others running, and wait until the user tries again with the button or a message.
+        Returns (close the GUI?, session id to continue with), like after_session."""
+        ui, box = slot.ui, slot.ui.prompt._box()
+        LOG.error("percakapan %s berhenti: %s: %s", slot.id, type(err).__name__, err)
+        why = explain_error(err, ui.args.buffer_mb)
+        if not ui.repo.is_dir():
+            why = T(f"The folder {ui.repo} no longer exists. Put it back and try again, or continue in another conversation.",
+                    f"Folder {ui.repo} sudah tidak ada. Kembalikan foldernya lalu coba lagi, atau lanjut di percakapan lain.")
+        unsent = [*ui.prompt.queue]
+        ui.prompt.queue.clear()
+        while not box.empty():  # a message that was waiting goes back to the message box instead of getting lost
+            item = box.get_nowait()
+            if isinstance(item, EOFError):
+                return True, None
+            if isinstance(item, str):
+                unsent.append(item)
+        ui.on_reconnect()
+        ui.failures = 0
+        ui.client = None  # model, mode and effort can still be changed: they apply when it is reopened
+        text = clip(oneline(T(f"This conversation stopped: {why}", f"Percakapan ini berhenti: {why}")), 500)
+        ui.stuck, ui.stuck_n = text, ui.stuck_n + 1  # the page shows it with a "Try again" button (status_snapshot)
+        console.print(f"[red]✗ {rich_escape(text)}[/] " + T(
+            "[dim]Your other conversations aren't affected. Try again with the button above, or send a message.[/]",
+            "[dim]Percakapan lain tidak terpengaruh. Coba lagi dengan tombol di atas, atau kirim pesan.[/]"))
+        if unsent:
+            slot.hub.emit("prefill", {"text": "\n\n".join(unsent)})
+        phone_notify(ui, "event", clip(text, 300))
+        try:
+            while True:
+                item = await box.get()
+                if isinstance(item, EOFError):  # Ctrl+C in the terminal closes the GUI
+                    return True, None
+                if item is REOPEN:
+                    break
+                if not isinstance(item, str):
+                    continue
+                word = item.strip().lower()
+                if word in ("/exit", "/quit"):
+                    return True, None
+                if word in ("/clear", "/new"):
+                    return after_session(ui, "clear", self.repo)
+                box.put_nowait(item)
+                break
+        finally:
+            ui.stuck = ""
+        return False, rid
 
     def finish(self, err: BaseException | None = None) -> None:
         if err is not None and self.error is None:
@@ -404,7 +468,7 @@ class GuiApp:
                         "worktree": (ui.worktree or {}).get("name", ""),
                         "folder": "" if ui.repo == self.repo or ui.worktree else ui.repo.name,  # another project
                         "busy": bool(ui.busy() or ui.auto_running()), "asking": bool(ui.waiters),
-                        "sleeping": bool(getattr(ui, "sleeping", False)),
+                        "sleeping": bool(getattr(ui, "sleeping", False)), "stuck": getattr(ui, "stuck", ""),
                         "tasks": len(ui.running_bg()), "cost": f"${ui.cost_total:.4f}"})
         return out
 
@@ -485,6 +549,10 @@ class GuiApp:
             err = await self.close_slot(str(body.get("id") or ""))
             return {"ok": not err, "error": err, "items": self.summary()}
         slot = self.get(body.get("slot"))
+        if action == "reopen":  # "Try again" on a conversation that stopped (slot_stuck)
+            if getattr(slot.ui, "stuck", ""):
+                slot.ui.prompt.submit(REOPEN)
+            return {"ok": True}
         if action == "send" and self.budget_hit:
             return {"ok": False, "error": T(f"The ${self.args.budget} budget for all conversations is used up.",
                                                 f"Budget ${self.args.budget} untuk semua percakapan sudah habis.")}
@@ -722,6 +790,9 @@ def after_session(ui: UI, action: Any, repo: Path) -> tuple[bool, str | None]:
         return False, action[1]
     # action == "recover": sambung ulang otomatis, lanjutkan percakapan yang sama
     ui.failures += 1
+    if ui.failures > MAX_RECOVERY and getattr(ui, "gui", False):
+        raise GaveUp(T(f"Claude's process stopped {ui.failures} times in a row.",
+                       f"Proses Claude berhenti {ui.failures} kali berturut-turut."))
     if ui.failures > MAX_RECOVERY:
         console.print(T(f"[red]✗ Could not recover after {MAX_RECOVERY} attempts. Stopping.[/]",
                         f"[red]✗ Gagal pulih setelah {MAX_RECOVERY}x percobaan. Script dihentikan.[/]"))

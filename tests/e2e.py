@@ -145,6 +145,58 @@ def test_guard():
     check("G2 --no-guard: penjaga mati, command dijalankan", "diblokir" not in out and "SELESAI" in out, f"rc={rc} {out[-600:]}")
 
 
+# ---------------------------------------------------------------- yang boleh tanpa izin, batas biaya, error API
+def test_outside_project():
+    """Membaca di folder proyek jalan tanpa tanya; di luar proyek dan membuka halaman web butuh izin (di sini tanpa
+    terminal, jadi ditolak) dan isinya tidak pernah sampai ke Claude."""
+    outside = OUT / "luar"
+    outside.mkdir(exist_ok=True)
+    (outside / "rahasia.txt").write_text("ISI-RAHASIA-LUAR\n", encoding="utf-8")
+    api_log = OUT / "fakeapi.log"
+
+    def ask(prompt):
+        start = api_log.stat().st_size if api_log.exists() else 0
+        rc, out = run_p(prompt, "--mode", "default")
+        with api_log.open("rb") as f:
+            f.seek(start)
+            return rc, out, f.read().decode("utf-8", "replace")
+
+    rc, out, sent = ask(f"[[read:{REPO / 'halo.py'}]]")
+    check("L1 baca file di folder proyek: tanpa tanya", rc == 0 and "DIBACA" in out and "def halo" in sent, f"rc={rc} {out[-500:]}")
+    rc, out, sent = ask(f"[[grep:{REPO}]]")
+    check("L2 cari di folder proyek: tanpa tanya", rc == 0 and ("DICARI" in out and "def halo" in sent or "TANPA GREP" in out),
+          f"rc={rc} {out[-500:]}")
+    rc, out, sent = ask(f"[[read:{outside / 'rahasia.txt'}]]")
+    check("L3 baca file di luar proyek: butuh izin, isinya tidak terkirim",
+          rc == 1 and "tidak ada terminal" in out and "ISI-RAHASIA-LUAR" not in sent, f"rc={rc} {out[-500:]}")
+    rc, out, sent = ask(f"[[grep:{outside}]]")
+    check("L4 cari di luar proyek: butuh izin, isinya tidak terkirim",
+          ("tidak ada terminal" in out or "TANPA GREP" in out) and "ISI-RAHASIA-LUAR" not in sent, f"rc={rc} {out[-500:]}")
+    rc, out, sent = ask(f"[[fetch:http://127.0.0.1:{PORT}/bocor?x=1]]")
+    check("L5 membuka halaman web: butuh izin, alamatnya tidak dibuka", rc == 1 and "tidak ada terminal" in out and "/bocor" not in
+          "".join(line for line in sent.splitlines() if '"method": "GET"' in line), f"rc={rc} {out[-500:]}")
+
+
+def test_budget_and_errors():
+    """Batas harian berlaku di tengah giliran (-p), dan error API memberi langkah berikutnya."""
+    home = OUT / "home-batas"  # catatan biaya sendiri: tes lain tidak ikut dihitung
+    home.mkdir(exist_ok=True)
+    extra = {"USERPROFILE" if WIN else "HOME": str(home), "XDG_DATA_HOME": None, "CCMINI_BUDGET_DAY": "0.05"}
+    rc, out = run_p("[[sleep:1:12]]", "--yolo", "--model", "opus", extra_env=extra)
+    (OUT / "batas.txt").write_text(out, encoding="utf-8")
+    steps = len(re.findall(SLEEP, out))
+    check("L6 batas harian habis di tengah giliran: berhenti sebelum semua langkah selesai, exit 1 + alasannya",
+          rc == 1 and 1 <= steps < 8 and "Berhenti: Batas $0.05" in out and "SELESAI" not in out, f"rc={rc} steps={steps} {out[-600:]}")
+    rc, out = run_p("[[say:masih-jalan]]", extra_env=extra)
+    check("L7 pesan berikutnya ditolak sampai batasnya diubah", rc == 1 and "masih-jalan" not in out and "/budget day" in out,
+          f"rc={rc} {out[-400:]}")
+    for code, words in (("401", "--set-key"), ("402", "platform.claude.com/settings/billing"), ("403", "tidak punya izin"),
+                        ("404", "/model sonnet")):
+        rc, out = run_p(f"[[err:{code}]]")
+        check(f"L8 error API {code}: 'Berhenti (error API)' dan langkah berikutnya",
+              rc == 1 and "Berhenti (error API)" in out and words in out and "(success)" not in out, f"rc={rc} {out[-500:]}")
+
+
 # ---------------------------------------------------------------- mode -p
 def test_print_mode():
     rc, out = run_p("tes [[sh:echo halo-p]]", "--yolo")
@@ -775,12 +827,15 @@ def test_prefs_vim_statusline():
     prefs.parent.mkdir(parents=True, exist_ok=True)
     saved = prefs.read_text(encoding="utf-8") if prefs.exists() else None
     sl = "Write-Output STATUS-$((1+1))-OK" if WIN else "echo STATUS-$((1+1))-OK"
-    prefs.write_text(json.dumps({"vim": True, "statusline": sl}), encoding="utf-8")
+    prefs.write_text(json.dumps({"vim": True, "statusline": sl, "model": "sonnet", "mode": "default", "effort": "low"}),
+                     encoding="utf-8")
     log = APP_HOME / ".local" / "share" / "claude-code-mini" / "logs" / "claude-code-mini.log"
-    t = Term(APP + [str(REPO), "--model", "haiku"], env=env(XDG_DATA_HOME=None), log=str(OUT / "tui-vim.raw"))
+    t = Term(APP + [str(REPO)], env=env(XDG_DATA_HOME=None), log=str(OUT / "tui-vim.raw"))
     try:
         t.wait(r"shift\+tab", timeout=90)
         t.wait_screen(r"STATUS-2-OK", timeout=30)
+        check("V0 model dan mode terakhir dipakai lagi saat mulai tanpa opsi", "sonnet-5" in t.history()
+              and t.has("tanya dulu sebelum edit"), t.screen_text()[-600:])
         check("V1 status line: output command-nya tampil di bawah prompt", True)
         t.wait_screen(r"-- INSERT --", timeout=10)
         t.type("halo dunia")
@@ -839,6 +894,8 @@ def main():
             test_setup()
             test_print_mode()
             test_guard()
+            test_outside_project()
+            test_budget_and_errors()
             test_interactive()
             test_questions()
             test_paste_and_tools()

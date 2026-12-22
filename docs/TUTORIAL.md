@@ -632,7 +632,8 @@ Claude); Esc di NORMAL, atau Ctrl+C, menghentikan Claude seperti biasa.
 | `⏹ Dihentikan oleh user · ketik instruksi baru, atau 'lanjutkan'` | kamu menekan Esc atau Ctrl+C |
 | `⏹ Dihentikan oleh user · lanjut ke pesan susulan` | kamu menekan Esc saat ada pesan susulan yang belum dibaca; Claude langsung mengerjakan pesan itu (7.4) |
 | `✗ Berhenti: batas budget $5 tercapai.` | batas `--budget` tercapai |
-| `✗ Berhenti (…)` | giliran berakhir karena error |
+| `✗ Berhenti: Batas $5 untuk hari ini sudah habis …` | batas `/budget` tercapai di tengah giliran (bagian 22) |
+| `✗ Berhenti (…)` | giliran berakhir karena error; untuk error API, baris berikutnya (setelah `→`) menyebut yang perlu dilakukan |
 | `🔄 Menyambung ulang (1/3)…` | mesin Claude crash atau koneksi putus, sedang dipulihkan otomatis |
 
 ## 6. Izin dan mode izin
@@ -641,7 +642,9 @@ Claude); Esc di NORMAL, atau Ctrl+C, menghentikan Claude seperti biasa.
 
 | Jenis tool | Perlakuan |
 |---|---|
-| Baca-saja dan catatan: `Read`, `Glob`, `Grep`, `TodoWrite`, `WebSearch`, `WebFetch` | selalu langsung jalan (termasuk membuka halaman web) |
+| Membaca dan mencari file di folder proyek (`Read`, `Glob`, `Grep`), `WebSearch`, `TodoWrite` | selalu langsung jalan |
+| Membaca file di luar folder proyek (kunci SSH, proyek lain) | ditanya; jawab `2` atau pakai `/add-dir <folder>` untuk mengizinkan satu folder selama sesi ini |
+| Membuka halaman web: `WebFetch` | ditanya per situs; jawab `2` untuk mengizinkan situs itu seterusnya |
 | Edit file: `Edit`, `Write`, … | langsung diterapkan di mode `acceptEdits` (mode awal); ditanya di mode `default` |
 | `Bash` dan tool lain | ditanya, kecuali sudah diizinkan |
 | `AskUserQuestion` (Claude bertanya pilihan ganda) | selalu ditanyakan ke kamu (bagian 6.7) |
@@ -687,6 +690,9 @@ Cara mengganti mode:
 - **Shift+Tab** di prompt: berputar `default → acceptEdits → plan → default`. Teks yang sedang diketik tidak hilang.
 - `/mode <nama>`, misalnya `/mode plan`. `/mode` tanpa nama menampilkan mode sekarang.
 - Saat start: `--mode plan`, atau `--yolo` (sama dengan `--mode bypassPermissions`).
+
+Mode yang terakhir kamu pilih lewat Shift+Tab, `/mode`, atau GUI dipakai lagi saat start berikutnya, tetapi yang diingat
+hanya `default`, `acceptEdits`, dan `auto`. `-p` dan `--queue` selalu mulai di `acceptEdits` kecuali kamu memberi `--mode`.
 
 ### 6.4 Plan mode
 
@@ -1047,11 +1053,12 @@ memilih (Sonnet 5.5 memakai `high`): naikkan dengan `/effort high` untuk pekerja
 - Saat start: `claude-code-mini --model sonnet` (atau ID lengkap model lain).
 - Di tengah sesi: `/model` menampilkan model sekarang beserta daftar model dan harganya, `/model haiku`
   menggantinya. Di GUI: pilihan **Model** di bar bawah, lengkap dengan harga per juta token.
-- `--effort low|medium|high|xhigh|max` mengatur seberapa keras Claude berpikir (bawaan: setelan model). Makin
+- `--effort low|medium|high|xhigh|max` mengatur seberapa keras Claude berpikir (`auto`: setelan model). Makin
   tinggi makin teliti, tapi lebih lambat dan lebih mahal.
 - Di tengah sesi: `/effort` menampilkan effort sekarang, `/effort high` menggantinya mulai permintaan berikutnya
-  (tanpa restart, hanya untuk sesi ini), `/effort auto` kembali ke bawaan model. Di GUI: pilihan **Effort** di bar
-  bawah.
+  (tanpa restart), `/effort auto` kembali ke bawaan model. Di GUI: pilihan **Effort** di bar bawah.
+- Model dan effort yang kamu pilih lewat `/model`, `/effort`, atau menu GUI juga dipakai saat start berikutnya. `--model`
+  dan `--effort` menang untuk run itu saja, sedangkan `-p` dan `--queue` selalu memakai bawaan.
 - `--budget 5` membatasi biaya sesi ini sampai $5. Kalau tercapai, Claude berhenti dengan pesan
   `✗ Berhenti: batas budget $5 tercapai.`
 - `/cost` menampilkan total biaya sesi ini, lalu rangkuman dari catatan di komputermu: hari ini, 7 hari, dan 30 hari
@@ -1598,6 +1605,10 @@ itu secara interaktif, `/paralel stop 2` menghentikannya. Di latar tidak ada yan
 jalan di mode `acceptEdits` (edit file boleh; command hanya kalau aturan izinmu membolehkan). Biayanya tercatat di
 dashboard biaya dan `/cost`, tidak di total sesi pada toolbar.
 
+**Kalau salah satunya gagal** (foldernya dipindah, atau proses Claude-nya terus mati), hanya percakapan itu yang berhenti:
+alasannya ditampilkan beserta tombol **Coba lagi**, dan percakapan lain tetap jalan. Pesannya yang belum terkirim kembali
+ke kolom pesan.
+
 **Budget berlaku untuk semuanya.** `--budget 5` di GUI adalah batas *total* semua percakapan, termasuk yang sudah
 ditutup. Bar bawah menampilkan `biaya percakapan ini · semua $…`. Begitu totalnya habis, giliran yang sedang jalan
 dihentikan dan pesan baru ditolak.
@@ -1614,8 +1625,10 @@ semua sesi di komputer ini:
 /budget day off      lepas batas
 ```
 
-Kamu diberi peringatan di 80%. Di 100%, giliran yang sedang jalan diselesaikan, lalu pesan baru ditolak sampai hari
-atau bulan berikutnya (atau sampai batasnya kamu naikkan); ketikanmu dikembalikan ke kolom pesan. Angkanya dari
+Kamu diberi peringatan di 80%. Di 100%, giliran yang sedang jalan dihentikan setelah langkah yang sedang dikerjakan
+(termasuk agent background), lalu pesan baru ditolak sampai hari atau bulan berikutnya, atau sampai batasnya kamu
+naikkan; ketikanmu dikembalikan ke kolom pesan. Langkah yang melewati batas tetap dibayar, jadi totalnya bisa sedikit di
+atas batas. Angkanya dari
 catatan biaya lokal, jadi sifatnya perkiraan, dan tagihan resmi ada di Anthropic Console. `CCMINI_BUDGET_DAY` dan
 `CCMINI_BUDGET_MONTH` memasang batas yang sama lewat environment, cocok untuk skrip dan CI.
 
@@ -1738,7 +1751,7 @@ yang dibaca dari cache prompt dan kira-kira penghematannya.
 ```text
 usage: claude-code-mini [-h] [--model MODEL]
                         [--mode {default,acceptEdits,plan,auto,bypassPermissions,dontAsk}]
-                        [--effort {low,medium,high,xhigh,max}]
+                        [--effort {low,medium,high,xhigh,max,auto}]
                         [--budget BUDGET] [--on-limit {otomatis,manual,tanya}]
                         [--yolo] [-c] [-r [SESSION_ID]] [-p PROMPT]
                         [--output-format {text,json}] [--buffer-mb BUFFER_MB]
@@ -1752,9 +1765,9 @@ usage: claude-code-mini [-h] [--model MODEL]
 | Opsi | Fungsi |
 |---|---|
 | `repo` | folder proyek (bawaan: folder sekarang) |
-| `--model MODEL` | model atau alias `opus`/`sonnet`/`haiku`/`fable`, atau versi lama seperti `opus-5.5` (bawaan: `claude-opus-5-6`) |
-| `--mode MODE` | mode izin awal (bawaan: `acceptEdits`) |
-| `--effort LEVEL` | `low`, `medium`, `high`, `xhigh`, `max` |
+| `--model MODEL` | model atau alias `opus`/`sonnet`/`haiku`/`fable`, atau versi lama seperti `opus-5.5` (bawaan: pilihan terakhirmu, awalnya `claude-opus-5-6`) |
+| `--mode MODE` | mode izin awal (bawaan: pilihan terakhirmu, awalnya `acceptEdits`) |
+| `--effort LEVEL` | `low`, `medium`, `high`, `xhigh`, `max`, atau `auto` untuk bawaan model (bawaan: pilihan terakhirmu, awalnya `auto`) |
 | `--budget USD` | batas biaya, misalnya `5` (di GUI: total semua percakapan, bagian 21) |
 | `--on-limit otomatis\|manual\|tanya` | kalau kena limit API: lanjut otomatis saat reset, manual, atau tanya (bagian 8.5) |
 | `--yolo` | semua tool tanpa tanya (`bypassPermissions`) |

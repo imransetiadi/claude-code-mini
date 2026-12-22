@@ -74,9 +74,11 @@ def period_word(period: str) -> str:
     return T("today", "hari ini") if period == "day" else T("this month", "bulan ini")
 
 
-def budget_over(now: float | None = None) -> str:
-    """Pesan penolakan kalau salah satu batas sudah habis, "" kalau belum."""
+def budget_over(now: float | None = None, running: float = 0.0) -> str:
+    """Pesan penolakan kalau salah satu batas sudah habis, "" kalau belum. running: cost of turns that are still
+    running, which isn't in the log yet."""
     for st in budget_status(now):
+        st["spent"] += running
         if st["spent"] >= st["cap"]:
             when = T("tomorrow", "besok") if st["period"] == "day" else T("next month", "bulan depan")
             return T(f"The ${st['cap']:g} limit for {period_word(st['period'])} is used up (spent ${st['spent']:.2f}). "
@@ -86,6 +88,66 @@ def budget_over(now: float | None = None) -> str:
                      f"Batas ini mulai lagi {when}; naikkan dengan /budget {st['period']} <jumlah> atau matikan dengan "
                      f"/budget {st['period']} off.")
     return ""
+
+
+BUDGET_CHECK_EVERY = 3.0  # seconds between looks at the running cost when no step finishes in between
+
+
+def stop_cause(ui: Any) -> str:
+    """Why a goal is paused after its turn was stopped."""
+    return T("spending limit", "batas biaya") if ui.budget_stop else T("stopped by user", "dihentikan user")
+
+
+async def running_cost(ui: Any) -> float:
+    """What Claude has spent since the last finished turn, sub-agents included. The engine keeps count while it works
+    ("get_usage", a local request without an API call; the SDK has no method for it yet)."""
+    query = getattr(ui.client, "_query", None)
+    if query is None or not hasattr(query, "_send_control_request"):
+        return 0.0
+    r = await asyncio.wait_for(query._send_control_request({"subtype": "get_usage"}), 10)
+    return max(float(r["session"]["total_cost_usd"]) - ui.cost_offset - ui.cost_proc, 0.0)
+
+
+async def budget_watch(ui: Any) -> None:
+    """The daily and monthly limits (/budget) and the GUI's shared --budget, while Claude is working: a turn can take
+    hundreds of steps (/goal), so the cost is checked after every step and the turn stops once a limit is used up."""
+    failed, stopped = 0, set()  # stopped: background agents already told to stop
+    ui.budget_step = asyncio.Event()  # belongs to this event loop
+    while failed < 3:  # an engine without this request: the limits are then checked between turns only
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(ui.budget_step.wait(), BUDGET_CHECK_EVERY)
+        ui.budget_step.clear()
+        agents = [t for t in ui.running_bg() if t.kind == "agent" and t.id not in stopped]  # shell commands cost nothing
+        app = getattr(ui, "app", None)
+        checking = ui.fg_active and ui.quiet_turn  # a local /goal status check
+        if not (ui.cli_busy or agents) or checking or not (budget_caps() or (app is not None and app.args.budget)):
+            continue
+        try:
+            ui.cost_live = await running_cost(ui)
+            failed = 0
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            failed += 1
+            LOG.warning("biaya berjalan tidak terbaca: %s: %s", type(e).__name__, e)
+            continue
+        live = ui.cost_live if app is None else sum(sl.ui.cost_live for sl in app.slots.values())
+        over = budget_over(running=live)
+        if not over:
+            continue
+        ui.budget_reason = over
+        if agents:
+            stopped.update(t.id for t in agents)
+            await ui.say(T(f"[red]✗ Background agents stopped:[/] {rich_escape(over)}",
+                           f"[red]✗ Agent background dihentikan:[/] {rich_escape(over)}"))
+            await stop_bg(ui.client, ui, agents)
+        if ui.cli_busy and not ui.budget_stop:
+            LOG.info("batas biaya habis di tengah giliran: dihentikan")
+            ui.budget_stop = over
+            if ui.fg_active:
+                ui.interrupt_turn()
+            else:
+                ui.interrupt_auto()
 
 
 def budget_after_turn(ui: Any) -> None:
@@ -103,7 +165,8 @@ def budget_after_turn(ui: Any) -> None:
                          "New messages are refused until it resets or you change it with /budget.",
                          f"Batas ${st['cap']:g} untuk {period_word(st['period'])} sudah habis (${st['spent']:.2f}). "
                          "Pesan baru ditolak sampai batasnya mulai lagi atau kamu ubah dengan /budget.")
-                console.print(f"[red]✗ {text}[/]")
+                if not ui.budget_stop:  # the turn was stopped for this: its last line says so
+                    console.print(f"[red]✗ {text}[/]")
             else:
                 text = T(f"{st['pct']:.0f}% of the ${st['cap']:g} limit for {period_word(st['period'])} is used "
                          f"(${st['spent']:.2f}).",

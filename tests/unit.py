@@ -863,7 +863,7 @@ if _sh.which("git"):  # /worktree list / remove (lanjutan dari repo Z13)
 
 # --- budget bersama untuk percakapan paralel GUI
 class _SlotUI:
-    def __init__(self, cost): self.cost_total = cost
+    def __init__(self, cost): self.cost_live = 0.0; self.cost_total = cost
 class _Slot:
     def __init__(self, cost): self.ui = _SlotUI(cost)
 app = ng.GuiApp(Path("."), argparse.Namespace(budget=1.0), loop)
@@ -2145,5 +2145,143 @@ _cp = ng.WebUI.completions(_types.SimpleNamespace(prompt=_types.SimpleNamespace(
 check("A22 saran @path tetap jalan sesudah spasi di nama file", [i["label"] for i in _cp] == ["@laporan\\ akhir\\ 2.md", "@laporan\\ akhir.pdf"], repr(_cp))
 
 print("\nFAILS (audit 1.4.0):", fails[nfails:] or "none")
+
+# ---------- perbaikan sesudah audit 1.4.0: izin baca, batas biaya, pilihan terakhir, percakapan berhenti, error API ----------
+nfails = len(fails)
+check("P1 tanpa tanya: hanya membaca di folder proyek; membuka halaman web dan membaca di luar proyek ditanya",
+      not {"Read", "Glob", "Grep", "WebFetch"} & set(ng.AUTO_TOOLS) and set(ng.READ_RULES) <= set(ng.AUTO_TOOLS)
+      and all(r.endswith("(./**)") for r in ng.READ_RULES), repr(ng.AUTO_TOOLS))
+_ru = mkui(); _ru.extra_dirs = ["/data/lain"]
+_op = ng.build_options(_ru)
+check("P2 lampiran dan folder /add-dir tetap boleh dibaca tanpa tanya",
+      [str(d) for d in _op.add_dirs] == [str(ng.UPLOAD_DIR), "/data/lain"] and _op.allowed_tools == ng.AUTO_TOOLS, repr(_op.add_dirs))
+_out = capture(lambda: run(ng.cmd_allow(None, mkui(), "")))
+check("P3 /allow menjelaskan yang otomatis dengan kata-kata, bukan pola aturan", "folder proyek" in _out and "./**" not in _out, _out)
+
+_keep = {k: ng.load_prefs().get(k) for k in ("model", "mode", "effort")}
+def _args(**kw):
+    a = argparse.Namespace(model=None, mode=None, effort=None, print=None, queue=None)
+    for k, v in kw.items(): setattr(a, k, v)
+    ng.start_choices(a)
+    return a.model, a.mode, a.effort
+for k in _keep: ng.save_pref(k, None)
+check("P4 belum pernah memilih: bawaan aplikasi", _args() == (ng.DEFAULT_MODEL, "acceptEdits", None), repr(_args()))
+_mu2 = mkui()
+for k, v in (("model", "haiku"), ("mode", "default"), ("effort", "low")): ng.remember_choice(_mu2, k, v)
+check("P5 pilihan terakhir dipakai saat mulai lagi; opsi di command line menang; --effort auto = bawaan model",
+      _args() == ("haiku", "default", "low") and _args(model="opus", mode="plan", effort="high") == ("opus", "plan", "high")
+      and _args(effort="auto")[2] is None, repr(_args()))
+check("P6 -p dan --queue selalu memakai bawaan, bukan pilihan dari sesi lain",
+      _args(print="x") == _args(queue="f.txt") == (ng.DEFAULT_MODEL, "acceptEdits", None), repr(_args(print="x")))
+for m_ in ("plan", "dontAsk", "bypassPermissions"): ng.remember_choice(_mu2, "mode", m_)
+_pp = mkui(); _pp.args.print = "x"; ng.remember_choice(_pp, "model", "opus")
+check("P7 mode tanpa izin, dontAsk, dan plan tidak diingat; pilihan di dalam -p juga tidak",
+      ng.load_prefs().get("mode") == "default" and ng.load_prefs().get("model") == "haiku", repr(ng.load_prefs()))
+ng.save_pref("mode", "bypassPermissions"); ng.save_pref("effort", "ngawur"); ng.save_pref("model", 5)
+check("P8 isi prefs.json yang aneh diabaikan (mode tanpa izin tidak bisa menyelinap lewat file ini)",
+      _args() == (ng.DEFAULT_MODEL, "acceptEdits", None), repr(_args()))
+_eu2 = mkui(); _out = capture(lambda: run(ng.set_effort(None, _eu2, "high")))
+check("P9 effort bisa diganti saat proses Claude tidak jalan (GUI: percakapan tidur), lalu diingat",
+      _eu2.args.effort == "high" and ng.load_prefs().get("effort") == "high", _out)
+for k, v in _keep.items(): ng.save_pref(k, v)
+
+class CostClient:
+    """Mesin tiruan: get_usage menjawab biaya yang naik tiap kali ditanya."""
+    def __init__(self, *totals): self.totals, self._query, self.stops = list(totals), self, 0
+    async def _send_control_request(self, req):
+        if not self.totals: raise RuntimeError("Unknown request")
+        return {"session": {"total_cost_usd": self.totals.pop(0) if len(self.totals) > 1 else self.totals[0]}}
+    async def interrupt(self): self.stops += 1
+ng.COST_LOG.write_text(""); ng.save_pref("budget_day", 1); ng.save_pref("budget_month", None)
+_cu = mkui(); _cu.client = CostClient(0.7); _cu.cost_offset, _cu.cost_proc = 0.2, 0.1
+check("P10 biaya giliran yang sedang jalan = total mesin dikurangi yang sudah dicatat", abs(run(ng.running_cost(_cu)) - 0.4) < 1e-9)
+check("P11 batas harian menghitung biaya giliran yang sedang jalan",
+      ng.budget_over(running=0.99) == "" and "$1.01" in ng.budget_over(running=1.01), ng.budget_over(running=1.01))
+async def _watch(client, seconds=0.4, **attrs):
+    u = mkui(); u.client = client; u.begin_turn("x"); u.fg_active = u.cli_busy = True
+    u.running_bg = lambda: []; u.stopped = []; u.interrupt_turn = lambda: u.stopped.append(1)
+    for k, v in attrs.items(): setattr(u, k, v)
+    keep, ng.BUDGET_CHECK_EVERY = ng.BUDGET_CHECK_EVERY, 0.02
+    job = _aio.ensure_future(ng.budget_watch(u))
+    try: await _aio.wait({job}, timeout=seconds)
+    finally:
+        ng.BUDGET_CHECK_EVERY = keep; ended = job.done(); job.cancel()
+    return u, ended
+_w, _ = run(_watch(CostClient(0.3, 0.6, 1.2)))
+check("P12 batas habis di tengah giliran: dihentikan sekali, dengan alasannya", _w.stopped == [1] and "$1 " in _w.budget_stop
+      and _w.budget_reason == _w.budget_stop, repr((_w.stopped, _w.budget_stop)))
+_w, _ = run(_watch(CostClient(0.3)))
+check("P13 di bawah batas: giliran jalan terus", _w.stopped == [] and not _w.budget_stop and abs(_w.cost_live - 0.3) < 1e-9)
+_w, _end = run(_watch(CostClient()))
+check("P14 mesin lama tanpa get_usage: berhenti bertanya, giliran tidak terganggu", _end and _w.stopped == [])
+ng.save_pref("budget_day", None)
+_cc = CostClient(9.0); _cc._send_control_request = lambda req: (_ for _ in ()).throw(AssertionError("tidak boleh ditanya"))
+_w, _end = run(_watch(_cc))
+check("P15 tanpa batas: biaya tidak ditanyakan ke mesin", not _end and _w.stopped == [])
+_bu2 = mkui(); _bu2.begin_turn("x"); _bu2.result_ours = True; _bu2.interrupted, _bu2.budget_stop = True, "Batas $1 habis."
+_out = capture(lambda: _bu2.on_result(result(2, subtype="error_during_execution", is_error=True, terminal="aborted_tools")))
+check("P16 baris akhir giliran menyebut batas biaya, bukan 'Dihentikan oleh user'", "Berhenti: Batas $1 habis." in _out
+      and "oleh user" not in _out and ng.stop_cause(_bu2) == "batas biaya", _out)
+
+_hint = ng.api_error_hint
+check("P17 error API saat pertama dipakai: tiap penyebab punya langkah berikutnya sendiri",
+      "platform.claude.com/settings/billing" in _hint("API Error: 400 Your credit balance is too low to access the Anthropic API.")
+      and "--set-key" in _hint("API Error: 401 invalid x-api-key", "authentication_failed")
+      and "tidak punya izin" in _hint("API Error: 403 Your API key does not have permission", "authentication_failed")
+      and "/model sonnet" in _hint("API Error: 404 model: claude-x") and "--doctor" in _hint("API Error: Unable to connect to API (ECONNREFUSED)"))
+check("P18 error lain tidak diberi petunjuk yang salah",
+      [_hint(t) for t in ("API Error: 500 Internal server error", "API Error: 529 Overloaded", "API Error: 400 messages: text is required",
+                          "File not found: model.py", "")] == [""] * 5)
+_au = mkui(); _au.begin_turn("x"); _au.result_ours = True
+_out = capture(lambda: _au.on_result(result(1, is_error=True, text="API Error: 401 invalid x-api-key")))
+check("P19 giliran gagal karena API: 'Berhenti (error API)', bukan 'Berhenti (success)', lalu petunjuknya",
+      "Berhenti (error API)" in _out and "success" not in _out and "--set-key" in _out, _out)
+
+def _app(*uis):
+    app = ng.GuiApp.__new__(ng.GuiApp)
+    app.repo, app.closed_cost, app.error = Path("."), 0.0, None
+    app.slots = {f"s{i}": _types.SimpleNamespace(id=f"s{i}", ui=u, hub=_types.SimpleNamespace(emit=lambda t, d, _u=u: _u.emitted.append((t, d))))
+                 for i, u in enumerate(uis, 1)}
+    return app
+def _slot_ui(connected=True):
+    u = mkui(); u.prompt = _Prompt(); u.prompt.queue = []; u.emitted = []; u.slot_title = ""; u.waiters = {}; u.was_connected = connected; u.gui = True
+    return u
+_a1, _a2 = _slot_ui(), _slot_ui(False)
+_one, _two = _app(_slot_ui(False)), _app(_a1, _a2)
+check("P20 satu percakapan gagal tidak menutup GUI; akun yang salah, mesin hilang, atau percakapan pertama yang tidak pernah tersambung tetap menutup",
+      not _two.stops_everything(_two.slots["s2"], ng.StartFailed("x")) and not _app(_a1).stops_everything(_app(_a1).slots["s1"], ng.GaveUp("x"))
+      and _one.stops_everything(_one.slots["s1"], ng.StartFailed("x")) and _two.stops_everything(_two.slots["s2"], ng.WrongAuthSource("x")))
+_pn, ng.phone_notify = ng.phone_notify, lambda *a, **k: None
+async def _stuck(*later, before=(), repo=None):
+    u = _slot_ui(); app = _app(_slot_ui(), u); u.repo = repo or Path(_tf.mkdtemp())
+    for x in before: u.prompt.box.put_nowait(x)
+    job = _aio.ensure_future(app.slot_stuck(app.slots["s2"], ng.GaveUp("proses mati"), "sesi-1"))
+    await _aio.sleep(0.05)
+    shown = u.stuck, u.client, [s["stuck"] for s in app.summary()]
+    for x in later: u.prompt.box.put_nowait(x)
+    return shown, await _aio.wait_for(job, 5), u, [u.prompt.box.get_nowait() for _ in range(u.prompt.box.qsize())]
+_out = []
+_txt = capture(lambda: _out.append(run(_stuck(ng.REOPEN, before=["pesan yang belum terkirim"]))))
+_shown, _ret, _su, _left = _out[0]
+check("P21 percakapan berhenti: alasannya tampil di percakapan itu saja, pesan yang belum terkirim kembali ke kotak, 'Coba lagi' menyambung sesi yang sama",
+      "proses mati" in _shown[0] and _shown[2] == ["", _shown[0]] and _ret == (False, "sesi-1") and _su.stuck == "" and _su.stuck_n == 1
+      and ("prefill", {"text": "pesan yang belum terkirim"}) in _su.emitted and _left == [] and "Coba lagi" in _txt, repr((_shown, _ret, _su.emitted)) + _txt)
+_gone = Path(_tf.mkdtemp()); _gone.rmdir()
+capture(lambda: _out.append(run(_stuck("lanjutkan", repo=_gone))))
+check("P22 folder proyek hilang disebut; mengirim pesan juga mencoba lagi dan pesannya tidak hilang",
+      "sudah tidak ada" in _out[1][0][0] and _out[1][1] == (False, "sesi-1") and _out[1][3] == ["lanjutkan"], repr(_out[1][:2]))
+capture(lambda: _out.extend([run(_stuck("/exit")), run(_stuck(EOFError()))]))
+check("P23 percakapan berhenti: /exit dan Ctrl+C tetap menutup GUI", _out[2][1][0] is True and _out[3][1][0] is True)
+ng.phone_notify = _pn
+_gu = _slot_ui(); _gu.failures = ng.MAX_RECOVERY; _gave = ""
+try: capture(lambda: ng.after_session(_gu, "recover", Path(".")))
+except ng.GaveUp as e: _gave = str(e)
+check("P24 GUI: proses yang terus mati menghentikan percakapan itu, bukan seluruh aplikasi", "berturut-turut" in _gave, _gave)
+async def _hib_close():
+    u = _types.SimpleNamespace(prompt=_Prompt(), client=object()); u.prompt.box.put_nowait(EOFError())
+    return await _aio.wait_for(ng.hibernate_wait(u), 5), u.client
+check("P25 Ctrl+C saat semua percakapan tidur menutup GUI", run(_hib_close()) == (False, None))
+
+print("\nFAILS (perbaikan sesudah audit 1.4.0):", fails[nfails:] or "none")
 
 sys.exit(1 if fails else 0)

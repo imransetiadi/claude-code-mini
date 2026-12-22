@@ -125,7 +125,7 @@ console = Console(highlight=False)
 
 # Log internal SDK disembunyikan; error-nya ditampilkan sendiri dengan pesan yang lebih jelas.
 logging.getLogger("claude_agent_sdk").setLevel(logging.CRITICAL)
-# Sengaja: tool baca-saja (AUTO_TOOLS) memang tidak perlu lewat can_use_tool.
+# Sengaja: yang ada di AUTO_TOOLS memang tidak perlu lewat can_use_tool.
 warnings.filterwarnings("ignore", message="can_use_tool will not be invoked")
 
 # Pesan stderr CLI yang cuma bikin berisik (bukan error).
@@ -139,6 +139,7 @@ def on_cli_stderr(line: str) -> None:
         console.print(Text(line, style="dim"))
 
 DEFAULT_MODEL = "claude-opus-5-6"
+DEFAULT_MODE = "acceptEdits"
 MODEL_ALIASES = {
     "opus": "claude-opus-5-6",
     "sonnet": "claude-sonnet-5-6",
@@ -297,9 +298,20 @@ def _texts_modes() -> None:
 
 EFFORT_DEFAULT_WORDS = ("auto", "bawaan", "default", "reset")
 
-# Tool yang aman (cuma baca / catatan) -> langsung jalan tanpa tanya.
-# Edit file otomatis diizinkan oleh mode "acceptEdits". Sisanya (Bash, dll) ditanya dulu.
-AUTO_TOOLS = ["Read", "Glob", "Grep", "TodoWrite", "WebSearch", "WebFetch"]
+# What runs without asking: notes, web search, and reading inside the project folder ("./**" = the working folder).
+# Reading anywhere else (~/.ssh, the saved API key, another project) and opening a web page asks first, as in Claude Code
+# itself: text in a file or on a web page could otherwise get Claude to read a secret and send it out in a URL.
+# Glob and Grep have to stay in this list in some form: the engine leaves them out of the session otherwise.
+# File edits are allowed by the "acceptEdits" mode; everything else (Bash, ...) asks.
+READ_RULES = ["Read(./**)", "Glob(./**)", "Grep(./**)"]
+AUTO_TOOLS = ["TodoWrite", "WebSearch", *READ_RULES]
+
+
+def auto_tools_text() -> str:
+    """AUTO_TOOLS for people (/allow)."""
+    return T("reading and searching files in the project folder, web search, todo notes",
+             "membaca dan mencari file di folder proyek, pencarian web, catatan todo")
+
 
 BELL_AFTER = 30.0  # detik: bunyi bel terminal kalau Claude selesai / bertanya setelah bekerja selama ini
 # Tool yang tidak boleh dipakai Claude di sini (kosong: AskUserQuestion dijawab lewat panel pertanyaan).
@@ -528,6 +540,10 @@ def _texts_busy() -> None:
 
 class WrongAuthSource(Exception):
     """Dilempar kalau ternyata yang dipakai bukan ANTHROPIC_API_KEY (mis. login subscription)."""
+
+
+class GaveUp(Exception):
+    """The Claude process of one conversation kept stopping (GUI: only that conversation stops, see GuiApp.slot_stuck)."""
 
 
 class StartFailed(Exception):
@@ -879,6 +895,33 @@ def save_pref(key: str, value: Any) -> None:
     with contextlib.suppress(OSError):
         PREFS_FILE.parent.mkdir(parents=True, exist_ok=True)
         PREFS_FILE.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+# "dontAsk" and "plan" belong to one task, and no-permission mode must be asked for every time: these aren't remembered.
+REMEMBERED_MODES = ("default", "acceptEdits", "auto")
+
+
+def remember_choice(ui: Any, key: str, value: str) -> None:
+    """The model, permission mode or effort the user just picked also applies to the next start (start_choices)."""
+    if getattr(ui.args, "print", None) is not None or (key == "mode" and value not in REMEMBERED_MODES):
+        return
+    if load_prefs().get(key) != value:
+        save_pref(key, value)
+
+
+def start_choices(args: argparse.Namespace) -> None:
+    """--model, --mode and --effort when they weren't given: the last choice from the terminal or the GUI, otherwise the
+    defaults. Scripts (-p, --queue) always get the defaults, so a choice made elsewhere never changes what they do."""
+    prefs = {} if args.print is not None or args.queue else load_prefs()
+    if args.model is None:
+        model = prefs.get("model")
+        args.model = model if isinstance(model, str) and model.strip() else DEFAULT_MODEL
+    if args.mode is None:
+        args.mode = prefs.get("mode") if prefs.get("mode") in REMEMBERED_MODES else DEFAULT_MODE
+    if args.effort is None and prefs.get("effort") in EFFORTS:
+        args.effort = prefs["effort"]
+    elif args.effort in EFFORT_DEFAULT_WORDS:
+        args.effort = None
 
 
 def limit_mode_default(cli: str | None = None) -> str:

@@ -530,9 +530,14 @@ function goConversation(cmd, item) {
   sendCmd(cmd).then(r => { if (refusal(r)) { switching(false); loadSessions(); } });  // tidak terkirim: layar tidak dibiarkan meredup
   if (!sideWide()) setSide(false, false);
 }
-function banner(text, kind) {
+function banner(text, kind, action) {  // action: [label, function] adds a button behind the text
   const b = $("banner");
   b.hidden = !text; b.textContent = text || ""; b.className = "banner" + (kind ? " " + kind : "");
+  if (text && action) {
+    const go = mk("button", "", action[0]); go.type = "button";
+    go.onclick = () => { go.disabled = true; action[1](); };
+    b.appendChild(go);
+  }
 }
 function title() {
   const pre = asks.size ? ([...asks.values()].some(a => a.ev.kind === "questions") ? "❓ " : "🔐 ") : st.busy ? "⏳ " : "";
@@ -1109,6 +1114,11 @@ const H = {
     if (st.busy && !s.busy && !s.asking) { notify(t("✓ Claude is done", "✓ Claude selesai"), st.name || "claude-code-mini"); if (!replaying) announce(t("Claude is done", "Claude selesai")); }
     chat.setAttribute("aria-busy", s.busy && !s.asking ? "true" : "false");
     st.session = s.session;
+    const stuck = s.stuck ? s.stuck_n + " " + s.stuck : "";  // only this conversation stopped (e.g. its folder is gone)
+    if (stuck !== (st.stuck || "")) {
+      st.stuck = stuck;
+      if (stuck) banner(s.stuck, "err", [t("Try again", "Coba lagi"), () => post("reopen")]); else banner("");
+    }
     st.busy = s.busy; st.asking = s.asking; st.tasks = s.tasks || []; st.mode = s.mode; st.model = s.model; st.effort = s.effort || "";
     $("working").hidden = !(s.busy || s.asking);
     $("workingText").textContent = s.working || (s.asking ? t("Waiting for your answer…", "Menunggu jawabanmu…") : t("Claude is working…", "Claude bekerja…"));
@@ -1183,7 +1193,7 @@ function connLabel(state) {  // status koneksi di footer (teksnya mengikuti baha
 }
 function connect() {
   es = new EventSource("/events?t=" + encodeURIComponent(TOKEN) + (st.slot ? "&s=" + encodeURIComponent(st.slot) : ""));
-  es.onopen = () => { connLabel("connected"); if (!closed) banner(""); };
+  es.onopen = () => { connLabel("connected"); if (!closed) { banner(""); st.stuck = ""; } };
   es.onerror = () => {
     if (closed) return;
     connLabel("lost");
@@ -1891,7 +1901,7 @@ function switchSlot(id) {
   st.slot = id; closed = false;
   if (es) es.close();
   lastSeq = 0; replaying = true;
-  Object.assign(st, { busy: false, asking: false, tasks: [] });
+  Object.assign(st, { busy: false, asking: false, tasks: [], stuck: "" });
   switching(true);
   input.disabled = false; $("send").disabled = false; banner("");
   input.value = drafts[id] || ""; autosize();
@@ -1903,6 +1913,7 @@ function slotState(x) {
   const wt = x.worktree ? " · worktree " + x.worktree : x.folder ? " · " + x.folder : "";
   const bg = (n) => n + t(n === 1 ? " background task" : " background tasks", " tugas background");
   if (x.asking) return ["rd-ask", t("waiting for your answer", "menunggu jawabanmu") + wt];
+  if (x.stuck) return ["rd-stuck", t("stopped", "berhenti") + wt];
   if (x.busy) return ["rd-busy", t("working", "sedang bekerja") + (x.tasks ? " · " + bg(x.tasks) : "") + wt];
   return ["rd-idle", (x.tasks ? bg(x.tasks) + " · " : t("ready · ", "siap · ")) + x.cost + wt];
 }
@@ -1950,6 +1961,7 @@ async function loadSlots() {
     if (prev && x.id !== st.slot) {
       const waiting = t(": Claude is waiting for your answer", ": Claude menunggu jawabanmu"), other = t("Other conversation, ", "Percakapan lain, ");
       if (!prev.asking && x.asking) { toast(x.title + waiting, "lock-simple"); announce(other + x.title + waiting); notify(t("🔐 Claude needs permission", "🔐 Claude minta izin"), x.title); }
+      else if (!prev.stuck && x.stuck) { const msg = x.title + t(": stopped", ": berhenti"); toast(msg, "err"); announce(other + msg); notify(t("✗ A conversation stopped", "✗ Sebuah percakapan berhenti"), x.title + "\n" + x.stuck); }
       else if (prev.busy && !x.busy && !x.asking) { toast(x.title + t(": done", ": selesai"), "ok"); announce(other + x.title + t(": done", ": selesai")); notify(t("✓ Claude is done", "✓ Claude selesai"), x.title); }
     }
     slotPrev[x.id] = x;

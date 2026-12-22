@@ -9,6 +9,35 @@ To release: bump `VERSION` in `src/00_bootstrap.py`, add a section here, run `py
 tag `vX.Y.Z` on `main`. The release workflow checks that the tag matches `VERSION` and publishes the release with this
 section as its notes.
 
+## [1.5.0] - 2026-12-22
+
+Claude asks before it looks outside your project, spending limits hold during long turns, and one failing conversation no
+longer closes the GUI.
+
+### Changed
+
+- **Reading outside the project asks first.** Claude still reads and searches the project folder freely, but files
+  anywhere else (SSH keys, saved API keys, other projects) and web pages now need your permission, in the terminal and
+  the GUI; `/btw` only reads the project folder. Text in a file or on a web page could otherwise get Claude to read a secret and send it out. Answer `2`
+  to allow a website from then on or a folder for the session, or use `/add-dir`. Web search, attachments and `/add-dir`
+  folders work as before. **Scripts**: `-p` without a terminal refuses these reads and `WebFetch` unless a rule in
+  `.claude/settings.json` allows them, for example `"WebFetch(domain:docs.python.org)"`.
+- **Daily and monthly limits stop a running turn.** `/budget day` and `/budget month` were only checked between turns, so
+  one long turn or `/goal` could go far past them. Now the cost is checked after every step, sub-agents included; the turn
+  and background agents stop, and `-p` exits with code 1. The GUI's shared `--budget` is checked the same way.
+- **Your model, permission mode and effort are remembered** for the next start, wherever you chose them (`/model`,
+  `/mode`, Shift+Tab, `/effort`, the GUI menus). Plan mode, `dontAsk` and no-permission mode are never remembered,
+  options on the command line win, and `-p` and `--queue` always use the defaults. New: `--effort auto`.
+
+### Fixed
+
+- **GUI: one conversation that fails doesn't close the others.** When its folder is gone or its Claude process keeps
+  stopping, only that conversation stops; it says why, keeps your unsent message and has a **Try again** button.
+- **API errors say what to do**: a rejected key, no credit, a missing permission, an unknown model and no connection each
+  have their own next step, and the turn ends with "Stopped (API error)" instead of "Stopped (success)".
+- Ctrl+C in the terminal closes the GUI also when every conversation is asleep, and a sleeping conversation can change its
+  model, mode and effort.
+
 ## [1.4.0] - 2026-12-21
 
 Claude Opus 5.6 and Claude Sonnet 5.6, and the fixes from a full audit of the terminal, the GUI and the texts.

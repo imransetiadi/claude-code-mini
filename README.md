@@ -494,7 +494,7 @@ instead, see [Troubleshooting](#troubleshooting). You're ready.
 ## Your first session
 
 Open a terminal in a project folder and start claude-code-mini there. That folder becomes Claude's workspace:
-Claude may read anything inside it, and it asks before touching anything outside it.
+Claude may read anything inside it, and it asks before reading or changing anything outside it.
 
 ```bash
 cd ~/projects/my-app
@@ -840,10 +840,10 @@ that is how the app opens Terminal.
 |---|---|
 | `claude-code-mini` | Start in the current folder |
 | `claude-code-mini ~/projects/my-app` | Start in another folder |
-| `claude-code-mini --model sonnet` | Pick a model: `opus` (the default), `sonnet`, `haiku`, `fable`, an older version (`opus-5.5`, `sonnet-5.5`), or a full model ID |
+| `claude-code-mini --model sonnet` | Pick a model (default: the one you last chose with `/model` or in the GUI, at first `opus`): `opus`, `sonnet`, `haiku`, `fable`, an older version (`opus-5.5`, `sonnet-5.5`), or a full model ID |
 | `claude-code-mini --budget 5` | Stop once the session has cost $5 |
 | `claude-code-mini --on-limit auto` | On an API limit, wait for the reset and continue automatically (`manual`; `ask` is the default) |
-| `claude-code-mini --effort high` | How hard Claude thinks: `low`, `medium`, `high`, `xhigh` or `max` (default: the model's own) |
+| `claude-code-mini --effort high` | How hard Claude thinks: `low`, `medium`, `high`, `xhigh` or `max`; `auto` is the model's own (default: your last choice, at first `auto`) |
 | `claude-code-mini --mode plan` | Plan first; Claude changes nothing until you approve the plan (see [Permission modes](#permission-modes)) |
 | `claude-code-mini -c` | Continue the last conversation in this folder |
 | `claude-code-mini -r` | Pick an older conversation to continue |
@@ -1006,8 +1006,9 @@ session on this computer:
 /budget day off      remove a limit
 ```
 
-You get a warning at 80%. At 100% the turn that is running finishes, and new messages are refused until the next day
-or month (or until you raise the limit); what you typed is put back in the message box. Amounts come from the local
+You get a warning at 80%. At 100% the turn that is running stops after its current step (background agents too), and
+new messages are refused until the next day or month, or until you raise the limit; what you typed is put back in the
+message box. The step that crosses the limit is still paid for, so the total can end up slightly above it. Amounts come from the local
 cost record, so they are an estimate, and your official bill is in the Anthropic Console. `CCMINI_BUDGET_DAY` and
 `CCMINI_BUDGET_MONTH` set the same limits from the environment, handy for scripts and CI.
 
@@ -1123,14 +1124,19 @@ message box.
 
 | Mode | Toolbar | What Claude may do without asking |
 |---|---|---|
-| `default` | `? ask before edits & commands` | Only read |
+| `default` | `? ask before edits & commands` | Only read in the project folder |
 | `acceptEdits` (the starting mode) | `⏵⏵ auto-accept edits` | Read, and edit files in the project |
 | `plan` | `⏸ plan mode` | Only read and plan. You then approve the plan (`📋 Claude's plan`) with `1` (Yes, start and auto-accept edits), `2` (Yes, but ask before each edit) or `3` (No, keep planning) |
 | `auto` | `⏵ auto mode` | Permission decisions go to Claude Code's automatic checker (depends on the Claude Code engine's version) |
 | `dontAsk` | `dontAsk` | Only what is already allowed; anything else is denied without asking |
 | `bypassPermissions` (`--yolo`) | `⚠ YOLO: no permission checks` | Everything. Use it only in a disposable sandbox |
 
+In every mode except the last one, Claude also asks before it reads a file outside the project folder (your SSH keys,
+another project) or opens a web page; web searches run right away. `/add-dir <folder>` lets it read and edit another
+folder for this session. Answering `2` allows that website from then on, or that folder for this session.
+
 Shift+Tab cycles through the first three; `--mode` picks the starting mode and `/mode <name>` switches to any of them.
+The next start uses the mode you last chose (`default`, `acceptEdits` or `auto`; the others are never remembered).
 Commands you allowed with `2` are remembered per project in `.claude/settings.local.json`.
 
 ### Scripts and CI
@@ -1320,8 +1326,8 @@ For a bug report, `claude-code-mini --doctor --bundle` also saves that output, t
 | `Run this installer with bash` | The script was piped into `sh`. Use `… \| bash`, exactly as shown. |
 | Windows: `running scripts is disabled on this system` | That happens when you run the downloaded `install.ps1` file directly. Use the `irm … \| iex` line, or `powershell -ExecutionPolicy Bypass -File install.ps1`. |
 | `ANTHROPIC_API_KEY is not set.` | No key is saved yet. Save one with `claude-code-mini --set-key` ([step 6](#step-6-save-your-api-key)). |
-| An error about an invalid API key | The key is mistyped or was deleted. Create a new one ([step 3](#step-3-create-an-anthropic-api-key)) and save it with `claude-code-mini --set-key`. |
-| An error saying your credit balance is too low | Add credit in the Claude Console's billing settings. |
+| `✗ Stopped (API error)` | The line after `→` says what to do: save a working key with `claude-code-mini --set-key` (a new one: [step 3](#step-3-create-an-anthropic-api-key)), [add credit](https://platform.claude.com/settings/billing), pick another model with `/model`, or check your connection with `claude-code-mini --doctor`. |
+| GUI: `This conversation stopped: …` | Only this conversation stopped; the others keep running. Fix what the message says (for example put the project folder back) and press **Try again**, or send a message. |
 | `✗ Stopped: Claude is using auth '…', not ANTHROPIC_API_KEY.` | The engine is logged in another way, so claude-code-mini stops on purpose to keep your subscription out of it. Make sure `ANTHROPIC_API_KEY` is set in this terminal. |
 | `✗ Requires Python 3.10 or newer` | Install a newer Python ([step 2](#step-2-install-python-and-git)) and run `--setup` with it. |
 | `✗ Couldn't create the virtualenv`, or an error about `ensurepip` | Ubuntu/Debian: `sudo apt install -y python3-venv`, then run `--setup` again. |
@@ -1381,7 +1387,7 @@ python tools/build.py --check   # what CI runs: fails when claude-code-mini.py a
 | `24_ui_view.py`, `26_ui_goal.py`, `27_ui_perms.py`, `28_ui_input.py`, `30_ui.py` | the terminal UI: `class UI` in `30_ui.py` (rendering SDK messages, toolbar, typing while Claude works) built from mixins for tool views, `/goal`, permissions and questions, and input features |
 | `32_settings.py` | `--user-settings`, the memory files for `/memory`, the custom status line, vim mode |
 | `40_sessions.py`, `45_turns.py`, `60_session.py` | saved conversations, turns and costs, the session loop |
-| `46_extras.py` | spending limits, prompt cache savings, phone and e-mail notifications, the QR code for `--share` |
+| `46_extras.py` | spending limits, prompt cache savings, phone and e-mail notifications, the QR code for `--host` |
 | `50_git.py`, `55_commands.py`, `56_commands_more.py` | git, `/pr`, `/paralel`, `/edit`, worktrees, project actions; the slash command registry (one `@command` handler per command) and engine options; `/language`, `/memory`, `/statusline`, `/vim` |
 | `57_commands_extra.py`, `58_workflows.py` | `/budget`, `/notify`, `/search`, `/prompts`, `/mcp`, export to HTML; GitHub and GitLab, `/issue`, `/pr review`, `/queue`, `/compare` |
 | `59_guard.py`, `59_jcode.py`, `59_jcode_more.py` | what counts as a dangerous command; the guard itself, `/poke`, `/btw`, statistics, `/catchup`; `/fork`, `/autoreview`, `/wrapped`, `/speak`, idle GUI conversations |
