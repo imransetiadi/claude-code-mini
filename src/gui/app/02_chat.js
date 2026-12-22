@@ -42,7 +42,7 @@ for (const type of Object.keys(scrollsUp)) {
 }
 main.addEventListener("scroll", () => {  // tombol "ke pesan terbaru" muncul saat layar digulir ke atas
   const near = atBottom(), b = $("tobottom");
-  if (near) stuck = true;
+  if (near && !qnav.to) stuck = true;  // a jump to a question starts at the bottom, but leaves it
   // Only going up lets go: the page may have grown since the last jump. While the page is changing it must be the reader
   // who goes up: the browser itself moves up for a moment too (a group of steps folds, then the answer appears).
   else if (main.scrollTop < lastTop - 1 && (performance.now() - readerScrolls < 1000 || performance.now() - grew > 300)) stuck = false;

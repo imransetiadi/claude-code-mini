@@ -1,5 +1,5 @@
 // ---------- your questions in a long conversation: the one you are reading about stays in view, ↑ ↓ jump between them ----------
-const qnav = { list: [], at: -1, busy: false };
+const qnav = { at: -1, busy: false, to: null, top: 0, timer: 0 };  // to, top = where a jump that is still scrolling goes
 function questions() { return [...chat.querySelectorAll(":scope > .user")]; }
 const questionText = (el) => clipText(el.firstChild && el.firstChild.nodeType === 3 ? el.firstChild.textContent : el.textContent, 160);
 function drawNav() {
@@ -22,11 +22,18 @@ function navSoon() { if (!qnav.busy) { qnav.busy = true; requestAnimationFrame(d
 function toQuestion(el) {
   if (!el) return;
   stuck = false; readerScrolls = performance.now();
-  main.scrollTo({ top: Math.max(0, el.offsetTop - 12), behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  qnav.to = el; qnav.top = Math.max(0, el.offsetTop - 12); clearTimeout(qnav.timer); qnav.timer = setTimeout(arrived, 1200);
+  main.scrollTo({ top: qnav.top, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   el.classList.remove("found"); void el.offsetWidth; el.classList.add("found");
 }
+function arrived() {  // from here on the view follows new text again only when the page can't scroll any further down
+  clearTimeout(qnav.timer); qnav.to = null;
+  stuck = main.scrollHeight - main.scrollTop - main.clientHeight < 2; $("tobottom").hidden = stuck || atBottom();
+}
+main.addEventListener("scrollend", () => { if (qnav.to && Math.abs(main.scrollTop - qnav.top) < 3) arrived(); });
 function stepQuestion(d) {  // -1 = the question above what is in view, 1 = the next one below
   const list = questions(), top = main.scrollTop + 16;
+  if (qnav.to && qnav.to.isConnected) { toQuestion(list[list.indexOf(qnav.to) + d]); return; }  // pressed again before the page got there
   toQuestion(d < 0 ? list.filter(q => q.offsetTop < top - 8).pop() : list.find(q => q.offsetTop > top + 8));
 }
 main.addEventListener("scroll", navSoon, { passive: true });

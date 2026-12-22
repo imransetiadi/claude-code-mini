@@ -273,8 +273,14 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
     await page.setViewportSize({ width: 1280, height: 420 });
     await say("[[say:Second answer]]"); await answered("Second answer");
     same(await page.locator("#plan").isHidden(), true, "plan hidden");
+    await say("[[say:Third answer]]"); await answered("Third answer");
     await box().fill("half a message");
-    await page.keyboard.press("Alt+ArrowUp"); await page.keyboard.press("Alt+ArrowUp");
+    await page.evaluate(async () => {  // pressed quickly, while the page still grows as it does when Claude is writing
+      const frame = () => new Promise((done) => window.requestAnimationFrame(done)), last = document.getElementById("chat").lastElementChild;
+      const up = () => document.getElementById("input").dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowUp", altKey: true, bubbles: true, cancelable: true }));
+      up();
+      for (let i = 1; i <= 12; i++) { await frame(); last.style.paddingBottom = 6 * i + "px"; if (i === 2 || i === 4) up(); }
+    });
     const inView = (text) => page.waitForFunction((want) => {
       const q = [...document.querySelectorAll("#chat > .user")].find(x => x.textContent.includes(want)), r = q.getBoundingClientRect();
       return r.top >= document.getElementById("main").getBoundingClientRect().top && r.top < 200;
@@ -290,7 +296,7 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
   await check("B46 the start page offers the last conversations and what is not committed", async () => {
     await page.locator("#sidenew").click();
     await page.locator("#chat .startbox", { hasText: "Not committed yet" }).filter({ hasText: "total.py" }).waitFor({ timeout: 60000 });
-    await page.locator("#chat .startbox .again", { hasText: "Second answer" }).click();  // the history names a conversation after its latest message
+    await page.locator("#chat .startbox .again", { hasText: "Third answer" }).click();  // the history names a conversation after its latest message
     await page.locator("#chat .steps-sum", { hasText: "Read 1 file, edited 1 file" }).waitFor({ timeout: 60000 });  // told again from the history
     same(await page.locator("#plan").isHidden(), true, "the finished plan");
   });
