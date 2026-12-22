@@ -16,6 +16,8 @@ It checks that everything is in place and publishes the release with this sectio
 - **On a phone, what you type into a question or permission card stays in view** when the keyboard opens. An own answer to the
   first of several questions was pushed off the screen.
 - **No empty boxes in the list of permission modes on Android**, whose fonts don't have the ⏵⏵ sign.
+- **Error messages on a phone are a readable card below the top bar.** They were half as wide as the screen, up to six lines
+  high, and covered the buttons of a permission card. Longer notices use the full width too.
 
 ## [1.7.0] - 2026-12-22
 

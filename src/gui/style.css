@@ -266,7 +266,8 @@ iframe.pdfview { display: block; width: 100%; height: calc(100vh - 208px); min-h
 /* Body 5: 14/20 medium */
 .toast { position: fixed; left: 50%; bottom: 160px; transform: translate(-50%, 8px); z-index: 50; pointer-events: none;
   background: var(--panel); color: var(--text); border: 1px solid var(--border2); box-shadow: var(--shadow);
-  padding: 8px 16px; border-radius: 9999px; font: 500 14px/20px var(--sans); opacity: 0; transition: opacity var(--t-ui), transform var(--t-move); }
+  width: max-content; max-width: min(640px, 92vw);  /* without a width, "left: 50%" leaves it half the screen: an egg on a phone */
+  padding: 8px 16px; border-radius: 24px; font: 500 14px/20px var(--sans); opacity: 0; transition: opacity var(--t-ui), transform var(--t-move); }
 .toast.on { opacity: 1; transform: translate(-50%, 0); }
 /* sidebar riwayat obrolan: lebarnya berganti tanpa animasi (tidak menganimasikan width), isinya masuk dengan fade + geser */
 #body { flex: 1; display: flex; min-height: 0; }
@@ -635,7 +636,7 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
 .toast { display: inline-flex; align-items: center; gap: 8px; transition: opacity 200ms var(--ease), transform 200ms var(--ease); }
 .toast.on { transition-duration: 300ms, 500ms; }
 .toast .ic { color: var(--ok); }
-#errtoast { pointer-events: auto; border-color: var(--err); bottom: 216px; padding-right: 4px; max-width: min(640px, 92vw); white-space: normal; }
+#errtoast { pointer-events: auto; border-color: var(--err); bottom: 216px; padding-right: 4px; }
 #errtoast .ic { color: var(--err); }
 #errtoast .iconbtn { width: 32px; height: 32px; }
 /* dashboard biaya: angka utama, kolom harian (satu seri, tanpa legenda), rincian model & proyek, tabel */
@@ -1037,6 +1038,11 @@ footer { padding: 8px 0 0; } .hintkeys { padding: 8px 0 0; } .rows { padding: 0 
   .setpanel select { min-height: 40px; }
   /* the two buttons left of and in the middle of the top bar are as large as their neighbours */
   #sidetoggle, header .actions #gitbtn { width: 40px; height: 40px; }
+}
+/* on a phone an error waits below the top bar: above the message box it covered the buttons of a permission card */
+@media (pointer: coarse) and (max-width: 640px) {
+  #errtoast { top: 88px; bottom: auto; }
+  #errtoast .iconbtn { width: 40px; height: 40px; }
 }
 @media (hover: none) { #stop kbd, .chg-hint, .setpanel .menu-note { display: none; } }  /* keyboard hints without a keyboard */
 /* the on-screen keyboard is open (11_message_box.js, fitKeyboard): the page is as high as what is visible above it, and the settings
