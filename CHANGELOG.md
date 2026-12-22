@@ -9,7 +9,7 @@ To release: bump `VERSION` in `src/00_bootstrap.py`, add a section here, run `py
 **Run workflow** at [Actions > release](https://github.com/imransetiadi/claude-code-mini/actions/workflows/release.yml).
 It checks that everything is in place and publishes the release with this section as its notes.
 
-## [Unreleased]
+## [1.8.0] - 2026-12-22
 
 The GUI shows what Claude is doing in plain words, and the pages you see most (the conversation, the history, the start page)
 were redone after using them for whole tasks on a computer and on a phone-sized screen.
