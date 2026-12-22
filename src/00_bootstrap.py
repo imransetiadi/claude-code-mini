@@ -761,8 +761,6 @@ def install_deps() -> bool:
         except (OSError, subprocess.SubprocessError):
             ok = False
         if not ok:
-            import shutil
-
             print(T("→ The old virtualenv is unusable (Python too old / broken), recreating it …",
                     "→ Virtualenv lama tidak bisa dipakai (Python terlalu lama / rusak), dibuat ulang …"), flush=True)
             shutil.rmtree(VENV_DIR, ignore_errors=True)
@@ -771,13 +769,9 @@ def install_deps() -> bool:
         try:
             r = subprocess.run([sys.executable, "-m", "venv", str(VENV_DIR)], capture_output=True, text=True)
         except KeyboardInterrupt:  # venv setengah jadi (tanpa pip) jangan ditinggal
-            import shutil
-
             shutil.rmtree(VENV_DIR, ignore_errors=True)
             raise
         if r.returncode != 0 or not VENV_PY.exists():
-            import shutil
-
             shutil.rmtree(VENV_DIR, ignore_errors=True)
             detail = (r.stdout + r.stderr).strip()
             if detail:
@@ -793,6 +787,9 @@ def install_deps() -> bool:
                         "✗ Gagal membuat virtualenv. Di Ubuntu/Debian pasang dulu paket venv:\n"
                         "    sudo apt install -y python3-venv\nlalu jalankan script ini lagi."))
             return False
+    if WINDOWS:  # an earlier update with a window open: pip couldn't delete the engine that was running (about 300 MB)
+        for left in (VENV_DIR / "Lib" / "site-packages").glob("~*"):
+            shutil.rmtree(left, ignore_errors=True)
     print(T(f"→ Installing {', '.join(REQUIREMENTS)} …", f"→ Memasang {', '.join(REQUIREMENTS)} …"), flush=True)
     r = subprocess.run([str(VENV_PY), "-m", "pip", "install", "-q", "--disable-pip-version-check", "-U",
                         *REQUIREMENTS])
