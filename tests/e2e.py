@@ -23,6 +23,7 @@ import socket
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -190,11 +191,19 @@ def test_budget_and_errors():
     rc, out = run_p("[[say:masih-jalan]]", extra_env=extra)
     check("L7 pesan berikutnya ditolak sampai batasnya diubah", rc == 1 and "masih-jalan" not in out and "/budget day" in out,
           f"rc={rc} {out[-400:]}")
-    for code, words in (("401", "--set-key"), ("402", "platform.claude.com/settings/billing"), ("403", "tidak punya izin"),
-                        ("404", "/model sonnet")):
-        rc, out = run_p(f"[[err:{code}]]")
-        check(f"L8 error API {code}: 'Berhenti (error API)' dan langkah berikutnya",
-              rc == 1 and "Berhenti (error API)" in out and words in out and "(success)" not in out, f"rc={rc} {out[-500:]}")
+    cases = {"401": "--set-key", "402": "masalah pembayaran", "credit": "Saldo akun Anthropic-mu habis", "403": "tidak punya izin untuk ini",
+             "grant": "tidak punya izin untuk model ini", "404": "/model sonnet", "retention": "/model opus 5.5",
+             "spend": "spending/rate-limits", "own": "spending/spend-limits", "workspace": "settings/workspaces"}
+    with ThreadPoolExecutor(3) as pool:
+        for (code, words), (rc, out) in zip(cases.items(), pool.map(lambda c: run_p(f"[[err:{c}]]"), cases), strict=True):
+            flat = " ".join(out.split())
+            stopped = "Berhenti (kena limit)" if code in ("spend", "own", "workspace") else "Berhenti (error API)"
+            check(f"L8 error API {code}: satu baris error, lalu langkah berikutnya", rc == 1 and stopped in flat and words in flat.split("→")[1]
+                  and flat.count("Error dari API: ") == 1 and "unknown" not in flat and "(success)" not in flat, f"rc={rc} {out[-700:]}")
+    r = subprocess.run(APP + [str(REPO), "--model", "haiku", "-p", "[[err:credit]]", "--output-format", "json"], env=env(),
+                       stdin=subprocess.DEVNULL, capture_output=True, timeout=180)
+    check("L8b --output-format json: alasannya ada di \"error\"", r.returncode == 1
+          and "Saldo akun Anthropic-mu habis" in json.loads(r.stdout)["error"], r.stdout.decode("utf-8", "replace")[-500:])
     rc, out = run_p("[[drop:4]]")
     check("L9 koneksi putus: diberi tahu sekali bahwa Claude mencoba lagi, lalu jawabannya tetap datang",
           rc == 0 and out.count("API Claude tidak bisa dihubungi.") == 1 and "TERSAMBUNG LAGI" in out, f"rc={rc} {out[-600:]}")

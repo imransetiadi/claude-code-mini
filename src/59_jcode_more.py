@@ -69,8 +69,8 @@ async def autoreview_job(ui: Any, turn: tuple[str, str, str]) -> None:
                        "[red]✗ Review otomatis dihentikan: Claude Code tidak memakai ANTHROPIC_API_KEY.[/]"))
         return
     except Exception as e:
-        await ui.say(T(f"[yellow]⚠ Auto-review failed: {rich_escape(clip(str(e), 200))}[/]",
-                       f"[yellow]⚠ Review otomatis gagal: {rich_escape(clip(str(e), 200))}[/]"))
+        await ui.say(T(f"[yellow]⚠ Auto-review failed: {rich_escape(clip(str(e), 700))}[/]",
+                       f"[yellow]⚠ Review otomatis gagal: {rich_escape(clip(str(e), 700))}[/]"))
         return
     if cost > 0:
         ui.cost_base += cost

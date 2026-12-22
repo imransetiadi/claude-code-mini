@@ -314,25 +314,29 @@ async def quick_text(ui: UI, prompt: str, system: str) -> str | None:
     model = MODEL_ALIASES["haiku"]
     opts = ClaudeAgentOptions(cwd=str(ui.repo), model=model, system_prompt=system, max_turns=1, tools=[],
                               setting_sources=[], permission_mode="default", stderr=on_cli_stderr)
-    text, cost = "", 0.0
+    text, cost, failed, kind = "", 0.0, "", ""
     try:
         async for msg in query(prompt=prompt, options=opts):
             if isinstance(msg, SystemMessage) and msg.subtype == "init":
                 source = (msg.data or {}).get("apiKeySource", "?")
                 if source != "ANTHROPIC_API_KEY":
                     raise WrongAuthSource(source)
+            elif isinstance(msg, AssistantMessage) and msg.error:
+                kind = str(msg.error)  # the text comes again with the result
             elif isinstance(msg, AssistantMessage):
                 text += "".join(b.text for b in msg.content if isinstance(b, TextBlock))
             elif isinstance(msg, ResultMessage):
                 cost = msg.total_cost_usd or 0.0
                 if msg.is_error:
-                    text = ""
+                    failed = api_failure(msg.result or kind or msg.subtype, kind)
     except WrongAuthSource:
         raise
     except Exception as e:
-        console.print(T(f"[yellow]⚠ Claude couldn't write the text: {rich_escape(clip(oneline(str(e)), 200))}[/]",
-                        f"[yellow]⚠ Claude tidak bisa menulis teksnya: {rich_escape(clip(oneline(str(e)), 200))}[/]"))
-        return None
+        failed = failed or clip(oneline(str(e)), 200)
+    if failed:
+        text = ""
+        console.print(T(f"[yellow]⚠ Claude couldn't write the text: {rich_escape(failed)}[/]",
+                        f"[yellow]⚠ Claude tidak bisa menulis teksnya: {rich_escape(failed)}[/]"))
     if cost:
         ui.cost_base += cost
         log_cost(cost, model, ui.repo)

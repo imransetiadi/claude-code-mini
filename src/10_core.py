@@ -946,7 +946,13 @@ def limit_mode_default(cli: str | None = None) -> str:
     return "tanya"
 
 
-def parse_limit(text: str, error: str | None = None, now: float | None = None) -> tuple[float, str] | None:
+class LimitHit(NamedTuple):
+    at: float  # when it resets
+    kind: str
+    guess: bool = False  # the API didn't say when: a rate limit counts per minute, so a minute is a fair guess
+
+
+def parse_limit(text: str, error: str | None = None, now: float | None = None) -> LimitHit | None:
     """(waktu reset sebagai epoch, jenis limit) kalau pesan error berarti kena limit pemakaian; None kalau bukan.
     Kredit habis (billing) TIDAK termasuk: tidak ada jam reset, harus isi saldo dulu."""
     import datetime as _dt
@@ -957,16 +963,16 @@ def parse_limit(text: str, error: str | None = None, now: float | None = None) -
     if m:
         y, mo, d = (int(x) for x in m.group(1).split("-"))
         at = _dt.datetime(y, mo, d, int(m.group(2)), int(m.group(3)), tzinfo=_dt.timezone.utc).timestamp()
-        return max(at, now), T("API usage limit", "batas pemakaian API")
+        return LimitHit(max(at, now), T("API usage limit", "batas pemakaian API"))
     m = re.search(r"usage limit[^|]*\|(\d{9,11})\b", t, re.I)  # format Claude Code: "...limit reached|1735689600"
     if m:
-        return max(float(m.group(1)), now), T("usage limit", "batas pemakaian")
+        return LimitHit(max(float(m.group(1)), now), T("usage limit", "batas pemakaian"))
     m = re.search(r"resets? (?:at )?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", t, re.I)
     if m and ("limit" in low or error == "rate_limit"):
         h = int(m.group(1)) % 12 + (12 if m.group(3).lower() == "pm" else 0)
         base = _dt.datetime.fromtimestamp(now).replace(hour=h, minute=int(m.group(2) or 0), second=0, microsecond=0)
         at = base.timestamp()
-        return (at if at > now else at + 86400), T("usage limit", "batas pemakaian")
+        return LimitHit(at if at > now else at + 86400, T("usage limit", "batas pemakaian"))
     rate = error == "rate_limit" or bool(re.search(r"\b429\b|rate_limit_error|rate limit", low))
     busy = bool(re.search(r"\b529\b|overloaded", low))
     if not (rate or busy):
@@ -975,8 +981,8 @@ def parse_limit(text: str, error: str | None = None, now: float | None = None) -
     m = re.search(r"(?:retry|try again)\s+(?:in|after)\s+(\d+)\s*(s|sec|second|seconds|m|min|minute|minutes)?\b", low)
     if m:
         wait = int(m.group(1)) * (60 if (m.group(2) or "s").startswith("m") else 1)
-    return now + wait, (T("API rate limit", "rate limit API") if rate
-                        else T("Anthropic servers overloaded", "server Anthropic sedang penuh"))
+    return LimitHit(now + wait, T("API rate limit", "rate limit API") if rate
+                    else T("Anthropic servers overloaded", "server Anthropic sedang penuh"), guess=m is None)
 
 
 def fmt_clock(ts: float, now: float | None = None) -> str:

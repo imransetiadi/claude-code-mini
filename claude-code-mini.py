@@ -102,7 +102,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 # Prompt utama memakai prompt_toolkit (riwayat, Tab completion, Shift+Tab, paste, status live).
 # readline cuma dipakai untuk pertanyaan singkat (izin, pilih nomor) lewat input() biasa.
@@ -1151,9 +1151,7 @@ def update_self() -> None:
                     "Sudah versi terbaru. Library tetap diperiksa dan diperbarui."), "green")
     else:
         stage_previous()
-        tmp = DATA_DIR / ".claude-code-mini.py.new"
-        tmp.write_bytes(data)
-        os.replace(tmp, dst)
+        replace_app(data)
         _say("✓", T("claude-code-mini updated to the latest version.",
                     "claude-code-mini diperbarui ke versi terbaru."), "green")
     with contextlib.suppress(OSError):
@@ -1255,6 +1253,22 @@ def kept_state(now: dict[str, str]) -> tuple[bytes, dict[str, str]]:
     return b"", {}
 
 
+def replace_app(data: bytes) -> None:
+    """The installed app file, all at once: a full disk or a missing permission leaves the old one as it was."""
+    app, tmp = DATA_DIR / "claude-code-mini.py", DATA_DIR / ".claude-code-mini.py.new"
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, app)
+    except OSError as e:
+        with contextlib.suppress(OSError):
+            tmp.unlink(missing_ok=True)
+        _say("✗", T(f"Couldn't write {app}: {e}. claude-code-mini itself wasn't changed; free up space or check the folder's "
+                    "permissions, then try again.",
+                    f"Tidak bisa menulis {app}: {e}. claude-code-mini sendiri tidak berubah; kosongkan ruang disk atau cek izin "
+                    "foldernya, lalu coba lagi."), "red")
+        sys.exit(1)
+
+
 def rollback_hint() -> None:
     if read_state(PREVIOUS_NEXT)[0]:
         print(T("  The version that worked before is kept: claude-code-mini --rollback",
@@ -1277,7 +1291,6 @@ def rollback(version: str = "") -> None:
     import urllib.request
 
     setup_windows_console()
-    app = DATA_DIR / "claude-code-mini.py"
     now, now_info = installed_state()
     if not now:
         _say("✗", T("claude-code-mini isn't installed yet (--setup), so there is no version to go back to.",
@@ -1314,9 +1327,7 @@ def rollback(version: str = "") -> None:
         _say("✗", T("The libraries couldn't be installed (see above), so nothing was changed in claude-code-mini itself.",
                     "Library-nya tidak bisa dipasang (lihat di atas), jadi claude-code-mini sendiri tidak diubah."), "red")
         sys.exit(1)
-    tmp = DATA_DIR / ".claude-code-mini.py.new"
-    tmp.write_bytes(data)
-    os.replace(tmp, app)
+    replace_app(data)
     if blob_sha(now) != info["sha"] or any(info.get(k) and info[k] != now_info.get(k) for k in LIBRARIES):
         write_state(PREVIOUS_DIR, now, now_info)  # the way back again
     shutil.rmtree(PREVIOUS_NEXT, ignore_errors=True)
@@ -1546,7 +1557,7 @@ def bootstrap() -> None:
         update_self()
     if any(a == "--rollback" or a.startswith("--rollback=") for a in sys.argv[1:]):
         rest = " ".join(sys.argv[1:]).partition("--rollback")[2].lstrip(" =").split()
-        version = rest[0].removeprefix("v") if rest else ""
+        version = rest[0].removeprefix("v") if rest and not rest[0].startswith("-") else ""  # --rollback --lang en
         if version and not re.fullmatch(r"\d+\.\d+\.\d+", version):
             sys.exit(T(f"✗ --rollback takes a version such as 1.5.0, not {version!r}.",
                        f"✗ --rollback menerima versi seperti 1.5.0, bukan {version!r}."))
@@ -3476,7 +3487,13 @@ def limit_mode_default(cli: str | None = None) -> str:
     return "tanya"
 
 
-def parse_limit(text: str, error: str | None = None, now: float | None = None) -> tuple[float, str] | None:
+class LimitHit(NamedTuple):
+    at: float  # when it resets
+    kind: str
+    guess: bool = False  # the API didn't say when: a rate limit counts per minute, so a minute is a fair guess
+
+
+def parse_limit(text: str, error: str | None = None, now: float | None = None) -> LimitHit | None:
     """(waktu reset sebagai epoch, jenis limit) kalau pesan error berarti kena limit pemakaian; None kalau bukan.
     Kredit habis (billing) TIDAK termasuk: tidak ada jam reset, harus isi saldo dulu."""
     import datetime as _dt
@@ -3487,16 +3504,16 @@ def parse_limit(text: str, error: str | None = None, now: float | None = None) -
     if m:
         y, mo, d = (int(x) for x in m.group(1).split("-"))
         at = _dt.datetime(y, mo, d, int(m.group(2)), int(m.group(3)), tzinfo=_dt.timezone.utc).timestamp()
-        return max(at, now), T("API usage limit", "batas pemakaian API")
+        return LimitHit(max(at, now), T("API usage limit", "batas pemakaian API"))
     m = re.search(r"usage limit[^|]*\|(\d{9,11})\b", t, re.I)  # format Claude Code: "...limit reached|1735689600"
     if m:
-        return max(float(m.group(1)), now), T("usage limit", "batas pemakaian")
+        return LimitHit(max(float(m.group(1)), now), T("usage limit", "batas pemakaian"))
     m = re.search(r"resets? (?:at )?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", t, re.I)
     if m and ("limit" in low or error == "rate_limit"):
         h = int(m.group(1)) % 12 + (12 if m.group(3).lower() == "pm" else 0)
         base = _dt.datetime.fromtimestamp(now).replace(hour=h, minute=int(m.group(2) or 0), second=0, microsecond=0)
         at = base.timestamp()
-        return (at if at > now else at + 86400), T("usage limit", "batas pemakaian")
+        return LimitHit(at if at > now else at + 86400, T("usage limit", "batas pemakaian"))
     rate = error == "rate_limit" or bool(re.search(r"\b429\b|rate_limit_error|rate limit", low))
     busy = bool(re.search(r"\b529\b|overloaded", low))
     if not (rate or busy):
@@ -3505,8 +3522,8 @@ def parse_limit(text: str, error: str | None = None, now: float | None = None) -
     m = re.search(r"(?:retry|try again)\s+(?:in|after)\s+(\d+)\s*(s|sec|second|seconds|m|min|minute|minutes)?\b", low)
     if m:
         wait = int(m.group(1)) * (60 if (m.group(2) or "s").startswith("m") else 1)
-    return now + wait, (T("API rate limit", "rate limit API") if rate
-                        else T("Anthropic servers overloaded", "server Anthropic sedang penuh"))
+    return LimitHit(now + wait, T("API rate limit", "rate limit API") if rate
+                    else T("Anthropic servers overloaded", "server Anthropic sedang penuh"), guess=m is None)
 
 
 def fmt_clock(ts: float, now: float | None = None) -> str:
@@ -5966,8 +5983,8 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         self.api_error: tuple[str, str] | None = None  # (jenis, teks) error API terakhir di giliran ini
         self.retrying: tuple[int, int, float, str] | None = None  # the engine waits to call the API again (on_api_retry)
         self.retry_noted = False  # this turn's "trying again" line has been printed
-        self.limit_event: tuple[float, str] | None = None  # rate_limit_event "rejected": (jam reset, jenis)
-        self.limit_hit: tuple[float, str] | None = None  # giliran ini berhenti karena limit: (jam reset, jenis)
+        self.limit_event: LimitHit | None = None  # rate_limit_event "rejected"
+        self.limit_hit: LimitHit | None = None  # giliran ini berhenti karena limit
         # (goal.paused sengaja TIDAK di-reset di sini: giliran "/goal" (status) harus tetap melihatnya;
         #  jeda dicabut di classify() begitu prompt user benar-benar diproses Claude)
 
@@ -6434,12 +6451,16 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             return
 
         if isinstance(msg, AssistantMessage):
-            if msg.error:
-                console.print(T(f"[red]⚠ API error: {msg.error}[/]", f"[red]⚠ Error dari API: {msg.error}[/]"))
+            failed = False
             if msg.error or getattr(msg, "model", "") == "<synthetic>":  # pesan error buatan mesin ("API Error: ...")
-                text = " ".join(b.text for b in msg.content if isinstance(b, TextBlock))
-                if msg.error or text.startswith("API Error"):
+                text = " ".join(b.text for b in msg.content if isinstance(b, TextBlock)).strip()
+                failed = bool(msg.error) or text.startswith("API Error")
+                if failed:
                     self.api_error = (str(msg.error or ""), text)
+                    self.spin_stop()
+                    self.printed_text = True
+                    console.print(Padding(Text(T("⚠ API error: ", "⚠ Error dari API: ")
+                                               + (api_error_text(text) or str(msg.error)), style="red"), (0, 0, 0, 4 if nested else 0)))
             usage = getattr(msg, "usage", None) or {}
             if usage.get("output_tokens"):
                 key = getattr(msg, "message_id", None) or str(id(msg))
@@ -6451,6 +6472,8 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
                 self.goal_note = T("🎯 checker is evaluating the goal…", "🎯 pemeriksa menilai goal…")  # Claude selesai bicara -> Stop hook (pemeriksa) jalan
             for b in msg.content:
                 if isinstance(b, TextBlock) and b.text.strip():
+                    if failed:
+                        continue  # shown above: it isn't Claude's answer
                     self.spin_stop()
                     if nested:
                         console.print(Padding(Text(clip(b.text, 400), style="dim"), (0, 0, 0, 4)))
@@ -6560,7 +6583,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             getattr(info, "rate_limit_type", None) or "", T("usage limit", "batas pemakaian"))
         if status == "rejected":
             LOG.warning("kena %s, reset %s", kind, reset)
-            self.limit_event = (float(reset), kind) if reset else (time.time() + LIMIT_DEFAULT_WAIT, kind)
+            self.limit_event = LimitHit(float(reset), kind) if reset else LimitHit(time.time() + LIMIT_DEFAULT_WAIT, kind, guess=True)
         elif status == "allowed_warning" and reset and float(reset) != self.limit_warned:
             self.limit_warned = float(reset)
             used = getattr(info, "utilization", None)
@@ -6569,6 +6592,14 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
                             f"if hit: {LIMIT_MODES[self.limit_mode]} (/limit)[/]",
                             f"[yellow]⚠ Mendekati {kind}{pct}[/] [dim]· reset {fmt_clock(float(reset))} · "
                             f"kalau kena: {LIMIT_MODES[self.limit_mode]} (/limit)[/]"))
+
+    def show_next_step(self, msg: ResultMessage, limited: bool) -> None:
+        """After a turn that failed because of the API: what the user can do about it, when that is known."""
+        kind, text = self.api_error or ("", "")
+        text = f"{msg.result or ''}\n{text}"
+        hint = limit_hint(text) if limited else api_error_hint(text, kind)
+        if hint:
+            console.print(f"[yellow]→ {rich_escape(hint)}[/]")
 
     def note_limit(self, msg: ResultMessage) -> bool:
         """Giliran gagal: kalau penyebabnya limit, catat jam reset-nya dan (mode interaktif) mulai menunggu."""
@@ -6620,6 +6651,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         self.auto_header = not self.goal_late  # jawaban /goal yang terlambat bukan giliran baru
         self.auto_interrupted = False
         self.budget_stop = ""
+        self.api_error = None
         self.printed_text = False
         self.turn_checks = 0
         self.turn_capped = False
@@ -6787,6 +6819,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             if local:
                 self.auto_interrupted = False
                 return
+            failed = limited = False
             if self.budget_stop:
                 self.auto_failed = True
                 head = T("[red]✗ Auto-response stopped: spending limit used up[/]",
@@ -6796,11 +6829,13 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             elif msg.is_error or msg.subtype != "success":
                 why = stop_word(msg)
                 head = T(f"[red]✗ Auto-response stopped ({why})[/]", f"[red]✗ Respons otomatis berhenti ({why})[/]")
-                self.auto_failed = True
-                self.note_limit(msg)
+                self.auto_failed = failed = True
+                limited = self.note_limit(msg)
             else:
                 head = T("[green]✓ Auto-response done[/]", "[green]✓ Respons otomatis selesai[/]")
             console.print(f"{head}[dim]  ·  {stats}[/]")
+            if failed:
+                self.show_next_step(msg, limited)
             if g:  # tidak bisa tanya Claude Code dari sini (jalur pembaca pesan) -> simpulkan dari alurnya
                 if self.auto_interrupted or msg.is_error or msg.subtype != "success":
                     g.paused, g.pause_cause = True, (stop_cause(self) if self.auto_interrupted else "error")
@@ -6842,10 +6877,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
                             f"[red]✗ Berhenti ({'kena limit' if limited else stop_word(msg)})[/]"))
             if msg.result and not (self.api_error and msg.result.strip() == self.api_error[1].strip()):
                 console.print(f"[red]{rich_escape(clip(msg.result, 500))}[/]")
-            kind, text = self.api_error or ("", "")
-            hint = "" if limited else api_error_hint(f"{msg.result or ''}\n{text}", kind)
-            if hint:
-                console.print(f"[yellow]→ {rich_escape(hint)}[/]")
+            self.show_next_step(msg, limited)
         elif g and self.turn_capped:
             console.print(T("[yellow]⏹ Turn force-ended — goal paused[/]", "[yellow]⏹ Giliran diakhiri paksa — goal dijeda[/]"), end="")
         else:
@@ -7416,7 +7448,12 @@ async def ask_limit_mode(ui: UI, when: str) -> str:
     return value if value in ("otomatis", "manual") else "manual"
 
 
-async def limit_flow(ui: UI, reset_at: float, kind: str) -> None:
+def resets_at(at: float, guess: bool) -> str:
+    """ "resets 14:05", or "resets around 14:05" when the API didn't say when."""
+    return T("resets around", "reset sekitar") + " " + fmt_clock(at) if guess else T("resets", "reset") + " " + fmt_clock(at)
+
+
+async def limit_flow(ui: UI, reset_at: float, kind: str, guess: bool = False) -> None:
     """Giliran berhenti karena limit: tunggu sampai limit reset, lalu lanjut otomatis (kirim "lanjutkan") atau beri
     tahu user. Batal sendiri kalau user sudah mengirim pesan lain sebelum reset."""
     me = asyncio.current_task()
@@ -7428,8 +7465,9 @@ async def limit_flow(ui: UI, reset_at: float, kind: str) -> None:
         seq = ui.turn_seq
         ui.limit_at, ui.limit_kind, ui.limit_auto = reset_at, kind, False
         when = fmt_clock(reset_at)
-        await ui.say(T(f"[yellow]⏸ Hit the {kind}[/] [dim]· resets {when} (in {fmt_dur(reset_at - time.time())})[/]",
-                       f"[yellow]⏸ Kena {kind}[/] [dim]· reset {when} ({fmt_dur(reset_at - time.time())} lagi)[/]"))
+        resets, left = resets_at(reset_at, guess), fmt_dur(reset_at - time.time())
+        await ui.say(T(f"[yellow]⏸ Hit the {kind}[/] [dim]· {resets} (in {left})[/]",
+                       f"[yellow]⏸ Kena {kind}[/] [dim]· {resets} ({left} lagi)[/]"))
         mode = ui.limit_mode
         if mode == "otomatis" and ui.limit_streak >= LIMIT_MAX_AUTO:
             await ui.say(T(f"[yellow]⚠ Continued automatically {ui.limit_streak}x and still hit the limit; continuing manually this time.[/]",
@@ -7477,10 +7515,10 @@ async def print_limit_retry(client: ClaudeSDKClient, ui: UI) -> None:
     selain itu tampilkan jam reset dan cara melanjutkan."""
     tries = 0
     while ui.limit_hit is not None:
-        reset_at, kind = ui.limit_hit
+        reset_at, kind, guess = ui.limit_hit
+        resets = resets_at(reset_at, guess)
         if ui.limit_mode != "otomatis" or tries >= LIMIT_MAX_AUTO:
-            console.print(T(f"[yellow]⏸ Hit the {kind}[/] [dim]· resets {fmt_clock(reset_at)}[/]",
-                            f"[yellow]⏸ Kena {kind}[/] [dim]· reset {fmt_clock(reset_at)}[/]"))
+            console.print(T(f"[yellow]⏸ Hit the {kind}[/] [dim]· {resets}[/]", f"[yellow]⏸ Kena {kind}[/] [dim]· {resets}[/]"))
             if ui.session_id:
                 console.print(T("[dim]Continue after the reset with:[/]", "[dim]Lanjutkan setelah reset dengan:[/]"))
                 console.print(f"  {self_command()} {quote_arg(str(ui.repo))} --resume {ui.session_id} -p {LIMIT_CONTINUE}",
@@ -7491,9 +7529,9 @@ async def print_limit_retry(client: ClaudeSDKClient, ui: UI) -> None:
             return
         tries += 1
         wait = max(0.0, reset_at - time.time()) + LIMIT_MARGIN
-        console.print(T(f"[yellow]⏸ Hit the {kind}[/] [dim]· waiting for the reset at {fmt_clock(reset_at)} ({fmt_dur(wait)}), "
+        console.print(T(f"[yellow]⏸ Hit the {kind}[/] [dim]· {resets}, waiting for that ({fmt_dur(wait)}), "
                         f"then continuing automatically ({tries}/{LIMIT_MAX_AUTO})[/]",
-                        f"[yellow]⏸ Kena {kind}[/] [dim]· menunggu reset {fmt_clock(reset_at)} ({fmt_dur(wait)}), lalu "
+                        f"[yellow]⏸ Kena {kind}[/] [dim]· {resets}, ditunggu dulu ({fmt_dur(wait)}), lalu "
                         f"lanjut otomatis ({tries}/{LIMIT_MAX_AUTO})[/]"), soft_wrap=True)
         await asyncio.sleep(wait)
         await run_turn(client, ui, LIMIT_CONTINUE, LIMIT_CONTINUE)
@@ -8912,25 +8950,29 @@ async def quick_text(ui: UI, prompt: str, system: str) -> str | None:
     model = MODEL_ALIASES["haiku"]
     opts = ClaudeAgentOptions(cwd=str(ui.repo), model=model, system_prompt=system, max_turns=1, tools=[],
                               setting_sources=[], permission_mode="default", stderr=on_cli_stderr)
-    text, cost = "", 0.0
+    text, cost, failed, kind = "", 0.0, "", ""
     try:
         async for msg in query(prompt=prompt, options=opts):
             if isinstance(msg, SystemMessage) and msg.subtype == "init":
                 source = (msg.data or {}).get("apiKeySource", "?")
                 if source != "ANTHROPIC_API_KEY":
                     raise WrongAuthSource(source)
+            elif isinstance(msg, AssistantMessage) and msg.error:
+                kind = str(msg.error)  # the text comes again with the result
             elif isinstance(msg, AssistantMessage):
                 text += "".join(b.text for b in msg.content if isinstance(b, TextBlock))
             elif isinstance(msg, ResultMessage):
                 cost = msg.total_cost_usd or 0.0
                 if msg.is_error:
-                    text = ""
+                    failed = api_failure(msg.result or kind or msg.subtype, kind)
     except WrongAuthSource:
         raise
     except Exception as e:
-        console.print(T(f"[yellow]⚠ Claude couldn't write the text: {rich_escape(clip(oneline(str(e)), 200))}[/]",
-                        f"[yellow]⚠ Claude tidak bisa menulis teksnya: {rich_escape(clip(oneline(str(e)), 200))}[/]"))
-        return None
+        failed = failed or clip(oneline(str(e)), 200)
+    if failed:
+        text = ""
+        console.print(T(f"[yellow]⚠ Claude couldn't write the text: {rich_escape(failed)}[/]",
+                        f"[yellow]⚠ Claude tidak bisa menulis teksnya: {rich_escape(failed)}[/]"))
     if cost:
         ui.cost_base += cost
         log_cost(cost, model, ui.repo)
@@ -10560,11 +10602,45 @@ def explain_error(e: Exception, buffer_mb: int) -> str:
 
 KEYS_URL = "https://platform.claude.com/settings/keys"
 BILLING_URL = "https://platform.claude.com/settings/billing"
+SPEND_LIMITS_URL = "https://platform.claude.com/spending/spend-limits"
+RATE_LIMITS_URL = "https://platform.claude.com/spending/rate-limits"
+WORKSPACES_URL = "https://platform.claude.com/settings/workspaces"
+RETENTION_URL = "https://platform.claude.com/data-controls/retention"
 
 
 def stop_word(msg: Any) -> str:
     """Why a turn failed, for "✗ Stopped (…)": the engine reports API errors with subtype "success"."""
     return T("API error", "error API") if msg.subtype == "success" else str(msg.subtype)
+
+
+def api_error_text(text: str) -> str:
+    """The API's own words, without the engine's prefix (the line already says that it is an API error)."""
+    return re.sub(r"^API Error:\s*", "", (text or "").strip())
+
+
+def api_failure(text: str, kind: str = "") -> str:
+    """For a side job that failed (/btw, a commit message): the error on one line, and what to do about it."""
+    text = clip(oneline(api_error_text(text)), 300)
+    hint = limit_hint(text) if parse_limit(text, kind) else api_error_hint(f"API Error: {text}", kind)
+    return f"{text} → {hint}" if hint else text
+
+
+def limit_hint(text: str) -> str:
+    """How to go on before a spending limit resets; "" for the limits per minute, which only need a short wait. The engine
+    passes on the message but not the error code, so the message has to tell the three limits apart."""
+    low = (text or "").lower()
+    if "regain access on" not in low:
+        return ""
+    if "workspace" in low:
+        return T(f"The spending limit of this key's workspace is used up. To go on sooner, raise it at {WORKSPACES_URL}",
+                 f"Batas biaya workspace untuk key ini sudah habis. Untuk lanjut lebih cepat, naikkan di {WORKSPACES_URL}")
+    if "tier" in low:
+        return T(f"The monthly maximum of your organization's usage tier is used up. To go on sooner, ask for a higher tier at "
+                 f"{RATE_LIMITS_URL}",
+                 f"Batas bulanan dari usage tier organisasimu sudah habis. Untuk lanjut lebih cepat, minta tier yang lebih "
+                 f"tinggi di {RATE_LIMITS_URL}")
+    return T(f"The spending limit set for your organization is used up. To go on sooner, raise it at {SPEND_LIMITS_URL}",
+             f"Batas biaya yang dipasang untuk organisasimu sudah habis. Untuk lanjut lebih cepat, naikkan di {SPEND_LIMITS_URL}")
 
 
 def api_error_hint(text: str, kind: str = "") -> str:
@@ -10573,9 +10649,19 @@ def api_error_hint(text: str, kind: str = "") -> str:
     low = (text or "").lower()
     code = re.search(r"api error: (\d{3})\b", low)
     status = code[1] if code else ""
-    if kind == "billing_error" or "credit balance is too low" in low:
+    if "credit balance is too low" in low:
         return T(f"Your Anthropic account has no credit left. Add credit at {BILLING_URL} and send the message again.",
                  f"Saldo akun Anthropic-mu habis. Isi saldo di {BILLING_URL}, lalu kirim lagi pesannya.")
+    if status == "402" or kind == "billing_error":
+        return T(f"There is a problem with the payment for your Anthropic account. Check your credit and payment details at "
+                 f"{BILLING_URL} and send the message again.",
+                 f"Ada masalah pembayaran di akun Anthropic-mu. Cek saldo dan data pembayarannya di {BILLING_URL}, lalu kirim "
+                 f"lagi pesannya.")
+    if status == "403" and "model" in low:
+        return T(f"Your API key isn't allowed to use this model. Pick another one with /model (e.g. /model sonnet), or check "
+                 f"what the key's workspace may use at {WORKSPACES_URL}",
+                 f"API key-mu tidak punya izin untuk model ini. Pilih yang lain dengan /model (mis. /model sonnet), atau cek "
+                 f"model yang boleh dipakai workspace key itu di {WORKSPACES_URL}")
     if status == "403" or "permission_error" in low:  # before the 401 check: the engine calls both "authentication_failed"
         return T(f"Your API key isn't allowed to do this. Check its workspace and limits at {KEYS_URL}, or save another key "
                  f"with: {key_hint()}",
@@ -10598,10 +10684,12 @@ def api_error_hint(text: str, kind: str = "") -> str:
                  "Tidak bisa menghubungi api.anthropic.com. Cek koneksi internet atau proxy; claude-code-mini --doctor "
                  "menguji koneksinya.")
     if "retention" in low:  # Opus 5.6 / Fable 5.x: ditolak untuk organisasi dengan zero data retention
-        return T("This model needs 30-day data retention, which your organization has switched off. "
-                 "Use the previous version: /model opus 5.5",
-                 "Model ini butuh retensi data 30 hari, dan organisasimu mematikannya. "
-                 "Pakai versi sebelumnya: /model opus 5.5")
+        return T("This model only works with 30-day data retention, which is switched off for your organization or workspace. "
+                 "Use Opus 5.5, which doesn't need it: /model opus 5.5 (or start with --model opus-5.5). An admin can switch "
+                 f"retention on for a workspace at {RETENTION_URL}",
+                 "Model ini hanya bisa dipakai dengan retensi data 30 hari, dan itu dimatikan untuk organisasi atau workspace-mu. "
+                 "Pakai Opus 5.5 yang tidak membutuhkannya: /model opus 5.5 (atau mulai dengan --model opus-5.5). Admin bisa "
+                 f"menyalakan retensi untuk satu workspace di {RETENTION_URL}")
     return ""
 
 
@@ -12744,7 +12832,7 @@ async def btw_ask(ui: Any, question: str, model: str | None = None, fork: bool =
                "utama; jawaban ini bukan bagian darinya.\n\n") + question if fork else question
     client = ClaudeSDKClient(options=ClaudeAgentOptions(**kwargs))
     texts: list[str] = []
-    cost, fork_id = 0.0, ""
+    cost, fork_id, failed, kind = 0.0, "", "", ""
     await client.connect()
     try:
         await client.query(prompt)
@@ -12753,11 +12841,15 @@ async def btw_ask(ui: Any, question: str, model: str | None = None, fork: bool =
                 if msg.data.get("apiKeySource") != "ANTHROPIC_API_KEY":  # never bill a subscription
                     raise WrongAuthSource(msg.data.get("apiKeySource", "?"))
                 fork_id = msg.data.get("session_id") or fork_id
+            elif isinstance(msg, AssistantMessage) and msg.error:
+                kind = str(msg.error)  # the text comes again with the result
             elif isinstance(msg, AssistantMessage) and not msg.parent_tool_use_id:
                 texts += [b.text for b in msg.content if isinstance(b, TextBlock) and b.text.strip()]
             elif isinstance(msg, ResultMessage):
                 cost, fork_id = msg.total_cost_usd or 0.0, msg.session_id or fork_id
-                if msg.is_error and not texts:
+                if msg.is_error and msg.subtype == "success":  # an error from the API is not an answer
+                    failed = api_failure(msg.result or kind, kind)
+                elif msg.is_error and not texts:
                     texts.append(T(f"(stopped: {msg.subtype})", f"(berhenti: {msg.subtype})"))
     finally:
         with contextlib.suppress(Exception):
@@ -12765,6 +12857,8 @@ async def btw_ask(ui: Any, question: str, model: str | None = None, fork: bool =
         if fork_id and fork_id != ui.session_id and delete_session is not None:
             with contextlib.suppress(Exception):
                 await asyncio.to_thread(delete_session, fork_id, str(ui.repo))
+    if failed:
+        raise RuntimeError(failed)
     return (texts[-1] if texts else ""), cost
 
 
@@ -12776,8 +12870,8 @@ async def btw_job(ui: Any, question: str) -> None:
                        "[red]✗ /btw dihentikan: Claude Code tidak memakai ANTHROPIC_API_KEY.[/]"))
         return
     except Exception as e:
-        await ui.say(T(f"[red]✗ /btw failed: {rich_escape(clip(str(e), 300))}[/]",
-                       f"[red]✗ /btw gagal: {rich_escape(clip(str(e), 300))}[/]"))
+        await ui.say(T(f"[red]✗ /btw failed: {rich_escape(clip(str(e), 700))}[/]",
+                       f"[red]✗ /btw gagal: {rich_escape(clip(str(e), 700))}[/]"))
         return
     if cost > 0:
         ui.cost_base += cost
@@ -13068,8 +13162,8 @@ async def autoreview_job(ui: Any, turn: tuple[str, str, str]) -> None:
                        "[red]✗ Review otomatis dihentikan: Claude Code tidak memakai ANTHROPIC_API_KEY.[/]"))
         return
     except Exception as e:
-        await ui.say(T(f"[yellow]⚠ Auto-review failed: {rich_escape(clip(str(e), 200))}[/]",
-                       f"[yellow]⚠ Review otomatis gagal: {rich_escape(clip(str(e), 200))}[/]"))
+        await ui.say(T(f"[yellow]⚠ Auto-review failed: {rich_escape(clip(str(e), 700))}[/]",
+                       f"[yellow]⚠ Review otomatis gagal: {rich_escape(clip(str(e), 700))}[/]"))
         return
     if cost > 0:
         ui.cost_base += cost
@@ -19601,6 +19695,9 @@ def json_error_reason(ui: Any, code: int) -> str:
     if getattr(ui, "bg_timed_out", False):
         return T("background tasks didn't finish before the time limit (CCMINI_BG_TIMEOUT)",
                  "tugas background belum selesai saat batas waktu (CCMINI_BG_TIMEOUT) habis")
+    if getattr(ui, "api_error", None):
+        kind, text = ui.api_error
+        return api_failure(text or kind, kind)
     res = getattr(ui, "last_result", None)
     if res is not None and getattr(res, "subtype", "success") != "success":
         return T(f"turn stopped: {res.subtype}", f"giliran berhenti: {res.subtype}")

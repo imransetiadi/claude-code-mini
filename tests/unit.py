@@ -929,9 +929,9 @@ r5 = ng.parse_limit("Credit balance is too low", "billing_error", now)
 r6 = ng.parse_limit("rate limit hit, try again in 3 minutes", None, now)
 import datetime as _dt
 check("Z27 parse_limit: 429 (+60 dtk), batas bulanan (jam UTC), format Claude Code |epoch, 529, 'try again in'; kredit habis bukan limit",
-      r1 == (now + 60, "rate limit API") and r2 is not None
-      and r2[0] == _dt.datetime(2027, 2, 15, 3, 30, tzinfo=_dt.timezone.utc).timestamp() and r3 == (1800003600.0, "batas pemakaian")
-      and r4 == (now + 60, "server Anthropic sedang penuh") and r5 is None and r6 is not None and r6[0] == now + 180,
+      r1 == (now + 60, "rate limit API", True) and r2 is not None and not r2.guess
+      and r2.at == _dt.datetime(2027, 2, 15, 3, 30, tzinfo=_dt.timezone.utc).timestamp() and r3 == (1800003600.0, "batas pemakaian", False)
+      and r4 == (now + 60, "server Anthropic sedang penuh", True) and r5 is None and r6 == (now + 180, "rate limit API", False),
       repr((r1, r2, r3, r4, r5, r6)))
 saved_l = ng.save_pref
 check("Z28 pilihan /limit: bawaan 'tanya', tersimpan di prefs, --on-limit menang",

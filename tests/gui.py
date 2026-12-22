@@ -592,6 +592,28 @@ def test_jcode():
               repr(works[-12:]) + g.logs(m)[-400:])
 
         m = g.mark()
+        g.api("send", {"text": "[[err:retention]]"})
+        g.turn_done(m, 60)
+        said = [e for e in g.events[m:] if e["type"] == "assistant"]
+        check("GJ1c an error from the API is shown as an error with its next step, not as Claude's answer",
+              not said and "Error dari API: 400 In order to access this model" in g.logs(m) and "/model opus 5.5" in g.logs(m),
+              json.dumps(said)[:300] + g.logs(m)[-600:])
+        m = g.mark()
+        g.api("send", {"text": "[[err:own]]"})
+        ask = g.wait(lambda e: e["type"] == "ask" and "Kena limit API" in e.get("title", ""), 60, m)
+        g.api("answer", {"id": ask["id"], "value": "manual"})
+        g.wait(lambda e: e["type"] == "log" and "Kamu diberi tahu" in e["html"], 30, m)
+        check("GJ1d a spending limit from the Console: when it resets, and where to raise it",
+              "spending/spend-limits" in g.logs(m) and "1 Jan" in ask.get("body", ""),
+              json.dumps(ask, ensure_ascii=False)[:300] + g.logs(m)[-600:])
+        g.api("send", {"text": "/limit batal"})
+        m = g.mark()
+        g.api("send", {"text": "/btw [[err:credit]]"})
+        g.wait(lambda e: e["type"] == "log" and "/btw gagal" in e["html"], 60, m)
+        check("GJ1e /btw: an error isn't shown as the answer, and has its next step", "Saldo akun Anthropic-mu habis" in g.logs(m)
+              and "Ngomong-ngomong" not in g.logs(m), g.logs(m)[-500:])
+
+        m = g.mark()
         g.api("send", {"text": "/btw [[say:JAWABAN-SAMPING]]"})
         g.wait(lambda e: e["type"] == "log" and "JAWABAN-SAMPING" in e.get("html", ""), 90, m)
         check("GJ2 /btw: jawaban sampingan tampil di panel tanpa memulai giliran baru",

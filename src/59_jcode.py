@@ -218,7 +218,7 @@ async def btw_ask(ui: Any, question: str, model: str | None = None, fork: bool =
                "utama; jawaban ini bukan bagian darinya.\n\n") + question if fork else question
     client = ClaudeSDKClient(options=ClaudeAgentOptions(**kwargs))
     texts: list[str] = []
-    cost, fork_id = 0.0, ""
+    cost, fork_id, failed, kind = 0.0, "", "", ""
     await client.connect()
     try:
         await client.query(prompt)
@@ -227,11 +227,15 @@ async def btw_ask(ui: Any, question: str, model: str | None = None, fork: bool =
                 if msg.data.get("apiKeySource") != "ANTHROPIC_API_KEY":  # never bill a subscription
                     raise WrongAuthSource(msg.data.get("apiKeySource", "?"))
                 fork_id = msg.data.get("session_id") or fork_id
+            elif isinstance(msg, AssistantMessage) and msg.error:
+                kind = str(msg.error)  # the text comes again with the result
             elif isinstance(msg, AssistantMessage) and not msg.parent_tool_use_id:
                 texts += [b.text for b in msg.content if isinstance(b, TextBlock) and b.text.strip()]
             elif isinstance(msg, ResultMessage):
                 cost, fork_id = msg.total_cost_usd or 0.0, msg.session_id or fork_id
-                if msg.is_error and not texts:
+                if msg.is_error and msg.subtype == "success":  # an error from the API is not an answer
+                    failed = api_failure(msg.result or kind, kind)
+                elif msg.is_error and not texts:
                     texts.append(T(f"(stopped: {msg.subtype})", f"(berhenti: {msg.subtype})"))
     finally:
         with contextlib.suppress(Exception):
@@ -239,6 +243,8 @@ async def btw_ask(ui: Any, question: str, model: str | None = None, fork: bool =
         if fork_id and fork_id != ui.session_id and delete_session is not None:
             with contextlib.suppress(Exception):
                 await asyncio.to_thread(delete_session, fork_id, str(ui.repo))
+    if failed:
+        raise RuntimeError(failed)
     return (texts[-1] if texts else ""), cost
 
 
@@ -250,8 +256,8 @@ async def btw_job(ui: Any, question: str) -> None:
                        "[red]✗ /btw dihentikan: Claude Code tidak memakai ANTHROPIC_API_KEY.[/]"))
         return
     except Exception as e:
-        await ui.say(T(f"[red]✗ /btw failed: {rich_escape(clip(str(e), 300))}[/]",
-                       f"[red]✗ /btw gagal: {rich_escape(clip(str(e), 300))}[/]"))
+        await ui.say(T(f"[red]✗ /btw failed: {rich_escape(clip(str(e), 700))}[/]",
+                       f"[red]✗ /btw gagal: {rich_escape(clip(str(e), 700))}[/]"))
         return
     if cost > 0:
         ui.cost_base += cost

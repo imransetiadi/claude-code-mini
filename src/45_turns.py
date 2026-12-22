@@ -147,7 +147,12 @@ async def ask_limit_mode(ui: UI, when: str) -> str:
     return value if value in ("otomatis", "manual") else "manual"
 
 
-async def limit_flow(ui: UI, reset_at: float, kind: str) -> None:
+def resets_at(at: float, guess: bool) -> str:
+    """ "resets 14:05", or "resets around 14:05" when the API didn't say when."""
+    return T("resets around", "reset sekitar") + " " + fmt_clock(at) if guess else T("resets", "reset") + " " + fmt_clock(at)
+
+
+async def limit_flow(ui: UI, reset_at: float, kind: str, guess: bool = False) -> None:
     """Giliran berhenti karena limit: tunggu sampai limit reset, lalu lanjut otomatis (kirim "lanjutkan") atau beri
     tahu user. Batal sendiri kalau user sudah mengirim pesan lain sebelum reset."""
     me = asyncio.current_task()
@@ -159,8 +164,9 @@ async def limit_flow(ui: UI, reset_at: float, kind: str) -> None:
         seq = ui.turn_seq
         ui.limit_at, ui.limit_kind, ui.limit_auto = reset_at, kind, False
         when = fmt_clock(reset_at)
-        await ui.say(T(f"[yellow]⏸ Hit the {kind}[/] [dim]· resets {when} (in {fmt_dur(reset_at - time.time())})[/]",
-                       f"[yellow]⏸ Kena {kind}[/] [dim]· reset {when} ({fmt_dur(reset_at - time.time())} lagi)[/]"))
+        resets, left = resets_at(reset_at, guess), fmt_dur(reset_at - time.time())
+        await ui.say(T(f"[yellow]⏸ Hit the {kind}[/] [dim]· {resets} (in {left})[/]",
+                       f"[yellow]⏸ Kena {kind}[/] [dim]· {resets} ({left} lagi)[/]"))
         mode = ui.limit_mode
         if mode == "otomatis" and ui.limit_streak >= LIMIT_MAX_AUTO:
             await ui.say(T(f"[yellow]⚠ Continued automatically {ui.limit_streak}x and still hit the limit; continuing manually this time.[/]",
@@ -208,10 +214,10 @@ async def print_limit_retry(client: ClaudeSDKClient, ui: UI) -> None:
     selain itu tampilkan jam reset dan cara melanjutkan."""
     tries = 0
     while ui.limit_hit is not None:
-        reset_at, kind = ui.limit_hit
+        reset_at, kind, guess = ui.limit_hit
+        resets = resets_at(reset_at, guess)
         if ui.limit_mode != "otomatis" or tries >= LIMIT_MAX_AUTO:
-            console.print(T(f"[yellow]⏸ Hit the {kind}[/] [dim]· resets {fmt_clock(reset_at)}[/]",
-                            f"[yellow]⏸ Kena {kind}[/] [dim]· reset {fmt_clock(reset_at)}[/]"))
+            console.print(T(f"[yellow]⏸ Hit the {kind}[/] [dim]· {resets}[/]", f"[yellow]⏸ Kena {kind}[/] [dim]· {resets}[/]"))
             if ui.session_id:
                 console.print(T("[dim]Continue after the reset with:[/]", "[dim]Lanjutkan setelah reset dengan:[/]"))
                 console.print(f"  {self_command()} {quote_arg(str(ui.repo))} --resume {ui.session_id} -p {LIMIT_CONTINUE}",
@@ -222,9 +228,9 @@ async def print_limit_retry(client: ClaudeSDKClient, ui: UI) -> None:
             return
         tries += 1
         wait = max(0.0, reset_at - time.time()) + LIMIT_MARGIN
-        console.print(T(f"[yellow]⏸ Hit the {kind}[/] [dim]· waiting for the reset at {fmt_clock(reset_at)} ({fmt_dur(wait)}), "
+        console.print(T(f"[yellow]⏸ Hit the {kind}[/] [dim]· {resets}, waiting for that ({fmt_dur(wait)}), "
                         f"then continuing automatically ({tries}/{LIMIT_MAX_AUTO})[/]",
-                        f"[yellow]⏸ Kena {kind}[/] [dim]· menunggu reset {fmt_clock(reset_at)} ({fmt_dur(wait)}), lalu "
+                        f"[yellow]⏸ Kena {kind}[/] [dim]· {resets}, ditunggu dulu ({fmt_dur(wait)}), lalu "
                         f"lanjut otomatis ({tries}/{LIMIT_MAX_AUTO})[/]"), soft_wrap=True)
         await asyncio.sleep(wait)
         await run_turn(client, ui, LIMIT_CONTINUE, LIMIT_CONTINUE)

@@ -1,6 +1,6 @@
 """Catatan rilis GitHub untuk satu versi: bagian CHANGELOG.md versi itu + cara memasang versi tersebut.
 
-    python tools/release_notes.py v1.0.0            # cetak ke stdout (dipakai .github/workflows/release.yml)
+    python tools/release_notes.py v1.0.0            # cetak ke stdout (dipakai tools/release.py)
     python tools/release_notes.py v1.0.0 --check    # hanya cek: tag == VERSION di claude-code-mini.py, ada di CHANGELOG
 """
 import re
@@ -26,19 +26,12 @@ def changelog_section(version: str) -> str:
     return m.group(1).strip()
 
 
-def main() -> None:
-    if len(sys.argv) < 2:
-        sys.exit(__doc__)
-    tag = sys.argv[1]
+def notes(tag: str) -> str:
     version = tag[1:] if tag.startswith("v") else tag
     if script_version() != version:
         sys.exit(f"tag {tag} tidak sama dengan VERSION = \"{script_version()}\" di claude-code-mini.py")
-    body = changelog_section(version)
-    if "--check" in sys.argv[2:]:
-        print(f"ok: {tag} = VERSION, ada di CHANGELOG.md")
-        return
     raw = f"https://raw.githubusercontent.com/{REPO}/{tag}"
-    print(f"""{body}
+    return f"""{changelog_section(version)}
 
 ## Install
 
@@ -71,7 +64,14 @@ Or download `claude-code-mini.py` below and run `python3 claude-code-mini.py --s
 `py claude-code-mini.py --setup`). Note that `--update` moves you to the newest `main` again.
 </details>
 
-Full history: [CHANGELOG.md](https://github.com/{REPO}/blob/{tag}/CHANGELOG.md)""")
+Full history: [CHANGELOG.md](https://github.com/{REPO}/blob/{tag}/CHANGELOG.md)"""
+
+
+def main() -> None:
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
+    text = notes(sys.argv[1])
+    print(f"ok: {sys.argv[1]} = VERSION, ada di CHANGELOG.md" if "--check" in sys.argv[2:] else text)
 
 
 if __name__ == "__main__":
