@@ -2850,7 +2850,7 @@ def _failed_turn(text, kind="unknown", auto=False, before=None):
     return u, capture(lambda: (u.render(m), u.on_result(result(1, is_error=True, text=f"API Error: {text}"))))
 _u8, _out = _failed_turn("403 Your API key does not have permission to use the specified resource.", "authentication_failed")
 check("AE4 the error is one line with the way out under it, not repeated as Claude's answer", _out.count("does not have permission") == 1
-      and "⚠ Error dari API: 403" in _out and [x[:2] for x in _out.strip().splitlines()][-2:] == ["✗ ", "→ "] and " · " in _out.strip().splitlines()[-2], _out)
+      and re.search(r"^⚠ Error dari API: 403.*\n✗ Berhenti \(error API\) .*langkah.*\n→ ", _out, re.M), _out)
 check("AE5 --output-format json: \"error\" has the reason", "does not have permission" in ng.json_error_reason(_u8, 1), ng.json_error_reason(_u8, 1))
 _u9, _out = _failed_turn("400 Your credit balance is too low", "billing_error", auto=True)
 _u9b = mkui(); _u9b.api_error = ("billing_error", "old"); _u9b.begin_auto_turn()
