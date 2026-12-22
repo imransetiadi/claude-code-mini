@@ -356,6 +356,24 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
     await page.setViewportSize(full);
     await page.locator("html:not(.kb)").waitFor({ timeout: 5000 });
   });
+  await check("B25b phone: a reason for No can be typed and sent above the keyboard, without the message box in between", async () => {
+    const full = page.viewportSize();
+    await box().fill("[[sh:echo five > refused-on-phone.txt]]");
+    await page.locator("#send").tap();
+    await page.locator('.ask:not(.done) .opts button[data-value="no"]').tap({ timeout: 60000 });
+    await page.setViewportSize({ width: full.width, height: 260 });  // a phone on its side has even less
+    await page.locator("html.kb").waitFor({ timeout: 5000 });
+    const reason = page.locator(".ask:not(.done) .reason input");
+    await reason.fill("not on the phone");
+    same(await page.locator(".composer").isVisible(), false, "message box shown");
+    const at = await reason.evaluate((e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; });
+    same(at, true, "reason field in view");
+    await page.locator(".ask:not(.done) .reason button").tap();
+    await page.locator(".ask.done .answer", { hasText: "not on the phone" }).waitFor({ timeout: 30000 });
+    await page.setViewportSize(full);
+    await idle();
+    await box().fill("one\ntwo");
+  });
   await check("B26 phone: fields are large enough that iPhones don't zoom in", async () => {
     const small = await page.evaluate(() => [...document.querySelectorAll("input:not([type=file]), select, textarea")].filter(x => parseFloat(getComputedStyle(x).fontSize) < 16).map(x => x.id));
     same(small, [], "fields with small letters");
