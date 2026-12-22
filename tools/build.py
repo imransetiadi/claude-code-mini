@@ -44,12 +44,14 @@ PARTS = [
     "59_guard.py",  # which shell commands /guard asks about (danger_reason)
     "59_guard_cloud.py",  # the same for cloud, cluster and database tools, and the project's own list
     "59_jcode.py",  # from jcode: cache notice, /guard, /poke, /btw, edit & token stats, /catchup, conflict notices
+    "59_plan.py",  # Claude's plan (TaskCreate, TaskUpdate, TodoWrite)
     "59_jcode_more.py",  # from jcode: /fork, /autoreview, /wrapped, /speak, idle hibernation in the GUI
     "60_session.py",
     "70_gui_head.py",
     "71_gui_fonts.py",
     "GUI",
     "80_gui_render.py",  # HTML dari rich/Markdown, lampiran, clipboard, WebConsole
+    "80_gui_steps.py",  # GUI: what a step shows (diff rows, short result), and a permission card's contents
     "81_gui_web.py",  # WebHub (SSE), WebPrompt, WebUI
     "82_gui_server.py",  # server HTTP, GuiApp (percakapan paralel), run_gui
     "83_gui_extra.py",  # GUI: file viewer, discard a change, projects, pins, MCP panel, QR

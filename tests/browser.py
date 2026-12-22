@@ -22,6 +22,7 @@ import e2e  # noqa: E402
 from e2e import APP_HOME, OUT, REPO, check, make_repo, start_fake  # noqa: E402
 from gui import Gui  # noqa: E402
 
+CODE = "def total(prices):\n    result = sum(prices)  # no tax yet\n    return result\n"  # total.py, which the plan below changes
 OLD = 70  # more than the history shows at once (60)
 
 
@@ -48,6 +49,24 @@ def old_conversations() -> list[tuple[str, str]]:
     return out
 
 
+def plan_script() -> list[dict]:
+    """What the fake Claude does for "Work through the plan": a plan of two items, thinking, reading, an edit, a command."""
+    path = str(REPO / "total.py")
+    plan = [{"tool": "TaskCreate", "input": {"subject": s, "description": s, "activeForm": a}}
+            for s, a in (("Read the code", "Reading the code"), ("Add the tax", "Adding the tax"))]
+    step = lambda n, status: {"tool": "TaskUpdate", "input": {"taskId": str(n), "status": status}}  # noqa: E731
+    return [{"match": "Work through the plan", "steps": [
+        *plan, step(1, "in_progress"),
+        {"tool": "Read", "input": {"file_path": path}, "think": "First the code, then the tax."},
+        step(1, "completed"), step(2, "in_progress"),
+        {"tool": "Edit", "input": {"file_path": path, "old_string": "    result = sum(prices)  # no tax yet\n",
+                                   "new_string": "    result = sum(prices) * 1.11\n"}},
+        {"tool": "Bash", "input": {"command": "ls no-such-folder", "description": "Look for the folder"}, "say": "Now the folder."},
+        step(2, "completed"),
+        {"text": "The tax is in:\n\n```python\ndef total(prices):  # with tax\n    return sum(prices) * 1.11\n```"},
+    ]}]
+
+
 def other_backup() -> Path:
     """A backup from another (Windows) computer, with settings that make Claude ask less and with odd names in it."""
     sid, ask = str(uuid.uuid4()), str(uuid.uuid4())
@@ -63,6 +82,10 @@ def other_backup() -> Path:
 
 def main() -> None:
     make_repo()
+    (REPO / "total.py").write_text(CODE, encoding="utf-8")
+    script = OUT / "browser-script.json"
+    script.write_text(json.dumps(plan_script()), encoding="utf-8")
+    os.environ["FAKEAPI_SCRIPT"] = str(script)
     git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
     subprocess.run([*git, "add", "-A"], cwd=REPO, capture_output=True)
     subprocess.run([*git, "commit", "-qm", "start"], cwd=REPO, capture_output=True)

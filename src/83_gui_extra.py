@@ -171,8 +171,30 @@ async def mcp_panel(ui: Any, body: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True, "items": items, "file": MCP_FILE}
 
 
+def start_facts(ui: Any) -> dict[str, Any]:
+    """The start page: the newest conversations of this project and what is not committed yet."""
+    out: dict[str, Any] = {"ok": True, "recent": [], "changes": None}
+    try:
+        infos = [s for s in session_infos(ui.repo, 4) if s.session_id != ui.session_id]
+        out["recent"] = [{"id": s.session_id, "title": clip(session_title(s), 120), "ts": epoch_seconds(s.last_modified),
+                          "when": ago(s.last_modified)} for s in infos[:3]]
+    except Exception as e:
+        LOG.warning("start page: conversations: %s", e)
+    try:
+        if ui.git_root() is not None:
+            d = collect_changes(ui, "uncommitted", with_diff=False)
+            if d.get("ok") and d["files"]:
+                out["changes"] = {"files": [f["path"] for f in d["files"][:6]], "count": len(d["files"]), "add": d["add"], "del": d["del"],
+                                  "branch": d["branch"]}
+    except Exception as e:
+        LOG.warning("start page: changes: %s", e)
+    return out
+
+
 async def gui_extra_api(ui: Any, action: str, body: dict[str, Any]) -> dict[str, Any] | None:
     """Aksi GUI tambahan untuk satu percakapan. None = aksi tidak dikenal."""
+    if action == "start":
+        return await asyncio.to_thread(start_facts, ui)
     if action == "file":
         return await asyncio.to_thread(view_file, ui.repo, str(body.get("path") or ""))
     if action == "discard":

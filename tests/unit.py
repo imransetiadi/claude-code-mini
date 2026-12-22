@@ -2910,6 +2910,43 @@ check("AE8 the wait until next month is given in days, a shorter one as before",
       and ng.fmt_dur(47 * 3600) == "47j 00m" and ng.fmt_dur(58) == "58s", ng.fmt_dur(9 * 86400))
 
 print("\nFAILS (1.6.2):", fails[nfails:] or "none")
+nfails = len(fails)
+
+# --- Claude's plan and the steps in the browser
+def _task(u, i, subject, **k):
+    ng.plan_use(u, "TaskCreate", f"c{i}", {"subject": subject, **k}); ng.plan_result(u, "TaskCreate", f"c{i}", f"Task #{i} created successfully: {subject}", False)
+_p = mkui(); _task(_p, 1, "Baca kode", activeForm="Membaca kode"); _task(_p, 2, "Tulis test")
+ng.plan_use(_p, "TaskUpdate", "x", {"taskId": "1", "status": "in_progress"}); _pa = ng.plan_items(_p)
+ng.plan_use(_p, "TaskUpdate", "x", {"taskId": "1", "status": "completed"}); ng.plan_use(_p, "TaskUpdate", "x", {"taskId": "9", "status": "completed"})
+check("PL1 a plan made with TaskCreate / TaskUpdate is followed, also by /poke",
+      _pa == [{"text": "Baca kode", "active": "Membaca kode", "status": "in_progress"}, {"text": "Tulis test", "active": "", "status": "pending"}]
+      and ng.plan_done(_p) == 1 and [t["content"] for t in _p.todos if t["status"] != "completed"] == ["Tulis test"], repr((_pa, _p.todos)))
+check("PL2 the terminal shows it as one line per change", ng.plan_note(_p, "TaskUpdate", {"taskId": "1", "status": "completed"})[0] == "1/2 · ☒ Baca kode"
+      and ng.plan_note(_p, "TaskCreate", {"subject": "Tulis test"})[0] == "☐ Tulis test", repr(ng.plan_note(_p, "TaskUpdate", {"taskId": "1", "status": "completed"})))
+ng.plan_use(_p, "TaskUpdate", "x", {"taskId": "2", "status": "deleted"}); _pb = len(_p.todos); _task(_p, 3, "Yang baru")
+ng.plan_use(_p, "TaskCreate", "c4", {"subject": "Gagal"}); ng.plan_result(_p, "TaskCreate", "c4", "Error", True)
+check("PL3 a deleted item goes, a new plan replaces a finished one, an item that wasn't created isn't shown", _pb == 1 and [t["content"] for t in _p.todos] == ["Yang baru"], repr(_p.todos))
+_p2 = mkui(); ng.plan_result(_p2, "TaskList", "l", "#1 [completed] Satu\n#2 [in_progress] Dua [blocked by #1]\n#3 [pending] Tiga", False)
+_p3 = mkui(); ng.plan_use(_p3, "TodoWrite", "t", {"todos": [{"content": "A", "status": "completed", "activeForm": "A-ing"}, {"content": "B", "status": "odd"}]})
+check("PL4 the engine's own list fills in a plan that was not seen; TodoWrite still works", [t["content"] for t in _p2.todos] == ["Dua", "Tiga"]
+      and [x["status"] for x in ng.plan_items(_p3)] == ["completed", "pending"], repr((_p2.todos, _p3.todos)))
+_was = os.environ.get("CLAUDE_CODE_ENABLE_TODO_TOOLS"); os.environ["CLAUDE_CODE_ENABLE_TODO_TOOLS"] = "0"; _pe = ng.plan_env()
+os.environ.pop("CLAUDE_CODE_ENABLE_TODO_TOOLS"); _pd = ng.plan_env()
+if _was is not None: os.environ["CLAUDE_CODE_ENABLE_TODO_TOOLS"] = _was
+check("PL5 the engine's plan tools are switched on, unless your environment switches them off", _pe["CLAUDE_CODE_ENABLE_TODO_TOOLS"] == "0"
+      and _pd["CLAUDE_CODE_ENABLE_TODO_TOOLS"] == "1" and "CLAUDE_CODE_ENABLE_TODO_TOOLS" in ng.build_options(mkui()).env)
+_su = mkui(); _su.repo = Path(tempfile.mkdtemp()).resolve(); _sf = _su.repo / "a.py"; _sf.write_text("satu\ndua\ntiga\nempat\n", encoding="utf-8")
+_sd = ng.step_facts(_su, "Edit", {"file_path": str(_sf), "old_string": "dua\n", "new_string": "DUA\nlagi\n"})
+check("SF1 an edit reaches the browser as rows with line numbers, and how many lines came and went", (_sd["add"], _sd["del"], _sd["path"]) == (2, 1, "a.py")
+      and [r for r in _sd["diff"]["rows"] if r[1] != " "] == [[2, "-", "dua"], [2, "+", "DUA"], [3, "+", "lagi"]], repr(_sd))
+_sw = ng.step_facts(_su, "Write", {"file_path": str(_sf), "content": "x\n" * 1000}); _shist = ng.step_facts(_su, "Edit", {"file_path": str(_sf), "old_string": "a", "new_string": "b"}, history=True)
+check("SF2 a long new file is cut and says by how much; the history has counts but no rows", len(_sw["diff"]["rows"]) == ng.STEP_DIFF_ROWS and _sw["diff"]["more"] == 1000 - ng.STEP_DIFF_ROWS
+      and _sw["add"] == 1000 and "diff" not in _shist and _shist["add"] == _shist["del"] == 1, repr((_sw["diff"]["more"], _shist)))
+_notes = [ng.step_note(*a) for a in (("Bash", "building\n\nOK\n---", False), ("Bash", "Exit code 2\nboom", True), ("Read", "1\ta\n2\tb", False), ("Grep", "Found 3 files\na\nb\nc", False),
+          ("Glob", "No files found", False), ("Edit", "The file was updated", False), ("Edit", "String not found", True))]
+check("SF3 the result of a step in a few words", _notes == ["OK", "kode keluar 2", "2 baris", "3 hasil", "tidak ada", "", "gagal"], repr(_notes))
+
+print("\nFAILS (steps and plan):", fails[nfails:] or "none")
 
 # --- backup and restore (86_backup.py): one file, without keys; a file that is restored is not trusted
 nfails = len(fails)

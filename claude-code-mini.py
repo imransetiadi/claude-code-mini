@@ -1041,7 +1041,7 @@ def setup() -> None:
 
 # Versi rilis (GitHub Releases, tag vX.Y.Z, CHANGELOG.md). Dinaikkan saat rilis; workflow release memastikan tag dan
 # angka ini sama. --update dan pemberitahuan versi baru hanya melihat rilis (02_update.py).
-VERSION = "1.7.0"
+VERSION = "1.8.1"
 GITHUB_REPO = "imransetiadi/claude-code-mini"
 UPDATE_FILE = DATA_DIR / "update-check.json"
 
@@ -3142,13 +3142,14 @@ EFFORT_DEFAULT_WORDS = ("auto", "bawaan", "default", "reset")
 # Glob and Grep have to stay in this list in some form: the engine leaves them out of the session otherwise.
 # File edits are allowed by the "acceptEdits" mode; everything else (Bash, ...) asks.
 READ_RULES = ["Read(./**)", "Glob(./**)", "Grep(./**)"]
-AUTO_TOOLS = ["TodoWrite", "WebSearch", *READ_RULES]
+PLAN_RULES = ["TodoWrite", "TaskCreate", "TaskUpdate", "TaskGet", "TaskList"]  # Claude's own checklist (59_plan.py)
+AUTO_TOOLS = [*PLAN_RULES, "WebSearch", *READ_RULES]
 
 
 def auto_tools_text() -> str:
     """AUTO_TOOLS for people (/allow)."""
-    return T("reading and searching files in the project folder, web search, todo notes",
-             "membaca dan mencari file di folder proyek, pencarian web, catatan todo")
+    return T("reading and searching files in the project folder, web search, Claude's plan",
+             "membaca dan mencari file di folder proyek, pencarian web, rencana Claude")
 
 
 BELL_AFTER = 30.0  # detik: bunyi bel terminal kalau Claude selesai / bertanya setelah bekerja selama ini
@@ -3184,7 +3185,9 @@ def _texts_spinner() -> None:
     SPINNER_VERBS = (["Thinking", "Tinkering", "Brewing", "Pondering", "Coding", "Musing", "Exploring", "Composing"]
                      if LANG != "id" else
                      ["Berpikir", "Mengulik", "Meracik", "Menimbang", "Ngoding", "Merenung", "Menelusuri", "Menyusun"])
-    TOOL_LABEL = {"TodoWrite": "Update Todos", "Edit": "Update", "MultiEdit": "Update",
+    plan = T("Plan", "Rencana")
+    TOOL_LABEL = {"TodoWrite": plan, "TaskCreate": plan, "TaskUpdate": plan, "TaskList": plan, "TaskGet": plan,
+                  "Edit": "Update", "MultiEdit": "Update",
                   "AskUserQuestion": T("Question", "Pertanyaan")}
 
 
@@ -4881,7 +4884,8 @@ class UIViewMixin:
                     return text.count("\n", 0, idx) + 1
         return 1
 
-    def edit_view(self, path: str, old: str, new: str, max_lines: int = 14) -> Group:
+    def edit_rows(self, path: str, old: str, new: str) -> tuple[list[tuple[int | None, str, str]], int, int]:
+        """An edit as rows (line number, "+" / "-" / " " / "⋮", text), plus the lines added and removed."""
         start = self.find_line(path, old, new)
         old_l, new_l = old.splitlines(), new.splitlines()
         rows: list[tuple[int | None, str, str]] = []
@@ -4897,6 +4901,10 @@ class UIViewMixin:
             rows += [(start + j, "+", new_l[j]) for j in range(j1, j2)]
             dels += i2 - i1
             adds += j2 - j1
+        return rows, adds, dels
+
+    def edit_view(self, path: str, old: str, new: str, max_lines: int = 14) -> Group:
+        rows, adds, dels = self.edit_rows(path, old, new)
         width = len(str(max((r[0] or 0) for r in rows))) if rows else 1
         body = Text()
         for ln, sign, line in rows[:max_lines]:
@@ -5006,6 +5014,8 @@ class UIViewMixin:
                      f"{inp.get('delaySeconds', '?')} detik · {clip(str(inp.get('reason', '')), 100)}"), None
         if name == "TodoWrite":
             return "", self.todo_view(inp.get("todos", []))
+        if name in PLAN_TOOLS:
+            return plan_note(self, name, inp)
         if name == "Skill":
             return inp.get("skill", inp.get("command", "")), None
         if name == "ToolSearch":
@@ -5031,6 +5041,7 @@ class UIViewMixin:
     def new_view(self, kind: str, session_id: str | None) -> None:
         """Percakapan berganti ("clear" = baru, "resume" = lanjutkan). Terminal: cuplikan riwayat di bawah yang lama.
         GUI (WebUI): layar dibersihkan dan isi percakapan yang dilanjutkan ditampilkan lengkap."""
+        self.todos = []  # the plan belongs to the conversation that was left
         if kind == "resume" and session_id:
             show_history(session_id, self.repo)
 
@@ -5107,7 +5118,7 @@ class UIViewMixin:
         text = self.result_text(block).strip("\n")
         if block.is_error:
             return "Error: " + clip(text.splitlines()[0] if text else T("failed", "gagal"), 300)
-        if name == "TodoWrite":
+        if name in PLAN_TOOLS:
             return None
         task = self.task_by_tool.get(block.tool_use_id)
         if name == "Read":
@@ -5725,20 +5736,24 @@ class UIPermissionMixin:
             ans, why = "no", ("" if why == CANCEL else why)
         return self.permission_answer(tool, ans, suggestions, rules, why)
 
+    def permission_note(self, text: str) -> None:
+        """What a permission answer changed from now on."""
+        console.print(f"[dim]✓ {rich_escape(text)}[/]")
+
     def permission_answer(self, tool: str, ans: str, suggestions: list[Any], rules: str, why: str = "") -> Any:
         """Jawaban izin -> hasil untuk Claude Code. ans: "1"/"yes" = ya, "2"/"always" = jangan tanya lagi, lainnya = tidak."""
         if ans in ("", "1", "y", "ya", "yes"):
             return PermissionResultAllow()
         if ans in ("2", "a", "always", "selalu"):
             if rules:
-                console.print(T(f"[dim]✓ Rule added: {rich_escape(rules)}[/]", f"[dim]✓ Aturan ditambahkan: {rich_escape(rules)}[/]"))
+                self.permission_note(T(f"Rule added: {rules}", f"Aturan ditambahkan: {rules}"))
                 for s in suggestions:  # saran bisa ikut mengganti mode (mis. acceptEdits) -> sinkronkan footer
                     if s.type == "setMode" and s.mode:
                         self.args.mode = s.mode
                 return PermissionResultAllow(updated_permissions=suggestions)
             self.session_allow.add(tool)
-            console.print(T(f"[dim]✓ {rich_escape(tool)} allowed without asking until you exit.[/]",
-                            f"[dim]✓ {rich_escape(tool)} diizinkan tanpa tanya sampai keluar dari script.[/]"))
+            self.permission_note(T(f"{tool} allowed without asking until you exit.",
+                                   f"{tool} diizinkan tanpa tanya sampai keluar dari script."))
             return PermissionResultAllow()
         return PermissionResultDeny(message=why or T(f"The user denied the use of {tool}. Ask what to do instead.",
                                                      f"User menolak penggunaan {tool}. Tanyakan alternatifnya."))
@@ -6206,7 +6221,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         self.goal: Goal | None = None  # goal aktif (/goal); hilang saat /clear & /resume, tetap saat sambung ulang
         self.last_goal: Goal | None = None
         self.plan_file: str | None = None  # file rencana yang terakhir ditulis Claude di plan mode (~/.claude/plans/…)
-        self.todos: list[dict[str, Any]] = []  # Claude's latest todo list (TodoWrite), for /poke
+        self.todos: list[dict[str, Any]] = []  # Claude's plan (59_plan.py), shown in the GUI and used by /poke
         self.poke_sig: tuple | None = None  # unfinished todos at the last nudge: never nudge twice for the same list
         self.poke_count = 0  # nudges since the user's last message
         self.edit_stats: dict[str, Any] = {"add": 0, "del": 0, "files": set()}  # lines changed by Claude's file tools
@@ -6278,11 +6293,16 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         # (goal.paused sengaja TIDAK di-reset di sini: giliran "/goal" (status) harus tetap melihatnya;
         #  jeda dicabut di classify() begitu prompt user benar-benar diproses Claude)
 
-    def status_text(self) -> Text:
+    def turn_stats(self) -> list[str]:
+        """How long the turn has been running and what Claude has written so far: ["13s", "↓ 1.2k tokens"]."""
         bits = [fmt_dur(time.monotonic() - self.turn_start)]
         tokens = sum(list(self.out_tokens.values()))
         if tokens:
             bits.append(T(f"↓ {fmt_tokens(tokens)} tokens", f"↓ {fmt_tokens(tokens)} token"))
+        return bits
+
+    def status_text(self) -> Text:
+        bits = self.turn_stats()
         if self.goal:
             bits.append(self.goal_note or T(f"🎯 goal · {self.goal.checks} check{'' if self.goal.checks == 1 else 's'}", f"🎯 goal · {self.goal.checks} cek"))
         bits.append(T("esc to interrupt", "esc untuk berhenti"))
@@ -6800,6 +6820,9 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
                 for b in results:
                     note_tool_result(self, b.tool_use_id, bool(b.is_error),
                                      getattr(msg, "tool_use_result", None) if len(results) == 1 else None)
+                    name = self.tool_names.get(b.tool_use_id, "")
+                    if name in PLAN_TOOLS and not nested:
+                        plan_result(self, name, b.tool_use_id, self.result_text(b), bool(b.is_error))
                     self.print_tool_result(b, nested)
                 self.spin_start()
             elif (not nested and blocks and isinstance(blocks[0], TextBlock)
@@ -7038,20 +7061,18 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         if self.header_shown:
             return
         self.header_shown = True
-        console.print(T(
-            f"[dim]✓ Connected · model [bold]{data.get('model', '?')}[/bold] · "
-            f"mode {data.get('permissionMode', '?')} · auth: {source} · "
-            f"{len(data.get('tools', []))} tools available[/]",
-            f"[dim]✓ Terhubung · model [bold]{data.get('model', '?')}[/bold] · "
-            f"mode {data.get('permissionMode', '?')} · auth: {source} · "
-            f"{len(data.get('tools', []))} tool tersedia[/]"
-        ))
+        model, mode, n = data.get("model", "?"), data.get("permissionMode", "?"), len(data.get("tools", []))
+        self.connected_note(T(f"Connected · model [bold]{model}[/bold] · mode {mode} · auth: {source} · {n} tools available",
+                              f"Terhubung · model [bold]{model}[/bold] · mode {mode} · auth: {source} · {n} tool tersedia"))
         tools = data.get("tools") or []
         if "PowerShell" in tools and "Bash" not in tools:  # Windows tanpa Git Bash
             console.print(T("[dim]  Commands run through PowerShell (Git Bash not found · "
                             "install Git for Windows to use Bash: winget install -e --id Git.Git)[/]",
                             "[dim]  Command dijalankan lewat PowerShell (Git Bash tidak ditemukan · "
                             "pasang Git for Windows untuk memakai Bash: winget install -e --id Git.Git)[/]"))
+
+    def connected_note(self, markup: str) -> None:
+        console.print(f"[dim]✓ {markup}[/]")
 
     def on_result(self, msg: ResultMessage) -> None:
         self.spin_stop()
@@ -10850,6 +10871,7 @@ def build_options(ui: UI, resume_id: str | None = None, continue_last: bool = Fa
         # /rewind: simpan snapshot file + kirim balik uuid tiap prompt user
         enable_file_checkpointing=True,
         extra_args={"replay-user-messages": None},
+        env=plan_env(),
         stderr=on_cli_stderr,
     )
     kwargs["add_dirs"] = readable_dirs(ui)
@@ -13222,8 +13244,8 @@ def edit_delta(name: str, inp: dict[str, Any], before: str | None) -> tuple[int,
 def note_tool_use(ui: Any, name: str, tool_id: str, inp: dict[str, Any], nested: bool) -> None:
     """Called for each tool call as Claude makes it: todos (/poke), files read (conflict notices) and the content a
     Write replaces (edit statistics)."""
-    if name == "TodoWrite" and not nested:
-        ui.todos = [t for t in inp.get("todos") or [] if isinstance(t, dict)]
+    if name in PLAN_TOOLS and not nested:
+        plan_use(ui, name, tool_id, inp)
     path = inp.get("file_path") or inp.get("notebook_path")
     if not path:
         return
@@ -13383,6 +13405,86 @@ def notify_conflicts(ui: Any, full: str, shown: str = "") -> None:
                             "[dim]Claude diberi tahu bersama pesanmu berikutnya.[/]"))
         finally:
             _CONSOLE_VAR.reset(token)
+# ---------- Claude's plan: the checklist it keeps for work with several steps ----------
+# Claude Code keeps it with TaskCreate / TaskUpdate (TodoWrite in older versions). On current models it only offers those
+# tools when asked to (CLAUDE_CODE_ENABLE_TODO_TOOLS, see PLAN_ENV); without that there is no plan to show and /poke never
+# has anything to do. The definitions are loaded when Claude wants them, so a turn without a plan costs nothing extra.
+PLAN_ENV = {"CLAUDE_CODE_ENABLE_TODO_TOOLS": "1"}
+PLAN_TOOLS = {"TodoWrite", "TaskCreate", "TaskUpdate", "TaskGet", "TaskList"}
+PLAN_STATUS = {"pending", "in_progress", "completed"}
+PLAN_LINE = re.compile(r"^#(\S+) \[(\w+)\] (.+?)(?: \[blocked by .*\])?$", re.M)
+
+
+def plan_env() -> dict[str, str]:
+    """Environment for the engine: the plan tools on, unless the user's own environment says otherwise."""
+    return {k: os.environ.get(k) or v for k, v in PLAN_ENV.items()}
+
+
+def plan_find(ui: Any, task_id: Any) -> dict[str, Any] | None:
+    return next((t for t in ui.todos if t.get("id") == str(task_id)), None)
+
+
+def plan_done(ui: Any) -> int:
+    return sum(t.get("status") == "completed" for t in ui.todos)
+
+
+def plan_use(ui: Any, name: str, tool_id: str, inp: dict[str, Any]) -> None:
+    """A call of one of the plan tools, as Claude makes it. The number of a new task is only known from the result."""
+    if name == "TodoWrite":
+        ui.todos = [t for t in inp.get("todos") or [] if isinstance(t, dict)]
+    elif name == "TaskCreate":
+        if ui.todos and all(t.get("status") == "completed" for t in ui.todos):
+            ui.todos = []  # the previous plan is finished: this is a new one
+        ui.todos.append({"content": oneline(str(inp.get("subject") or "")), "activeForm": oneline(str(inp.get("activeForm") or "")),
+                         "status": "pending", "id": "", "call": tool_id})
+    elif name == "TaskUpdate":
+        t = plan_find(ui, inp.get("taskId"))
+        if t is None:
+            return
+        if inp.get("status") == "deleted":
+            ui.todos.remove(t)
+            return
+        if inp.get("status") in PLAN_STATUS:
+            t["status"] = inp["status"]
+        if inp.get("subject"):
+            t["content"] = oneline(str(inp["subject"]))
+        if inp.get("activeForm"):
+            t["activeForm"] = oneline(str(inp["activeForm"]))
+
+
+def plan_result(ui: Any, name: str, tool_id: str, text: str, error: bool) -> None:
+    if name == "TaskCreate":
+        t = next((t for t in ui.todos if t.get("call") == tool_id), None)
+        if t is None:
+            return
+        m = re.search(r"#(\w+)", text)
+        if error or not m:
+            ui.todos.remove(t)
+        else:
+            t["id"] = m.group(1)
+    elif name == "TaskList" and not error:  # the engine's own list: fills in what we did not see (a resumed conversation)
+        rows = [{"id": i, "status": s, "content": c} for i, s, c in PLAN_LINE.findall(text) if s in PLAN_STATUS]
+        if rows and any(r["status"] != "completed" for r in rows):
+            old = {t.get("id"): t for t in ui.todos}
+            ui.todos = [{**old.get(r["id"], {}), **r} for r in rows if r["status"] != "completed" or r["id"] in old]
+
+
+def plan_items(ui: Any) -> list[dict[str, str]]:
+    """The plan for the GUI: [{text, active, status}]."""
+    return [{"text": str(t.get("content") or ""), "active": str(t.get("activeForm") or ""),
+             "status": t["status"] if t.get("status") in PLAN_STATUS else "pending"} for t in ui.todos if isinstance(t, dict)]
+
+
+def plan_note(ui: Any, name: str, inp: dict[str, Any]) -> tuple[str, Any]:
+    """One line about a plan tool for the terminal, e.g. "2/5 · ◐ Running the tests"."""
+    if name == "TaskCreate":
+        return "☐ " + clip(oneline(str(inp.get("subject") or "")), 120), None
+    if name == "TaskUpdate":
+        t, status = plan_find(ui, inp.get("taskId")), str(inp.get("status") or "")
+        what = clip(str((t or {}).get("content") or inp.get("subject") or f"#{inp.get('taskId', '?')}"), 120)
+        mark = {"completed": "☒ ", "in_progress": "◐ ", "deleted": "✗ "}.get(status, "")
+        return (f"{plan_done(ui)}/{len(ui.todos)} · " if ui.todos else "") + mark + what, None
+    return "", None
 # ---------- more ideas from jcode: /fork, /autoreview, /wrapped, /speak, idle hibernation (GUI) ----------
 AUTOREVIEW_DIFF_MAX = 60_000  # bytes of diff sent for review
 HIBERNATE_DEFAULT_MIN = 30.0
@@ -14254,6 +14356,16 @@ button.danger:hover:not(:disabled) { border-color: var(--err); background: var(-
 .actions button { display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px; }
 .actions button svg { width: 16px; height: 16px; flex: none; }
 main { flex: 1; overflow-y: auto; position: relative; scroll-behavior: smooth; }
+/* the question you are reading about, over the top of the chat once it has scrolled away (it takes no room of its own) */
+#qnavwrap { position: sticky; top: 0; height: 0; z-index: 4; max-width: 960px; margin: 0 auto; padding: 0 16px; }
+#qnav { display: flex; align-items: center; gap: 4px; padding: 4px 4px 4px 0; border: 1px solid var(--border2); border-top: 0; border-radius: 0 0 12px 12px; background: var(--panel); box-shadow: var(--shadow); }
+#qtext { flex: 1; min-width: 0; border-color: transparent; background: none; padding: 6px 12px; text-align: left; font: 400 14px/20px var(--sans); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#qtext:hover { background: none; border-color: transparent; text-decoration: underline; text-decoration-color: var(--border2); text-underline-offset: 4px; }
+#qtext:focus-visible { outline-offset: -2px; }
+#qcount { flex: none; font: 400 12px/16px var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; padding: 0 4px; }
+#qnav .iconbtn svg { width: 16px; height: 16px; } #qnav.one :is(#qcount, #qnext) { display: none; }
+.user.found { animation: found 1.2s var(--ease); }
+@keyframes found { 30% { box-shadow: 0 0 0 3px var(--accent-line); } }
 #chat { max-width: 960px; margin: 0 auto; padding: 24px 16px 32px; display: flex; flex-direction: column; gap: 12px;
   transition: opacity var(--t-ui); }
 #chat > * { animation: rise var(--t-move) both; }
@@ -14282,6 +14394,18 @@ main { flex: 1; overflow-y: auto; position: relative; scroll-behavior: smooth; }
 .empty .ideas span { font: 400 12px/16px var(--sans); color: var(--muted); }
 .empty small { display: block; margin-top: 16px; color: var(--faint); font: 400 12px/16px var(--sans); }
 .empty kbd, .hintkeys kbd { font: 400 12px/16px var(--mono); padding: 0 4px; border-radius: 4px; border: 1px solid var(--border2); background: var(--raised); color: var(--muted); }
+.empty.known { margin-top: 32px; }
+.empty.known .big .logo { width: 40px; height: 40px; } .empty.known h2 { margin-top: 12px; }
+.empty h3 { margin: 0 0 8px; font: 500 14px/20px var(--sans); color: var(--muted); text-align: left; }
+.empty .now { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px; margin-bottom: 24px; text-align: left; }
+.startbox { border: 1px solid var(--border2); border-radius: 12px; background: var(--panel); padding: 12px 16px; min-width: 0; display: flex; flex-direction: column; }
+.startbox .again { display: flex; align-items: baseline; gap: 12px; margin: 0 -8px; padding: 6px 8px; border-color: transparent; background: none; text-align: left; }
+.startbox .again:hover:not(:disabled) { background: var(--hover); }
+.startbox .t { flex: 1; min-width: 0; font: 400 14px/20px var(--sans); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.startbox .w { flex: none; font: 400 12px/16px var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; }
+.empty .startbox p { margin: 0; } .startbox .sum { display: flex; align-items: baseline; gap: 12px; font: 400 14px/20px var(--sans); color: var(--text); } .startbox .sum b { font-weight: 500; }
+.startbox .files { font: 400 12px/20px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.startbox .row { display: flex; gap: 8px; margin-top: auto; padding-top: 12px; } .startbox .row button { font: 600 12px/16px var(--sans); padding: 6px 12px; }
 .user { align-self: flex-end; max-width: 85%; border-radius: 16px 16px 4px 16px; padding: 8px 16px; white-space: pre-wrap; overflow-wrap: anywhere;
   background: var(--raised); border: 1px solid var(--border2); }
 .md { overflow-wrap: anywhere; }
@@ -14326,13 +14450,16 @@ iframe.pdfview { display: block; width: 100%; height: calc(100vh - 208px); min-h
 .reply { display: flex; flex-direction: column; gap: 4px; }
 .reply .acts { display: flex; gap: 4px; opacity: .45; transition: opacity var(--t-ui); }
 .reply:hover .acts, .reply .acts:focus-within { opacity: 1; }
+.reply.mid { position: relative; }  /* said between steps: its buttons float in on hover instead of taking a line */
+.reply.mid .acts { position: absolute; top: calc(100% - 4px); left: 0; z-index: 2; opacity: 0; border-radius: 8px; background: var(--panel); }
+.reply.mid:hover .acts, .reply.mid .acts:focus-within { opacity: 1; }
 .reply .acts .cpy { width: 24px; height: 24px; border-color: transparent; background: none; }
 .reply .acts .cpy:hover { border-color: var(--border2); background: var(--raised); }
 .reply .acts .cpy::after { right: auto; left: 0; }
-.tool .head .cpy { margin-left: auto; align-self: center; width: 24px; height: 24px; opacity: 0; }
+.tool .head .cpy { width: 24px; height: 24px; opacity: 0; border-color: transparent; background: none; }
 .tool:hover .head .cpy, .tool .head .cpy:focus-visible, .tool .head .cpy.ok { opacity: 1; }
 .tool .head .cpy::after { bottom: auto; top: 50%; right: calc(100% + 8px); transform: translateY(-50%); }
-@media (hover: none) { .tool .head .cpy, .reply .acts, .codewrap > .cpy { opacity: 1; } }
+@media (hover: none) { .tool .head .cpy, .reply .acts, .codewrap > .cpy { opacity: 1; } .reply.mid .acts { display: none; } }
 /* Body 5: 14/20 medium */
 .toast { position: fixed; left: 50%; bottom: 160px; transform: translate(-50%, 8px); z-index: 50; pointer-events: none;
   background: var(--panel); color: var(--text); border: 1px solid var(--border2); box-shadow: var(--shadow);
@@ -14343,8 +14470,8 @@ iframe.pdfview { display: block; width: 100%; height: calc(100vh - 208px); min-h
 #body { flex: 1; display: flex; min-height: 0; }
 #pane { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; }
 #side { display: flex; width: 0; flex: none; min-height: 0; overflow: hidden; background: var(--panel); border-right: 0 solid var(--border); }
-body.side-open #side { width: 272px; border-right-width: 1px; }
-.side-inner { width: 272px; flex: none; display: flex; flex-direction: column; min-height: 0; }
+body.side-open #side { width: 296px; border-right-width: 1px; }
+.side-inner { width: 296px; flex: none; display: flex; flex-direction: column; min-height: 0; }
 body.side-open .side-inner { animation: slidein var(--t-move) both; }
 @keyframes slidein { from { opacity: 0; transform: translateX(-16px); } }
 /* Title 4: 14/20 medium, sentence case */
@@ -14363,10 +14490,14 @@ body.side-open .side-inner { animation: slidein var(--t-move) both; }
 .sess { display: flex; align-items: center; border-radius: 8px; border: 1px solid transparent; transition: background-color var(--t-ui), border-color var(--t-ui); }
 .sess:hover { background: var(--hover); }
 .sess .open { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; text-align: left; background: none;
-  border: 1px solid transparent; border-radius: 8px; padding: 8px 4px 8px 8px; }
+  border: 1px solid transparent; border-radius: 8px; padding: 6px 8px; }
 .sess .open:hover:not(:disabled) { border-color: transparent; background: none; }
-.sess .acts { display: flex; padding-right: 4px; opacity: 0; transition: opacity var(--t-ui); }
-.sess:hover .acts, .sess:focus-within .acts { opacity: 1; }
+.sess { position: relative; }
+.sess .acts { position: absolute; top: 0; bottom: 0; right: 0; display: flex; align-items: center; padding: 0 4px 0 24px; border-radius: 0 7px 7px 0; opacity: 0; pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--hover) 20px); transition: opacity var(--t-ui); }
+.sess:hover .acts, .sess:focus-within .acts, .sess.acting .acts { opacity: 1; pointer-events: auto; }
+.sess .open:focus-visible ~ .acts { opacity: 0; }  /* keyboard: the title stays readable until Tab reaches the buttons */
+.sess .dots { display: none; }
 .sess .acts .iconbtn { width: 24px; height: 24px; border-radius: 4px; }
 .sess .acts .iconbtn svg { width: 16px; height: 16px; }
 .sess .acts .del:hover:not(:disabled) { color: var(--err); }
@@ -14375,11 +14506,15 @@ body.side-open .side-inner { animation: slidein var(--t-move) both; }
 #sesssearch { margin: 0 12px 8px; padding: 8px 12px; border: 1px solid var(--border2); border-radius: 8px;
   background: var(--bg); color: var(--text); font: 400 14px/20px var(--sans); transition: border-color var(--t-ui); }
 #sesssearch:focus { outline: none; border-color: var(--accent-line); }
-@media (hover: none) { .sess .acts { opacity: 1; } }
+@media (hover: none) and (pointer: coarse) {  /* no hover: "…" brings the buttons */
+  .sess .dots { display: inline-flex; width: 40px; height: 40px; }
+  .sess .acts { right: 40px; } .sess:not(.acting) .acts { opacity: 0; pointer-events: none; }
+}
 .sess.on { background: var(--active); border-color: var(--border2); }
 .sess.on .t { font-weight: 500; }
-.sess .t { font: 400 14px/20px var(--sans); color: var(--text); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
-  line-clamp: 2; overflow-wrap: anywhere; }
+.sess .l { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.sess .t { flex: 1; min-width: 0; font: 400 14px/20px var(--sans); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sess .l .w { flex: none; }
 .sess .w { font: 400 12px/16px var(--sans); color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #sessolder { align-self: center; flex: none; margin: 8px 0; font: 600 12px/16px var(--sans); padding: 4px 12px; }
 .sess-empty { color: var(--faint); font: 400 14px/20px var(--sans); padding: 8px 12px; }
@@ -14412,15 +14547,16 @@ body.chg-open .chg-inner { animation: slideleft var(--t-move) both; }
 .chg-sum .add, .df .add, .changes-card .add { color: var(--ok); }
 .chg-sum .del, .df .del, .changes-card .del { color: var(--err); }
 #chglist { flex: 1; overflow: auto; padding: 0 12px 12px; display: flex; flex-direction: column; gap: 8px; }
-.df { border: 1px solid var(--border); border-radius: 12px; background: var(--bg); overflow: hidden; flex: none; }
+.df { border: 1px solid var(--border); border-radius: 12px; background: var(--bg); overflow: clip; flex: none; }
 .df > summary { display: flex; gap: 8px; align-items: center; padding: 8px 12px; cursor: pointer; font: 400 12px/16px var(--mono); list-style: none;
-  transition: background-color var(--t-ui); }
+  transition: background-color var(--t-ui); position: sticky; top: 0; z-index: 1; background: var(--panel); }  /* the file's name stays in view while its diff scrolls */
+.df[open] > summary { border-bottom: 1px solid var(--border); }
 .df > summary::-webkit-details-marker { display: none; }
 .df > summary:hover { background: var(--hover); }
 .df .st { font-weight: 600; width: 12px; flex: none; }
 .st.A { color: var(--ok); } .st.D { color: var(--err); } .st.M, .st.T { color: var(--warn); }
 .df .p { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dl { font: 400 12px/16px var(--mono); overflow-x: auto; background: var(--code); border-top: 1px solid var(--border); padding: 4px 0; }
+.dl { font: 400 12px/16px var(--mono); overflow-x: auto; background: var(--code); padding: 4px 0; }
 .dl > div { display: flex; white-space: pre; min-width: max-content; }
 .dl .n { width: 48px; flex: none; text-align: right; padding-right: 8px; color: var(--faint); user-select: none; cursor: pointer; }
 .dl .n:hover { color: var(--accent); text-decoration: underline; }
@@ -14473,41 +14609,89 @@ body.chg-open .chg-inner { animation: slideleft var(--t-move) both; }
   body.side-open #side { transform: none; box-shadow: var(--shadow); }
   .side-inner { width: 100%; } body.side-open .side-inner { animation: none; }
 }
-/* Body 6: 14/20, tanpa italic */
-details.thinking { color: var(--muted); font: 400 14px/20px var(--sans); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; background: var(--panel); }
-details.thinking summary { cursor: pointer; }
-details.thinking div { white-space: pre-wrap; padding: 4px 0 0; }
-/* kartu tool: border keliling; status lewat titik warna (bukan garis di satu sisi) */
-.tool { position: relative; border: 1px solid var(--border); background: var(--panel); border-radius: 12px; overflow: hidden; }
-.tool.nested { margin-left: 24px; }
-.tool.err { border-color: color-mix(in srgb, var(--err) 45%, transparent); }
-.tool.run { border-color: var(--accent-line); }
-.tool .head { display: flex; gap: 8px; align-items: baseline; padding: 8px 12px; font: 400 14px/20px var(--sans); }
-.tool .dot { color: var(--ok); } .tool.nested .dot { color: var(--c5); } .tool.err .dot { color: var(--err); }
-.tool.run .dot { color: var(--accent); animation: blink 1.6s var(--ease) infinite; }
-.tool .name { font-weight: 500; white-space: nowrap; }
-.tool .sum { font: 400 12px/16px var(--mono); color: var(--muted); overflow-wrap: anywhere; align-self: center; }
-.tool pre, pre.log, .ask pre { margin: 0; font: 400 12px/16px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-.tool .detail { padding: 0 12px 8px 32px; }
-.tool .result { border-top: 1px solid var(--border); padding: 8px 12px 8px 32px; color: var(--muted); }
-.tool .result.err { color: var(--err); }
-.tool details summary { cursor: pointer; font: 500 12px/16px var(--sans); color: var(--accent); margin-top: 4px; }
-.tool details pre { max-height: 360px; overflow: auto; background: var(--code); padding: 8px 12px; border-radius: 8px; margin-top: 4px; color: var(--text); border: 1px solid var(--border); }
-pre.log { padding: 0 2px; color: var(--muted); }
-.tool pre.prose { font: 400 14px/20px var(--sans); white-space: normal; }
-.tool .result pre.prose { font-size: 13px; }
-.steps { display: flex; flex-direction: column; gap: 8px; }
-.steps-head { align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 4px 12px 4px 8px; border-radius: 9999px;
-  font: 400 13px/20px var(--sans); color: var(--muted); background: var(--panel); border-color: var(--border); }
-.steps-head:hover:not(:disabled) { color: var(--text); }
+/* Steps: one line per step on a thin rail; the group folds into a sentence when Claude moves on */
+.steps { display: flex; flex-direction: column; min-width: 0; }
+.steps-head { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 4px 8px 4px 0; border-color: transparent; background: none;
+  font: 400 14px/20px var(--sans); color: var(--muted); text-align: left; }
+.steps-head:hover:not(:disabled) { color: var(--text); background: none; border-color: transparent; }
 .steps-head .steps-sum { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.steps-head::before { content: ""; width: 8px; height: 8px; border-radius: 9999px; background: var(--ok); flex: none; order: -1; }
-.steps.run .steps-head::before { background: var(--accent); animation: blink 1.6s var(--ease) infinite; }
-.steps.err .steps-head::before { background: var(--err); }
-.steps-head .caret { transition: transform var(--t-ui); }
-.steps.open .steps-head .caret { transform: rotate(90deg); }
-.steps-body { display: flex; flex-direction: column; gap: 8px; }
-.steps:not(.open) .steps-body { display: none; }
+.steps-head .steps-bad { color: var(--err); white-space: nowrap; margin-left: 4px; }
+.steps-head .steps-bad:empty { display: none; }
+.steps-head .caret { width: 24px; padding: 0 4px; transition: transform var(--t-ui); }
+.steps.open > .steps-head .caret { transform: rotate(90deg); }
+.steps.single > .steps-head { display: none; }
+.steps-body { display: flex; flex-direction: column; min-width: 0; }
+.steps:not(.live):not(.open):not(.single) > .steps-body > :is(.tool:not(.err), .tool.fixed),
+.steps:not(.live):not(.open):not(.single) > .steps-body > .ask.done,
+.steps.live:not(.open) > .steps-body > .early { display: none; }
+.tool { position: relative; min-width: 0; }
+.tool.nested { margin-left: 24px; }
+.tool::before { content: ""; position: absolute; left: 11.5px; top: 24px; bottom: -4px; width: 1px; background: var(--border2); }
+.tool:last-child:not(.show)::before, .steps:not(.live):not(.open) .tool:not(.show)::before { display: none; }
+.tool .head { display: flex; align-items: center; min-height: 28px; border-radius: 8px; }
+.tool .line { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 2px 8px 2px 0; border-color: transparent; background: none; text-align: left;
+  font: 400 14px/20px var(--sans); color: var(--muted); }
+.tool .line:disabled { opacity: 1; }
+.tool .line:hover:not(:disabled) { background: none; border-color: transparent; }
+.tool .line:active:not(:disabled) { transform: none; }
+.tool .line:hover:not(:disabled) .what { color: var(--text); text-decoration: underline; text-decoration-color: var(--border2); text-underline-offset: 4px; }
+.tool .tic { flex: none; width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; border-radius: 9999px; color: var(--muted); }
+.tool.run .tic { color: var(--accent); background: var(--accent-soft); animation: blink 1.6s var(--ease) infinite; }
+.tool.err .tic { color: var(--err); }
+.tool .verb { flex: none; font-weight: 500; color: var(--text); }
+.tool .what { font: 400 13px/20px var(--mono); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: color var(--t-ui); }
+.tool[data-kind="think"] .what { font-family: var(--sans); font-size: 14px; }
+.tool .note, .tool .took { flex: none; font: 400 12px/16px var(--sans); color: var(--faint); font-variant-numeric: tabular-nums; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool .note:empty, .tool .took:empty { display: none; }
+.tool .took { margin-left: auto; }
+.tool.err .note { color: var(--err); }
+.pm { flex: none; display: inline-flex; gap: 6px; font: 400 12px/16px var(--mono); font-variant-numeric: tabular-nums; }
+.pm .add { color: var(--ok); } .pm .del { color: var(--err); }
+.tool .more { display: none; flex-direction: column; gap: 8px; padding: 0 0 12px 32px; min-width: 0; }
+.tool.show > .more { display: flex; }
+.tool pre, pre.log, .ask pre { margin: 0; font: 400 12px/16px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.desc { margin: 0; font: 400 14px/20px var(--sans); color: var(--muted); }
+.tool .cmd, .tool .out, .tool .detail { padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--code); max-height: 360px; overflow: auto; }
+.tool .cmd { font-size: 13px; line-height: 20px; }
+.tool .out { color: var(--muted); } .tool .out.err { border-color: color-mix(in srgb, var(--err) 40%, transparent); color: var(--text); }
+.tool.show[data-kind="think"] .what { visibility: hidden; }  /* its whole text is open right below */
+.tool .think { white-space: pre-wrap; overflow-wrap: anywhere; font: 400 14px/20px var(--sans); color: var(--muted); max-width: 72ch; max-height: 480px; overflow: auto; }
+pre.log { padding: 0 2px; color: var(--muted); }
+.morerows { align-self: flex-start; font: 500 12px/16px var(--sans); padding: 4px 8px; color: var(--accent); border-color: transparent; background: none; }
+.cutrows { font: 400 12px/16px var(--sans); color: var(--faint); padding: 4px 12px; }
+/* a change, drawn the same way under a step, in a permission and in the Changes panel */
+.diffwrap { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--code); overflow: hidden; }
+.dl.step-diff .n { cursor: default; } .dl.step-diff .n:hover { color: var(--muted); text-decoration: none; }
+.dl .sg { flex: none; width: 16px; color: var(--muted); user-select: none; }
+.dl .a .sg { color: var(--ok); } .dl .r .sg { color: var(--err); }
+.dl .gap { color: var(--faint); }
+.dl.folded .rest { display: none; }
+.diffwrap .morerows { margin: 0 4px 4px 40px; }
+.dl .a .ch { background: color-mix(in srgb, var(--ok) var(--mark, 34%), transparent); border-radius: 2px; }
+.dl .r .ch { background: color-mix(in srgb, var(--err) var(--mark, 34%), transparent); border-radius: 2px; }
+:root:is([data-theme="light"], [data-theme="paper"]) { --mark: 20%; }
+/* colours in code */
+.xc { color: var(--faint); } .xs { color: var(--c2); } .xn { color: var(--c3); } .xk { color: var(--c5); } .xf { color: var(--c4); } .xt, .xa { color: var(--c6); }
+/* light themes: darker colours on the tinted rows, so they keep 4.5:1 there too */
+:root:is([data-theme="light"], [data-theme="paper"]) .dl :is(.a, .r) :is(.xc, .xs, .xn, .xk, .xf, .xt, .xa) { filter: brightness(.66); }
+:root .dl .c .ch { color: var(--text); filter: none; }  /* changed words sit on the stronger tint: plain text colour stays readable */
+.dline { display: block; } .dline.a { background: color-mix(in srgb, var(--ok) 14%, transparent); } .dline.r { background: color-mix(in srgb, var(--err) 14%, transparent); }
+.dline.h { color: var(--muted); }
+/* an answered permission is one quiet line under its step */
+.steps .ask { margin: 4px 0 12px 32px; }
+:root .steps .ask.done { display: flex; align-items: center; gap: 0 8px; margin: -2px 0 4px 32px; padding: 0; border: 0; background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none;
+  font: 400 12px/16px var(--sans); color: var(--faint); }
+.steps .ask.done .body, .steps .ask.done .chosen kbd, .steps .ask.done .chosen small { display: none; }
+.steps .ask.done .title { margin: 0; font-size: 0; } .steps .ask.done .title .ic { width: 14px; height: 14px; color: var(--faint); }
+.steps .ask.done .opts { display: contents; }
+:root .steps .ask.done:has(.answer) .opts button.chosen { display: none; }
+:root .steps .ask.done .opts button.chosen { padding: 0; border: 0; background: none; box-shadow: none; color: inherit; font: inherit; display: inline; }
+.steps .ask.done .answer { flex: 0 1 auto; min-width: 0; margin: 0; font: inherit; color: inherit; overflow-wrap: anywhere; }
+.ask .body.facts { display: flex; flex-direction: column; gap: 8px; background: none; border: 0; padding: 0; }
+.ask .body .cmd { padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--code); font-size: 13px; line-height: 20px; }
+.ask .body .fhead { display: flex; align-items: center; gap: 12px; font: 400 13px/20px var(--mono); }
+.ask .body .fhead .p { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ask .body .why { margin: 0; font: 400 12px/16px var(--sans); color: var(--muted); }
 /* akhir giliran: "✓ Selesai · 14.4 detik · $0.18" (rincian di tooltip) */
 .donestat { display: flex; gap: 8px; align-items: center; font: 400 12px/16px var(--sans); color: var(--faint); font-variant-numeric: tabular-nums; cursor: default; }
 .donestat > span + span::before { content: "·"; margin-right: 8px; }
@@ -14553,6 +14737,24 @@ pre.log { padding: 0 2px; color: var(--muted); }
 #dockwrap { position: relative; }
 #dock { background: var(--glass); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-top: 1px solid var(--border); }
 #dock .inner { max-width: 960px; margin: 0 auto; padding: 8px 16px 12px; }
+/* Claude's plan: progress, the item it is on, how many are done; a click lists all items above the line */
+#plan { margin: 0 0 8px; border: 1px solid var(--border2); border-radius: 12px; background: var(--panel); overflow: hidden; }
+.plan-row { display: flex; align-items: center; padding-right: 4px; }
+.plan-line { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 8px 12px; border: 0; border-radius: 11px; background: none; text-align: left; font: 500 14px/20px var(--sans); }
+.plan-line:active:not(:disabled) { transform: none; }
+.plan-line:focus-visible { outline-offset: -2px; }
+.plan-line .caret { transform: rotate(-90deg); color: var(--muted); transition: transform var(--t-ui); } .plan-line[aria-expanded="true"] .caret { transform: rotate(90deg); }
+.plan-n { flex: none; font: 400 12px/16px var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; }
+.plan-bar { flex: none; display: inline-flex; gap: 3px; width: min(160px, 24vw); }
+.plan-bar i { flex: 1; min-width: 2px; height: 6px; border-radius: 9999px; background: var(--border2); }
+.plan-bar i.completed { background: var(--ok); } #plan.busy .plan-bar i.in_progress { background: var(--accent); animation: blink 1.6s var(--ease) infinite; }
+#plan:not(.busy) .plan-bar i.in_progress { background: var(--accent-line); }
+.plan-now { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-list { list-style: none; margin: 0; padding: 8px 12px; max-height: min(240px, 32vh); overflow: auto; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 4px; }
+.plan-list li { display: flex; gap: 12px; align-items: flex-start; font: 400 14px/20px var(--sans); }
+.plan-list .mark { flex: none; width: 16px; height: 16px; margin-top: 2px; border-radius: 9999px; border: 1.5px solid var(--faint); display: inline-flex; align-items: center; justify-content: center; }
+.plan-list .completed { color: var(--muted); } .plan-list .completed .mark { border-color: transparent; color: var(--ok); }
+.plan-list .in_progress { font-weight: 500; } .plan-list .in_progress .mark { border-color: var(--accent); background: radial-gradient(circle, var(--accent) 0 3px, transparent 3.5px); }
 #working { display: flex; align-items: center; gap: 12px; padding: 0 0 8px; }
 /* status bekerja: batang yang berdenyut (bukan spinner bulat) */
 /* detak jantung saat Claude bekerja: dua denyut (lub-dub) lalu jeda; hanya transform */
@@ -14653,8 +14855,8 @@ footer .fstat { display: inline-flex; align-items: center; gap: 8px; flex-wrap: 
 .b { font-weight: 600; } .d { opacity: .62; } .i { font-style: normal; opacity: .8; } .u { text-decoration: underline; } .s { text-decoration: line-through; }
 .c0{color:var(--c0)}.c1{color:var(--c1)}.c2{color:var(--c2)}.c3{color:var(--c3)}.c4{color:var(--c4)}.c5{color:var(--c5)}.c6{color:var(--c6)}.c7{color:var(--c7)}.c8{color:var(--c8)}.c9{color:var(--c9)}.c10{color:var(--c10)}.c11{color:var(--c11)}.c12{color:var(--c12)}.c13{color:var(--c13)}.c14{color:var(--c14)}.c15{color:var(--c15)}.bg0{background:var(--c0)}.bg1{background:var(--c1)}.bg2{background:var(--c2)}.bg3{background:var(--c3)}.bg4{background:var(--c4)}.bg5{background:var(--c5)}.bg6{background:var(--c6)}.bg7{background:var(--c7)}.bg8{background:var(--c8)}.bg9{background:var(--c9)}.bg10{background:var(--c10)}.bg11{background:var(--c11)}.bg12{background:var(--c12)}.bg13{background:var(--c13)}.bg14{background:var(--c14)}.bg15{background:var(--c15)}
 @media (max-width: 640px) {
-  body { font-size: 14px; line-height: 20px; } textarea { font-size: 16px; } .user { max-width: 96%; } .tool.nested { margin-left: 8px; }
-  .tool .detail, .tool .result { padding-left: 12px; } #chat { padding: 16px 12px 24px; } #dock .inner { padding: 8px 12px 12px; }
+  body { font-size: 14px; line-height: 20px; } textarea { font-size: 16px; } .user { max-width: 96%; } .tool.nested { margin-left: 16px; }
+  .tool .more { padding-left: 0; } .tool.show::before { display: none; } .steps .ask:not(.done) { margin-left: 0; } #chat { padding: 16px 12px 24px; } #dock .inner { padding: 8px 12px 12px; }
   .actions button span { display: none; } .actions button { padding: 8px; } .repo { display: none; }
   .empty .ideas { grid-template-columns: 1fr; } .empty { margin-top: 32px; } .empty h2 { font-size: 24px; line-height: 32px; }
  header { gap: 8px; padding: 8px 12px; flex-wrap: nowrap; } .actions { flex-wrap: nowrap; gap: 4px; margin-left: auto; }
@@ -14662,11 +14864,13 @@ footer .fstat { display: inline-flex; align-items: center; gap: 8px; flex-wrap: 
 }
 @media (max-width: 640px) {  /* ponsel: tanpa scroll horizontal; Riwayat = tombol panel di kiri, logo menggantikan nama */
   .brand .name { display: none; }
-  #gitbtn .gitcount { display: none; } #setbtn { max-width: 100%; }
+  #gitbtn .gitcount { display: none; }
   .hintkeys { display: none; }  /* layar sentuh: tanpa pintasan keyboard */
   header .actions button { padding: 4px; min-width: 32px; min-height: 32px; justify-content: center; }
   #changes .chg-foot button span { display: inline; }
-  footer { gap: 8px; } footer .fstat { margin-left: 0; }
+  footer { gap: 8px; } footer .fstat { flex: 0 1 auto; max-width: 100%; }  /* one row: the model button gives way down to 120px, then the rest takes a second row */
+  #setbtn { flex: 1 1 120px; min-width: 0; max-width: max-content; } #edits, #ctx .lbl, #cost .all { display: none; } #cost { white-space: nowrap; } #conn:not(.lost) { font-size: 0; gap: 0; }
+  #limit, #goal, #ci { max-width: 30vw; overflow: hidden; }
 }
 @media (max-width: 460px) { .brand .name { display: none; } }
 @media (prefers-reduced-motion: reduce) {
@@ -14835,15 +15039,15 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
 /* gelembung, kartu, dan panel: kaca biru malam di atas langit berbintang */
 :root[data-fx="neon"] .user { background: linear-gradient(135deg, rgba(var(--fx-b),.20), rgba(var(--fx2),.16)); border-color: rgba(var(--fx),.42);
   box-shadow: 0 0 24px rgba(var(--fx),.10); }
-:root[data-fx="neon"] .tool, :root[data-fx="neon"] details.thinking, :root[data-fx="neon"] .changes-card {
+:root[data-fx="neon"] .changes-card {
   background: rgba(var(--fx-panel),.78); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
-:root[data-fx="neon"] .tool.run { box-shadow: var(--glow-soft); }
+:root[data-fx="neon"] .tool.run .tic { box-shadow: var(--glow-soft); }
 :root[data-fx="neon"] .ask { background: rgba(var(--fx-panel),.88); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
   box-shadow: 0 0 0 1px rgba(255,200,87,.25), 0 0 28px rgba(255,200,87,.12); }
 :root[data-fx="neon"] .ask.questions { box-shadow: var(--glow-soft); }
 :root[data-fx="neon"] .ask.done { box-shadow: none; }
 :root[data-fx="neon"] .ask .opts button.chosen { box-shadow: var(--glow-soft); }
-:root[data-fx="neon"] .md pre, :root[data-fx="neon"] .tool details pre { border-color: rgba(var(--fx),.18); box-shadow: inset 0 0 24px rgba(var(--fx),.05); }
+:root[data-fx="neon"] .md pre { border-color: rgba(var(--fx),.18); box-shadow: inset 0 0 24px rgba(var(--fx),.05); }
 :root[data-fx="neon"] .md code { border-color: rgba(var(--fx),.22); color: var(--fx-code); }
 :root[data-fx="neon"] .md pre code { color: inherit; }
 :root[data-fx="neon"] .md a { text-shadow: 0 0 12px rgba(var(--fx-link),.45); }
@@ -14851,6 +15055,10 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
   background: linear-gradient(90deg, transparent, rgba(var(--fx),.45), transparent); }
 
 /* kolom pesan: menyala saat dipakai */
+:root[data-fx="neon"] #qnav { background: rgba(var(--fx-panel),.94); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+:root[data-fx="neon"] .startbox { background: rgba(var(--fx-panel),.72); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+:root[data-fx="neon"] .df > summary { background: rgb(var(--fx-panel)); }
+:root[data-fx="neon"] #plan { background: rgba(var(--fx-panel),.85); }
 :root[data-fx="neon"] .composer { background: rgba(var(--fx-panel),.85); border-color: rgba(var(--fx),.30); }
 :root[data-fx="neon"] .composer:focus-within { border-color: rgba(var(--fx-hi),.75); box-shadow: var(--glow); }
 :root[data-fx="neon"] #send:not(:disabled) { box-shadow: var(--glow); }
@@ -14859,7 +15067,6 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
 :root[data-fx="neon"] #conn::before { box-shadow: 0 0 8px var(--ok); }
 :root[data-fx="neon"] #conn.lost::before { box-shadow: 0 0 8px var(--err); }
 :root[data-fx="neon"] #setbtn, :root[data-fx="neon"] footer .pill { background: rgba(var(--fx-raised),.8); }
-:root[data-fx="neon"] .steps-head { background: rgba(var(--fx-panel),.78); }
 :root[data-fx="neon"] .reply.draft .md::after { text-shadow: 0 0 8px var(--accent); }
 
 /* sidebar, panel Perubahan, menu, dialog */
@@ -14884,7 +15091,7 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
 /* Small text meets WCAG AA (4.5:1) in both themes. Dimming by opacity stacked on an already muted colour: dim log
    text was 3.0:1 in the light theme, the Copy/Retry row under an answer 2.1:1. */
 .d { opacity: var(--dim); }
-.reply .acts { opacity: .85; }
+.reply:not(.mid) .acts { opacity: .85; }
 .dl .n { color: var(--muted); }             /* line numbers on the tinted added/removed rows */
 .sess.on .w { color: var(--muted); }        /* "2 min ago · main" on the selected row */
 #stop kbd { opacity: 1; border-color: color-mix(in srgb, currentColor 55%, transparent); }
@@ -14900,7 +15107,7 @@ footer .pill, #working .txt, .sess .w, .chg-sum, .changes-card, .toast, .rows { 
   .dl .h .hk::before { content: ""; position: absolute; inset: -10px -4px; }
   .dfacts .mini::before { content: ""; position: absolute; inset: -8px -4px; }
   .dfacts .mini { position: relative; }
-  .sess .acts .iconbtn { width: 32px; height: 32px; }
+  .sess .acts .iconbtn { width: 40px; height: 40px; }
   .side-head button:not(.iconbtn), .chg-tabs button, .changes-card button, #setbtn, .steps-head, #working button,
   footer button.pill, #actbtn { min-height: 36px; }
   .side-head .iconbtn, header .actions .iconbtn, #notifybtn { width: 40px; height: 40px; }
@@ -15177,10 +15384,15 @@ html.kb #pane:has(.ask:focus-within) #dockwrap { display: none; }
   </div>
 </aside>
 <div id="pane">
-<main id="main"><div id="chat" role="log" aria-label="Conversation" aria-live="off" data-i18n="aria-label"></div></main>
+<main id="main"><div id="qnavwrap"><div id="qnav" role="navigation" aria-label="Your questions" hidden data-i18n="aria-label">
+  <button id="qtext" type="button"></button><span id="qcount"></span>
+  <button id="qprev" class="iconbtn" type="button" title="Question above (Alt+↑)" aria-label="Question above" data-i18n="title aria-label"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M213.66,165.66a8,8,0,0,1-11.32,0L128,91.31,53.66,165.66a8,8,0,0,1-11.32-11.32l80-80a8,8,0,0,1,11.32,0l80,80A8,8,0,0,1,213.66,165.66Z"/></svg></button>
+  <button id="qnext" class="iconbtn" type="button" title="Next question (Alt+↓)" aria-label="Next question" data-i18n="title aria-label"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M213.66,101.66l-80,80a8,8,0,0,1-11.32,0l-80-80A8,8,0,0,1,53.66,90.34L128,164.69l74.34-74.35a8,8,0,0,1,11.32,11.32Z"/></svg></button>
+</div></div><div id="chat" role="log" aria-label="Conversation" aria-live="off" data-i18n="aria-label"></div></main>
 <div id="dockwrap" role="region" aria-label="Message box" data-i18n="aria-label">
 <button id="tobottom" type="button" hidden title="Jump to the latest message" aria-label="Jump to the latest message" data-i18n="title aria-label"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,149.66l-72,72a8,8,0,0,1-11.32,0l-72-72a8,8,0,0,1,11.32-11.32L120,196.69V40a8,8,0,0,1,16,0V196.69l58.34-58.35a8,8,0,0,1,11.32,11.32Z"/></svg></button>
 <div id="dock"><div class="inner">
+  <div id="plan" role="group" aria-label="Claude's plan" hidden data-i18n="aria-label"></div>
   <div id="working" hidden aria-live="polite"><svg class="beat" viewBox="0 0 256 128" aria-hidden="true"><polyline class="trace" points="8,64 76,64 96,40 116,64 132,64 152,8 176,120 196,64 248,64"/><polyline class="pulse" pathLength="100" points="8,64 76,64 96,40 116,64 132,64 152,8 176,120 196,64 248,64"/></svg><div class="txt" id="workingText"></div>
     <button id="stop" class="danger" title="Stop Claude (Esc)" data-i18n="title"><svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M200,40H56A16,16,0,0,0,40,56V200a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V56A16,16,0,0,0,200,40Zm0,160H56V56H200V200Z"/></svg><span>Stop</span><kbd>Esc</kbd></button></div>
   <div class="rows" id="rows"></div>
@@ -15246,6 +15458,12 @@ function t(en, id) { return LANG === "id" ? id : en; }
 // static texts in page.html: elements with data-i18n="text|html|<attribute> …" are written in English;
 // applyLang() swaps them using this dictionary (English -> Indonesian)
 const I18N_ID = {
+  "Claude's plan": "Rencana Claude",
+  "Your questions": "Pertanyaanmu",
+  "Question above (Alt+↑)": "Pertanyaan di atas (Alt+↑)",
+  "Question above": "Pertanyaan di atas",
+  "Next question (Alt+↓)": "Pertanyaan berikutnya (Alt+↓)",
+  "Next question": "Pertanyaan berikutnya",
   "Open conversations": "Percakapan yang sedang terbuka",
   "Lines Claude added and removed in this conversation (/status)": "Baris yang ditambah dan dihapus Claude di percakapan ini (/status)",
   "More": "Menu lainnya",
@@ -15407,7 +15625,7 @@ for (const type of Object.keys(scrollsUp)) {
 }
 main.addEventListener("scroll", () => {  // tombol "ke pesan terbaru" muncul saat layar digulir ke atas
   const near = atBottom(), b = $("tobottom");
-  if (near) stuck = true;
+  if (near && !qnav.to) stuck = true;  // a jump to a question starts at the bottom, but leaves it
   // Only going up lets go: the page may have grown since the last jump. While the page is changing it must be the reader
   // who goes up: the browser itself moves up for a moment too (a group of steps folds, then the answer appears).
   else if (main.scrollTop < lastTop - 1 && (performance.now() - readerScrolls < 1000 || performance.now() - grew > 300)) stuck = false;
@@ -15430,12 +15648,20 @@ const IDEAS = () => [
    t("Summarize the latest changes in this repo (git log and diff) in a few bullet points.",
      "Ringkas perubahan terakhir di repo ini (git log dan diff) dalam beberapa poin.")],
 ];
+let startFacts = null;  // conversations to pick up again and uncommitted changes (action "start"), for the project shown
 function emptyState() {
-  const d = mk("div", "empty");
+  const d = mk("div", "empty"), f = startFacts || {}, recent = f.recent || [], ch = f.changes;
   const big = mk("div", "big"); big.innerHTML = LOGO; d.appendChild(big);
   d.appendChild(mk("h2", null, t("What should we work on?", "Apa yang mau dikerjakan?")));
   d.appendChild(mk("p", null, t("Claude works right in your project folder: reading, editing, and running commands.",
     "Claude bekerja langsung di folder proyekmu: membaca, mengedit, dan menjalankan command.")));
+  if (recent.length || ch) {
+    d.classList.add("known");
+    const now = mk("div", "now");
+    if (recent.length) now.appendChild(startRecent(recent));
+    if (ch) now.appendChild(startChanges(ch));
+    d.appendChild(now);
+  }
   const ideas = mk("div", "ideas");
   const mine = (st.prompts || []).slice(0, 4).map(p => [p.name, p.description || clipText(p.prompt, 70), p.prompt, icon("file-text")]);  // /prompts save, or "prompts" in .claude-code-mini.json
   const builtin = [icon("folder-simple"), ICON_BUG, icon("check-circle"), icon("git-diff")];  // one icon per built-in idea, in order
@@ -15446,6 +15672,7 @@ function emptyState() {
     b.onclick = () => { input.value = prompt; autosize(); input.focus(); input.setSelectionRange(prompt.length, prompt.length); };
     ideas.appendChild(b);
   });
+  if (recent.length || ch) d.appendChild(mk("h3", null, t("Or start something new", "Atau mulai yang baru")));
   d.appendChild(ideas);
   const tips = mk("small");
   // the keys for sending, commands and files are under the message box; here only what that line does not say
@@ -15455,7 +15682,38 @@ function emptyState() {
   d.appendChild(tips);
   return d;
 }
-
+function startRecent(items) {
+  const box = mk("section", "startbox"); box.appendChild(mk("h3", null, t("Continue a conversation", "Lanjutkan percakapan")));
+  items.forEach(it => {
+    const b = mk("button", "again"); b.type = "button"; b.title = it.title + " · " + it.when;
+    b.append(mk("span", "t", it.title), mk("span", "w", shortAgo(it.ts) || it.when));
+    b.onclick = () => goConversation("/resume " + it.id);
+    box.appendChild(b);
+  });
+  return box;
+}
+function startChanges(ch) {
+  const box = mk("section", "startbox"), n = ch.count;
+  box.appendChild(mk("h3", null, t("Not committed yet", "Belum di-commit")));
+  const sum = mk("p", "sum"); sum.append(mk("b", null, n + t(n === 1 ? " file changed" : " files changed", " file berubah")), sumEl(ch.add, ch.del));
+  box.appendChild(sum);
+  const files = mk("p", "files", ch.files.map(f => f.split("/").pop()).join(", ") + (n > ch.files.length ? ", …" : "")); files.title = ch.files.join("\n");
+  box.appendChild(files);
+  const acts = mk("div", "row"), see = mk("button", null, t("View changes", "Lihat perubahan")), save = mk("button", null, "Commit");
+  see.type = save.type = "button";
+  see.onclick = () => setChanges(true, "uncommitted");
+  save.title = t("Commit all changes; Claude writes the commit message (/commit)", "Commit semua perubahan; pesan commit ditulis Claude (/commit)");
+  save.onclick = () => sendCmd("/commit");
+  acts.append(see, save); box.appendChild(acts);
+  return box;
+}
+function redrawStart() { const e = chat.querySelector(".empty"); if (e) e.replaceWith(emptyState()); }
+async function loadStart() {
+  if (!chat.querySelector(".empty")) return;
+  const slot = st.slot, r = await post("start");
+  if (!r.ok || slot !== st.slot) return;
+  startFacts = r; redrawStart();
+}
 // ---------- themes: a menu in the top bar; the choice is remembered in this browser ----------
 // The list of themes (id -> [colour scheme, effects]) is CCM_THEMES from the page's first script, which also applies
 // the saved theme before the first paint (ccmTheme). Here: names, swatches (background, accent, text) and the menu.
@@ -15604,6 +15862,7 @@ const icon = (name) => ICONS[name] || "";
 const EMOJI_LEAD = /^[\p{Extended_Pictographic}\u2190-\u21FF\u2300-\u23FF\u25A0-\u25FF\u2700-\u27BF\uFE0F\u200D]+\s*/u;  // emoji di awal teks dari server -> diganti ikon SVG
 const ICON_X = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg>';
 const ICON_TRASH = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,48H176V40a24,24,0,0,0-24-24H104A24,24,0,0,0,80,40v8H40a8,8,0,0,0,0,16h8V208a16,16,0,0,0,16,16H192a16,16,0,0,0,16-16V64h8a8,8,0,0,0,0-16ZM96,40a8,8,0,0,1,8-8h48a8,8,0,0,1,8,8v8H96Zm96,168H64V64H192ZM112,104v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Zm48,0v64a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Z"/></svg>';
+const ICON_DOTS = '<svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M140,128a12,12,0,1,1-12-12A12,12,0,0,1,140,128Zm56-12a12,12,0,1,0,12,12A12,12,0,0,0,196,116ZM60,116a12,12,0,1,0,12,12A12,12,0,0,0,60,116Z"/></svg>';
 const SESS_PAGE = 60;
 let sessItems = [], sessLimit = SESS_PAGE, sessMore = false, sessLoading = false;  // sessLimit 0 = every conversation
 async function loadSessions() {
@@ -15672,6 +15931,18 @@ function sessGroup(ts) {  // Hari ini / Kemarin / 7 hari terakhir / Lebih lama
   if (ts >= start - 6 * 86400) return t("Last 7 days", "7 hari terakhir");
   return t("Older", "Lebih lama");
 }
+const LOCALE = () => LANG === "id" ? "id-ID" : "en-GB";
+function shortAgo(ts) {  // "now", "12m", "3h", yesterday "14:20", this week "Mon", then "12 Dec"
+  if (!ts) return "";
+  const s = Date.now() / 1000 - ts, d = new Date(ts * 1000), n = new Date();
+  const today = new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime() / 1000;
+  if (s < 60) return t("now", "baru");
+  if (s < 3600) return Math.floor(s / 60) + t("m", " mnt");
+  if (ts >= today) return Math.floor(s / 3600) + t("h", " jam");
+  if (ts >= today - 86400) return d.toLocaleTimeString(LOCALE(), { hour: "2-digit", minute: "2-digit" });
+  if (ts >= today - 6 * 86400) return d.toLocaleDateString(LOCALE(), { weekday: "short" });
+  return d.toLocaleDateString(LOCALE(), d.getFullYear() === n.getFullYear() ? { day: "numeric", month: "short" } : { month: "short", year: "numeric" });
+}
 function iconBtn(svg, tip, fn, cls) {
   const b = mk("button", "iconbtn" + (cls ? " " + cls : "")); b.type = "button"; b.innerHTML = svg;
   b.title = tip; b.setAttribute("aria-label", tip);
@@ -15681,13 +15952,16 @@ function iconBtn(svg, tip, fn, cls) {
 function sessRow(it) {
   const cur = it.id === sessCurrent;
   const row = mk("div", "sess" + (cur ? " on" : ""));
-  const open = mk("button", "open"); open.type = "button"; open.title = it.title;
-  open.appendChild(mk("span", "t", it.title));
-  const live = !cur && st.slots.some(x => x.session === it.id);
-  const when = mk("span", "w", it.when);
-  if (it.branch) { when.appendChild(document.createTextNode(" · ")); when.insertAdjacentHTML("beforeend", ICON_BRANCH); when.appendChild(document.createTextNode(it.branch)); }
-  if (live) when.appendChild(document.createTextNode(t(" · open", " · sedang terbuka")));
-  open.appendChild(when);
+  const open = mk("button", "open"); open.type = "button";
+  open.title = it.title + "\n" + it.when + (it.branch ? " · " + it.branch : "");
+  const other = it.branch && chg.branch && it.branch !== chg.branch;
+  const first = mk("span", "l"); first.append(mk("span", "t", it.title), mk("span", "w", shortAgo(it.ts) || it.when));
+  open.appendChild(first);
+  if (other) {  // a second line only for what is not true of every row (the open ones are listed above, under "Running")
+    const more = mk("span", "w m");
+    more.insertAdjacentHTML("beforeend", ICON_BRANCH); more.appendChild(document.createTextNode(it.branch));
+    open.appendChild(more);
+  }
   if (cur) open.setAttribute("aria-current", "true");
   open.onclick = () => { if (it.id !== sessCurrent) goConversation("/resume " + it.id, row); };
   const acts = mk("div", "acts");
@@ -15698,12 +15972,17 @@ function sessRow(it) {
     () => deleteSession(it), "del");
   del.disabled = cur;
   acts.appendChild(del);
-  row.append(open, acts);
+  const dots = iconBtn(ICON_DOTS, t("Pin, rename, or delete", "Sematkan, ganti nama, atau hapus"), () => {  // touch screens: there is no hover
+    const on = !row.classList.contains("acting");
+    document.querySelectorAll("#sessions .acting").forEach(x => x.classList.remove("acting"));
+    row.classList.toggle("acting", on);
+  }, "dots");
+  row.append(open, acts, dots);
   return row;
 }
 function startRename(row, it) {
   const inp = mk("input", "rename"); inp.value = it.title; inp.maxLength = 100; inp.setAttribute("aria-label", t("Conversation name", "Nama percakapan"));
-  row.querySelector(".open").hidden = true; row.querySelector(".acts").hidden = true;
+  row.querySelector(".open").hidden = true; row.querySelector(".acts").hidden = true; row.querySelector(".dots").hidden = true;
   row.prepend(inp); inp.focus(); inp.select();
   let done = false;
   const finish = async (save) => {
@@ -16003,6 +16282,7 @@ function dressMarkdown(root) {  // rendered Markdown (answer, plan, file): links
     const wrap = mk("div", "codewrap"), n = pre.dataset.copy;
     pre.replaceWith(wrap); wrap.appendChild(pre);
     wrap.appendChild(copyBtn(n ? t("Copy code · /copy ", "Salin kode · /copy ") + n : t("Copy code", "Salin kode"), () => codeText(pre)));
+    hlBlock(pre);
     codePreview(pre, wrap);
     if (codeScroll) codeScroll.observe(pre);
   });
@@ -16089,54 +16369,454 @@ function speakBtn(text) {
 
 function dropDraft() { const d = chat.querySelector(".reply.draft"); if (d) d.remove(); }
 
-// ---------- kelompok langkah: kartu tool berturut-turut; yang sudah sukses diciutkan jadi satu baris ----------
-let steps = null;  // kelompok yang masih menerima kartu (selama belum ada elemen lain sesudahnya)
+// ---------- colours in code: answers, diffs, the file viewer (our own small tokenizer: nothing to download) ----------
+// A token is [class, text]: xc comment, xs string, xn number, xk keyword, xf function, xt type or tag, xa attribute or key.
+const WORDS = (s) => new Set(s.split(" "));
+const KW_C = "if else for while do switch case default break continue return new delete try catch finally throw this super null true false void static const class extends import export in of instanceof typeof yield async await";
+const HL = {
+  js: { kw: WORDS(KW_C + " let var function from as get set undefined NaN interface type enum implements private public protected readonly declare namespace abstract keyof satisfies"), line: "//", block: 1, tick: 1 },
+  c: { kw: WORDS(KW_C + " int long short char float double bool boolean byte unsigned signed struct enum union typedef sizeof auto namespace using template virtual override final public private protected package interface implements throws abstract extern volatile inline string var val fun when is object data companion internal func guard let where protocol extension init self Self nil struct defer go chan map range select fallthrough type fn mut pub impl trait mod use crate ref match move dyn unsafe loop"), line: "//", block: 1 },
+  php: { kw: WORDS(KW_C + " echo function use namespace public private protected foreach as array fn match isset unset empty require include require_once include_once abstract interface trait implements"), line: "//", block: 1, dollar: 1 },
+  py: { kw: WORDS("and as assert async await break class continue def del elif else except finally for from global if import in is lambda None nonlocal not or pass raise return True False try while with yield match case self cls"), line: "#", triple: 1, deco: 1 },
+  rb: { kw: WORDS("alias and begin break case class def defined? do else elsif end ensure false for if in module next nil not or redo rescue retry return self super then true undef unless until when while yield require require_relative attr_accessor attr_reader puts"), line: "#" },
+  sh: { kw: WORDS("if then else elif fi for while until do done case esac in function return exit export local set unset source alias echo cd read shift trap eval exec sudo param foreach begin process end"), line: "#", dollar: 1, words: 1 },
+  sql: { kw: WORDS("select from where and or not null is in as on join left right inner outer full cross group by order having limit offset insert into values update set delete create table view index drop alter add column primary key foreign references unique default check constraint distinct union all case when then else end exists between like asc desc begin commit rollback with returning true false integer text varchar boolean timestamp date numeric serial"), line: "--", block: 1, nocase: 1 },
+  conf: { kw: WORDS("true false null yes no on off"), line: "#", key: 1 },
+  json: { kw: WORDS("true false null"), line: "//", key: 1 },
+  css: { kw: WORDS("!important"), block: 1, css: 1 },
+  html: { markup: 1 },
+};
+const HL_NAMES = {
+  js: "js javascript jsx mjs cjs ts typescript tsx", c: "c h cc cpp hpp cxx cs csharp java kt kotlin go golang rs rust swift scala dart proto gradle",
+  php: "php", py: "py python pyi py3", rb: "rb ruby", sh: "sh bash shell zsh console ps1 powershell dockerfile makefile bat", sql: "sql",
+  conf: "yaml yml toml ini cfg conf env properties tf hcl", json: "json jsonc json5", css: "css scss less sass", html: "html htm xml svg vue svelte",
+};
+const HL_BY_NAME = {};
+Object.keys(HL_NAMES).forEach(k => HL_NAMES[k].split(" ").forEach(n => { HL_BY_NAME[n] = k; }));
+function hlLang(name) {  // "src/app.py", "python", ".tsx", "Dockerfile" -> a key of HL, "" = no colours
+  const s = String(name || "").toLowerCase().split(/[\\/]/).pop();
+  return HL_BY_NAME[s] || HL_BY_NAME[s.includes(".") ? s.split(".").pop() : ""] || "";
+}
+const HL_MAX = 200000;  // characters: a longer text is shown without colours
+function hlTokens(code, lang) {  // -> one list of tokens per line
+  const L = HL[lang], out = [[]];
+  const put = (cls, text) => text.split("\n").forEach((part, i) => { if (i) out.push([]); if (part) out[out.length - 1].push([cls, part]); });
+  if (!L || code.length > HL_MAX) { put("", code); return out; }
+  if (L.markup) { hlMarkup(code, put); return out; }
+  const str = (L.triple ? '"""[\\s\\S]*?(?:"""|$)|\'\'\'[\\s\\S]*?(?:\'\'\'|$)|' : "") + (L.tick ? "`(?:\\\\[\\s\\S]|[^`\\\\])*(?:`|$)|" : "")
+    + '"(?:\\\\.|[^"\\\\\\n])*(?:"|$|(?=\\n))' + (L.nocase || lang !== "conf" ? "|'(?:\\\\.|[^'\\\\\\n])*(?:'|$|(?=\\n))" : "|'[^'\\n]*'");
+  const comment = [L.line === "#" ? "(?<![\\w$&])#[^\\n]*" : L.line ? (L.line === "//" ? "(?<!:)\\/\\/" : "--") + "[^\\n]*" : "", L.block ? "\\/\\*[\\s\\S]*?(?:\\*\\/|$)" : ""].filter(Boolean).join("|") || "(?!)";
+  const re = new RegExp("(" + comment + ")|(" + str + ")|(" + (L.deco ? "@[\\w.]+|" : "") + (L.dollar ? "\\$\\{?\\w+\\}?|" : "") + (L.css ? "[.#@&]?-{0,2}[a-zA-Z_][\\w-]*(?=\\s*[:({])|--[\\w-]+|#[0-9a-fA-F]{3,8}\\b|" : "") + "(?!)" + ")"
+    + "|(\\b\\d[\\w.]*%?)|([A-Za-z_][\\w]*[?!]?)", "g");
+  let at = 0, m;
+  while ((m = re.exec(code))) {
+    if (m.index > at) put("", code.slice(at, m.index));
+    const w = m[0]; at = re.lastIndex;
+    if (!w) { re.lastIndex++; continue; }
+    const next = code.slice(at, at + 24);
+    if (m[1]) put("xc", w);
+    else if (m[2]) put(L.key && /^\s*:/.test(next) ? "xa" : "xs", w);
+    else if (m[3]) put(L.css && w[0] === "#" ? "xn" : L.deco && w[0] === "@" ? "xf" : "xa", w);
+    else if (m[4]) put("xn", w);
+    else {
+      const bare = w.replace(/[?!]$/, ""), low = L.nocase ? bare.toLowerCase() : bare;
+      if (L.kw && L.kw.has(low) && code[m.index - 1] !== "." && !(L.key && /^\s*[:=]/.test(next))) put("xk", w);
+      else if (L.key && /^[\w.-]*\s*[:=]/.test(next) && /(?:^|\n)[\s\-"]*$/.test(code.slice(Math.max(0, m.index - 60), m.index))) put("xa", w);
+      else if (/^\(/.test(next)) put("xf", w);
+      else if (/^[A-Z]/.test(w) && /[a-z]/.test(w) && lang !== "sh" && lang !== "sql") put("xt", w);
+      else put("", w);
+    }
+  }
+  if (at < code.length) put("", code.slice(at));
+  return out;
+}
+function hlMarkup(code, put) {  // HTML, XML, Vue: tags, attributes, strings, comments
+  const re = /(<!--[\s\S]*?(?:-->|$))|(<\/?)([\w:-]+)((?:"[^"]*"|'[^']*'|[^>"'])*)(\/?>|$)/g;
+  let at = 0, m;
+  while ((m = re.exec(code))) {
+    if (m.index > at) put("", code.slice(at, m.index));
+    at = re.lastIndex;
+    if (!m[0]) { re.lastIndex++; continue; }
+    if (m[1]) { put("xc", m[1]); continue; }
+    put("", m[2]); put("xt", m[3]);
+    let a = 0, x;
+    const attr = /("[^"]*"|'[^']*')|([\w:@.-]+)/g;
+    while ((x = attr.exec(m[4]))) { if (x.index > a) put("", m[4].slice(a, x.index)); put(x[1] ? "xs" : "xa", x[0]); a = attr.lastIndex; }
+    put("", m[4].slice(a) + m[5]);
+  }
+  if (at < code.length) put("", code.slice(at));
+}
+function hlFill(el, tokens, marks) {  // draw one line; marks = [[from, to], …] characters that changed
+  el.textContent = "";
+  let pos = 0;
+  tokens.forEach(([cls, text]) => {
+    let a = 0;
+    const cut = (to, on) => {
+      if (to <= a) return;
+      const part = text.slice(a, to); a = to;
+      if (!cls && !on) { el.appendChild(document.createTextNode(part)); return; }
+      el.appendChild(mk("span", (cls + (on ? " ch" : "")).trim(), part));
+    };
+    (marks || []).forEach(([from, to]) => { cut(Math.min(text.length, Math.max(a, from - pos)), false); cut(Math.min(text.length, to - pos), true); });
+    cut(text.length, false);
+    pos += text.length;
+  });
+}
+function wordDiff(a, b) {  // two versions of a line -> the changed characters of each, or null when they have little in common
+  const split = (s) => s.match(/\w+|\s+|[^\w\s]/g) || [];
+  const x = split(a), y = split(b);
+  if (x.length * y.length > 40000 || !x.length || !y.length) return null;
+  const n = x.length, k = y.length, best = Array.from({ length: n + 1 }, () => new Uint16Array(k + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = k - 1; j >= 0; j--) best[i][j] = x[i] === y[j] ? best[i + 1][j + 1] + 1 : Math.max(best[i + 1][j], best[i][j + 1]);
+  const ma = [], mb = [];
+  let i = 0, j = 0, pa = 0, pb = 0, kept = 0;
+  const mark = (list, from, len) => { const l = list[list.length - 1]; if (l && l[1] === from) l[1] += len; else list.push([from, from + len]); };
+  while (i < n || j < k) {
+    if (i < n && j < k && x[i] === y[j]) { if (x[i].trim()) kept += x[i].length; pa += x[i++].length; pb += y[j++].length; }
+    else if (j >= k || (i < n && best[i + 1][j] >= best[i][j + 1])) { mark(ma, pa, x[i].length); pa += x[i++].length; }
+    else { mark(mb, pb, y[j].length); pb += y[j++].length; }
+  }
+  const size = (s) => s.replace(/\s/g, "").length;
+  return kept >= Math.max(size(a), size(b)) * 0.4 ? [ma, mb] : null;
+}
+// Rows of a diff or a file: [{sign: " " | "+" | "-", text, el}]. The old and the new side are read separately, so a comment
+// or a string over several lines gets its colours; lines changed in place get their changed words marked.
+function paintRows(rows, lang) {
+  const sides = { new: rows.filter(r => r.sign !== "-"), old: rows.some(r => r.sign === "-") ? rows.filter(r => r.sign !== "+") : [] };
+  const tok = new Map();
+  [["old", "-"], ["new", ""]].forEach(([side, only]) => {
+    const list = sides[side];
+    if (!list.length) return;
+    const lines = hlTokens(list.map(r => r.text).join("\n"), lang);
+    list.forEach((r, i) => { if (!only || r.sign === only) tok.set(r, lines[i] || []); });
+  });
+  const marks = new Map();
+  for (let i = 0; i < rows.length;) {
+    if (rows[i].sign !== "-") { i++; continue; }
+    let d = i; while (d < rows.length && rows[d].sign === "-") d++;
+    let e = d; while (e < rows.length && rows[e].sign === "+") e++;
+    for (let k = 0; k < Math.min(d - i, e - d); k++) {
+      const w = wordDiff(rows[i + k].text, rows[d + k].text);
+      if (w) { marks.set(rows[i + k], w[0]); marks.set(rows[d + k], w[1]); }
+    }
+    i = Math.max(e, i + 1);
+  }
+  rows.forEach(r => { if (r.text) hlFill(r.el, tok.get(r) || [["", r.text]], marks.get(r)); });
+}
+function hlBlock(pre) {  // a code block in an answer; a diff gets its added and removed lines coloured
+  const code = pre.querySelector("code") || pre, name = (String(code.className).match(/language-([\w+#-]+)/) || [])[1] || "";
+  const text = code.textContent, body = text.replace(/\n$/, "");
+  if (!body || code.children.length || text.length > HL_MAX) return;
+  if (name === "diff" || name === "patch") {
+    code.textContent = "";
+    body.split("\n").forEach(l => code.appendChild(mk("span", "dline" + (/^\+(?!\+\+)/.test(l) ? " a" : /^-(?!--)/.test(l) ? " r" : /^@@/.test(l) ? " h" : ""), l + "\n")));
+    return;
+  }
+  const lang = hlLang(name);
+  if (!lang) return;
+  code.textContent = "";
+  hlTokens(body, lang).forEach((line, i) => {
+    if (i) code.appendChild(document.createTextNode("\n"));
+    line.forEach(([cls, part]) => code.appendChild(cls ? mk("span", cls, part) : document.createTextNode(part)));
+  });
+}
+// ---------- Claude's plan: its own checklist, always in view above the message box ----------
+// One line (progress, the item it is on, "3 of 5"); a click lists every item. Fed by the event "plan".
+let plan = [], planOpen = false, planGone = "";  // planGone = the unfinished plan that was closed by hand
+try { planOpen = localStorage.getItem("ccmini.plan") === "1"; } catch (e) { /* no storage */ }
+const PLAN_TICK = '<svg class="ic" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M56 136l48 48L200 80"/></svg>';
+const planOver = () => plan.length > 0 && plan.every(x => x.status === "completed");
+const planKey = () => plan.map(x => x.text).join("\n");
+function setPlan(items) { plan = items || []; drawPlan(); }
+function drawPlan() {
+  const box = $("plan");
+  box.hidden = !plan.length || planGone === planKey();
+  if (box.hidden) { box.textContent = ""; return; }
+  const done = plan.filter(x => x.status === "completed").length, over = done === plan.length;
+  const now = plan.find(x => x.status === "in_progress") || plan.find(x => x.status !== "completed");
+  const line = mk("button", "plan-line"), bar = mk("span", "plan-bar"), row = mk("div", "plan-row"), focus = box.contains(document.activeElement);
+  line.type = "button"; line.setAttribute("aria-expanded", planOpen ? "true" : "false");
+  plan.forEach(x => bar.appendChild(mk("i", x.status)));
+  bar.setAttribute("aria-hidden", "true");
+  line.append(mk("span", "plan-n", t(done + " of " + plan.length, done + " dari " + plan.length)), bar,
+    mk("span", "plan-now", over ? t("Plan finished", "Rencana selesai") : (now.status === "in_progress" && now.active) || now.text));
+  line.insertAdjacentHTML("beforeend", ICON_CARET);
+  line.title = planOpen ? t("Hide Claude's plan", "Sembunyikan rencana Claude") : t("Show Claude's plan", "Tampilkan rencana Claude");
+  line.onclick = () => {
+    planOpen = !planOpen; drawPlan();
+    try { localStorage.setItem("ccmini.plan", planOpen ? "1" : "0"); } catch (e) { /* no storage */ }
+  };
+  row.appendChild(line);
+  if (!st.busy) row.appendChild(iconBtn(ICON_X, t("Hide this plan", "Tutup rencana ini"), () => { planGone = planKey(); drawPlan(); backToBox(); }));
+  box.textContent = ""; box.classList.toggle("busy", st.busy); box.classList.toggle("over", over);
+  if (planOpen && !(st.asking && !sideWide())) {  // on a phone a question needs the room more
+    const list = mk("ol", "plan-list");
+    plan.forEach(x => {
+      const li = mk("li", x.status), mark = mk("span", "mark");
+      if (x.status === "completed") mark.innerHTML = PLAN_TICK;
+      li.append(mark, mk("span", "txt", x.status === "in_progress" && x.active ? x.active : x.text));
+      li.appendChild(mk("span", "sr-only", { completed: t("done", "selesai"), in_progress: t("in progress", "sedang dikerjakan"), pending: t("not started", "belum mulai") }[x.status]));
+      list.appendChild(li);
+    });
+    box.appendChild(list);
+    const cur = list.querySelector(".in_progress"); if (cur) setTimeout(() => cur.scrollIntoView({ block: "nearest" }));
+  }
+  box.appendChild(row);
+  if (focus) line.focus({ preventScroll: true });
+}
+// ---------- steps: what Claude does, one line each on a timeline; a finished group folds into one sentence ----------
+// div.steps(.live = still growing)(.open = every line shown)
+//   button.steps-head            "Read 3 files, edited 2, ran 1 command"
+//   div.steps-body > div.tool    icon, verb, target, short result; .show = its details are open
+let steps = null;  // the group that still takes steps (as long as nothing else came after it)
+const LIVE_ROWS = 6;  // a growing group shows its newest lines; the earlier ones are one click away
 const ICON_CARET = '<svg class="ic caret" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M181.66,133.66l-80,80a8,8,0,0,1-11.32-11.32L164.69,128,90.34,53.66a8,8,0,0,1,11.32-11.32l80,80A8,8,0,0,1,181.66,133.66Z"/></svg>';
+const stepIcon = (d) => '<svg class="ic" viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + d + '"/></svg>';
+const STEP_ICON = {
+  read: stepIcon("M128 72c-16-16-40-24-88-24v144c48 0 72 8 88 24 16-16 40-24 88-24V48c-48 0-72 8-88 24zM128 72v144"),
+  edit: stepIcon("M160 48l48 48L96 208H48v-48zM136 72l48 48"),
+  write: stepIcon("M152 32H64v192h128V72zM152 32v40h40M128 120v64M96 152h64"),
+  run: stepIcon("M48 72l56 56-56 56M128 184h80"),
+  find: stepIcon("M112 176a64 64 0 1 0 0-128 64 64 0 0 0 0 128zM160 160l52 52"),
+  web: stepIcon("M128 220a92 92 0 1 0 0-184 92 92 0 0 0 0 184zM36 128h184M128 36c-52 52-52 132 0 184M128 36c52 52 52 132 0 184"),
+  agent: stepIcon("M64 40v112M64 152a28 28 0 1 0 0 56 28 28 0 0 0 0-56zM192 48a28 28 0 1 0 0 56 28 28 0 0 0 0-56zM192 104c0 40-40 48-128 48"),
+  think: stepIcon("M88 192h80M100 224h56M128 32a72 72 0 0 0-44 129c4 3 4 7 4 11h80c0-4 0-8 4-11a72 72 0 0 0-44-129z"),
+  other: stepIcon("M128 40l76 44v88l-76 44-76-44V84zM128 128l76-44M128 128v88M128 128L52 84"),
+};
+const STEP_KIND = { Read: "read", Edit: "edit", MultiEdit: "edit", NotebookEdit: "edit", Write: "write", Bash: "run", PowerShell: "run",
+  Grep: "find", Glob: "find", WebSearch: "web", WebFetch: "web", Task: "agent", Agent: "agent", Thinking: "think" };
+function stepVerb(tool, running) {  // "" = a tool without a verb of its own: its name is shown instead
+  const v = { Read: ["Reading", "Read", "Membaca"], Write: ["Writing", "Wrote", "Menulis"], Edit: ["Editing", "Edited", "Mengedit"],
+    MultiEdit: ["Editing", "Edited", "Mengedit"], NotebookEdit: ["Editing", "Edited", "Mengedit"], Bash: ["Running", "Ran", "Menjalankan"],
+    PowerShell: ["Running", "Ran", "Menjalankan"], Grep: ["Searching for", "Searched for", "Mencari"], Glob: ["Finding files", "Found files", "Mencari file"],
+    WebSearch: ["Searching the web for", "Searched the web for", "Mencari di web"], WebFetch: ["Opening", "Opened", "Membuka"],
+    Task: ["Agent", "Agent", "Agent"], Agent: ["Agent", "Agent", "Agent"], Skill: ["Using the skill", "Used the skill", "Memakai skill"],
+    Thinking: ["Thinking", "Thought", "Berpikir"] }[tool];
+  return v ? t(v[running ? 0 : 1], v[2]) : "";
+}
+function stepCount(kind, n) {  // a part of the sentence above a folded group
+  const s = n === 1 ? "" : "s";
+  return { read: t("read " + n + " file" + s, "membaca " + n + " file"), edit: t("edited " + n + " file" + s, "mengedit " + n + " file"),
+    write: t("wrote " + n + " file" + s, "menulis " + n + " file"), run: t("ran " + n + " command" + s, "menjalankan " + n + " command"),
+    find: t("searched " + (n === 1 ? "once" : n + " times"), "mencari " + n + " kali"), web: t("looked at " + n + " web source" + s, "melihat " + n + " sumber web"),
+    agent: t("used " + n + " agent" + s, "memakai " + n + " agent"), think: t("thought", "berpikir"),
+    other: t("used " + n + " other tool" + s, "memakai " + n + " tool lain") }[kind];
+}
+function stepsSentence(cards) {  // "Read 3 files, edited 2 files, ran 1 command · 1 failed"
+  const seen = new Map();  // kind -> what it touched: the same file read twice is one file
+  cards.filter(c => !c.classList.contains("nested")).forEach((c, i) => {
+    const kind = c.dataset.kind, what = ["read", "edit", "write"].includes(kind) && c.dataset.path ? c.dataset.path : "#" + i;
+    if (!seen.has(kind)) seen.set(kind, new Set());
+    seen.get(kind).add(what);
+  });
+  if (seen.size > 1) seen.delete("think");
+  const s = [...seen].map(([kind, set]) => stepCount(kind, set.size)).join(", ");
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
 function stepsGroup() {
   if (steps && steps.el === chat.lastElementChild) return steps;
-  const el = mk("div", "steps open"), head = mk("button", "steps-head"), body = mk("div", "steps-body");
-  head.type = "button"; head.setAttribute("aria-expanded", "true");
-  head.innerHTML = ICON_CARET; head.appendChild(mk("span", "steps-sum"));
-  head.onclick = () => { const o = !el.classList.contains("open"); el.classList.toggle("open", o); head.setAttribute("aria-expanded", o ? "true" : "false"); el.dataset.user = "1"; };
+  sealSteps();
+  const el = mk("div", "steps live"), head = mk("button", "steps-head"), body = mk("div", "steps-body");
+  head.type = "button"; head.innerHTML = ICON_CARET; head.append(mk("span", "steps-sum"), mk("span", "steps-bad"));
+  const g = steps = { el, head, body, cards: [] };
+  head.onclick = () => { el.classList.toggle("open"); el.dataset.user = "1"; stepsSummary(g); };
   el.append(head, body);
-  const stick = nearBottom();
+  const stick = nearBottom(), empty = chat.querySelector(".empty");
+  if (empty) empty.remove();
   place(el); lastLog = null;
   toBottom(stick);
-  steps = { el, head, body, cards: [] };
-  return steps;
+  return g;
 }
-function stepsSummary(g) {  // "3 langkah · Update ×2 · Bash" (+ "1 gagal" / "berjalan…")
-  const counts = new Map();
-  g.cards.forEach(c => counts.set(c.dataset.name, (counts.get(c.dataset.name) || 0) + 1));
-  const names = [...counts].map(([n, k]) => n + (k > 1 ? " ×" + k : "")).join(" · ");
-  const err = g.cards.filter(c => c.classList.contains("err")).length, run = g.cards.some(c => c.classList.contains("run"));
-  let s = (g.cards.length === 1 ? names + (g.cards[0].dataset.sum ? " · " + g.cards[0].dataset.sum : "") : g.cards.length + t(" steps · ", " langkah · ") + names);
-  if (err) s += " · " + err + t(" failed", " gagal");
-  g.head.querySelector(".steps-sum").textContent = s;
-  g.el.classList.toggle("err", !!err); g.el.classList.toggle("run", run);
-  const open = g.el.classList.contains("open");
-  g.head.title = run ? t("Running", "Sedang berjalan")
-    : t(open ? "Click to hide the step details" : "Click to show the step details", "Klik untuk " + (open ? "menyembunyikan" : "melihat") + " rincian langkah");
+function stepsSummary(g) {
+  const live = g.el.classList.contains("live"), open = g.el.classList.contains("open"), n = g.cards.length;
+  const early = live ? g.cards.slice(0, -LIVE_ROWS) : [];
+  g.cards.forEach((c, i) => c.classList.toggle("early", i < early.length && !c.classList.contains("run")));
+  g.el.classList.toggle("single", live ? !early.length : n === 1);
+  g.head.querySelector(".steps-sum").textContent = live ? t(early.length + " earlier step" + (early.length === 1 ? "" : "s"), early.length + " langkah sebelumnya")
+    : stepsSentence(g.cards);
+  // a command that failed and later worked is part of the way there: only what still fails stays in sight
+  const wins = new Map(); g.cards.forEach((c, i) => { if (!c.classList.contains("err") && !c.classList.contains("run")) wins.set(stepKey(c), i); });
+  g.cards.forEach((c, i) => c.classList.toggle("fixed", c.classList.contains("err") && wins.get(stepKey(c)) > i));
+  const bad = g.cards.filter(c => c.classList.contains("err") && !c.classList.contains("fixed")).length;
+  g.head.querySelector(".steps-bad").textContent = bad ? bad + t(" failed", " gagal") : "";
+  g.head.setAttribute("aria-expanded", open ? "true" : "false");
+  g.head.title = open ? t("Hide the steps", "Sembunyikan langkah") : t("Show every step", "Tampilkan semua langkah");
 }
-function sealSteps() {  // ada elemen lain sesudah kelompok: ciutkan kalau semua langkahnya sukses
+const stepKey = (c) => c.dataset.tool + " " + (c.dataset.path || c.querySelector(".what").title);
+function sealSteps() {  // something else came after the group: fold it (what failed stays in sight)
   const g = steps;
   if (!g) return;
   steps = null;
+  g.el.classList.remove("live");
+  if (!g.el.dataset.user) g.cards.forEach(c => { if (!c.dataset.user) stepShow(c, false); });
   stepsSummary(g);
-  if (g.el.dataset.user) return;  // dibuka/ditutup sendiri oleh user: jangan diubah
-  const ok = g.cards.every(c => !c.classList.contains("run") && !c.classList.contains("err"));
-  g.el.classList.toggle("open", !ok); g.head.setAttribute("aria-expanded", ok ? "false" : "true");
+}
+function groupOf(card) {  // a result can come after its group was folded
+  const el = card.closest(".steps");
+  if (!el) return null;
+  return steps && steps.el === el ? steps : { el, head: el.querySelector(".steps-head"), cards: [...el.querySelectorAll(":scope > .steps-body > .tool")] };
 }
 function addTool(card) {
   const g = stepsGroup(), stick = nearBottom();
   g.body.appendChild(card); g.cards.push(card); stepsSummary(g);
   toBottom(stick);
 }
-
+function stepShow(card, on) {
+  const line = card.querySelector(".line"), more = card.querySelector(".more");
+  if (!more.children.length) on = false;
+  card.classList.toggle("show", on);
+  if (more.children.length) line.setAttribute("aria-expanded", on ? "true" : "false");
+}
+function stepRow(tool, what, opts) {  // -> div.tool; opts: name, nested, kind
+  const card = mk("div", "tool run" + (opts.nested ? " nested" : "")), head = mk("div", "head"), line = mk("button", "line");
+  const kind = opts.kind || STEP_KIND[tool] || "other";
+  card.dataset.kind = kind; card.dataset.tool = tool; card.dataset.name = opts.name || tool;
+  line.type = "button"; line.disabled = true;
+  const ic = mk("span", "tic"); ic.innerHTML = STEP_ICON[kind];
+  const w = mk("span", "what", what); if (what) w.title = what;
+  line.append(ic, mk("span", "verb", stepVerb(tool, true) || opts.name || tool), w, mk("span", "note"), mk("span", "took"));
+  head.appendChild(line);
+  const more = mk("div", "more");
+  card.append(head, more);
+  line.onclick = () => { card.dataset.user = "1"; if (card._open) card._open(); else stepShow(card, !card.classList.contains("show")); };
+  return card;
+}
+function stepMore(card, node) {  // something to open: the line becomes a button that does something
+  card.querySelector(".more").appendChild(node);
+  const line = card.querySelector(".line"); line.disabled = false;
+  if (!line.hasAttribute("aria-expanded")) line.setAttribute("aria-expanded", "false");
+}
+function stepDone(card, ev) {
+  card.classList.remove("run");
+  if (ev.error) card.classList.add("err");
+  const verb = stepVerb(card.dataset.tool, false);
+  if (verb) card.querySelector(".verb").textContent = verb;
+  if (ev.note) card.querySelector(".note").textContent = ev.note;
+  if (ev.took) card.querySelector(".took").textContent = ev.took;
+}
+const DIFF_FOLD = 16;  // rows of an edit shown at first
+function diffView(path, diff) {  // rows from the server: [[number, sign, text], …]
+  const box = mk("div", "dl step-diff"), rows = [];
+  diff.rows.forEach(([no, sign, text], i) => {
+    const row = mk("div", sign === "+" ? "a" : sign === "-" ? "r" : sign === "@" ? "gap" : ""), c = mk("span", "c", text || " ");
+    row.append(mk("span", "n", no == null ? "" : String(no)), mk("span", "sg", sign === "@" ? "⋯" : sign.trim()), c);
+    if (i >= DIFF_FOLD) row.classList.add("rest");
+    if (sign !== "@") rows.push({ sign, text, el: c });
+    box.appendChild(row);
+  });
+  paintRows(rows, hlLang(path));
+  const wrap = mk("div", "diffwrap"); wrap.appendChild(box);
+  const hidden = Math.max(0, diff.rows.length - DIFF_FOLD);
+  if (hidden > 3) {
+    box.classList.add("folded");
+    const b = mk("button", "morerows", t("Show " + hidden + " more lines", "Tampilkan " + hidden + " baris lagi")); b.type = "button";
+    b.onclick = () => { box.classList.remove("folded"); b.remove(); };
+    wrap.appendChild(b);
+  }
+  if (diff.more) wrap.appendChild(mk("div", "cutrows", t("… and " + diff.more + " more lines (open the file to see them)", "… dan " + diff.more + " baris lagi (buka filenya untuk melihat)")));
+  return wrap;
+}
+function sumEl(add, del) {
+  const s = mk("span", "pm");
+  if (add) s.appendChild(mk("span", "add", "+" + add));
+  if (del) s.appendChild(mk("span", "del", "−" + del));
+  return s;
+}
+const oneLine = (s) => String(s || "").split("\n").map(x => x.trim()).filter(Boolean).join(" ⏎ ");
+function toolRow(ev) {  // event "tool" -> its line
+  const tool = ev.tool || ev.name || "", shell = tool === "Bash" || tool === "PowerShell";
+  const card = stepRow(tool, shell ? oneLine(ev.copy) || ev.summary : ev.path || ev.summary || "", { name: ev.name, nested: ev.nested });
+  if (ev.path) card.dataset.path = ev.path;
+  if (shell) {
+    card.dataset.desc = ev.desc || "";
+    if (ev.desc) stepMore(card, mk("p", "desc", ev.desc));
+    if (ev.copy) {
+      if (ev.copy.length > 72 || ev.copy.includes("\n")) {  // a short one is already on the line itself
+        const cmd = mk("pre", "cmd"); cmd.appendChild(mk("code", "language-sh", ev.copy)); hlBlock(cmd);
+        stepMore(card, cmd);
+      }
+      card.querySelector(".head").appendChild(copyBtn(t("Copy command", "Salin command"), () => ev.copy));
+    }
+  }
+  if (ev.add || ev.del) card.querySelector(".note").replaceWith(sumEl(ev.add, ev.del));
+  if (ev.diff && ev.diff.rows.length) {
+    stepMore(card, diffView(ev.path || "", ev.diff));
+    if (!replaying) stepShow(card, true);  // an edit is what you want to see as it happens; it folds with its group
+  } else if (ev.detail && !shell && !ev.diff && ev.add == null) {
+    const pre = mk("pre", "detail"); pre.innerHTML = ev.detail; stepMore(card, pre);
+  }
+  if (tool === "Read" && ev.path) {
+    const line = card.querySelector(".line"); line.disabled = false; line.title = t("Open this file", "Buka file ini");
+    card._open = () => openFile(ev.path);
+  }
+  return card;
+}
+function toolResult(card, ev) {
+  const quiet = card.dataset.kind === "read" || card.dataset.kind === "edit" || card.dataset.kind === "write";
+  const text = ev.full || ev.summary || "";
+  const denied = ev.error && card.dataset.denied === "1";
+  stepDone(card, denied ? { error: true, note: t("not allowed", "tidak diizinkan") } : ev);
+  if (denied) card.querySelector(".verb").textContent = stepVerb(card.dataset.tool, true) || card.dataset.name;  // it was never run
+  else if (ev.error || (!quiet && text)) {
+    const lines = text.split("\n"), long = ev.error && lines.length > 14;
+    const out = mk("pre", "out" + (ev.error ? " err" : ""), long ? "…\n" + lines.slice(-12).join("\n") : text);
+    if (long) {
+      const all = mk("button", "morerows", t("Show the full output", "Tampilkan output lengkap")); all.type = "button";
+      all.onclick = () => { out.textContent = text; all.remove(); };
+      stepMore(card, all);
+    }
+    if (ev.error) card._open = null;
+    stepMore(card, out);
+  }
+  const g = groupOf(card);
+  if (ev.error && !denied && !replaying && g && g.el.classList.contains("live")) stepShow(card, true);
+  if (g) stepsSummary(g);
+}
+function askCall(ev) { return ev.facts && ev.facts.call ? tools.get(ev.facts.call) : null; }
+function placeAsk(ev, card) {  // a permission belongs to its step: under that line, not after the group
+  const row = askCall(ev), g = row && groupOf(row);
+  if (!g || !g.el.classList.contains("live")) { add(card); return; }
+  const stick = nearBottom();
+  stepShow(row, false);
+  row.classList.add("asking"); row.after(card);
+  toBottom(stick);
+}
+function askDone(ev, no) {
+  const row = askCall(ev);
+  if (!row) return;
+  row.classList.remove("asking");
+  if (no) row.dataset.denied = "1";
+  const g = groupOf(row);
+  if (!no && g && g.el.classList.contains("live") && ev.facts.diff) stepShow(row, true);
+}
+function askBody(ev) {  // what the permission is about: the command, or the change itself
+  const f = ev.facts, box = mk("div", "body facts");
+  if (f.command != null) {
+    if (f.desc) box.appendChild(mk("p", "desc", f.desc));
+    const pre = mk("pre", "cmd"); pre.appendChild(mk("code", "language-sh", f.command)); hlBlock(pre); box.appendChild(pre);
+  } else if (f.diff && f.diff.rows.length) {
+    const head = mk("div", "fhead"); head.append(mk("span", "p", f.path || ""), sumEl(f.add, f.del)); box.append(head, diffView(f.path || "", f.diff));
+  } else return null;
+  (f.why || []).forEach(x => box.appendChild(mk("p", "why", x)));
+  return box;
+}
+function nowDoing() {  // for the line above the message box: the step that is running, in words
+  const row = [...tools.values()].reverse().find(c => c.classList.contains("run") && c.isConnected);
+  if (row) return row.querySelector(".verb").textContent + " " + (row.dataset.desc || row.querySelector(".what").textContent);
+  return chat.querySelector(".reply.draft") ? t("Writing the answer", "Menulis jawaban") : t("Thinking", "Berpikir");
+}
 // ---------- event dari claude-code-mini ----------
+let lastAsk = null;
+function doing() {  // the line above the message box while Claude works
+  const s = st.lastStatus;
+  if (!s || !(s.busy || s.asking)) return;
+  $("workingText").textContent = s.asking ? t("Waiting for your answer…", "Menunggu jawabanmu…") : s.stats ? nowDoing() + "… · " + s.stats
+    : s.working || t("Claude is working…", "Claude bekerja…");
+}
 const H = {
   user(ev) {  // lampiran tampil sebagai label kecil, bukan daftar path
     lastSpeaker = "user"; lastUserText = ev.text || "";
+    if (planOver()) setPlan([]);  // the finished plan belongs to the request before
     chat.querySelectorAll(".retry, .retryrow").forEach(x => x.remove());  // giliran baru: tombol ulangi lama tidak relevan
     const d = mk("div", "user"), text = ev.text || "";
     const i = attIndex(text);
@@ -16185,6 +16865,7 @@ const H = {
     }
     input.value = ev.text || ""; autosize(); input.focus(); toast(t("Edit the message, then send it", "Ubah pesannya lalu kirim"), "pencil-simple");
   },
+  plan(ev) { setPlan(ev.items); },
   speak(ev) { st.speak = !!ev.on; if (!ev.on) stopSpeaking(); },
   notice(ev) { if (!replaying) { toast(ev.text, "info"); notify(ev.text, st.name || "claude-code-mini"); announce(ev.text); } },
   models(ev) { st.models = ev.models || {}; st.modelInfo = ev.model_info || {}; selects(); },
@@ -16200,14 +16881,14 @@ const H = {
     draftConv = sessCurrent = ev.session || "";  // the history knows at once too: the conversation just left can be clicked again
     if (!replaying) useDraft(ev.kind !== "resume");  // text typed before "+ New" goes along to the new conversation
     switching(false); stopSpeaking();
-    chat.textContent = ""; tools.clear(); asks.clear(); lastLog = null; steps = null; answers.length = 0; lastSpeaker = ""; lastUserText = "";
+    chat.textContent = ""; tools.clear(); asks.clear(); lastLog = null; steps = null; lastAsk = null; setPlan([]); answers.length = 0; lastSpeaker = ""; lastUserText = "";
     if (ev.kind === "resume") {
       const ct = mk("div", "convtitle"); ct.appendChild(mk("span", null, ev.title || t("Previous conversation", "Percakapan sebelumnya"))); chat.appendChild(ct);
     } else chat.appendChild(emptyState());
     main.scrollTop = lastTop = 0; stuck = true;
     if (chat.animate) chat.animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }],
       { duration: 240, easing: "ease-out" });
-    title();
+    title(); if (!replaying) loadStart();
   },
   assistant(ev) {
     speaker();
@@ -16229,55 +16910,22 @@ const H = {
   copy(ev) { copyText(ev.text).then(ok => toast(ok ? ev.what + t(" copied", " disalin") : COPY_FAILED(), ok ? "ok" : "err")); },
   thinking(ev) {
     speaker();
-    const d = mk("details", "thinking");
-    d.appendChild(mk("summary", null, t("✻ Thinking…", "✻ Berpikir…")));
-    d.appendChild(mk("div", null, ev.text));
-    add(d);
+    const row = stepRow("Thinking", clipText(ev.text, 160), {});
+    stepDone(row, {}); stepMore(row, mk("div", "think", ev.text));
+    addTool(row);
   },
   tool(ev) {
     if (!ev.nested) speaker();
-    const card = mk("div", "tool run" + (ev.nested ? " nested" : ""));
-    card.dataset.name = ev.name || ""; card.dataset.sum = (ev.summary || "").slice(0, 80);
-    const head = mk("div", "head");
-    head.appendChild(mk("span", "dot", "●"));
-    head.appendChild(mk("span", "name", ev.name));
-    if (ev.summary) head.appendChild(mk("span", "sum", ev.summary));
-    if (ev.copy) head.appendChild(copyBtn(t("Copy command", "Salin command"), () => ev.copy));
-    card.appendChild(head);
-    if (ev.detail) {  // satu baris (mis. keterangan command) = teks biasa; beberapa baris (diff, kode) = monospace
-      const pre = mk("pre", "detail"); pre.innerHTML = ev.detail;
-      if (!pre.textContent.trim().includes("\n")) pre.classList.add("prose");
-      card.appendChild(pre);
-    }
-    tools.set(ev.id, card);
-    addTool(card);
+    const said = chat.lastElementChild;
+    if (said && said.classList.contains("reply")) said.classList.add("mid");  // only the last answer of a turn keeps its buttons in view
+    const row = toolRow(ev);
+    tools.set(ev.id, row);
+    addTool(row); doing();
   },
   tool_result(ev) {
-    const box = mk("div", "result" + (ev.error ? " err" : ""));
-    const out = mk("pre", null, ev.summary || "");
-    if (!(ev.summary || "").includes("\n") && !ev.full) out.classList.add("prose");
-    box.appendChild(out);
-    if (ev.full) {
-      const d = mk("details");
-      d.appendChild(mk("summary", null, t("Show full output", "Lihat output lengkap")));
-      d.appendChild(mk("pre", null, ev.full));
-      box.appendChild(d);
-    }
-    const card = tools.get(ev.id);
-    if (!card) { add(box); return; }
-    const stick = nearBottom();
-    card.classList.remove("run");
-    if (ev.error) card.classList.add("err");
-    card.appendChild(box);
-    const g = card.closest(".steps");
-    if (g) {
-      if (steps && steps.el === g) stepsSummary(steps);
-      else {  // kelompok sudah ditutup (hasil datang belakangan): perbarui ringkasannya
-        const cards = [...g.querySelectorAll(":scope > .steps-body > .tool")];
-        stepsSummary({ el: g, head: g.querySelector(".steps-head"), cards });
-        if (ev.error && !g.dataset.user) { g.classList.add("open"); g.querySelector(".steps-head").setAttribute("aria-expanded", "true"); }
-      }
-    }
+    const row = tools.get(ev.id), stick = nearBottom();
+    if (!row) return;
+    toolResult(row, ev); doing();
     toBottom(stick);
   },
   log(ev) {
@@ -16329,7 +16977,9 @@ const H = {
     card.appendChild(head);
     card.setAttribute("role", "group"); card.setAttribute("aria-labelledby", head.id);
     if (!replaying) announce((ev.title || "").replace(EMOJI_LEAD, "") + t(". Choose with the up and down arrows, then press Enter.", ". Pilih dengan panah atas bawah lalu Enter."));
-    if (ev.body) {
+    const facts = ev.facts ? askBody(ev) : null;
+    if (facts) card.appendChild(facts);
+    else if (ev.body) {
       const plan = ev.kind === "plan";
       const b = mk(plan ? "div" : "pre", "body" + (plan ? " md" : ""));
       b.innerHTML = ev.body;
@@ -16349,7 +16999,7 @@ const H = {
     card.appendChild(opts);
     card.appendChild(mk("div", "keyhint", t("↑↓ move · Enter select · or press 1–", "↑↓ pindah · Enter pilih · atau tekan 1–") + ev.options.length));
     asks.set(ev.id, { card, ev });
-    add(card);
+    placeAsk(ev, card);
     if (!input.value) opts.firstChild.focus({ preventScroll: true });
     title();
   },
@@ -16374,17 +17024,26 @@ const H = {
     // the chosen option stays on the card, highlighted; the "→ answer" line is only added when it says more than that
     // (a typed reason, "Let Claude decide", an answer given in another tab)
     const shown = [...a.card.querySelectorAll(".opts button.chosen")].map(x => x.dataset.label || (x.querySelector("span:not(.tick)") || x).textContent);
-    if (!shown.length || shown.join(" · ") !== ev.label) a.card.appendChild(mk("div", "answer", "→ " + ev.label));
+    if (!shown.length || shown.join(" · ") !== ev.label) {  // "No, and tell Claude …: <what you typed>": what you typed is enough
+      const typed = shown.length === 1 && ev.value === "no" && ev.label.startsWith(shown[0] + " · ") ? t("No: ", "Tidak: ") + ev.label.slice(shown[0].length + 3) : "";
+      a.card.appendChild(mk("div", "answer", typed || "→ " + ev.label));
+    }
     if (document.activeElement === document.body || a.card.contains(document.activeElement)) backToBox();
+    askDone(a.ev, ev.value === "no"); lastAsk = a.card;
     title();
+  },
+  answer_note(ev) {  // "Rule added: Bash(npm test:*)", under the answer that added it
+    if (lastAsk && lastAsk.isConnected) lastAsk.appendChild(mk("div", "answer note", ev.text));
   },
   status(s) {
     // daftar riwayat diperbarui saat percakapan berganti (/clear, lanjutkan) atau giliran selesai (judul & urutan)
     if (s.session !== st.session || (st.busy && !s.busy)) refreshSessions();
     st.lastStatus = s;
     if (st.busy && !s.busy && !s.asking) { notify(t("✓ Claude is done", "✓ Claude selesai"), st.name || "claude-code-mini"); if (!replaying) announce(t("Claude is done", "Claude selesai")); }
+    const turned = st.busy !== s.busy || st.asking !== s.asking;
     chat.setAttribute("aria-busy", s.busy && !s.asking ? "true" : "false");
     st.session = s.session;
+    st.connNote = s.conn || ""; if (connState === "connected") $("conn").title = st.connNote;
     if (s.session && s.session !== draftConv) { draftConv = s.session; if (!replaying) useDraft(true); }  // a new conversation got its id
     const stuck = s.stuck ? s.stuck_n + " " + s.stuck : "";  // only this conversation stopped (e.g. its folder is gone)
     if (stuck !== (st.stuck || "")) {
@@ -16392,8 +17051,9 @@ const H = {
       if (stuck) banner(s.stuck, "err", [t("Try again", "Coba lagi"), () => post("reopen")]); else banner("");
     }
     st.busy = s.busy; st.asking = s.asking; st.tasks = s.tasks || []; st.mode = s.mode; st.model = s.model; st.effort = s.effort || "";
+    if (turned && plan.length) drawPlan();
     $("working").hidden = !(s.busy || s.asking);
-    $("workingText").textContent = s.working || (s.asking ? t("Waiting for your answer…", "Menunggu jawabanmu…") : t("Claude is working…", "Claude bekerja…"));
+    doing();
     const rows = $("rows");
     rows.textContent = "";
     (s.pending || []).forEach(x => rows.appendChild(mk("div", null, t("⏳ Claude reads this after the current step: ", "⏳ dibaca Claude setelah langkah ini: ") + x)));
@@ -16401,14 +17061,16 @@ const H = {
     (s.tasks || []).forEach(x => rows.appendChild(mk("div", null, x)));
     selects();
     $("edits").textContent = s.edits || "";
-    $("ctx").textContent = s.ctx == null ? "" : t("context ", "konteks ") + s.ctx + "%";
+    $("ctx").textContent = "";
+    if (s.ctx != null) $("ctx").append(mk("span", "lbl", t("context ", "konteks ")), s.ctx + "%");
     $("ctx").style.setProperty("--pct", s.ctx == null ? 0 : Math.min(100, s.ctx));
     $("ctx").classList.toggle("high", s.ctx != null && s.ctx >= 80);
     st.isGit = !!s.is_git;
     $("ci").innerHTML = s.ci ? icon("eye") : ""; if (s.ci) $("ci").appendChild(document.createTextNode("CI " + s.ci));
     $("ci").classList.toggle("fail", !!s.ci && /gagal|fail/i.test(s.ci));
     $("limit").innerHTML = s.limit ? icon("warning-circle") : ""; if (s.limit) $("limit").appendChild(document.createTextNode(s.limit));
-    $("cost").textContent = (s.cost || "") + (s.cost_all ? t(" · all ", " · semua ") + s.cost_all : "");
+    $("cost").textContent = s.cost || "";
+    if (s.cost_all) $("cost").appendChild(mk("span", "all", t(" · all ", " · semua ") + s.cost_all));
     $("cost").title = s.cost_all ? t("This conversation's cost · total of all open conversations (--budget applies to the total)",
       "Biaya percakapan ini · total semua percakapan yang terbuka (--budget berlaku untuk totalnya)") : t("This conversation's cost", "Biaya percakapan ini");
     $("goal").innerHTML = s.goal ? icon("target") : ""; if (s.goal) $("goal").appendChild(document.createTextNode(s.goal.replace(EMOJI_LEAD, "")));
@@ -16456,7 +17118,7 @@ function handle(ev) {
     st.langs = ev.langs || st.langs;
     switching(false);
     chat.textContent = ""; chat.appendChild(emptyState());
-    tools.clear(); asks.clear(); lastLog = null; steps = null; answers.length = 0; lastSeq = 0; replaying = true; lastSpeaker = ""; lastUserText = "";
+    tools.clear(); asks.clear(); lastLog = null; steps = null; lastAsk = null; setPlan([]); answers.length = 0; lastSeq = 0; replaying = true; lastSpeaker = ""; lastUserText = "";
     st.modes = ev.modes || {}; st.cycle = ev.cycle || []; st.models = ev.models || {}; st.efforts = ev.efforts || {};
     st.modelInfo = ev.model_info || {};
     st.name = ev.name || "";
@@ -16471,7 +17133,7 @@ function handle(ev) {
     title();
     return;
   }
-  if (ev.type === "ready") { replaying = false; useDraft(draftKey.startsWith("new:")); backToSpot(); return; }
+  if (ev.type === "ready") { replaying = false; loadStart(); useDraft(draftKey.startsWith("new:")); backToSpot(); return; }
   if (ev.type !== "status") grew = performance.now();
   if (ev.seq) { if (ev.seq <= lastSeq) return; lastSeq = ev.seq; }
   if (!["draft", "status", "update", "copy", "models", "lang"].includes(ev.type)) dropDraft();
@@ -17029,16 +17691,18 @@ function setChanges(open, view) {
 function diffBody(path, text, canDiscard) {  // satu file: baris berwarna + nomor baris baru yang bisa diklik
   const box = mk("div", "dl");
   let newNo = 0, oldNo = 0, hunkNo = 0;
+  const paint = [];
   text.replace(/\n$/, "").split("\n").forEach(line => {
     // header lines only stand before the first hunk: inside one, "--- x" is a removed line that starts with "-- " (an SQL comment)
     if (!hunkNo && /^(diff --git|index |--- |\+\+\+ |new file|deleted file|old mode|new mode|similarity|dissimilarity|rename |copy |Binary files)/.test(line)) {
       if (line.startsWith("Binary files")) { const d = mk("div", "h"); d.appendChild(mk("span", "n", "")); d.appendChild(mk("span", "c", t("(binary file)", "(file biner)"))); box.appendChild(d); }
       return;
     }
-    const row = mk("div"), n = mk("span", "n"), c = mk("span", "c", line || " ");
+    const row = mk("div"), n = mk("span", "n"), c = mk("span", "c", line.slice(1) || " "), sg = mk("span", "sg", /^[+-]/.test(line) ? line[0] : "");
     const hm = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
     let hk = null;
     if (hm) {
+      c.textContent = /^@@[^@]*@@\s?(.*)$/.exec(line)[1] || "⋯"; sg.textContent = ""; row.title = hm[0] + " @@";
       oldNo = +hm[1]; newNo = +hm[2]; row.className = "h";
       const no = hunkNo++;
       if (canDiscard) {  // tolak satu potongan perubahan saja
@@ -17048,14 +17712,16 @@ function diffBody(path, text, canDiscard) {  // satu file: baris berwarna + nomo
     }
     else if (line.startsWith("+")) { row.className = "a"; n.textContent = newNo; n.dataset.ln = newNo++; }
     else if (line.startsWith("-")) { row.className = "r"; n.textContent = oldNo++; n.dataset.old = "1"; }
-    else if (line.startsWith("\\")) { /* \ No newline at end of file */ }
+    else if (line.startsWith("\\")) { c.textContent = line; }  // "\ No newline at end of file"
     else { n.textContent = newNo; n.dataset.ln = newNo++; oldNo++; }
     if (n.dataset.ln) {
       n.title = t("Reference ", "Rujuk ") + path + ":" + n.dataset.ln + t(" in your message", " di pesan");
       n.onclick = () => insertRef(path + ":" + n.dataset.ln);
     }
-    row.appendChild(n); if (hk) row.appendChild(hk); row.appendChild(c); box.appendChild(row);
+    if (n.textContent && row.className !== "h") paint.push({ sign: line[0] || " ", text: line.slice(1), el: c });
+    row.append(n, sg); if (hk) row.appendChild(hk); row.appendChild(c); box.appendChild(row);
   });
+  paintRows(paint, hlLang(path));
   lineNav(box);
   return box;
 }
@@ -17165,7 +17831,7 @@ H.open_changes = (ev) => { if (!replaying) setChanges(true, ev.view || "uncommit
     $("gitbtn").hidden = !s.is_git;
     if (g !== chg.git) {
       chg.git = g;
-      const m = /^⎇?\s*(.*?)\s*(?:±(\d+))?$/.exec(g) || [], br = m[1] || "", n = m[2] ? Number(m[2]) : 0;
+      const m = /^⎇?\s*(.*?)\s*(?:±(\d+))?$/.exec(g) || [], br = chg.branch = m[1] || "", n = m[2] ? Number(m[2]) : 0;
       $("gittext").textContent = br || t("Changes", "Perubahan");  // ikon cabang sudah ada di tombol
       const cnt = $("gitcount"); cnt.hidden = !n; cnt.textContent = n ? n + t(" changed", " berubah") : "";
       $("gitbtn").classList.toggle("dirty", !!n);
@@ -17173,6 +17839,8 @@ H.open_changes = (ev) => { if (!replaying) setChanges(true, ev.view || "uncommit
         : t("no uncommitted changes", "tidak ada perubahan yang belum di-commit"))
         + t(" · click to see the diff, commit, or create a PR (Ctrl+Shift+G)", " · klik untuk melihat diff, commit, atau buat PR (Ctrl+Shift+G)");
       if (chgOpen() && !st.busy) loadChanges();
+      if (sessItems.length) renderSessions();
+      if (!replaying) loadStart();
     }
   };
 }
@@ -17289,6 +17957,54 @@ async function openUsage() {
 $("cost").onclick = openUsage;
 H.open_usage = () => { if (!replaying) openUsage(); };
 
+// ---------- your questions in a long conversation: the one you are reading about stays in view, ↑ ↓ jump between them ----------
+const qnav = { at: -1, busy: false, to: null, top: 0, timer: 0 };  // to, top = where a jump that is still scrolling goes
+function questions() { return [...chat.querySelectorAll(":scope > .user")]; }
+const questionText = (el) => clipText(el.firstChild && el.firstChild.nodeType === 3 ? el.firstChild.textContent : el.textContent, 160);
+function drawNav() {
+  qnav.busy = false;
+  const box = $("qnav"), list = questions(), top = main.scrollTop;
+  let at = -1;
+  for (let i = list.length - 1; i >= 0; i--) if (list[i].offsetTop + list[i].offsetHeight - 8 <= top) { at = i; break; }
+  const next = list[at + 1], covered = next && next.offsetTop < top + 56;  // the next question is arriving at the top: it speaks for itself
+  box.hidden = at < 0 || covered;
+  if (box.hidden) { qnav.at = -1; return; }
+  if (qnav.at === at && qnav.n === list.length) return;
+  qnav.at = at; qnav.n = list.length;
+  const text = questionText(list[at]) || t("(attachment)", "(lampiran)");
+  $("qtext").textContent = text; $("qtext").title = t("Go to this question", "Ke pertanyaan ini") + ": " + text;
+  $("qcount").textContent = (at + 1) + "/" + list.length;
+  box.classList.toggle("one", list.length === 1);
+  $("qnext").disabled = at >= list.length - 1;
+}
+function navSoon() { if (!qnav.busy) { qnav.busy = true; requestAnimationFrame(drawNav); } }
+function toQuestion(el) {
+  if (!el) return;
+  stuck = false; readerScrolls = performance.now();
+  qnav.to = el; qnav.top = Math.max(0, el.offsetTop - 12); clearTimeout(qnav.timer); qnav.timer = setTimeout(arrived, 1200);
+  main.scrollTo({ top: qnav.top, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  el.classList.remove("found"); void el.offsetWidth; el.classList.add("found");
+}
+function arrived() {  // from here on the view follows new text again only when the page can't scroll any further down
+  clearTimeout(qnav.timer); qnav.to = null;
+  stuck = main.scrollHeight - main.scrollTop - main.clientHeight < 2; $("tobottom").hidden = stuck || atBottom();
+}
+main.addEventListener("scrollend", () => { if (qnav.to && Math.abs(main.scrollTop - qnav.top) < 3) arrived(); });
+function stepQuestion(d) {  // -1 = the question above what is in view, 1 = the next one below
+  const list = questions(), top = main.scrollTop + 16;
+  if (qnav.to && qnav.to.isConnected) { toQuestion(list[list.indexOf(qnav.to) + d]); return; }  // pressed again before the page got there
+  toQuestion(d < 0 ? list.filter(q => q.offsetTop < top - 8).pop() : list.find(q => q.offsetTop > top + 8));
+}
+main.addEventListener("scroll", navSoon, { passive: true });
+if (window.ResizeObserver) new ResizeObserver(navSoon).observe(chat);
+$("qtext").onclick = () => toQuestion(questions()[qnav.at]);
+$("qprev").onclick = () => stepQuestion(-1);
+$("qnext").onclick = () => stepQuestion(1);
+document.addEventListener("keydown", (e) => {  // Alt+↑ / Alt+↓, also while typing
+  if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown") || dialogOpen()) return;
+  if (!questions().length) return;
+  e.preventDefault(); e.stopPropagation(); stepQuestion(e.key === "ArrowUp" ? -1 : 1);
+}, true);  // before the message box, where ↑ alone brings back an earlier message
 // ---------- percakapan paralel: beberapa percakapan jalan bersamaan, pindah tanpa menghentikan ----------
 const drafts = {}, slotPrev = {};
 function switchSlot(id) {
@@ -17298,6 +18014,7 @@ function switchSlot(id) {
   st.slot = id; closed = false;
   if (es) es.close();
   lastSeq = 0; replaying = true;
+  startFacts = null;  // the other conversation can live in another folder (a worktree)
   Object.assign(st, { busy: false, asking: false, tasks: [], stuck: "" });
   switching(true);
   input.disabled = false; $("send").disabled = false; banner("");
@@ -17625,15 +18342,17 @@ async function openFile(ref) {
   body.appendChild(mk("p", "empty-u", lines.length + t(lines.length === 1 ? " line" : " lines", " baris")
     + (r.truncated ? t(" (a large file: only the first part is shown)", " (file besar: hanya bagian awalnya yang ditampilkan)") : "")
     + t(" · click a line number to reference it in your message", " · klik nomor baris untuk merujuknya di pesan")));
-  const box = mk("div", "dl fv");
+  const box = mk("div", "dl fv"), paint = [];
   lines.forEach((text, i) => {
     const row = mk("div"), n = mk("span", "n", String(i + 1));
     n.dataset.ln = i + 1;
     n.title = t("Reference ", "Rujuk ") + r.path + ":" + (i + 1) + t(" in your message", " di pesan");
     n.onclick = () => { $("sheet").close(); insertRef(r.path + ":" + (i + 1)); };
-    row.append(n, mk("span", "c", text || " "));
+    const c = mk("span", "c", text || " ");
+    row.append(n, c); paint.push({ sign: " ", text, el: c });
     box.appendChild(row);
   });
+  if (lines.length <= 6000) paintRows(paint, hlLang(r.path));
   lineNav(box);
   body.appendChild(box);
   if (md) box.hidden = true;
@@ -17715,8 +18434,7 @@ $("sesssearch").addEventListener("input", searchMessages);
 async function loadPrompts() {
   const r = await post("prompts", {});
   st.prompts = (r && r.items) || [];
-  const empty = chat.querySelector(".empty");
-  if (empty && st.prompts.length) empty.replaceWith(emptyState());
+  if (st.prompts.length) redrawStart();
 }
 
 // ---------- "Open on your phone": the address for other devices as a QR code ----------
@@ -18538,6 +19256,87 @@ class _SlotConsole:
         return getattr(_CONSOLE_VAR.get() or self._fallback, name)
 
 
+# ---------- GUI: what a step of Claude shows ----------
+# A step is one line in the browser ("Editing src/app.py  +6 −2"); its details open under it. The page gets the facts
+# (path, diff rows, lines added and removed, a short result) and draws them itself, so diffs look the same everywhere.
+STEP_DIFF_ROWS = 400  # rows of one edit sent to the page; the rest is counted ("… 120 more lines")
+SHELL_TOOLS = ("Bash", "PowerShell")
+QUIET_TOOLS = ("ToolSearch",)  # the engine loading a tool's definition: says nothing about the work
+FILE_TOOLS = ("Read", "Write", "Edit", "MultiEdit", "NotebookEdit")
+
+
+def step_diff(ui: Any, name: str, inp: dict[str, Any]) -> dict[str, Any]:
+    """Edit / MultiEdit / Write as rows for the page: {rows: [[number, sign, text]], add, del, more}. sign: "+", "-",
+    " ", or "@" for a gap."""
+    path = str(inp.get("file_path") or "")
+    rows: list[tuple[int | None, str, str]] = []
+    adds = dels = 0
+    if name == "Write":
+        lines = str(inp.get("content") or "").splitlines()
+        rows, adds = [(i, "+", line) for i, line in enumerate(lines[:STEP_DIFF_ROWS + 1], 1)], len(lines)
+        more = max(0, len(lines) - STEP_DIFF_ROWS)
+    else:
+        edits = [e for e in inp.get("edits") or [] if isinstance(e, dict)] if name == "MultiEdit" else [inp]
+        for e in edits:
+            part, a, d = ui.edit_rows(path, str(e.get("old_string") or ""), str(e.get("new_string") or ""))
+            if rows and part:
+                rows.append((None, "@", ""))
+            rows += part
+            adds, dels = adds + a, dels + d
+        more = max(0, len(rows) - STEP_DIFF_ROWS)
+    return {"rows": [[n, "@" if sign == "⋮" else sign, clip(text, 2000)] for n, sign, text in rows[:STEP_DIFF_ROWS]],
+            "add": adds, "del": dels, "more": more}
+
+
+def step_facts(ui: Any, name: str, inp: dict[str, Any], history: bool = False) -> dict[str, Any]:
+    """What the page needs to draw a step. history = a conversation opened again: no diff rows, because the line numbers
+    can't be told from a file that has changed since."""
+    out: dict[str, Any] = {"tool": name}
+    path = inp.get("file_path") or inp.get("notebook_path")
+    if name in FILE_TOOLS and path:
+        out["path"] = ui.rel(str(path))
+    if name in SHELL_TOOLS:
+        out["desc"] = clip(oneline(str(inp.get("description") or "")), 200)
+    if name in ("Edit", "MultiEdit", "Write"):
+        d = step_diff(ui, name, inp)
+        out["add"], out["del"] = d["add"], d["del"]
+        if not history:
+            out["diff"] = {"rows": d["rows"], "more": d["more"]}
+    return out
+
+
+def step_note(name: str, text: str, error: bool) -> str:
+    """The result of a step in a few words, shown at the end of its line."""
+    text = text.strip()
+    lines = text.splitlines()
+    if name in SHELL_TOOLS:
+        m = re.match(r"Exit code (\d+)", text)
+        if error:
+            return T(f"exit code {m.group(1)}", f"kode keluar {m.group(1)}") if m else T("failed", "gagal")
+        last = next((ln.strip() for ln in reversed(lines) if re.search(r"\w", ln)), "")
+        return clip(last, 80)
+    if error:
+        return T("failed", "gagal")
+    if name == "Read":
+        n = len(lines)
+        return T(f"{n} line{'' if n == 1 else 's'}", f"{n} baris")
+    if name in ("Grep", "Glob"):
+        m = re.match(r"Found (\d+) (?:file|total)", text)
+        n = int(m.group(1)) if m else 0 if not text or text.startswith("No ") else len(lines)
+        return T("nothing found", "tidak ada") if not n else T(f"{n} result{'' if n == 1 else 's'}", f"{n} hasil")
+    return ""
+
+
+def permission_facts(ui: Any, tool: str, inp: dict[str, Any], ctx: Any) -> dict[str, Any]:
+    """The contents of a permission card as facts (the page draws the command or the diff), plus the reasons."""
+    out = {**step_facts(ui, tool, inp), "call": getattr(ctx, "tool_use_id", None) or ""}  # call: the step it is about
+    if tool in SHELL_TOOLS:
+        out["command"] = str(inp.get("command") or "")
+    reason = perm_reason(getattr(ctx, "decision_reason", None))
+    blocked = getattr(ctx, "blocked_path", None)
+    out["why"] = [x for x in (T(f"Reason: {reason}", f"Alasan: {reason}") if reason else "",
+                              T(f"Outside the allowed directories: {blocked}", f"Di luar folder yang diizinkan: {blocked}") if blocked else "") if x]
+    return out
 class WebHub:
     """Event dari UI ke semua tab browser (Server-Sent Events). Riwayatnya disimpan, jadi tab yang baru dibuka atau
     di-reload langsung menampilkan percakapan yang sedang berjalan. Aman dipanggil dari thread lain."""
@@ -18698,6 +19497,8 @@ class WebUI(UI):
         self.draft_idx: Any = None  # blok teks yang sedang mengalir (streaming)
         self.draft_text = ""
         self.draft_sent, self.draft_wait = 0.0, 0.08  # when the last draft went out, and the pause until the next one
+        self.conn_note = ""
+        self.step_start: dict[str, float] = {}  # tool call -> when it started
         self.slot_id = ""  # percakapan paralel di GUI: id slot ini (lihat GuiApp)
         self.slot_title = ""
 
@@ -18752,6 +19553,8 @@ class WebUI(UI):
             info = find_session(self.repo, session_id)
             title = clip(session_title(info), 120) if info else ""
         self.slot_title = title
+        self.todos = []  # the plan belongs to the conversation that was left
+        self.conn_note = ""
         self.hub.reset()
         self.hub.emit("reset", {"kind": kind, "session": session_id or "", "title": title})
         if kind == "resume" and session_id:
@@ -18792,17 +19595,30 @@ class WebUI(UI):
                 elif kind == "tool_use" and m.type == "assistant":
                     name, inp = b.get("name") or "", b.get("input") or {}
                     self.tool_names[b.get("id", "")] = name
+                    if name in PLAN_TOOLS:
+                        plan_use(self, name, b.get("id", ""), inp)
+                        continue
+                    if name in QUIET_TOOLS:
+                        continue
                     summary, _ = self.describe_tool(name, inp)
                     cmd = inp.get("command", "") if name in ("Bash", "PowerShell") else ""
                     self.hub.emit("tool", {"id": b.get("id", ""), "name": TOOL_LABEL.get(name, name), "summary": summary,
-                                           "detail": "", "nested": False, "copy": cmd if isinstance(cmd, str) else ""})
+                                           "detail": "", "nested": False, "copy": cmd if isinstance(cmd, str) else "",
+                                           **step_facts(self, name, inp, history=True)})
                 elif kind == "tool_result" and m.type == "user":
                     block = ToolResultBlock(tool_use_id=b.get("tool_use_id", ""), content=b.get("content"),
                                             is_error=bool(b.get("is_error")))
-                    msg = self.result_summary(block)
+                    name = self.tool_names.get(block.tool_use_id, "")
+                    if name in PLAN_TOOLS:
+                        plan_result(self, name, block.tool_use_id, self.result_text(block), bool(block.is_error))
+                        continue
+                    msg = None if name in QUIET_TOOLS else self.result_summary(block)
                     if msg is not None:
                         self.hub.emit("tool_result", {"id": block.tool_use_id, "summary": msg,
+                                                      "note": step_note(name, self.result_text(block), bool(block.is_error)),
                                                       "error": bool(block.is_error), "full": "", "nested": False})
+        if plan_done(self) < len(self.todos):
+            self.hub.emit("plan", {"items": plan_items(self)})
 
     def show_text(self, text: str) -> None:
         nums = [n for _, n in self.remember_answer(text)]
@@ -18814,34 +19630,53 @@ class WebUI(UI):
     def show_user(self, text: str, gap: bool = True) -> None:
         self.hub.emit("user", {"text": text})
 
+    def connected_note(self, markup: str) -> None:  # technical: a tooltip on "connected" in the footer, not a line in the chat
+        self.conn_note = Text.from_markup(markup).plain
+
+    def permission_note(self, text: str) -> None:  # joins the answered permission
+        self.hub.emit("answer_note", {"text": text})
+
     def print_tool_use(self, block: ToolUseBlock, nested: bool) -> None:
+        if block.name in QUIET_TOOLS:
+            return
+        if block.name in PLAN_TOOLS and not nested:  # drawn as the plan above the message box, not as a step
+            self.hub.emit("plan", {"items": plan_items(self)})
+            return
+        self.step_start[block.id] = time.monotonic()
         summary, detail = self.describe_tool(block.name, block.input or {})
         cmd = (block.input or {}).get("command", "") if block.name in ("Bash", "PowerShell") else ""
         self.hub.emit("tool", {"id": block.id, "name": TOOL_LABEL.get(block.name, block.name), "summary": summary,
                                "detail": rich_html(detail) if detail is not None else "", "nested": nested,
-                               "copy": cmd if isinstance(cmd, str) else ""})
+                               "copy": cmd if isinstance(cmd, str) else "", **step_facts(self, block.name, block.input or {})})
 
     def print_tool_result(self, block: ToolResultBlock, nested: bool) -> None:
         name = self.tool_names.get(block.tool_use_id, "")
-        msg = self.result_summary(block)
+        if name in PLAN_TOOLS and not nested:
+            self.hub.emit("plan", {"items": plan_items(self)})
+            return
+        msg = None if name in QUIET_TOOLS else self.result_summary(block)
+        secs = time.monotonic() - self.step_start.pop(block.tool_use_id, time.monotonic())
         if msg is None:
             return
         full = "" if name in ("Read", "Edit", "MultiEdit", "Write", "NotebookEdit") else self.result_text(block).strip("\n")
         if full.strip() == msg.strip() or (not block.is_error and len(full.splitlines()) <= 4 and len(full) <= 720):
             full = ""  # ringkasannya sudah memuat semuanya
         self.hub.emit("tool_result", {"id": block.tool_use_id, "summary": msg, "error": bool(block.is_error),
+                                      "note": step_note(name, self.result_text(block), bool(block.is_error)),
+                                      "took": fmt_dur(secs) if secs >= 2 else "",
                                       "full": clip(full, 30000), "nested": nested})
 
     # --- pertanyaan (izin, rencana, pilihan) ---
     async def ask_web(self, kind: str, title: str, body: str = "", options: Any = (),
-                      reason: str | None = None) -> tuple[str | None, str]:
+                      reason: str | None = None, facts: dict[str, Any] | None = None) -> tuple[str | None, str]:
         """Tampilkan pertanyaan di browser dan tunggu jawabannya: (nilai pilihan atau None kalau dibatalkan, alasan)."""
         self.ask_seq += 1
         qid = f"q{self.ask_seq}"
         fut = asyncio.get_running_loop().create_future()
         self.waiters[qid] = fut
         opts = [{"value": o[0], "label": o[1], "note": o[2] if len(o) > 2 else ""} for o in options]
-        self.hub.emit("ask", {"id": qid, "kind": kind, "title": title, "body": body, "options": opts, "reason": reason})
+        self.hub.emit("ask", {"id": qid, "kind": kind, "title": title, "body": body, "options": opts, "reason": reason,
+                              **({"facts": facts} if facts else {})})
         if kind in ("permission", "plan"):
             phone_notify(self, "ask", T("Claude needs your permission.", "Claude butuh izinmu.") if kind == "permission"
                          else T("Claude's plan is waiting for your approval.", "Rencana Claude menunggu persetujuanmu."))
@@ -18939,7 +19774,9 @@ class WebUI(UI):
              ("always", T(f"Yes, and don't ask again for {rules or tool}", f"Ya, dan jangan tanya lagi untuk {rules or tool}"),
               note),
              ("no", T("No, and tell Claude what to do instead", "Tidak, dan beri tahu Claude harus bagaimana"))],
-            reason=T("Tell Claude what to do instead (optional)", "Kasih tahu Claude harus gimana (opsional)"))
+            reason=T("Tell Claude what to do instead (optional)", "Kasih tahu Claude harus gimana (opsional)"),
+            facts=permission_facts(self, tool, inp, ctx))
+        self.step_start[getattr(ctx, "tool_use_id", None) or ""] = time.monotonic()  # the time you took to answer isn't the step's
         return self.cancelled(T(f"{tool} permission", f"Izin {tool}")) if ans is None else self.permission_answer(tool, ans, suggestions, rules, why)
 
     async def ask_danger(self, cmd: str, why: str) -> tuple[bool, str]:
@@ -18999,6 +19836,9 @@ class WebUI(UI):
         g = self.goal
         return {
             "busy": self.working(), "working": working, "asking": bool(self.waiters),
+            # nothing special to report: the page then says itself what Claude is doing, from the step that is running
+            "stats": " · ".join(self.turn_stats()) if self.fg_active and not (
+                self.goal or self.waiting_bg or self.retry_text() or self.active_fg_agent()) else "",
             "mode": self.args.mode, "mode_label": MODE_LABEL.get(self.args.mode, self.args.mode), "model": self.args.model, "effort": self.args.effort or "",
             "cost": f"${self.cost_total:.4f}", "ctx": None if self.ctx_pct is None else round(self.ctx_pct),
             "goal": (f"🎯 {clip(oneline(g.condition), 60)} · {g.checks} {T('checks', 'cek')}"
@@ -19012,6 +19852,7 @@ class WebUI(UI):
             "limit": self.limit_label() if self.limit_at else "",
             "edits": edits_label(self),
             "sleeping": bool(getattr(self, "sleeping", False)), "stuck": self.stuck, "stuck_n": self.stuck_n,
+            "conn": self.conn_note,
         }
 
     async def show_turn_changes(self, files: list[dict[str, Any]]) -> None:
@@ -20214,8 +21055,30 @@ async def mcp_panel(ui: Any, body: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True, "items": items, "file": MCP_FILE}
 
 
+def start_facts(ui: Any) -> dict[str, Any]:
+    """The start page: the newest conversations of this project and what is not committed yet."""
+    out: dict[str, Any] = {"ok": True, "recent": [], "changes": None}
+    try:
+        infos = [s for s in session_infos(ui.repo, 4) if s.session_id != ui.session_id]
+        out["recent"] = [{"id": s.session_id, "title": clip(session_title(s), 120), "ts": epoch_seconds(s.last_modified),
+                          "when": ago(s.last_modified)} for s in infos[:3]]
+    except Exception as e:
+        LOG.warning("start page: conversations: %s", e)
+    try:
+        if ui.git_root() is not None:
+            d = collect_changes(ui, "uncommitted", with_diff=False)
+            if d.get("ok") and d["files"]:
+                out["changes"] = {"files": [f["path"] for f in d["files"][:6]], "count": len(d["files"]), "add": d["add"], "del": d["del"],
+                                  "branch": d["branch"]}
+    except Exception as e:
+        LOG.warning("start page: changes: %s", e)
+    return out
+
+
 async def gui_extra_api(ui: Any, action: str, body: dict[str, Any]) -> dict[str, Any] | None:
     """Aksi GUI tambahan untuk satu percakapan. None = aksi tidak dikenal."""
+    if action == "start":
+        return await asyncio.to_thread(start_facts, ui)
     if action == "file":
         return await asyncio.to_thread(view_file, ui.repo, str(body.get("path") or ""))
     if action == "discard":
