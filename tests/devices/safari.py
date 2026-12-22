@@ -3,7 +3,6 @@ import json, os, subprocess, sys, time
 from pathlib import Path
 from selenium import webdriver
 from selenium.webdriver.common.by import By
-from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.safari.options import Options
 IOS, OUT, SHOTS = sys.argv[1] == "ios", Path(os.environ["CCMINI_OUT"]), Path(os.environ["SHOTS"])
 OUT.mkdir(parents=True, exist_ok=True); SHOTS.mkdir(exist_ok=True)
@@ -59,14 +58,14 @@ def three():
 step("long", three)
 def four():
     el("#sidetoggle").click(); time.sleep(1.5); shot("history"); el("#sesssearch").click(); time.sleep(2); view("history search"); shot("history-search")
-    d.execute_script("document.activeElement.blur()"); time.sleep(1); view("after search"); d.execute_script("if(innerWidth<860)setSide(false,false)")
+    d.execute_script("document.activeElement.blur()"); time.sleep(1); view("after search"); (el("#sidehide").click() if IOS else None)
     time.sleep(1); el("#gitbtn").click(); time.sleep(2); shot("changes"); el("#chgclose").click(); time.sleep(1); el("#morebtn").click(); time.sleep(1); shot("more"); el("#morebtn").click()
     el("#setbtn").click(); time.sleep(1); shot("settings"); el("#setbtn").click()
 step("panels", four)
 def five():
     png = OUT / "red.png"; import base64; png.write_bytes(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mP8z8BQz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC"))
     if not IOS: d.execute_script("document.getElementById('fileinput').hidden=false"); el("#fileinput").send_keys(str(png)); d.execute_script("document.getElementById('fileinput').hidden=true")
-    else: d.execute_script("const b=Uint8Array.from(atob(arguments[0]),c=>c.charCodeAt(0));addFiles([new File([b],'IMG_0001.HEIC',{type:'image/heic'}),new File([b],'foto.png',{type:'image/png'})])", __import__("base64").b64encode(png.read_bytes()).decode())
+    else: d.execute_script("const b=Uint8Array.from(atob(arguments[0]),c=>c.charCodeAt(0));const dt=new DataTransfer();dt.items.add(new File([b],'foto.png',{type:'image/png'}));const f=document.getElementById('fileinput');f.files=dt.files;f.dispatchEvent(new Event('change'))", __import__("base64").b64encode(png.read_bytes()).decode())
     wait("document.querySelectorAll('.chip').length"); time.sleep(2); view("attached"); shot("attached"); send("[[readatt:]]"); wait("[...document.querySelectorAll('.reply .md')].some(x=>/DIBACA/.test(x.textContent))"); time.sleep(1); shot("attachment-read")
 step("attach", five)
 print("errors", d.execute_script("return JSON.stringify(window.__err)"))

@@ -31,11 +31,8 @@ jobs:
           python tools/build.py && python claude-code-mini.py --setup
       - name: Safari
         if: ${{ !cancelled() }}
-        run: sudo safaridriver --enable; python tests/devices/safari.py mac 2>&1 | tee shots/safari-mac.log
+        run: sudo safaridriver --enable; python tests/devices/safari.py mac 2>&1 | tee shots/safari-mac.log; pip install -q pillow; python tests/devices/sheet.py shots mac 4 480; python tests/devices/sheet.py shots terminal 2 960; python tests/devices/sheet.py shots app 1 1200
         env: {CCMINI_OUT: "${{ runner.temp }}/out-safari", SHOTS: "${{ github.workspace }}/shots"}
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with: {name: shots-mac, path: shots}
 
   iphone:
     name: iPhone Simulator (Mobile Safari) + WebKit
@@ -57,19 +54,20 @@ jobs:
           python tools/build.py && python claude-code-mini.py --setup
           npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/browser" playwright@1.63.0
           "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install webkit
-      - name: WebKit as an iPhone
+      - name: WebKit as an iPhone, then Mobile Safari in the Simulator; main and then this branch
         if: ${{ !cancelled() }}
         run: |
-          CCMINI_OUT="$RUNNER_TEMP/out-webkit" nohup python tests/devices/serve.py --host 0.0.0.0 > shots/serve-webkit.log 2>&1 &
-          for i in $(seq 60); do [ -f "$RUNNER_TEMP/out-webkit/url.json" ] && break; sleep 1; done; sleep 3
-          NODE_PATH="$RUNNER_TEMP/browser/node_modules" node tests/devices/webkit.js "$RUNNER_TEMP/out-webkit" shots 2>&1 | tee shots/webkit.log
-      - name: Mobile Safari in the Simulator
-        if: ${{ !cancelled() }}
-        run: xcrun simctl bootstatus "$UDID" -b | tail -2; sudo safaridriver --enable; python tests/devices/safari.py ios 2>&1 | tee shots/safari-ios.log
-        env: {CCMINI_OUT: "${{ runner.temp }}/out-ios", SHOTS: "${{ github.workspace }}/shots"}
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with: {name: shots-iphone, path: shots}
+          export NODE_PATH="$RUNNER_TEMP/browser/node_modules"; pip install -q pillow; sudo safaridriver --enable; xcrun simctl bootstatus "$UDID" -b | tail -2
+          for v in main branch; do
+            mkdir -p shots/$v; [ $v = main ] && curl -fsSL -o /tmp/main.py https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/claude-code-mini.py && python /tmp/main.py --setup > /dev/null
+            [ $v = branch ] && python claude-code-mini.py --setup > /dev/null
+            CCMINI_OUT="$RUNNER_TEMP/out-$v" nohup python tests/devices/serve.py --host 0.0.0.0 > shots/$v/serve.log 2>&1 &
+            for i in $(seq 60); do [ -f "$RUNNER_TEMP/out-$v/url.json" ] && break; sleep 1; done; sleep 3
+            echo "=================== WebKit, $v"; perl -e 'alarm 200; exec @ARGV' node tests/devices/webkit.js "$RUNNER_TEMP/out-$v" shots/$v 2>&1 | tee shots/$v/webkit.log || true
+            python tests/devices/sheet.py shots/$v webkit
+            echo "=================== Mobile Safari, $v"; CCMINI_OUT="$RUNNER_TEMP/out-ios-$v" SHOTS="$PWD/shots/$v" perl -e 'alarm 420; exec @ARGV' python tests/devices/safari.py ios 2>&1 | tee shots/$v/safari.log || true
+            python tests/devices/sheet.py shots/$v ios
+          done
 
   android:
     name: Android emulator (Chrome)
@@ -84,10 +82,11 @@ jobs:
           mkdir -p shots
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+          export ANDROID_AVD_HOME="$HOME/avd"; mkdir -p "$ANDROID_AVD_HOME"
           SDK="$ANDROID_HOME/cmdline-tools/latest/bin"; IMG="system-images;android-35;google_apis_playstore;x86_64"
           yes | "$SDK/sdkmanager" --install emulator platform-tools "$IMG" > /tmp/sdk.log 2>&1 || tail -20 /tmp/sdk.log
           echo no | "$SDK/avdmanager" create avd -n phone -k "$IMG" -d pixel_7
-          echo "hw.keyboard=no" >> ~/.android/avd/phone.avd/config.ini || find / -name "phone.avd" -maxdepth 5 2>/dev/null
+          echo "hw.keyboard=no" >> "$ANDROID_AVD_HOME/phone.avd/config.ini"
           nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -memory 4096 -cores 4 > shots/emulator.log 2>&1 &
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
       - name: This branch's version
@@ -101,12 +100,15 @@ jobs:
           timeout 420 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
           adb shell getprop ro.build.version.release; adb shell dumpsys package com.android.chrome | grep -m1 versionName; adb shell settings get secure default_input_method
           adb shell settings put secure show_ime_with_hard_keyboard 1
-      - name: Chrome on Android
+      - name: Chrome on Android, main and then this branch
         if: ${{ !cancelled() }}
         run: |
-          CCMINI_OUT="$RUNNER_TEMP/out-android" nohup python tests/devices/serve.py --host 0.0.0.0 > shots/serve-android.log 2>&1 &
-          for i in $(seq 60); do [ -f "$RUNNER_TEMP/out-android/url.json" ] && break; sleep 1; done; sleep 3
-          NODE_PATH="$RUNNER_TEMP/browser/node_modules" node tests/devices/android.js "$RUNNER_TEMP/out-android" shots 2>&1 | tee shots/android.log
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with: {name: shots-android, path: shots}
+          export NODE_PATH="$RUNNER_TEMP/browser/node_modules"; pip install -q pillow
+          for v in main branch; do
+            mkdir -p shots/$v; [ $v = main ] && curl -fsSL -o /tmp/main.py https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/claude-code-mini.py && python /tmp/main.py --setup > /dev/null
+            [ $v = branch ] && python claude-code-mini.py --setup > /dev/null
+            CCMINI_OUT="$RUNNER_TEMP/out-$v" nohup python tests/devices/serve.py --host 0.0.0.0 > shots/$v/serve.log 2>&1 &
+            for i in $(seq 60); do [ -f "$RUNNER_TEMP/out-$v/url.json" ] && break; sleep 1; done; sleep 3
+            echo "=================== $v"; timeout 420 node tests/devices/android.js "$RUNNER_TEMP/out-$v" shots/$v 2>&1 | tee shots/$v/android.log || true
+            python tests/devices/sheet.py shots/$v android
+          done

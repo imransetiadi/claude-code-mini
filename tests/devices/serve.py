@@ -1,7 +1,6 @@
-import sys, os, re, subprocess, threading, time, json
+import sys, os, re, subprocess, json
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import e2e
 from e2e import APP, REPO, env, make_repo, start_fake, OUT
 make_repo()
 git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]

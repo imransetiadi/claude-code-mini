@@ -105,10 +105,11 @@ const IMG_MARK = / \((?:gambar|image)\)$/;  // "- path (image)" in the attachmen
 
 if (location.search) history.replaceState(null, "", location.pathname);  // token tidak terlihat di address bar
 
-function post(action, body) {
-  return fetch("/api/" + action, { method: "POST", headers: { "Content-Type": "application/json", "X-CCMini-Token": TOKEN },
+function post(action, body, seconds) {  // seconds: give up when there is no answer by then
+  const signal = seconds && window.AbortSignal && window.AbortSignal.timeout ? window.AbortSignal.timeout(seconds * 1000) : undefined;
+  return fetch("/api/" + action, { method: "POST", signal, headers: { "Content-Type": "application/json", "X-CCMini-Token": TOKEN },
     body: JSON.stringify(Object.assign({ slot: st.slot }, body || {})) })
-    .then(r => r.json().catch(() => ({})).then(j => r.ok ? j : Object.assign({ ok: false, failed: true, error: t("rejected (", "ditolak (") + r.status + ")" }, j)))
+    .then(r => r.json().catch(() => ({})).then(j => r.ok ? j : Object.assign({ ok: false, failed: true, status: r.status, error: t("rejected (", "ditolak (") + r.status + ")" }, j)))
     .catch(() => ({ ok: false, failed: true, error: t("not connected to claude-code-mini", "tidak tersambung ke claude-code-mini") }));
 }
 function refusal(r) {  // why the server did not take a message ("" = it did): not reachable, or refused (e.g. --budget used up)
@@ -127,6 +128,10 @@ function mk(tag, cls, text) {
   if (text != null) e.textContent = text;
   return e;
 }
+// Back to the message box after a click somewhere else, ready to type. Not on a touch screen: there it opens the keyboard
+// over what the tap was about to show.
+const touch = () => window.matchMedia("(pointer: coarse)").matches;
+function backToBox() { if (!touch()) input.focus({ preventScroll: true }); }
 // Follow the newest message: `stuck` = the reader is at the bottom. It is worked out when they scroll, not at every new
 // message (measuring a long page each time is what made long conversations slow to open); when the page then grows, for
 // a message or for a diagram or picture that arrives later, the observer below brings the bottom back into view.
@@ -179,7 +184,7 @@ main.addEventListener("scroll", () => {  // tombol "ke pesan terbaru" muncul saa
   b.hidden = near || stuck;
   if (near) b.classList.remove("new");
 }, { passive: true });
-$("tobottom").onclick = () => { main.scrollTop = main.scrollHeight; input.focus({ preventScroll: true }); };
+$("tobottom").onclick = () => { main.scrollTop = main.scrollHeight; backToBox(); };
 const IDEAS = () => [
   [t("Explain this project", "Jelaskan proyek ini"), t("Folder structure, tech stack, and how to run it", "Struktur folder, teknologi, dan cara menjalankannya"),
    t("Explain this project's structure: the technologies it uses, the important folders, and how to run it.",
@@ -319,7 +324,7 @@ function toast(text, kind) {
 function announce(text) {  // pembaca layar: status penting diumumkan tanpa memindahkan fokus
   const r = $("sr"); r.textContent = ""; clearTimeout(r._t); r._t = setTimeout(() => { r.textContent = text; }, 100);  // juga di tab latar belakang
 }
-$("errclose").onclick = () => { $("errtoast").hidden = true; input.focus({ preventScroll: true }); };
+$("errclose").onclick = () => { $("errtoast").hidden = true; backToBox(); };
 const COPY_FAILED = () => t("Copy failed: use the copy button on the code block", "Gagal menyalin: pakai tombol salin di blok kodenya");
 function codeText(pre) { return pre.textContent.replace(/\n$/, ""); }  // tanpa Enter di akhir: aman ditempel di terminal
 function copyCmd(text) {  // "/copy" / "/copy N" diketik di kolom pesan: disalin di browser, tidak dikirim ke Claude
@@ -661,7 +666,7 @@ function addFiles(files) {
 let lightboxOpener = null;
 function closeLightbox() {
   $("lightbox").classList.remove("on");
-  if (lightboxOpener && document.contains(lightboxOpener)) lightboxOpener.focus(); else input.focus();
+  if (lightboxOpener && document.contains(lightboxOpener)) lightboxOpener.focus(); else backToBox();
   lightboxOpener = null;
 }
 function showImage(src, name) {
@@ -1141,7 +1146,7 @@ const H = {
     // (a typed reason, "Let Claude decide", an answer given in another tab)
     const shown = [...a.card.querySelectorAll(".opts button.chosen")].map(x => x.dataset.label || (x.querySelector("span:not(.tick)") || x).textContent);
     if (!shown.length || shown.join(" · ") !== ev.label) a.card.appendChild(mk("div", "answer", "→ " + ev.label));
-    if (document.activeElement === document.body || a.card.contains(document.activeElement)) input.focus({ preventScroll: true });
+    if (document.activeElement === document.body || a.card.contains(document.activeElement)) backToBox();
     title();
   },
   status(s) {
@@ -1195,8 +1200,25 @@ const H = {
   },
 };
 
+let helloSlot = "", spot = null;
+function readingSpot() {  // the message at the top of the view, for a reader who scrolled up
+  if (stuck) return null;
+  const i = [...chat.children].findIndex(n => n.offsetTop + n.offsetHeight > main.scrollTop);
+  return i < 0 ? null : { i, by: main.scrollTop - chat.children[i].offsetTop };
+}
+function backToSpot() {
+  const n = spot && chat.children[spot.i];
+  if (n) {
+    main.style.scrollBehavior = "auto";
+    main.scrollTop = n.offsetTop + spot.by; main.scrollTop = n.offsetTop + spot.by;  // twice: the first one gives skipped messages their real height
+    main.style.scrollBehavior = ""; stuck = false; lastTop = main.scrollTop; $("tobottom").hidden = false;
+  }
+  spot = null;
+}
 function handle(ev) {
   if (ev.type === "hello") {
+    spot = ev.slot && ev.slot === helloSlot ? readingSpot() : null;  // connected again: the conversation is drawn anew
+    helloSlot = ev.slot || "";
     if (ev.slot) st.slot = ev.slot;
     try { sessionStorage.setItem("ccmini.slot", RUN + st.slot); } catch (e) { /* no storage */ }
     st.repo = ev.repo || ""; draftConv = "";
@@ -1215,7 +1237,7 @@ function handle(ev) {
     title();
     return;
   }
-  if (ev.type === "ready") { replaying = false; useDraft(draftKey.startsWith("new:")); return; }
+  if (ev.type === "ready") { replaying = false; useDraft(draftKey.startsWith("new:")); backToSpot(); return; }
   if (ev.type !== "status") grew = performance.now();
   if (ev.seq) { if (ev.seq <= lastSeq) return; lastSeq = ev.seq; }
   if (!["draft", "status", "update", "copy", "models", "lang"].includes(ev.type)) dropDraft();
@@ -1234,23 +1256,55 @@ function connLabel(state) {  // status koneksi di footer (teksnya mengikuti baha
 // A reload stays in the conversation this tab was showing (parallel conversations), as long as the app is the same run.
 const RUN = TOKEN.slice(0, 8) + ":";
 try { const was = sessionStorage.getItem("ccmini.slot") || ""; if (was.startsWith(RUN)) st.slot = was.slice(RUN.length); } catch (e) { /* no storage */ }
+const LOST = () => t("Lost the connection to claude-code-mini — retrying…", "Koneksi ke claude-code-mini terputus — mencoba lagi…");
+let heard = 0, retryTimer = null, wakeTimer = null;  // heard: when the server last said something
 function connect() {
-  es = new EventSource("/events?t=" + encodeURIComponent(TOKEN) + (st.slot ? "&s=" + encodeURIComponent(st.slot) : ""));
-  es.onopen = () => { connLabel("connected"); if (!closed) { banner(""); st.stuck = ""; } };
+  clearTimeout(retryTimer);
+  const src = es = new EventSource("/events?t=" + encodeURIComponent(TOKEN) + (st.slot ? "&s=" + encodeURIComponent(st.slot) : ""));
+  heard = Date.now();
+  es.onopen = () => { heard = Date.now(); connLabel("connected"); if (!closed) { banner(""); st.stuck = ""; } };
   es.onerror = () => {
-    if (closed) return;
+    if (closed || src !== es) return;
     connLabel("lost");
-    banner(es.readyState === 2
-      ? t("Lost the connection to claude-code-mini and can't reconnect. If you restart claude-code-mini, open the new URL printed in the terminal.",
-        "Koneksi ke claude-code-mini terputus dan tidak bisa disambung lagi. Kalau claude-code-mini dijalankan ulang, buka URL baru yang dicetak di terminal.")
-      : t("Lost the connection to claude-code-mini — retrying…", "Koneksi ke claude-code-mini terputus — mencoba lagi…"), "err");
+    if (src.readyState !== 2) { banner(LOST(), "err"); return; }  // the browser tries again by itself
+    post("slots").then(r => {  // the browser gave up: is it still the same claude-code-mini?
+      if (closed || src !== es) return;
+      if (r.status !== 403) { banner(LOST(), "err"); retryTimer = setTimeout(reconnect, 3000); return; }
+      banner(t("Lost the connection to claude-code-mini and can't reconnect. If you restart claude-code-mini, open the new URL printed in the terminal.",
+        "Koneksi ke claude-code-mini terputus dan tidak bisa disambung lagi. Kalau claude-code-mini dijalankan ulang, buka URL baru yang dicetak di terminal."), "err");
+    });
   };
   es.onmessage = (e) => {
+    heard = Date.now();
     let ev;
     try { ev = JSON.parse(e.data); } catch (err) { return; }
+    if (ev.type === "ping") return;
     try { handle(ev); } catch (err) { console.error(err); }
   };
 }
+function reconnect() {
+  if (closed) return;
+  if (es) es.close();
+  connect();
+}
+// A phone whose screen was off, or that went from Wi-Fi to mobile data, often keeps a dead connection that never reports an
+// error: the page said "connected" and new answers never came. The server says something every 10 seconds (PING_EVERY),
+// so silence means the connection is gone.
+setInterval(() => {
+  if (closed || document.hidden || !es || es.readyState === 2 || Date.now() - heard < 25000) return;
+  connLabel("lost"); banner(LOST(), "err"); reconnect();
+}, 5000);
+function awake() {  // the page is looked at again, or the network is back: don't wait for the next check
+  if (closed || document.hidden || !es) return;
+  if (connState === "lost") { reconnect(); return; }
+  const last = heard;
+  post("alive");  // a living connection answers with a ping
+  clearTimeout(wakeTimer);
+  wakeTimer = setTimeout(() => { if (heard === last) reconnect(); }, 2000);
+}
+document.addEventListener("visibilitychange", awake);
+window.addEventListener("online", awake);
+window.addEventListener("pageshow", awake);
 
 // ---------- AskUserQuestion: Claude bertanya pilihan ganda ----------
 function questionsCard(ev) {
@@ -1416,10 +1470,31 @@ function autosize() {
   clearTimeout(draftTimer); draftTimer = setTimeout(saveDraft, 250);
   input.style.height = "auto";
   // tinggi pas dengan isi (tanpa +2), supaya tombol 40px di kiri-kanan berjarak sama ke tepi atas dan bawah
-  const cap = window.innerHeight * 0.4, h = input.scrollHeight;
+  const cap = (window.visualViewport ? Math.min(window.innerHeight, window.visualViewport.height) : window.innerHeight) * 0.4, h = input.scrollHeight;
   input.style.height = Math.min(h, cap) + "px";
   input.style.overflowY = h > cap ? "auto" : "hidden";
 }
+// ---------- phones: the on-screen keyboard ----------
+// Chrome on Android makes the page smaller for its keyboard (interactive-widget in page.html). Safari and Firefox lay the
+// keyboard over the page, and scroll the top bar away to show the message box. So the page gets the height that is really
+// visible, and html.kb (keyboard open) leaves out the line of settings under the message box.
+let tallest = 0, vvWidth = 0;
+const keyboardOpen = () => document.documentElement.classList.contains("kb");
+function fitKeyboard() {
+  const v = window.visualViewport, root = document.documentElement;
+  if (v.scale > 1.01) return;  // zoomed in with two fingers: leave the page alone
+  if (v.width !== vvWidth) { vvWidth = v.width; tallest = 0; }  // the phone was turned
+  tallest = Math.max(tallest, v.height, root.clientHeight);
+  const open = touch() && tallest - v.height > 120;
+  root.classList.toggle("kb", open);
+  root.style.setProperty("--visible", open ? v.height + "px" : "");
+  if (open && (v.offsetTop > 0 || window.scrollY > 0)) window.scrollTo(0, 0);
+}
+if (window.visualViewport) {
+  window.visualViewport.addEventListener("resize", fitKeyboard);
+  window.visualViewport.addEventListener("scroll", fitKeyboard);
+}
+
 function guard(cmd) {
   const word = cmd.split(/\s/)[0].toLowerCase();
   if (["/clear", "/resume", "/exit", "/quit"].includes(word) && (st.busy || st.tasks.length))
@@ -1451,7 +1526,7 @@ function send() {
     if (copyCmd(text)) { sent.push(text); histIdx = -1; input.value = ""; autosize(); hideSugg(); return; }
   }
   const typed = input.value;
-  post("send", { text }).then(r => {
+  post("send", { text }, 15).then(r => {  // a phone that just lost its network would keep the message for minutes, unseen
     const why = refusal(r);
     if (!why) return;
     // tidak sampai ke claude-code-mini, atau ditolak (mis. --budget habis): kembalikan ketikan dan lampirannya, jangan hilang diam-diam
@@ -1591,6 +1666,7 @@ input.addEventListener("keydown", (e) => {
     if (e.key === "Escape") { e.preventDefault(); hideSugg(); return; }
   }
   if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (keyboardOpen()) return;  // an on-screen keyboard has no Shift+Enter: its Enter starts a new line, the arrow button sends
     e.preventDefault();
     if (e.isComposing || e.keyCode === 229) return;  // Enter untuk memilih kata di IME, bukan mengirim
     if (!e.repeat) send();
@@ -1994,7 +2070,7 @@ function switchSlot(id) {
   input.value = drafts[id] || ""; autosize();
   connect(); renderRunning(); loadSessions(); loadPrompts(); loadActions();
   chg.git = ""; chg.hasTurn = false; if (chgOpen()) loadChanges();
-  input.focus({ preventScroll: true });
+  backToBox();
 }
 function slotState(x) {
   const wt = x.worktree ? " · worktree " + x.worktree : x.folder ? " · " + x.folder : "";
@@ -2098,7 +2174,7 @@ $("actbtn").onclick = (e) => {
     const b = mk("button"); b.setAttribute("role", "menuitem");
     const nm = mk("span"); nm.innerHTML = icon("play"); nm.appendChild(document.createTextNode(" " + a.name));
     b.appendChild(nm); b.appendChild(mk("small", null, a.command));
-    b.onclick = () => { closeActMenu(false); input.focus(); sendCmd("/run " + (i + 1)); };
+    b.onclick = () => { closeActMenu(false); backToBox(); sendCmd("/run " + (i + 1)); };
     m.appendChild(b);
   });
   m.appendChild(mk("div", "menu-note", t("From ", "Dari ") + (actItems[0] && actItems[0].source || t("the actions file", "file aksi"))
@@ -2475,25 +2551,26 @@ function openMcp() { sheet(t("MCP servers", "Server MCP")).appendChild(mk("p", "
 // ---------- voice input: dictate into the message box (the browser's own speech recognition) ----------
 const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null;
+// What was said so far. Chrome on Android calls every guess final (with confidence 0) and repeats the words before it in the
+// next one ("open", "open the", "open the file"): only the longest of such a row counts.
+function spoken(results) {
+  const list = [...results].map(r => ({ text: r[0].transcript, sure: r[0].confidence > 0 }));
+  const plain = (x) => x.text.trim().toLowerCase();
+  return list.filter((x, i) => x.sure || !list[i + 1] || !plain(list[i + 1]).startsWith(plain(x))).map(x => x.text).join("");
+}
 function micUI() {
   const b = $("mic"), on = !!rec;
-  b.hidden = !SpeechRec; b.classList.toggle("rec", on); b.setAttribute("aria-pressed", on ? "true" : "false");
+  b.hidden = !SpeechRec || !window.isSecureContext; b.classList.toggle("rec", on); b.setAttribute("aria-pressed", on ? "true" : "false");
   b.title = on ? t("Stop dictating", "Berhenti mendikte") : t("Dictate your message (voice input)", "Dikte pesan (input suara)");
   b.setAttribute("aria-label", b.title);
 }
 function toggleMic() {
   if (rec) { rec.stop(); return; }
-  let base = input.value, fin = "";
+  let base = input.value;
   if (base && !/\s$/.test(base)) base += " ";
   const r = new SpeechRec();
   r.lang = LANG === "id" ? "id-ID" : "en-US"; r.continuous = true; r.interimResults = true;
-  r.onresult = (e) => {
-    let interim = "";
-    for (let i = e.resultIndex; i < e.results.length; i++) {
-      if (e.results[i].isFinal) fin += e.results[i][0].transcript; else interim += e.results[i][0].transcript;
-    }
-    input.value = base + fin + interim; autosize(); keyHint();
-  };
+  r.onresult = (e) => { input.value = base + spoken(e.results); autosize(); keyHint(); };
   r.onerror = (e) => {
     if (e.error === "aborted") return;
     const why = { "not-allowed": t("the microphone isn't allowed for this page (check the site settings in your browser; it needs localhost or https)",
@@ -2503,7 +2580,7 @@ function toggleMic() {
       network: t("the browser's speech service can't be reached", "layanan suara browser tidak bisa dihubungi") }[e.error] || e.error;
     toast(t("Voice input stopped: ", "Input suara berhenti: ") + why, "err");
   };
-  r.onend = () => { rec = null; micUI(); input.focus({ preventScroll: true }); };
+  r.onend = () => { rec = null; micUI(); backToBox(); };
   try { r.start(); } catch (e) { toast(t("Voice input couldn't start", "Input suara tidak bisa dimulai"), "err"); return; }
   rec = r; micUI();
   let told = true;

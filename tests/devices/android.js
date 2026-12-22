@@ -41,5 +41,8 @@ const post = (text) => fetch("http://127.0.0.1:" + I.port + "/api/send", { metho
     console.log("awake again: answer visible", ok, Date.now() - t, "ms", await page.locator("#conn").innerText(), await page.locator("#banner").innerText()); shot("awake"); });
   await step("wifi", async () => { sh("svc wifi disable"); sh("svc data disable"); await sleep(8000); console.log("offline 8 s:", await page.locator("#conn").innerText(), "|", await page.locator("#banner").innerText()); shot("offline"); await say("[[say:sent offline]]"); await sleep(5000); console.log("sent offline: box", JSON.stringify(await page.locator("#input").inputValue()), "err", await page.evaluate(() => document.getElementById("errtext").innerText)); shot("offline-send"); sh("svc wifi enable"); sh("svc data enable");
     const t = Date.now(); let ok = false; while (Date.now() - t < 45000 && !ok) { ok = (await page.locator("#conn").innerText()) === "connected" && await page.locator("#banner").isHidden(); await sleep(300); } console.log("online again: connected", ok, Date.now() - t, "ms"); shot("online"); });
-  console.log("errors", JSON.stringify(errors)); await ctx.close(); await dev.close(); process.exit(0);
+  console.log("errors", JSON.stringify(errors));
+  // Android closed Chrome in the background: does the tab come back without scanning the code again?
+  sh("am force-stop com.android.chrome"); await sleep(2000); sh("monkey -p com.android.chrome 1 2>/dev/null"); await sleep(9000); shot("chrome-restarted"); process.exit(0);
+  await ctx.close(); await dev.close(); process.exit(0);
 })().catch((e) => { console.log("EXC", e); try { shot("exception"); } catch (x) { /* */ } process.exit(1); });

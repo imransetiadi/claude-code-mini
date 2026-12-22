@@ -9,6 +9,32 @@ To release: bump `VERSION` in `src/00_bootstrap.py`, add a section here, run `py
 **Run workflow** at [Actions > release](https://github.com/imransetiadi/claude-code-mini/actions/workflows/release.yml).
 It checks that everything is in place and publishes the release with this section as its notes.
 
+## [Unreleased]
+
+Checked on phones and on a Mac: Chrome on an Android emulator with its own on-screen keyboard, Safari in the iPhone
+Simulator, and Safari and Terminal on macOS.
+
+### Fixed
+
+- **`--host tailscale` and `--host <address>` also work on the computer itself.** The window that opened there, and the first
+  address in the terminal, pointed to `127.0.0.1`, where nothing was listening. An address that isn't this computer's is now
+  named as such, with the right ones, instead of "no free port".
+- **New answers after the phone's screen was off.** The page kept saying "connected" on a connection that was long dead and
+  showed nothing new until it was reloaded. Now it connects again within about two seconds after you come back, or after a
+  change from Wi-Fi to mobile data, and you stay at the place where you were reading.
+- **The message box stays above the on-screen keyboard**, with the top bar and the conversation still in view.
+- **Enter on an on-screen keyboard starts a new line**, because there is no Shift+Enter there. The arrow button sends.
+- **Fewer surprise keyboards**: answering a permission card, jumping to the latest message or switching conversations no longer
+  opens the keyboard on a touch screen.
+- **Dictating on Android** repeated words ("open open the open the file").
+- **iPhone: the page no longer zooms in** when you tap the search box, a reason field or a setting.
+- **A message sent while the phone has no connection** comes back to the message box after 15 seconds at most, with the reason.
+
+### Changed
+
+- The microphone button is hidden where the browser never allows it (`http://` with an IP address, as on a phone). The
+  microphone of the phone's keyboard works everywhere.
+
 ## [1.6.2] - 2026-12-22
 
 Errors from the Claude API say what is wrong and what to do about it. These messages were checked against a simulated API

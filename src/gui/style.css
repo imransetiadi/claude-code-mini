@@ -998,3 +998,18 @@ footer { padding: 8px 0 0; } .hintkeys { padding: 8px 0 0; } .rows { padding: 0 
   footer .pill { min-height: 36px; }
   .side-head button:not(.iconbtn) { min-height: 40px; }
 }
+
+/* ================================================================ phones and tablets */
+@media (pointer: coarse) {
+  /* Safari on iPhone zooms the page in when a field with letters under 16px gets the focus, and stays zoomed */
+  input, select, textarea { font-size: 16px !important; }
+  .setpanel select { min-height: 40px; }
+  /* the two buttons left of and in the middle of the top bar are as large as their neighbours */
+  #sidetoggle, header .actions #gitbtn { width: 40px; height: 40px; }
+}
+@media (hover: none) { #stop kbd, .chg-hint, .setpanel .menu-note { display: none; } }  /* keyboard hints without a keyboard */
+/* the on-screen keyboard is open (app.js, fitKeyboard): the page is as high as what is visible above it, and the settings
+   line makes room for the conversation */
+html.kb, html.kb body { height: var(--visible); overflow: hidden; }
+html.kb footer { display: none; }
+@media (max-height: 300px) { html.kb header { display: none; } }  /* a phone on its side: only the message box and the last lines */
