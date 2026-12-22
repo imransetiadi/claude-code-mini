@@ -7,6 +7,8 @@ Mesin Claude Code yang asli diarahkan ke sini lewat ANTHROPIC_BASE_URL. Skenario
   [[ps:CMD]]         sama, tapi memakai tool PowerShell kalau tersedia
   [[sleep:N:K]]      K x tool shell "sleep N" (PowerShell: Start-Sleep -Seconds N), lalu jawab "SELESAI"
   [[read:PATH]]      tool Read PATH, lalu jawab "DIBACA"
+  [[grep:PATH]]      tool Grep semua baris di PATH, lalu jawab "DICARI" (atau "TANPA GREP" kalau tool-nya tidak ada)
+  [[fetch:URL]]      tool WebFetch URL, lalu jawab "DIBUKA" (atau "TANPA WEBFETCH" kalau tool-nya tidak ada)
   [[edit:PATH|LAMA|BARU]]  Read PATH, lalu Edit (LAMA -> BARU), lalu jawab "SELESAI"
   [[plan:TEKS]]      ExitPlanMode dengan rencana TEKS (di plan mode), lalu jawab "SELESAI"
   [[readatt:]]       tool Read untuk lampiran pertama di pesan ("- PATH" di bawah baris "📎 Lampiran dari user" / "📎 Attachments from the user"),
@@ -16,6 +18,7 @@ Mesin Claude Code yang asli diarahkan ke sini lewat ANTHROPIC_BASE_URL. Skenario
   [[limit:KODE:DETIK]]  ditolak karena batas pemakaian (KODE 429 = rate limit, 400 = batas pemakaian bulanan
                      "regain access on ...") sampai DETIK detik sejak permintaan pertama dengan penanda ini;
                      sesudahnya (mis. setelah "lanjutkan") dijawab "LANJUT OK"
+  [[err:KODE]]       ditolak dengan error API: 401 (key salah), 403 (tanpa izin), 404 (model tidak ada), 402 (saldo habis)
   (tanpa penanda)    jawab "OK"
 
 Mode skrip (untuk demo/screenshot, lihat tests/screenshots.py): FAKEAPI_SCRIPT=<file.json> berisi daftar
@@ -33,7 +36,14 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-MARK = re.compile(r"\[\[(say|sh|ps|sleep|read|readatt|edit|plan|ask|limit):(.*?)\]\]", re.S)
+MARK = re.compile(r"\[\[(say|sh|ps|sleep|read|grep|fetch|readatt|edit|plan|ask|limit|err):(.*?)\]\]", re.S)
+ERRORS = {  # [[err:KODE]] -> status HTTP, jenis, pesan (seperti dari API yang asli)
+    "401": (401, "authentication_error", "invalid x-api-key"),
+    "402": (400, "invalid_request_error", "Your credit balance is too low to access the Anthropic API. Please go to "
+                                          "Plans & Billing to upgrade or purchase credits."),
+    "403": (403, "permission_error", "Your API key does not have permission to use the specified resource."),
+    "404": (404, "not_found_error", "model: model-tes"),
+}
 LOG_LOCK = threading.Lock()
 SEQ = [0]
 LIMITED: dict = {}  # penanda [[limit:...]] -> waktu reset (ditolak sampai waktu itu lewat)
@@ -158,6 +168,8 @@ def decide(body):
         if time.time() >= reset:
             return ("text", "LANJUT OK")
         return ("limit", int(code or 429), reset)
+    if kind == "err":
+        return ("err", arg)
     if kind == "say":
         return ("text", arg.replace("\\n", "\n"))  # \n = baris baru (mis. untuk blok kode)
     if kind in ("sh", "ps"):
@@ -176,6 +188,17 @@ def decide(body):
         if done == 0 and "Read" in tools:
             return ("tool", "Read", {"file_path": arg})
         return ("text", "DIBACA")
+    if kind in ("grep", "fetch"):
+        tool, inp, answer = (("Grep", {"pattern": ".", "path": arg, "output_mode": "content"}, "DICARI") if kind == "grep"
+                             else ("WebFetch", {"url": arg, "prompt": "isi halaman"}, "DIBUKA"))
+        used = [b.get("name") for m in msgs[where + 1:] if m.get("role") == "assistant" for b in tool_uses_of(m)]
+        if tool in used:
+            return ("text", answer)
+        if tool in tools:
+            return ("tool", tool, inp)
+        if "ToolSearch" in tools and "ToolSearch" not in used:  # tool tertunda, seperti AskUserQuestion
+            return ("tool", "ToolSearch", {"query": f"select:{tool}", "max_results": 1})
+        return ("text", f"TANPA {tool.upper()}")
     if kind == "readatt":
         text = "\n".join(texts_of(msgs[where]))
         m = re.search(r"📎 (?:Lampiran dari user|Attachments from the user)[^\n]*\n- (.+?)(?: \((?:gambar|image)\))?\s*(?:\n|$)", text)
@@ -235,12 +258,14 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return {}
 
-    def _json(self, code, obj):
+    def _json(self, code, obj, headers=None):
         data = json.dumps(obj).encode()
         self.send_response(code)
         self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(data)))
         self.send_header("request-id", "req_fake")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(data)
 
@@ -287,6 +312,9 @@ class Handler(BaseHTTPRequestHandler):
         })
         if decision[0] == "limit":
             return self._limit(decision[1], decision[2])
+        if decision[0] == "err":
+            status, etype, msg = ERRORS[decision[1]]
+            return self._json(status, {"type": "error", "error": {"type": etype, "message": msg}}, {"x-should-retry": "false"})
         model = body.get("model") or "claude-haiku-5-5"
         msg_id = f"msg_fake{RUN}{seq:04d}"
         if decision[0] == "text":

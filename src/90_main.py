@@ -56,6 +56,8 @@ def json_error_reason(ui: Any, code: int) -> str:
         return T("a permission prompt couldn't be asked without a terminal; set up permission rules or use --yolo "
                  "in a sandbox",
                  "ada izin yang tidak bisa ditanyakan tanpa terminal; siapkan aturan izin atau pakai --yolo di sandbox")
+    if getattr(ui, "budget_reason", ""):
+        return str(ui.budget_reason)
     if getattr(ui, "bg_timed_out", False):
         return T("background tasks didn't finish before the time limit (CCMINI_BG_TIMEOUT)",
                  "tugas background belum selesai saat batas waktu (CCMINI_BG_TIMEOUT) habis")
@@ -104,15 +106,17 @@ def main() -> None:
                                               "claude-code-mini: Claude Code versi mini via API key (Claude Agent SDK)"))
     p.add_argument("repo", nargs="?", default=".", help=T("repo folder to work in (default: current folder)",
                                                           "folder repo yang dikerjakan (default: folder sekarang)"))
-    p.add_argument("--model", default=DEFAULT_MODEL,
+    p.add_argument("--model",
                    help=T(f"Claude model or alias {'/'.join(MODEL_FAMILIES)}, an older version such as opus-5.5, or a full id "
-                          f"(default: {DEFAULT_MODEL})",
+                          f"(default: your last choice, or {DEFAULT_MODEL})",
                           f"model Claude atau alias {'/'.join(MODEL_FAMILIES)}, versi lama seperti opus-5.5, atau id lengkap "
-                          f"(default: {DEFAULT_MODEL})"))
-    p.add_argument("--mode", default="acceptEdits", choices=MODES,
-                   help=T("initial permission mode (default: acceptEdits)", "mode izin awal (default: acceptEdits)"))
-    p.add_argument("--effort", choices=EFFORTS, help=T("how hard Claude thinks (default: model default)",
-                                                       "seberapa keras Claude berpikir (default: bawaan model)"))
+                          f"(default: pilihan terakhirmu, atau {DEFAULT_MODEL})"))
+    p.add_argument("--mode", choices=MODES,
+                   help=T(f"initial permission mode (default: your last choice, or {DEFAULT_MODE})",
+                          f"mode izin awal (default: pilihan terakhirmu, atau {DEFAULT_MODE})"))
+    p.add_argument("--effort", choices=[*EFFORTS, "auto"],
+                   help=T("how hard Claude thinks; auto = the model's default (default: your last choice, or auto)",
+                          "seberapa keras Claude berpikir; auto = bawaan model (default: pilihan terakhirmu, atau auto)"))
     p.add_argument("--budget", type=arg_budget, help=T("maximum cost in USD, e.g. 5", "batas biaya maksimal dalam USD, mis. 5"))
     p.add_argument("--on-limit", choices=sorted(LIMIT_ALIASES),
                    metavar=T("{auto,manual,ask}", "{otomatis,manual,tanya}"),
@@ -262,6 +266,7 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
         p.error(T("--host and --allow-host only work with --gui", "--host dan --allow-host hanya untuk --gui"))
     if args.yolo:
         args.mode = "bypassPermissions"
+    start_choices(args)
     args.model, args.model_alias = resolve_model(args.model)
 
     repo = Path(args.repo).expanduser().resolve()

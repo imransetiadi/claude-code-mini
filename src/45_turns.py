@@ -267,10 +267,10 @@ async def goal_after_turn(client: ClaudeSDKClient, ui: UI) -> None:
             await goal_check(client, ui, "after_turn")
         return
     if ui.interrupted or res.terminal_reason in ("aborted_streaming", "aborted_tools"):
-        g.paused, g.pause_cause = True, T("stopped by user", "dihentikan user")  # Esc / Ctrl+C: goal tetap aktif di Claude Code
-        await ui.say(T("[yellow]⏸ Goal paused · stopped by user · send a message to continue, /goal clear to "
+        g.paused, g.pause_cause = True, stop_cause(ui)  # Esc / Ctrl+C / batas biaya: goal tetap aktif di Claude Code
+        await ui.say(T(f"[yellow]⏸ Goal paused · {g.pause_cause} · send a message to continue, /goal clear to "
                        "cancel[/]",
-                       "[yellow]⏸ Goal dijeda · dihentikan user · kirim pesan untuk melanjutkan, /goal clear untuk "
+                       f"[yellow]⏸ Goal dijeda · {g.pause_cause} · kirim pesan untuk melanjutkan, /goal clear untuk "
                        "membatalkan[/]"))
         return
     if ui.turn_capped or ui.running_bg():

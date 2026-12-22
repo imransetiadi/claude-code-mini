@@ -843,6 +843,88 @@ def test_extras():
             g.proc.kill()
 
 
+def test_stopped_conversation():
+    """Izin untuk file di luar proyek, pilihan yang diingat, lalu satu percakapan yang gagal (foldernya hilang): hanya
+    percakapan itu yang berhenti, GUI dan percakapan lain tetap jalan, dan "Coba lagi" menyambungnya kembali."""
+    prefs = e2e.APP_HOME / ".config" / "claude-code-mini" / "prefs.json"
+    outside, other = OUT / "luar-gui", OUT / "proyek-pindah"
+    for d in (outside, other, OUT / "proyek-disimpan"):
+        shutil.rmtree(d, ignore_errors=True)
+    outside.mkdir(), other.mkdir()
+    (outside / "catatan.txt").write_text("ISI-LUAR-GUI\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=other, capture_output=True)
+    g = Gui()
+
+    def slot(sid):
+        return next((s for s in g.api("slots").get("items", []) if s["id"] == sid), {})
+
+    def until(cond, timeout=30):
+        end = time.time() + timeout
+        while time.time() < end:
+            if cond():
+                return True
+            time.sleep(0.2)
+        return False
+
+    try:
+        m = g.mark()
+        g.api("send", {"text": f"[[read:{outside / 'catatan.txt'}]]"})
+        ask = g.wait(is_type("ask", kind="permission"), 90, m)
+        check("GS1 membaca file di luar proyek: kartu izin menyebut file-nya", "catatan.txt" in ask["body"], json.dumps(ask)[:400])
+        g.api("answer", {"id": ask["id"], "value": "yes"})
+        g.wait(is_type("assistant", html="DIBACA"), 60, m)
+        g.turn_done(m)
+        m = g.mark()
+        g.api("send", {"text": "[[read:halo.py]]"})
+        g.turn_done(m)
+        check("GS2 membaca file proyek: tanpa kartu izin", not any(e["type"] == "ask" for e in g.events[m:]))
+
+        for action, body in (("model", {"model": "sonnet"}), ("mode", {"mode": "default"}), ("effort", {"effort": "low"})):
+            g.api(action, body)
+        saved = {}
+
+        def remembered():
+            with contextlib.suppress(OSError, ValueError):
+                saved.update(json.loads(prefs.read_text(encoding="utf-8")))
+            return [saved.get(k) for k in ("model", "mode", "effort")] == ["sonnet", "default", "low"]
+        check("GS3 model, mode, dan effort yang dipilih di GUI diingat", until(remembered), json.dumps(saved))
+
+        if not e2e.WIN:  # Windows tidak mengizinkan folder yang sedang dipakai dipindah
+            sid = g.api("spawn", {"project": str(other), "slot": "s1"}).get("slot")
+            until(lambda: slot(sid) and not slot(sid).get("busy"))
+            g.api("send", {"text": "[[say:dari-proyek-lain]]", "slot": sid})
+            until(lambda: slot(sid).get("cost", "$0.0000") != "$0.0000" and not slot(sid)["busy"], 60)
+            other.rename(OUT / "proyek-disimpan")
+            g.api("send", {"text": "/clear", "slot": sid})
+            stuck = until(lambda: slot(sid).get("stuck"), 60)
+            status = next((e for e in reversed(g.replay(1.5, sid)) if e["type"] == "status"), {})
+            check("GS4 folder satu percakapan hilang: hanya percakapan itu berhenti, dengan alasannya",
+                  stuck and "sudah tidak ada" in slot(sid)["stuck"] and not slot("s1").get("stuck") and g.proc.poll() is None
+                  and "sudah tidak ada" in status.get("stuck", ""), json.dumps([g.api("slots"), status], ensure_ascii=False)[:800])
+            m = g.mark()
+            g.api("send", {"text": "[[say:percakapan-satu-aman]]"})
+            g.wait(is_type("assistant", html="percakapan-satu-aman"), 60, m)
+            check("GS5 percakapan lain tetap menjawab", True)
+            (OUT / "proyek-disimpan").rename(other)
+            g.api("reopen", {"slot": sid})
+            again = until(lambda: not slot(sid).get("stuck"), 30)
+            g.api("send", {"text": "[[say:sudah-pulih]]", "slot": sid})
+            html = ""
+
+            def answered():
+                nonlocal html
+                html = json.dumps(g.replay(1.0, sid), ensure_ascii=False)
+                return ">sudah-pulih<" in html
+            check("GS6 'Coba lagi': percakapan itu jalan lagi", until(answered, 60) and again, html[-500:])
+    except Exception as e:
+        check("GS (exception)", False, str(e)[-1500:])
+    finally:
+        (OUT / "gui-stopped-out.txt").write_text("".join(g.out), encoding="utf-8")
+        if g.proc.poll() is None:
+            g.proc.kill()
+        prefs.unlink(missing_ok=True)
+
+
 def test_english():
     """Bahasa Inggris bawaan di GUI; menu bahasa (API "lang") mengganti semua teks ke Indonesia dan diingat."""
     cfg = e2e.APP_HOME / ".config" / "claude-code-mini" / "config.json"
@@ -924,6 +1006,7 @@ def main():
         test_jcode()
         test_jcode2()
         test_extras()
+        test_stopped_conversation()
         test_english()
         test_ctrl_c()
     finally:

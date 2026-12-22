@@ -284,20 +284,24 @@ async def hibernate_watch(ui: Any) -> None:
             ui.prompt.submit(SLEEP)
 
 
-async def hibernate_wait(ui: Any) -> None:
-    """The process has stopped: wait for the next message (it stays queued and goes to the resumed process)."""
+async def hibernate_wait(ui: Any) -> bool:
+    """The process has stopped: wait for the next message (it stays queued and goes to the resumed process). False
+    when the GUI is closing (Ctrl+C in the terminal) instead."""
     ui.sleeping = True
+    ui.client = None  # model, mode and effort can still be changed: they apply when the conversation wakes up
     box = ui.prompt._box()
     try:
         while True:
             waiting = [await box.get()]
             while not box.empty():
                 waiting.append(box.get_nowait())
+            if any(isinstance(x, EOFError) for x in waiting):
+                return False
             messages = [x for x in waiting if not (x is SLEEP or x is DRAIN or isinstance(x, BaseException))]
             for item in messages:  # back in the queue, in the order they were typed
                 box.put_nowait(item)
             if messages:
-                return
+                return True
     finally:
         ui.sleeping = False
         ui.awake_since = time.time()

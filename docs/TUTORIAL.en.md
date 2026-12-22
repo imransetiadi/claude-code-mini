@@ -395,7 +395,7 @@ claude-code-mini
 ```
 
 You can also run `claude-code-mini ~/proyek/kalkulator` from anywhere. That folder becomes Claude's workspace:
-Claude may read anything inside it, and it asks before touching anything outside it.
+Claude may read anything inside it, and it asks before reading or changing anything outside it.
 
 A real session on Ubuntu 26.04, in a small project with `kalkulator.py` and its test file (some lines trimmed). The
 prompt is in Indonesian and asks Claude to "run the tests, then fix whatever fails"; Claude answers in the language
@@ -654,7 +654,8 @@ in NORMAL, or Ctrl+C, stops Claude as usual.
 | `⏹ Interrupted by user · type new instructions, or 'continue'` | you pressed Esc or Ctrl+C |
 | `⏹ Interrupted by user · moving on to the follow-up message` | you pressed Esc while a follow-up message was still unread; Claude goes straight on to that message (see 7.4) |
 | `✗ Stopped: budget limit $5 reached.` | the `--budget` limit was reached |
-| `✗ Stopped (…)` | the turn ended with an error |
+| `✗ Stopped: The $5 limit for today is used up …` | a `/budget` limit was reached during the turn (section 22) |
+| `✗ Stopped (…)` | the turn ended with an error; for API errors the next line, after `→`, says what to do |
 | `🔄 Reconnecting (1/3)…` | the Claude engine crashed or the connection dropped; it is reconnecting automatically |
 
 ## 6. Permissions and permission modes
@@ -663,7 +664,9 @@ in NORMAL, or Ctrl+C, stops Claude as usual.
 
 | Kind of tool | Behavior |
 |---|---|
-| Read-only and notes: `Read`, `Glob`, `Grep`, `TodoWrite`, `WebSearch`, `WebFetch` | always run without asking (including opening web pages) |
+| Reading and searching files in the project folder (`Read`, `Glob`, `Grep`), `WebSearch`, `TodoWrite` | always run without asking |
+| Reading files outside the project folder (your SSH keys, another project) | asked; answer `2` or use `/add-dir <folder>` to allow a folder for this session |
+| Opening a web page: `WebFetch` | asked per website; answer `2` to allow that website from then on |
 | File edits: `Edit`, `Write`, … | applied right away in `acceptEdits` mode (the starting mode); asked in `default` mode |
 | `Bash` and other tools | asked, unless already allowed |
 | `AskUserQuestion` (Claude's multiple-choice questions) | always asked of you (section 6.7) |
@@ -711,6 +714,9 @@ How to switch modes:
 - **Shift+Tab** at the prompt cycles `default → acceptEdits → plan → default`. Whatever you are typing is kept.
 - `/mode <name>`, for example `/mode plan`. `/mode` on its own shows the current mode.
 - At startup: `--mode plan`, or `--yolo` (same as `--mode bypassPermissions`).
+
+The next start uses the mode you last chose with Shift+Tab, `/mode` or the GUI, but only `default`, `acceptEdits` and
+`auto` are remembered. `-p` and `--queue` always start in `acceptEdits` unless you pass `--mode`.
 
 ### 6.4 Plan mode
 
@@ -1078,11 +1084,12 @@ one (Sonnet 5.5 used `high`): raise it with `/effort high` for difficult work.
 - At startup: `claude-code-mini --model sonnet` (or the full ID of any other model).
 - During a session: `/model` shows the current model with the list of models and their prices, `/model haiku`
   switches. In the GUI: the **Model** menu in the bottom bar, with the price per million tokens.
-- `--effort low|medium|high|xhigh|max` sets how hard Claude thinks (default: the model's own setting). Higher is
+- `--effort low|medium|high|xhigh|max` sets how hard Claude thinks (`auto`: the model's own setting). Higher is
   more thorough, but slower and more expensive.
-- Mid-session: `/effort` shows the current effort, `/effort high` changes it from the next request on (no restart,
-  this session only), and `/effort auto` goes back to the model's default. In the GUI: the **Effort** menu in the
-  bottom bar.
+- Mid-session: `/effort` shows the current effort, `/effort high` changes it from the next request on (no restart),
+  and `/effort auto` goes back to the model's default. In the GUI: the **Effort** menu in the bottom bar.
+- The model and effort you choose with `/model`, `/effort` or the GUI menus are also used the next time you start.
+  `--model` and `--effort` win for that one run, and `-p` and `--queue` always use the defaults.
 - `--budget 5` caps this session's cost at $5. When it is reached, Claude stops with
   `✗ Stopped: budget limit $5 reached.`
 - `/cost` shows this session's total, then a summary from the record on your computer: today, the last 7 and the
@@ -1627,6 +1634,9 @@ to continue that conversation interactively, and `/paralel stop 2` stops one. No
 the background, so it runs in `acceptEdits` (file edits allowed; commands only if your rules allow them). Its cost
 shows in the cost dashboard and `/cost`, not in the session total in the toolbar.
 
+**When one of them fails** (its folder was moved, or its Claude process keeps stopping), only that conversation stops: it
+says why and shows a **Try again** button, and the others keep working. Its unsent message goes back to the message box.
+
 **The budget covers all of them.** `--budget 5` in the GUI caps the *total* of all conversations, including closed
 ones. The bottom bar shows `this conversation's cost · all $…`. Once the total is used up, running turns are
 stopped and new messages are refused.
@@ -1643,8 +1653,9 @@ session on this computer:
 /budget day off      remove a limit
 ```
 
-You get a warning at 80%. At 100% the turn that is running finishes, and new messages are refused until the next day
-or month (or until you raise the limit); what you typed is put back in the message box. Amounts come from the local
+You get a warning at 80%. At 100% the turn that is running stops after its current step (background agents too), and
+new messages are refused until the next day or month, or until you raise the limit; what you typed is put back in the
+message box. The step that crosses the limit is still paid for, so the total can end up slightly above it. Amounts come from the local
 cost record, so they are an estimate, and your official bill is in the Anthropic Console. `CCMINI_BUDGET_DAY` and
 `CCMINI_BUDGET_MONTH` set the same limits from the environment, handy for scripts and CI.
 
@@ -1766,7 +1777,7 @@ read from the prompt cache and roughly what that saved.
 ```text
 usage: claude-code-mini [-h] [--model MODEL]
                         [--mode {default,acceptEdits,plan,auto,bypassPermissions,dontAsk}]
-                        [--effort {low,medium,high,xhigh,max}]
+                        [--effort {low,medium,high,xhigh,max,auto}]
                         [--budget BUDGET] [--on-limit {auto,manual,ask}]
                         [--lang {en,id}] [--yolo] [-c] [-r [SESSION_ID]]
                         [-p PROMPT] [--output-format {text,json}]
@@ -1781,9 +1792,9 @@ usage: claude-code-mini [-h] [--model MODEL]
 | Option | What it does |
 |---|---|
 | `repo` | the project folder (default: the current folder) |
-| `--model MODEL` | a model or the alias `opus`/`sonnet`/`haiku`/`fable`, or an older version such as `opus-5.5` (default: `claude-opus-5-6`) |
-| `--mode MODE` | the starting permission mode (default: `acceptEdits`) |
-| `--effort LEVEL` | `low`, `medium`, `high`, `xhigh`, `max` |
+| `--model MODEL` | a model or the alias `opus`/`sonnet`/`haiku`/`fable`, or an older version such as `opus-5.5` (default: your last choice, at first `claude-opus-5-6`) |
+| `--mode MODE` | the starting permission mode (default: your last choice, at first `acceptEdits`) |
+| `--effort LEVEL` | `low`, `medium`, `high`, `xhigh`, `max`, or `auto` for the model's own (default: your last choice, at first `auto`) |
 | `--budget USD` | cost limit, e.g. `5` (in the GUI: the total of all conversations, section 21) |
 | `--on-limit auto\|manual\|ask` | on an API limit: continue automatically at reset, manually, or ask (section 8.5) |
 | `--lang en\|id` | the interface language for this run (section 3.6) |

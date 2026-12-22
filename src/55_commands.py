@@ -44,12 +44,14 @@ async def apply_flags(client: Any, ui: UI, **changes: Any) -> None:
 async def set_effort(client: Any, ui: UI, level: str) -> bool:
     """Ganti effort di tengah sesi (berlaku mulai permintaan berikutnya). level "" = bawaan model."""
     try:
-        await apply_flags(client, ui, effortLevel=level or None)
+        if client is not None:  # GUI, conversation asleep or stopped: the next process starts with it
+            await apply_flags(client, ui, effortLevel=level or None)
     except Exception as e:
         console.print(T(f"[red]✗ Couldn't change effort: {rich_escape(str(e) or type(e).__name__)}[/]",
                         f"[red]✗ Gagal mengganti effort: {rich_escape(str(e) or type(e).__name__)}[/]"))
         return False
     ui.args.effort = level or None
+    remember_choice(ui, "effort", level)
     console.print(T(f"[green]✓ Effort set to {level or 'model default'}[/] [dim](from the next request)[/]",
                     f"[green]✓ Effort diganti ke {level or 'bawaan model'}[/] [dim](mulai permintaan berikutnya)[/]"))
     return True
@@ -347,6 +349,7 @@ async def cmd_model(client: Any, ui: UI, arg: str) -> Any:
     model, alias = resolve_model(arg)
     await client.set_model(model)
     args.model, args.model_alias = model, alias
+    remember_choice(ui, "model", alias or model)
     console.print(T(f"[green]✓ Model set to {model}[/]", f"[green]✓ Model diganti ke {model}[/]")
                   + (f" [dim]· {rich_escape(model_label(model))}[/]" if model_label(model) else ""))
 
@@ -384,6 +387,7 @@ async def cmd_mode(client: Any, ui: UI, arg: str) -> Any:
         return
     await client.set_permission_mode(arg)
     ui.args.mode = arg
+    remember_choice(ui, "mode", arg)
     console.print(T(f"[green]✓ Permission mode set to {arg}[/]", f"[green]✓ Mode izin diganti ke {arg}[/]"))
 
 
@@ -409,7 +413,7 @@ async def cmd_allow(client: Any, ui: UI, arg: str) -> Any:
         console.print(T("[green]✓ Session permissions cleared[/] [dim](rules in .claude/settings*.json are unchanged)[/]",
                         "[green]✓ Izin sesi dihapus[/] [dim](aturan di .claude/settings*.json tidak diubah)[/]"))
         return
-    console.print(T(f"[bold]Automatic:[/] {', '.join(AUTO_TOOLS)}", f"[bold]Otomatis:[/] {', '.join(AUTO_TOOLS)}"))
+    console.print(T(f"[bold]Automatic:[/] {auto_tools_text()}", f"[bold]Otomatis:[/] {auto_tools_text()}"))
     console.print(T(f"[bold]Session permissions:[/] {', '.join(sorted(ui.session_allow)) or '(none yet)'}",
                     f"[bold]Izin sesi:[/] {', '.join(sorted(ui.session_allow)) or '(belum ada)'}"))
     rules = settings_rules(ui.repo)
@@ -626,6 +630,16 @@ async def load_models(client: Any, ui: UI, models: Any) -> None:
         ui.models_changed()
 
 
+def readable_dirs(ui: UI) -> list[str]:
+    """Folders outside the project that Claude may read without asking: attachments (GUI, or an image pasted in the
+    terminal) and /add-dir, which stays in force after a reconnect."""
+    dirs = []
+    with contextlib.suppress(OSError):
+        UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+        dirs.append(str(UPLOAD_DIR))
+    return [*dirs, *ui.extra_dirs]
+
+
 def build_options(ui: UI, resume_id: str | None = None, continue_last: bool = False) -> ClaudeAgentOptions:
     a = ui.args
     kwargs: dict[str, Any] = dict(
@@ -644,10 +658,7 @@ def build_options(ui: UI, resume_id: str | None = None, continue_last: bool = Fa
         extra_args={"replay-user-messages": None},
         stderr=on_cli_stderr,
     )
-    with contextlib.suppress(OSError):
-        UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-        kwargs["add_dirs"] = [str(UPLOAD_DIR)]  # lampiran (GUI, atau gambar yang ditempel di terminal) boleh dibaca Claude
-    kwargs["add_dirs"] = [*kwargs.get("add_dirs", []), *ui.extra_dirs]  # /add-dir tetap berlaku saat menyambung ulang
+    kwargs["add_dirs"] = readable_dirs(ui)
     if getattr(ui, "gui", False):
         kwargs["include_partial_messages"] = True  # jawaban mengalir di browser saat ditulis
     if a.effort:
@@ -687,9 +698,45 @@ def explain_error(e: Exception, buffer_mb: int) -> str:
     return f"{text}\n  {hint}" if hint else text
 
 
-def api_error_hint(text: str) -> str:
-    """Petunjuk untuk error API yang penyebabnya jelas dan bisa diatasi user; "" kalau tidak ada."""
+KEYS_URL = "https://platform.claude.com/settings/keys"
+BILLING_URL = "https://platform.claude.com/settings/billing"
+
+
+def stop_word(msg: Any) -> str:
+    """Why a turn failed, for "✗ Stopped (…)": the engine reports API errors with subtype "success"."""
+    return T("API error", "error API") if msg.subtype == "success" else str(msg.subtype)
+
+
+def api_error_hint(text: str, kind: str = "") -> str:
+    """Petunjuk untuk error API yang penyebabnya jelas dan bisa diatasi user; "" kalau tidak ada. kind: the engine's name
+    for the error (AssistantMessage.error)."""
     low = (text or "").lower()
+    code = re.search(r"api error: (\d{3})\b", low)
+    status = code[1] if code else ""
+    if kind == "billing_error" or "credit balance is too low" in low:
+        return T(f"Your Anthropic account has no credit left. Add credit at {BILLING_URL} and send the message again.",
+                 f"Saldo akun Anthropic-mu habis. Isi saldo di {BILLING_URL}, lalu kirim lagi pesannya.")
+    if status == "403" or "permission_error" in low:  # before the 401 check: the engine calls both "authentication_failed"
+        return T(f"Your API key isn't allowed to do this. Check its workspace and limits at {KEYS_URL}, or save another key "
+                 f"with: {key_hint()}",
+                 f"API key-mu tidak punya izin untuk ini. Cek workspace dan batasnya di {KEYS_URL}, atau simpan key lain "
+                 f"dengan: {key_hint()}")
+    if kind == "authentication_failed" or status == "401" or "invalid api key" in low or "invalid x-api-key" in low:
+        return T(f"Anthropic didn't accept your API key. Save a working one with: {key_hint()}  then start claude-code-mini "
+                 f"again. Keys: {KEYS_URL}",
+                 f"API key-mu ditolak Anthropic. Simpan key yang masih berlaku dengan: {key_hint()}  lalu buka lagi "
+                 f"claude-code-mini. Daftar key: {KEYS_URL}")
+    if kind == "model_not_found" or ("model" in low and (status == "404" or "not_found_error" in low)) \
+            or "issue with the selected model" in low:
+        return T("This model doesn't exist or your API key can't use it. Pick another one with /model (e.g. /model sonnet), "
+                 "or start with --model sonnet.",
+                 "Model ini tidak ada atau tidak bisa dipakai API key-mu. Pilih yang lain dengan /model (mis. /model sonnet), "
+                 "atau mulai dengan --model sonnet.")
+    if re.search(r"unable to connect|connection error|econnrefused|enotfound|etimedout|econnreset|fetch failed", low):
+        return T("Couldn't reach api.anthropic.com. Check your internet connection or proxy; claude-code-mini --doctor "
+                 "tests the connection.",
+                 "Tidak bisa menghubungi api.anthropic.com. Cek koneksi internet atau proxy; claude-code-mini --doctor "
+                 "menguji koneksinya.")
     if "retention" in low:  # Opus 5.6 / Fable 5.x: ditolak untuk organisasi dengan zero data retention
         return T("This model needs 30-day data retention, which your organization has switched off. "
                  "Use the previous version: /model opus 5.5",

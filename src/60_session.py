@@ -8,6 +8,7 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
             signal.signal(signal.SIGINT, signal.default_int_handler)
     client = ClaudeSDKClient(options=build_options(ui, resume_id, continue_last))
     reader: asyncio.Future | None = None
+    watch: asyncio.Future | None = None
     try:
         try:
             await client.connect()
@@ -27,7 +28,9 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
         LOG.info("mesin tersambung%s", f" (lanjut percakapan {resume_id})" if resume_id else
                  " (lanjut percakapan terakhir)" if continue_last else "")
         ui.attach(client)
+        ui.was_connected = True  # type: ignore[attr-defined]
         reader = asyncio.ensure_future(pump(client, ui))
+        watch = asyncio.ensure_future(budget_watch(ui))  # /budget limits also hold in the middle of a turn
         await load_commands(client, ui)
 
         # Goal (/goal) hidup di proses Claude Code: dipulihkan saat --resume/-c dan saat sambung ulang
@@ -71,11 +74,12 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
             over = budget_over()
             if over:  # daily / monthly limit (/budget): unattended runs stop here too
                 console.print(f"[red]✗ {rich_escape(over)}[/]")
-                ui.exit_code = 1
+                ui.exit_code, ui.budget_reason = 1, over
                 return "exit"
             await run_turn(client, ui, to_send, raw)
             await print_limit_retry(client, ui)
             main_result, main_interrupted = ui.last_result, ui.interrupted  # dicek ulang di bawah untuk exit code
+            over_budget = bool(ui.budget_stop)
             await goal_after_turn(client, ui)
             await wait_background(ui)
             if (ui.goal and not ui.goal.paused and not ui.cli_busy and ui.last_result is not None
@@ -91,7 +95,7 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
             elif ui.goal_refused or ui.goal_failed:  # ditolak / dihapus setelah error: jangan terlihat seperti sukses
                 ui.exit_code = 3
             elif main_interrupted:  # Ctrl+C = 130; izin yang tak bisa ditanyakan (tanpa terminal) = gagal biasa
-                ui.exit_code = 1 if ui.perm_unanswerable else 130
+                ui.exit_code = 1 if ui.perm_unanswerable or over_budget else 130
             elif main_result is not None and (main_result.is_error or main_result.subtype != "success"):
                 ui.exit_code = 1  # error / budget habis: jangan terlihat sukses di script & CI
             elif ui.pump_error is not None:  # mesin Claude mati saat menunggu tugas background
@@ -232,10 +236,11 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
         ui.prompt.stop()
         ui.spin_stop()
         ui.keys.stop()
-        if reader is not None:
-            reader.cancel()
-            with contextlib.suppress(BaseException):
-                await reader
+        for job in (watch, reader):
+            if job is not None:
+                job.cancel()
+                with contextlib.suppress(BaseException):
+                    await job
         n = len(ui.running_bg())
         if n:
             console.print(T(f"[dim]⏹ {n} background tasks stopped because the Claude process closed.[/]",

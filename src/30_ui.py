@@ -55,6 +55,10 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         self.catchup_seen: dict[str, float] = {}  # /catchup: when each other GUI conversation was last reported
         self.catchup_since = time.monotonic()  # /catchup: background tasks that finished after this
         self.last_activity = 0.0  # time.time() of the last finished turn (/catchup in other conversations)
+        self.was_connected = False  # a Claude process has run in this conversation (GuiApp.stops_everything)
+        self.stuck, self.stuck_n = "", 0  # GUI: why this conversation stopped, until it is reopened (GuiApp.slot_stuck)
+        self.budget_reason = ""  # a /budget limit stopped or refused work in this run (--output-format json)
+        self.budget_step = asyncio.Event()  # Claude finished a step: look at the cost now (budget_watch)
         self.begin_turn(None)
         self.reset()
         self.attach(None)
@@ -107,6 +111,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         """Mulai percakapan baru dari nol (awal script, /clear, /resume)."""
         self.tool_names: dict[str, str] = {}
         self.cost_base = 0.0  # biaya dari proses sebelumnya (sebelum auto-recovery / /resume)
+        self.cost_live = 0.0  # what the running turn has cost so far (budget_watch); part of cost_proc once it ends
         self.cost_proc = 0.0  # pengeluaran proses yang sedang jalan (total_cost_usd - cost_offset, kumulatif)
         self.header_shown = False
         self.session_id: str | None = None
@@ -127,7 +132,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
     def on_reconnect(self) -> None:
         """Proses baru setelah error (atau CLI me-reset hitungannya): biaya proses lama disimpan, hitungan baru dari 0."""
         self.cost_base += self.cost_proc
-        self.cost_proc = 0.0
+        self.cost_proc = self.cost_live = 0.0
         self.cost_offset = 0.0
         self.cost_seen = False
 
@@ -173,6 +178,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         self.printed_text = False
         self.checkpoint_label = label
         self.interrupted = False
+        self.budget_stop = ""  # this turn was stopped because a /budget limit is used up: the explanation
         self.stopping = False  # Esc / Ctrl+C sudah ditekan untuk giliran ini
         self.waiting_bg = False
         self.turn_checks = 0  # cek goal (penolakan pemeriksa) di giliran ini
@@ -401,6 +407,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         cur = self.args.mode
         new = MODE_CYCLE[(MODE_CYCLE.index(cur) + 1) % len(MODE_CYCLE)] if cur in MODE_CYCLE else "default"
         self.args.mode = new
+        remember_choice(self, "mode", new)
         if self.client:
             asyncio.ensure_future(self._call(self.client.set_permission_mode(new)))
 
@@ -487,6 +494,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
                         err = rich_escape(clip(oneline(str(e) or type(e).__name__), 300))
                         self.note(T(f"[red]✗ /mode failed: {err}[/]", f"[red]✗ /mode gagal: {err}[/]"))
                         return
+                    remember_choice(self, "mode", arg)
                     self.note(T(f"[green]✓ Permission mode changed to {arg}[/]", f"[green]✓ Mode izin diganti ke {arg}[/]"))  # baru setelah mesin menerimanya
 
                 if client is not None:
@@ -764,6 +772,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         self.auto_start = time.monotonic()
         self.auto_header = not self.goal_late  # jawaban /goal yang terlambat bukan giliran baru
         self.auto_interrupted = False
+        self.budget_stop = ""
         self.printed_text = False
         self.turn_checks = 0
         self.turn_capped = False
@@ -800,6 +809,8 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
 
     async def dispatch(self, msg: Any) -> None:
         self.classify(msg)
+        if isinstance(msg, AssistantMessage):
+            self.budget_step.set()
         if self.prompt.active():  # user sedang di prompt: cetak di atas prompt tanpa merusak ketikan
             with console.capture() as cap:
                 self.safe_render(msg)
@@ -887,7 +898,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
                 self.cost_offset = total
         spent = max(total - self.cost_offset, 0.0)
         turn_cost = max(spent - self.cost_proc, 0.0)
-        self.cost_proc = max(spent, self.cost_proc)
+        self.cost_proc, self.cost_live = max(spent, self.cost_proc), 0.0
         usage_now = self.turn_usage(msg.usage)
         log_cost(turn_cost, self.args.model, self.repo, usage_now)
         tokens_in = add_turn_tokens(self, usage_now)
@@ -895,6 +906,8 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         if msg.num_turns:
             self.last_activity = time.time()
         budget_after_turn(self)
+        if self.budget_stop:
+            self.budget_stop = budget_over() or self.budget_stop  # with what the turn cost in the end
         LOG.info("giliran selesai: %s · %s langkah · %.1f dtk · $%.4f · model %s", msg.subtype, msg.num_turns,
                  (msg.duration_ms or 0) / 1000, turn_cost, self.args.model)
 
@@ -927,10 +940,15 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             if local:
                 self.auto_interrupted = False
                 return
-            if self.auto_interrupted:
+            if self.budget_stop:
+                self.auto_failed = True
+                head = T("[red]✗ Auto-response stopped: spending limit used up[/]",
+                         "[red]✗ Respons otomatis dihentikan: batas biaya habis[/]")
+            elif self.auto_interrupted:
                 head = T("[yellow]⏹ Auto-response interrupted[/]", "[yellow]⏹ Respons otomatis dihentikan[/]")
             elif msg.is_error or msg.subtype != "success":
-                head = T(f"[red]✗ Auto-response stopped ({msg.subtype})[/]", f"[red]✗ Respons otomatis berhenti ({msg.subtype})[/]")
+                why = stop_word(msg)
+                head = T(f"[red]✗ Auto-response stopped ({why})[/]", f"[red]✗ Respons otomatis berhenti ({why})[/]")
                 self.auto_failed = True
                 self.note_limit(msg)
             else:
@@ -938,8 +956,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             console.print(f"{head}[dim]  ·  {stats}[/]")
             if g:  # tidak bisa tanya Claude Code dari sini (jalur pembaca pesan) -> simpulkan dari alurnya
                 if self.auto_interrupted or msg.is_error or msg.subtype != "success":
-                    g.paused, g.pause_cause = True, (T("stopped by user", "dihentikan user") if self.auto_interrupted
-                                                     else "error")
+                    g.paused, g.pause_cause = True, (stop_cause(self) if self.auto_interrupted else "error")
                     if not self.auto_interrupted:
                         self.goal_auto_err = msg.subtype  # Claude Code mungkin menghapus goal-nya -> dicek sebelum prompt berikutnya
                     console.print(T(f"[yellow]⏸ Goal paused · {g.pause_cause} · send a message to continue, "
@@ -961,6 +978,8 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         if self.interrupted and self.perm_unanswerable:
             console.print(T("[yellow]⏹ Turn stopped: a permission couldn't be asked (no terminal)[/]",
                             "[yellow]⏹ Giliran dihentikan: ada izin yang tidak bisa ditanyakan (tanpa terminal)[/]"), end="")
+        elif self.budget_stop:
+            console.print(f"[red]✗ {T('Stopped:', 'Berhenti:')} {rich_escape(self.budget_stop)}[/]")
         elif self.interrupted and self.sent_pending:  # pesan susulan menunggu: Claude Code lanjut ke pesan itu
             console.print(T("[yellow]⏹ Interrupted by user[/] [dim]· moving on to the follow-up message[/]",
                             "[yellow]⏹ Dihentikan oleh user[/] [dim]· lanjut ke pesan susulan[/]"), end="")
@@ -972,11 +991,12 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
                             f"[red]✗ Berhenti: batas budget ${self.args.budget} tercapai.[/]"))
         elif msg.is_error or msg.subtype != "success":
             limited = self.note_limit(msg)
-            console.print(T(f"[red]✗ Stopped ({'hit a usage limit' if limited else msg.subtype})[/]",
-                            f"[red]✗ Berhenti ({'kena limit' if limited else msg.subtype})[/]"))
+            console.print(T(f"[red]✗ Stopped ({'hit a usage limit' if limited else stop_word(msg)})[/]",
+                            f"[red]✗ Berhenti ({'kena limit' if limited else stop_word(msg)})[/]"))
             if msg.result and not (self.api_error and msg.result.strip() == self.api_error[1].strip()):
                 console.print(f"[red]{rich_escape(clip(msg.result, 500))}[/]")
-            hint = api_error_hint(f"{msg.result or ''}\n{(self.api_error or ('', ''))[1]}")
+            kind, text = self.api_error or ("", "")
+            hint = "" if limited else api_error_hint(f"{msg.result or ''}\n{text}", kind)
             if hint:
                 console.print(f"[yellow]→ {rich_escape(hint)}[/]")
         elif g and self.turn_capped:

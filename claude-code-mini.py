@@ -939,7 +939,7 @@ def setup() -> None:
 
 # Versi rilis (GitHub Releases, tag vX.Y.Z, CHANGELOG.md). Dinaikkan saat rilis; workflow release memastikan tag dan
 # angka ini sama. --update tetap membandingkan isi file (sha), jadi perbaikan di main juga sampai ke user.
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 GITHUB_REPO = "imransetiadi/claude-code-mini"
 UPDATE_FILE = DATA_DIR / "update-check.json"
 
@@ -2354,7 +2354,7 @@ console = Console(highlight=False)
 
 # Log internal SDK disembunyikan; error-nya ditampilkan sendiri dengan pesan yang lebih jelas.
 logging.getLogger("claude_agent_sdk").setLevel(logging.CRITICAL)
-# Sengaja: tool baca-saja (AUTO_TOOLS) memang tidak perlu lewat can_use_tool.
+# Sengaja: yang ada di AUTO_TOOLS memang tidak perlu lewat can_use_tool.
 warnings.filterwarnings("ignore", message="can_use_tool will not be invoked")
 
 # Pesan stderr CLI yang cuma bikin berisik (bukan error).
@@ -2368,6 +2368,7 @@ def on_cli_stderr(line: str) -> None:
         console.print(Text(line, style="dim"))
 
 DEFAULT_MODEL = "claude-opus-5-6"
+DEFAULT_MODE = "acceptEdits"
 MODEL_ALIASES = {
     "opus": "claude-opus-5-6",
     "sonnet": "claude-sonnet-5-6",
@@ -2526,9 +2527,20 @@ def _texts_modes() -> None:
 
 EFFORT_DEFAULT_WORDS = ("auto", "bawaan", "default", "reset")
 
-# Tool yang aman (cuma baca / catatan) -> langsung jalan tanpa tanya.
-# Edit file otomatis diizinkan oleh mode "acceptEdits". Sisanya (Bash, dll) ditanya dulu.
-AUTO_TOOLS = ["Read", "Glob", "Grep", "TodoWrite", "WebSearch", "WebFetch"]
+# What runs without asking: notes, web search, and reading inside the project folder ("./**" = the working folder).
+# Reading anywhere else (~/.ssh, the saved API key, another project) and opening a web page asks first, as in Claude Code
+# itself: text in a file or on a web page could otherwise get Claude to read a secret and send it out in a URL.
+# Glob and Grep have to stay in this list in some form: the engine leaves them out of the session otherwise.
+# File edits are allowed by the "acceptEdits" mode; everything else (Bash, ...) asks.
+READ_RULES = ["Read(./**)", "Glob(./**)", "Grep(./**)"]
+AUTO_TOOLS = ["TodoWrite", "WebSearch", *READ_RULES]
+
+
+def auto_tools_text() -> str:
+    """AUTO_TOOLS for people (/allow)."""
+    return T("reading and searching files in the project folder, web search, todo notes",
+             "membaca dan mencari file di folder proyek, pencarian web, catatan todo")
+
 
 BELL_AFTER = 30.0  # detik: bunyi bel terminal kalau Claude selesai / bertanya setelah bekerja selama ini
 # Tool yang tidak boleh dipakai Claude di sini (kosong: AskUserQuestion dijawab lewat panel pertanyaan).
@@ -2757,6 +2769,10 @@ def _texts_busy() -> None:
 
 class WrongAuthSource(Exception):
     """Dilempar kalau ternyata yang dipakai bukan ANTHROPIC_API_KEY (mis. login subscription)."""
+
+
+class GaveUp(Exception):
+    """The Claude process of one conversation kept stopping (GUI: only that conversation stops, see GuiApp.slot_stuck)."""
 
 
 class StartFailed(Exception):
@@ -3108,6 +3124,33 @@ def save_pref(key: str, value: Any) -> None:
     with contextlib.suppress(OSError):
         PREFS_FILE.parent.mkdir(parents=True, exist_ok=True)
         PREFS_FILE.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+# "dontAsk" and "plan" belong to one task, and no-permission mode must be asked for every time: these aren't remembered.
+REMEMBERED_MODES = ("default", "acceptEdits", "auto")
+
+
+def remember_choice(ui: Any, key: str, value: str) -> None:
+    """The model, permission mode or effort the user just picked also applies to the next start (start_choices)."""
+    if getattr(ui.args, "print", None) is not None or (key == "mode" and value not in REMEMBERED_MODES):
+        return
+    if load_prefs().get(key) != value:
+        save_pref(key, value)
+
+
+def start_choices(args: argparse.Namespace) -> None:
+    """--model, --mode and --effort when they weren't given: the last choice from the terminal or the GUI, otherwise the
+    defaults. Scripts (-p, --queue) always get the defaults, so a choice made elsewhere never changes what they do."""
+    prefs = {} if args.print is not None or args.queue else load_prefs()
+    if args.model is None:
+        model = prefs.get("model")
+        args.model = model if isinstance(model, str) and model.strip() else DEFAULT_MODEL
+    if args.mode is None:
+        args.mode = prefs.get("mode") if prefs.get("mode") in REMEMBERED_MODES else DEFAULT_MODE
+    if args.effort is None and prefs.get("effort") in EFFORTS:
+        args.effort = prefs["effort"]
+    elif args.effort in EFFORT_DEFAULT_WORDS:
+        args.effort = None
 
 
 def limit_mode_default(cli: str | None = None) -> str:
@@ -5342,6 +5385,10 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         self.catchup_seen: dict[str, float] = {}  # /catchup: when each other GUI conversation was last reported
         self.catchup_since = time.monotonic()  # /catchup: background tasks that finished after this
         self.last_activity = 0.0  # time.time() of the last finished turn (/catchup in other conversations)
+        self.was_connected = False  # a Claude process has run in this conversation (GuiApp.stops_everything)
+        self.stuck, self.stuck_n = "", 0  # GUI: why this conversation stopped, until it is reopened (GuiApp.slot_stuck)
+        self.budget_reason = ""  # a /budget limit stopped or refused work in this run (--output-format json)
+        self.budget_step = asyncio.Event()  # Claude finished a step: look at the cost now (budget_watch)
         self.begin_turn(None)
         self.reset()
         self.attach(None)
@@ -5394,6 +5441,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         """Mulai percakapan baru dari nol (awal script, /clear, /resume)."""
         self.tool_names: dict[str, str] = {}
         self.cost_base = 0.0  # biaya dari proses sebelumnya (sebelum auto-recovery / /resume)
+        self.cost_live = 0.0  # what the running turn has cost so far (budget_watch); part of cost_proc once it ends
         self.cost_proc = 0.0  # pengeluaran proses yang sedang jalan (total_cost_usd - cost_offset, kumulatif)
         self.header_shown = False
         self.session_id: str | None = None
@@ -5414,7 +5462,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
     def on_reconnect(self) -> None:
         """Proses baru setelah error (atau CLI me-reset hitungannya): biaya proses lama disimpan, hitungan baru dari 0."""
         self.cost_base += self.cost_proc
-        self.cost_proc = 0.0
+        self.cost_proc = self.cost_live = 0.0
         self.cost_offset = 0.0
         self.cost_seen = False
 
@@ -5460,6 +5508,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         self.printed_text = False
         self.checkpoint_label = label
         self.interrupted = False
+        self.budget_stop = ""  # this turn was stopped because a /budget limit is used up: the explanation
         self.stopping = False  # Esc / Ctrl+C sudah ditekan untuk giliran ini
         self.waiting_bg = False
         self.turn_checks = 0  # cek goal (penolakan pemeriksa) di giliran ini
@@ -5688,6 +5737,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         cur = self.args.mode
         new = MODE_CYCLE[(MODE_CYCLE.index(cur) + 1) % len(MODE_CYCLE)] if cur in MODE_CYCLE else "default"
         self.args.mode = new
+        remember_choice(self, "mode", new)
         if self.client:
             asyncio.ensure_future(self._call(self.client.set_permission_mode(new)))
 
@@ -5774,6 +5824,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
                         err = rich_escape(clip(oneline(str(e) or type(e).__name__), 300))
                         self.note(T(f"[red]✗ /mode failed: {err}[/]", f"[red]✗ /mode gagal: {err}[/]"))
                         return
+                    remember_choice(self, "mode", arg)
                     self.note(T(f"[green]✓ Permission mode changed to {arg}[/]", f"[green]✓ Mode izin diganti ke {arg}[/]"))  # baru setelah mesin menerimanya
 
                 if client is not None:
@@ -6051,6 +6102,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         self.auto_start = time.monotonic()
         self.auto_header = not self.goal_late  # jawaban /goal yang terlambat bukan giliran baru
         self.auto_interrupted = False
+        self.budget_stop = ""
         self.printed_text = False
         self.turn_checks = 0
         self.turn_capped = False
@@ -6087,6 +6139,8 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
 
     async def dispatch(self, msg: Any) -> None:
         self.classify(msg)
+        if isinstance(msg, AssistantMessage):
+            self.budget_step.set()
         if self.prompt.active():  # user sedang di prompt: cetak di atas prompt tanpa merusak ketikan
             with console.capture() as cap:
                 self.safe_render(msg)
@@ -6174,7 +6228,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
                 self.cost_offset = total
         spent = max(total - self.cost_offset, 0.0)
         turn_cost = max(spent - self.cost_proc, 0.0)
-        self.cost_proc = max(spent, self.cost_proc)
+        self.cost_proc, self.cost_live = max(spent, self.cost_proc), 0.0
         usage_now = self.turn_usage(msg.usage)
         log_cost(turn_cost, self.args.model, self.repo, usage_now)
         tokens_in = add_turn_tokens(self, usage_now)
@@ -6182,6 +6236,8 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         if msg.num_turns:
             self.last_activity = time.time()
         budget_after_turn(self)
+        if self.budget_stop:
+            self.budget_stop = budget_over() or self.budget_stop  # with what the turn cost in the end
         LOG.info("giliran selesai: %s · %s langkah · %.1f dtk · $%.4f · model %s", msg.subtype, msg.num_turns,
                  (msg.duration_ms or 0) / 1000, turn_cost, self.args.model)
 
@@ -6214,10 +6270,15 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             if local:
                 self.auto_interrupted = False
                 return
-            if self.auto_interrupted:
+            if self.budget_stop:
+                self.auto_failed = True
+                head = T("[red]✗ Auto-response stopped: spending limit used up[/]",
+                         "[red]✗ Respons otomatis dihentikan: batas biaya habis[/]")
+            elif self.auto_interrupted:
                 head = T("[yellow]⏹ Auto-response interrupted[/]", "[yellow]⏹ Respons otomatis dihentikan[/]")
             elif msg.is_error or msg.subtype != "success":
-                head = T(f"[red]✗ Auto-response stopped ({msg.subtype})[/]", f"[red]✗ Respons otomatis berhenti ({msg.subtype})[/]")
+                why = stop_word(msg)
+                head = T(f"[red]✗ Auto-response stopped ({why})[/]", f"[red]✗ Respons otomatis berhenti ({why})[/]")
                 self.auto_failed = True
                 self.note_limit(msg)
             else:
@@ -6225,8 +6286,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             console.print(f"{head}[dim]  ·  {stats}[/]")
             if g:  # tidak bisa tanya Claude Code dari sini (jalur pembaca pesan) -> simpulkan dari alurnya
                 if self.auto_interrupted or msg.is_error or msg.subtype != "success":
-                    g.paused, g.pause_cause = True, (T("stopped by user", "dihentikan user") if self.auto_interrupted
-                                                     else "error")
+                    g.paused, g.pause_cause = True, (stop_cause(self) if self.auto_interrupted else "error")
                     if not self.auto_interrupted:
                         self.goal_auto_err = msg.subtype  # Claude Code mungkin menghapus goal-nya -> dicek sebelum prompt berikutnya
                     console.print(T(f"[yellow]⏸ Goal paused · {g.pause_cause} · send a message to continue, "
@@ -6248,6 +6308,8 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         if self.interrupted and self.perm_unanswerable:
             console.print(T("[yellow]⏹ Turn stopped: a permission couldn't be asked (no terminal)[/]",
                             "[yellow]⏹ Giliran dihentikan: ada izin yang tidak bisa ditanyakan (tanpa terminal)[/]"), end="")
+        elif self.budget_stop:
+            console.print(f"[red]✗ {T('Stopped:', 'Berhenti:')} {rich_escape(self.budget_stop)}[/]")
         elif self.interrupted and self.sent_pending:  # pesan susulan menunggu: Claude Code lanjut ke pesan itu
             console.print(T("[yellow]⏹ Interrupted by user[/] [dim]· moving on to the follow-up message[/]",
                             "[yellow]⏹ Dihentikan oleh user[/] [dim]· lanjut ke pesan susulan[/]"), end="")
@@ -6259,11 +6321,12 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
                             f"[red]✗ Berhenti: batas budget ${self.args.budget} tercapai.[/]"))
         elif msg.is_error or msg.subtype != "success":
             limited = self.note_limit(msg)
-            console.print(T(f"[red]✗ Stopped ({'hit a usage limit' if limited else msg.subtype})[/]",
-                            f"[red]✗ Berhenti ({'kena limit' if limited else msg.subtype})[/]"))
+            console.print(T(f"[red]✗ Stopped ({'hit a usage limit' if limited else stop_word(msg)})[/]",
+                            f"[red]✗ Berhenti ({'kena limit' if limited else stop_word(msg)})[/]"))
             if msg.result and not (self.api_error and msg.result.strip() == self.api_error[1].strip()):
                 console.print(f"[red]{rich_escape(clip(msg.result, 500))}[/]")
-            hint = api_error_hint(f"{msg.result or ''}\n{(self.api_error or ('', ''))[1]}")
+            kind, text = self.api_error or ("", "")
+            hint = "" if limited else api_error_hint(f"{msg.result or ''}\n{text}", kind)
             if hint:
                 console.print(f"[yellow]→ {rich_escape(hint)}[/]")
         elif g and self.turn_capped:
@@ -6933,10 +6996,10 @@ async def goal_after_turn(client: ClaudeSDKClient, ui: UI) -> None:
             await goal_check(client, ui, "after_turn")
         return
     if ui.interrupted or res.terminal_reason in ("aborted_streaming", "aborted_tools"):
-        g.paused, g.pause_cause = True, T("stopped by user", "dihentikan user")  # Esc / Ctrl+C: goal tetap aktif di Claude Code
-        await ui.say(T("[yellow]⏸ Goal paused · stopped by user · send a message to continue, /goal clear to "
+        g.paused, g.pause_cause = True, stop_cause(ui)  # Esc / Ctrl+C / batas biaya: goal tetap aktif di Claude Code
+        await ui.say(T(f"[yellow]⏸ Goal paused · {g.pause_cause} · send a message to continue, /goal clear to "
                        "cancel[/]",
-                       "[yellow]⏸ Goal dijeda · dihentikan user · kirim pesan untuk melanjutkan, /goal clear untuk "
+                       f"[yellow]⏸ Goal dijeda · {g.pause_cause} · kirim pesan untuk melanjutkan, /goal clear untuk "
                        "membatalkan[/]"))
         return
     if ui.turn_capped or ui.running_bg():
@@ -7338,9 +7401,11 @@ def period_word(period: str) -> str:
     return T("today", "hari ini") if period == "day" else T("this month", "bulan ini")
 
 
-def budget_over(now: float | None = None) -> str:
-    """Pesan penolakan kalau salah satu batas sudah habis, "" kalau belum."""
+def budget_over(now: float | None = None, running: float = 0.0) -> str:
+    """Pesan penolakan kalau salah satu batas sudah habis, "" kalau belum. running: cost of turns that are still
+    running, which isn't in the log yet."""
     for st in budget_status(now):
+        st["spent"] += running
         if st["spent"] >= st["cap"]:
             when = T("tomorrow", "besok") if st["period"] == "day" else T("next month", "bulan depan")
             return T(f"The ${st['cap']:g} limit for {period_word(st['period'])} is used up (spent ${st['spent']:.2f}). "
@@ -7350,6 +7415,66 @@ def budget_over(now: float | None = None) -> str:
                      f"Batas ini mulai lagi {when}; naikkan dengan /budget {st['period']} <jumlah> atau matikan dengan "
                      f"/budget {st['period']} off.")
     return ""
+
+
+BUDGET_CHECK_EVERY = 3.0  # seconds between looks at the running cost when no step finishes in between
+
+
+def stop_cause(ui: Any) -> str:
+    """Why a goal is paused after its turn was stopped."""
+    return T("spending limit", "batas biaya") if ui.budget_stop else T("stopped by user", "dihentikan user")
+
+
+async def running_cost(ui: Any) -> float:
+    """What Claude has spent since the last finished turn, sub-agents included. The engine keeps count while it works
+    ("get_usage", a local request without an API call; the SDK has no method for it yet)."""
+    query = getattr(ui.client, "_query", None)
+    if query is None or not hasattr(query, "_send_control_request"):
+        return 0.0
+    r = await asyncio.wait_for(query._send_control_request({"subtype": "get_usage"}), 10)
+    return max(float(r["session"]["total_cost_usd"]) - ui.cost_offset - ui.cost_proc, 0.0)
+
+
+async def budget_watch(ui: Any) -> None:
+    """The daily and monthly limits (/budget) and the GUI's shared --budget, while Claude is working: a turn can take
+    hundreds of steps (/goal), so the cost is checked after every step and the turn stops once a limit is used up."""
+    failed, stopped = 0, set()  # stopped: background agents already told to stop
+    ui.budget_step = asyncio.Event()  # belongs to this event loop
+    while failed < 3:  # an engine without this request: the limits are then checked between turns only
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(ui.budget_step.wait(), BUDGET_CHECK_EVERY)
+        ui.budget_step.clear()
+        agents = [t for t in ui.running_bg() if t.kind == "agent" and t.id not in stopped]  # shell commands cost nothing
+        app = getattr(ui, "app", None)
+        checking = ui.fg_active and ui.quiet_turn  # a local /goal status check
+        if not (ui.cli_busy or agents) or checking or not (budget_caps() or (app is not None and app.args.budget)):
+            continue
+        try:
+            ui.cost_live = await running_cost(ui)
+            failed = 0
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            failed += 1
+            LOG.warning("biaya berjalan tidak terbaca: %s: %s", type(e).__name__, e)
+            continue
+        live = ui.cost_live if app is None else sum(sl.ui.cost_live for sl in app.slots.values())
+        over = budget_over(running=live)
+        if not over:
+            continue
+        ui.budget_reason = over
+        if agents:
+            stopped.update(t.id for t in agents)
+            await ui.say(T(f"[red]✗ Background agents stopped:[/] {rich_escape(over)}",
+                           f"[red]✗ Agent background dihentikan:[/] {rich_escape(over)}"))
+            await stop_bg(ui.client, ui, agents)
+        if ui.cli_busy and not ui.budget_stop:
+            LOG.info("batas biaya habis di tengah giliran: dihentikan")
+            ui.budget_stop = over
+            if ui.fg_active:
+                ui.interrupt_turn()
+            else:
+                ui.interrupt_auto()
 
 
 def budget_after_turn(ui: Any) -> None:
@@ -7367,7 +7492,8 @@ def budget_after_turn(ui: Any) -> None:
                          "New messages are refused until it resets or you change it with /budget.",
                          f"Batas ${st['cap']:g} untuk {period_word(st['period'])} sudah habis (${st['spent']:.2f}). "
                          "Pesan baru ditolak sampai batasnya mulai lagi atau kamu ubah dengan /budget.")
-                console.print(f"[red]✗ {text}[/]")
+                if not ui.budget_stop:  # the turn was stopped for this: its last line says so
+                    console.print(f"[red]✗ {text}[/]")
             else:
                 text = T(f"{st['pct']:.0f}% of the ${st['cap']:g} limit for {period_word(st['period'])} is used "
                          f"(${st['spent']:.2f}).",
@@ -9233,12 +9359,14 @@ async def apply_flags(client: Any, ui: UI, **changes: Any) -> None:
 async def set_effort(client: Any, ui: UI, level: str) -> bool:
     """Ganti effort di tengah sesi (berlaku mulai permintaan berikutnya). level "" = bawaan model."""
     try:
-        await apply_flags(client, ui, effortLevel=level or None)
+        if client is not None:  # GUI, conversation asleep or stopped: the next process starts with it
+            await apply_flags(client, ui, effortLevel=level or None)
     except Exception as e:
         console.print(T(f"[red]✗ Couldn't change effort: {rich_escape(str(e) or type(e).__name__)}[/]",
                         f"[red]✗ Gagal mengganti effort: {rich_escape(str(e) or type(e).__name__)}[/]"))
         return False
     ui.args.effort = level or None
+    remember_choice(ui, "effort", level)
     console.print(T(f"[green]✓ Effort set to {level or 'model default'}[/] [dim](from the next request)[/]",
                     f"[green]✓ Effort diganti ke {level or 'bawaan model'}[/] [dim](mulai permintaan berikutnya)[/]"))
     return True
@@ -9536,6 +9664,7 @@ async def cmd_model(client: Any, ui: UI, arg: str) -> Any:
     model, alias = resolve_model(arg)
     await client.set_model(model)
     args.model, args.model_alias = model, alias
+    remember_choice(ui, "model", alias or model)
     console.print(T(f"[green]✓ Model set to {model}[/]", f"[green]✓ Model diganti ke {model}[/]")
                   + (f" [dim]· {rich_escape(model_label(model))}[/]" if model_label(model) else ""))
 
@@ -9573,6 +9702,7 @@ async def cmd_mode(client: Any, ui: UI, arg: str) -> Any:
         return
     await client.set_permission_mode(arg)
     ui.args.mode = arg
+    remember_choice(ui, "mode", arg)
     console.print(T(f"[green]✓ Permission mode set to {arg}[/]", f"[green]✓ Mode izin diganti ke {arg}[/]"))
 
 
@@ -9598,7 +9728,7 @@ async def cmd_allow(client: Any, ui: UI, arg: str) -> Any:
         console.print(T("[green]✓ Session permissions cleared[/] [dim](rules in .claude/settings*.json are unchanged)[/]",
                         "[green]✓ Izin sesi dihapus[/] [dim](aturan di .claude/settings*.json tidak diubah)[/]"))
         return
-    console.print(T(f"[bold]Automatic:[/] {', '.join(AUTO_TOOLS)}", f"[bold]Otomatis:[/] {', '.join(AUTO_TOOLS)}"))
+    console.print(T(f"[bold]Automatic:[/] {auto_tools_text()}", f"[bold]Otomatis:[/] {auto_tools_text()}"))
     console.print(T(f"[bold]Session permissions:[/] {', '.join(sorted(ui.session_allow)) or '(none yet)'}",
                     f"[bold]Izin sesi:[/] {', '.join(sorted(ui.session_allow)) or '(belum ada)'}"))
     rules = settings_rules(ui.repo)
@@ -9815,6 +9945,16 @@ async def load_models(client: Any, ui: UI, models: Any) -> None:
         ui.models_changed()
 
 
+def readable_dirs(ui: UI) -> list[str]:
+    """Folders outside the project that Claude may read without asking: attachments (GUI, or an image pasted in the
+    terminal) and /add-dir, which stays in force after a reconnect."""
+    dirs = []
+    with contextlib.suppress(OSError):
+        UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+        dirs.append(str(UPLOAD_DIR))
+    return [*dirs, *ui.extra_dirs]
+
+
 def build_options(ui: UI, resume_id: str | None = None, continue_last: bool = False) -> ClaudeAgentOptions:
     a = ui.args
     kwargs: dict[str, Any] = dict(
@@ -9833,10 +9973,7 @@ def build_options(ui: UI, resume_id: str | None = None, continue_last: bool = Fa
         extra_args={"replay-user-messages": None},
         stderr=on_cli_stderr,
     )
-    with contextlib.suppress(OSError):
-        UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-        kwargs["add_dirs"] = [str(UPLOAD_DIR)]  # lampiran (GUI, atau gambar yang ditempel di terminal) boleh dibaca Claude
-    kwargs["add_dirs"] = [*kwargs.get("add_dirs", []), *ui.extra_dirs]  # /add-dir tetap berlaku saat menyambung ulang
+    kwargs["add_dirs"] = readable_dirs(ui)
     if getattr(ui, "gui", False):
         kwargs["include_partial_messages"] = True  # jawaban mengalir di browser saat ditulis
     if a.effort:
@@ -9876,9 +10013,45 @@ def explain_error(e: Exception, buffer_mb: int) -> str:
     return f"{text}\n  {hint}" if hint else text
 
 
-def api_error_hint(text: str) -> str:
-    """Petunjuk untuk error API yang penyebabnya jelas dan bisa diatasi user; "" kalau tidak ada."""
+KEYS_URL = "https://platform.claude.com/settings/keys"
+BILLING_URL = "https://platform.claude.com/settings/billing"
+
+
+def stop_word(msg: Any) -> str:
+    """Why a turn failed, for "✗ Stopped (…)": the engine reports API errors with subtype "success"."""
+    return T("API error", "error API") if msg.subtype == "success" else str(msg.subtype)
+
+
+def api_error_hint(text: str, kind: str = "") -> str:
+    """Petunjuk untuk error API yang penyebabnya jelas dan bisa diatasi user; "" kalau tidak ada. kind: the engine's name
+    for the error (AssistantMessage.error)."""
     low = (text or "").lower()
+    code = re.search(r"api error: (\d{3})\b", low)
+    status = code[1] if code else ""
+    if kind == "billing_error" or "credit balance is too low" in low:
+        return T(f"Your Anthropic account has no credit left. Add credit at {BILLING_URL} and send the message again.",
+                 f"Saldo akun Anthropic-mu habis. Isi saldo di {BILLING_URL}, lalu kirim lagi pesannya.")
+    if status == "403" or "permission_error" in low:  # before the 401 check: the engine calls both "authentication_failed"
+        return T(f"Your API key isn't allowed to do this. Check its workspace and limits at {KEYS_URL}, or save another key "
+                 f"with: {key_hint()}",
+                 f"API key-mu tidak punya izin untuk ini. Cek workspace dan batasnya di {KEYS_URL}, atau simpan key lain "
+                 f"dengan: {key_hint()}")
+    if kind == "authentication_failed" or status == "401" or "invalid api key" in low or "invalid x-api-key" in low:
+        return T(f"Anthropic didn't accept your API key. Save a working one with: {key_hint()}  then start claude-code-mini "
+                 f"again. Keys: {KEYS_URL}",
+                 f"API key-mu ditolak Anthropic. Simpan key yang masih berlaku dengan: {key_hint()}  lalu buka lagi "
+                 f"claude-code-mini. Daftar key: {KEYS_URL}")
+    if kind == "model_not_found" or ("model" in low and (status == "404" or "not_found_error" in low)) \
+            or "issue with the selected model" in low:
+        return T("This model doesn't exist or your API key can't use it. Pick another one with /model (e.g. /model sonnet), "
+                 "or start with --model sonnet.",
+                 "Model ini tidak ada atau tidak bisa dipakai API key-mu. Pilih yang lain dengan /model (mis. /model sonnet), "
+                 "atau mulai dengan --model sonnet.")
+    if re.search(r"unable to connect|connection error|econnrefused|enotfound|etimedout|econnreset|fetch failed", low):
+        return T("Couldn't reach api.anthropic.com. Check your internet connection or proxy; claude-code-mini --doctor "
+                 "tests the connection.",
+                 "Tidak bisa menghubungi api.anthropic.com. Cek koneksi internet atau proxy; claude-code-mini --doctor "
+                 "menguji koneksinya.")
     if "retention" in low:  # Opus 5.6 / Fable 5.x: ditolak untuk organisasi dengan zero data retention
         return T("This model needs 30-day data retention, which your organization has switched off. "
                  "Use the previous version: /model opus 5.5",
@@ -11810,11 +11983,13 @@ async def btw_ask(ui: Any, question: str, model: str | None = None, fork: bool =
     """Ask in a separate Claude process that forks the current conversation (so it knows the context) and may only
     read files. The fork is deleted afterwards, so it doesn't show up in the history."""
     async def deny(tool: str, inp: dict[str, Any], ctx: Any) -> Any:
-        return PermissionResultDeny(message=T("Side questions can only read files.", "Pertanyaan sampingan hanya boleh membaca file."))
+        return PermissionResultDeny(message=T("Side questions can only read files in the project folder.",
+                                              "Pertanyaan sampingan hanya boleh membaca file di folder proyek."))
 
     a = ui.args
     kwargs: dict[str, Any] = dict(cwd=str(ui.repo), model=model or a.model, system_prompt={"type": "preset", "preset": "claude_code"},
-                                  setting_sources=setting_sources(a), allowed_tools=["Read", "Glob", "Grep"] if tools else [],
+                                  setting_sources=setting_sources(a), allowed_tools=READ_RULES if tools else [],
+                                  add_dirs=readable_dirs(ui) if tools else [],
                                   disallowed_tools=["Write", "Edit", "MultiEdit", "NotebookEdit", "Bash", "PowerShell",
                                                     "Task", "Agent", *([] if tools else ["Read", "Glob", "Grep", "WebFetch", "WebSearch", "TodoWrite"])],
                                   permission_mode="default", can_use_tool=deny, max_turns=8 if tools else 3, stderr=on_cli_stderr)
@@ -12365,20 +12540,24 @@ async def hibernate_watch(ui: Any) -> None:
             ui.prompt.submit(SLEEP)
 
 
-async def hibernate_wait(ui: Any) -> None:
-    """The process has stopped: wait for the next message (it stays queued and goes to the resumed process)."""
+async def hibernate_wait(ui: Any) -> bool:
+    """The process has stopped: wait for the next message (it stays queued and goes to the resumed process). False
+    when the GUI is closing (Ctrl+C in the terminal) instead."""
     ui.sleeping = True
+    ui.client = None  # model, mode and effort can still be changed: they apply when the conversation wakes up
     box = ui.prompt._box()
     try:
         while True:
             waiting = [await box.get()]
             while not box.empty():
                 waiting.append(box.get_nowait())
+            if any(isinstance(x, EOFError) for x in waiting):
+                return False
             messages = [x for x in waiting if not (x is SLEEP or x is DRAIN or isinstance(x, BaseException))]
             for item in messages:  # back in the queue, in the order they were typed
                 box.put_nowait(item)
             if messages:
-                return
+                return True
     finally:
         ui.sleeping = False
         ui.awake_since = time.time()
@@ -12392,6 +12571,7 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
             signal.signal(signal.SIGINT, signal.default_int_handler)
     client = ClaudeSDKClient(options=build_options(ui, resume_id, continue_last))
     reader: asyncio.Future | None = None
+    watch: asyncio.Future | None = None
     try:
         try:
             await client.connect()
@@ -12411,7 +12591,9 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
         LOG.info("mesin tersambung%s", f" (lanjut percakapan {resume_id})" if resume_id else
                  " (lanjut percakapan terakhir)" if continue_last else "")
         ui.attach(client)
+        ui.was_connected = True  # type: ignore[attr-defined]
         reader = asyncio.ensure_future(pump(client, ui))
+        watch = asyncio.ensure_future(budget_watch(ui))  # /budget limits also hold in the middle of a turn
         await load_commands(client, ui)
 
         # Goal (/goal) hidup di proses Claude Code: dipulihkan saat --resume/-c dan saat sambung ulang
@@ -12455,11 +12637,12 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
             over = budget_over()
             if over:  # daily / monthly limit (/budget): unattended runs stop here too
                 console.print(f"[red]✗ {rich_escape(over)}[/]")
-                ui.exit_code = 1
+                ui.exit_code, ui.budget_reason = 1, over
                 return "exit"
             await run_turn(client, ui, to_send, raw)
             await print_limit_retry(client, ui)
             main_result, main_interrupted = ui.last_result, ui.interrupted  # dicek ulang di bawah untuk exit code
+            over_budget = bool(ui.budget_stop)
             await goal_after_turn(client, ui)
             await wait_background(ui)
             if (ui.goal and not ui.goal.paused and not ui.cli_busy and ui.last_result is not None
@@ -12475,7 +12658,7 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
             elif ui.goal_refused or ui.goal_failed:  # ditolak / dihapus setelah error: jangan terlihat seperti sukses
                 ui.exit_code = 3
             elif main_interrupted:  # Ctrl+C = 130; izin yang tak bisa ditanyakan (tanpa terminal) = gagal biasa
-                ui.exit_code = 1 if ui.perm_unanswerable else 130
+                ui.exit_code = 1 if ui.perm_unanswerable or over_budget else 130
             elif main_result is not None and (main_result.is_error or main_result.subtype != "success"):
                 ui.exit_code = 1  # error / budget habis: jangan terlihat sukses di script & CI
             elif ui.pump_error is not None:  # mesin Claude mati saat menunggu tugas background
@@ -12616,10 +12799,11 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
         ui.prompt.stop()
         ui.spin_stop()
         ui.keys.stop()
-        if reader is not None:
-            reader.cancel()
-            with contextlib.suppress(BaseException):
-                await reader
+        for job in (watch, reader):
+            if job is not None:
+                job.cancel()
+                with contextlib.suppress(BaseException):
+                    await job
         n = len(ui.running_bg())
         if n:
             console.print(T(f"[dim]⏹ {n} background tasks stopped because the Claude process closed.[/]",
@@ -13056,6 +13240,7 @@ body.side-open .side-inner { animation: slidein var(--t-move) both; }
 .rdot { display: inline-block; width: 8px; height: 8px; border-radius: 9999px; margin-right: 8px; vertical-align: 1px; background: var(--faint); }
 .rdot.rd-busy { background: var(--accent); animation: shimmer 1.2s var(--ease) infinite; }
 .rdot.rd-ask { background: var(--warn); }
+.rdot.rd-stuck { background: var(--err); }
 /* jumlah percakapan yang terbuka: lencana kecil di pojok tombol sidebar */
 #sidetoggle { position: relative; }
 #sidetoggle .count { position: absolute; top: -4px; right: -4px; font: 600 12px/16px var(--sans); min-width: 16px; padding: 0 4px; border-radius: 9999px;
@@ -13210,6 +13395,7 @@ pre.log { padding: 0 2px; color: var(--muted); }
 .answer { font: 400 14px/20px var(--sans); color: var(--muted); margin-top: 8px; }
 .banner { background: var(--raised); color: var(--text); border-bottom: 1px solid var(--border2); padding: 8px 16px; font: 500 14px/20px var(--sans); text-align: center; }
 .banner.err { color: var(--err); border-bottom-color: var(--err); }
+.banner button { margin-left: 12px; padding: 4px 12px; }
 #tobottom { position: absolute; right: 24px; bottom: calc(100% + 12px); z-index: 5; width: 40px; height: 40px; padding: 0; border-radius: 9999px;
   display: inline-flex; align-items: center; justify-content: center; background: var(--panel); color: var(--text);
   border-color: var(--border2); box-shadow: var(--shadow); }
@@ -14368,9 +14554,14 @@ function goConversation(cmd, item) {
   sendCmd(cmd).then(r => { if (refusal(r)) { switching(false); loadSessions(); } });  // tidak terkirim: layar tidak dibiarkan meredup
   if (!sideWide()) setSide(false, false);
 }
-function banner(text, kind) {
+function banner(text, kind, action) {  // action: [label, function] adds a button behind the text
   const b = $("banner");
   b.hidden = !text; b.textContent = text || ""; b.className = "banner" + (kind ? " " + kind : "");
+  if (text && action) {
+    const go = mk("button", "", action[0]); go.type = "button";
+    go.onclick = () => { go.disabled = true; action[1](); };
+    b.appendChild(go);
+  }
 }
 function title() {
   const pre = asks.size ? ([...asks.values()].some(a => a.ev.kind === "questions") ? "❓ " : "🔐 ") : st.busy ? "⏳ " : "";
@@ -14947,6 +15138,11 @@ const H = {
     if (st.busy && !s.busy && !s.asking) { notify(t("✓ Claude is done", "✓ Claude selesai"), st.name || "claude-code-mini"); if (!replaying) announce(t("Claude is done", "Claude selesai")); }
     chat.setAttribute("aria-busy", s.busy && !s.asking ? "true" : "false");
     st.session = s.session;
+    const stuck = s.stuck ? s.stuck_n + " " + s.stuck : "";  // only this conversation stopped (e.g. its folder is gone)
+    if (stuck !== (st.stuck || "")) {
+      st.stuck = stuck;
+      if (stuck) banner(s.stuck, "err", [t("Try again", "Coba lagi"), () => post("reopen")]); else banner("");
+    }
     st.busy = s.busy; st.asking = s.asking; st.tasks = s.tasks || []; st.mode = s.mode; st.model = s.model; st.effort = s.effort || "";
     $("working").hidden = !(s.busy || s.asking);
     $("workingText").textContent = s.working || (s.asking ? t("Waiting for your answer…", "Menunggu jawabanmu…") : t("Claude is working…", "Claude bekerja…"));
@@ -15021,7 +15217,7 @@ function connLabel(state) {  // status koneksi di footer (teksnya mengikuti baha
 }
 function connect() {
   es = new EventSource("/events?t=" + encodeURIComponent(TOKEN) + (st.slot ? "&s=" + encodeURIComponent(st.slot) : ""));
-  es.onopen = () => { connLabel("connected"); if (!closed) banner(""); };
+  es.onopen = () => { connLabel("connected"); if (!closed) { banner(""); st.stuck = ""; } };
   es.onerror = () => {
     if (closed) return;
     connLabel("lost");
@@ -15729,7 +15925,7 @@ function switchSlot(id) {
   st.slot = id; closed = false;
   if (es) es.close();
   lastSeq = 0; replaying = true;
-  Object.assign(st, { busy: false, asking: false, tasks: [] });
+  Object.assign(st, { busy: false, asking: false, tasks: [], stuck: "" });
   switching(true);
   input.disabled = false; $("send").disabled = false; banner("");
   input.value = drafts[id] || ""; autosize();
@@ -15741,6 +15937,7 @@ function slotState(x) {
   const wt = x.worktree ? " · worktree " + x.worktree : x.folder ? " · " + x.folder : "";
   const bg = (n) => n + t(n === 1 ? " background task" : " background tasks", " tugas background");
   if (x.asking) return ["rd-ask", t("waiting for your answer", "menunggu jawabanmu") + wt];
+  if (x.stuck) return ["rd-stuck", t("stopped", "berhenti") + wt];
   if (x.busy) return ["rd-busy", t("working", "sedang bekerja") + (x.tasks ? " · " + bg(x.tasks) : "") + wt];
   return ["rd-idle", (x.tasks ? bg(x.tasks) + " · " : t("ready · ", "siap · ")) + x.cost + wt];
 }
@@ -15788,6 +15985,7 @@ async function loadSlots() {
     if (prev && x.id !== st.slot) {
       const waiting = t(": Claude is waiting for your answer", ": Claude menunggu jawabanmu"), other = t("Other conversation, ", "Percakapan lain, ");
       if (!prev.asking && x.asking) { toast(x.title + waiting, "lock-simple"); announce(other + x.title + waiting); notify(t("🔐 Claude needs permission", "🔐 Claude minta izin"), x.title); }
+      else if (!prev.stuck && x.stuck) { const msg = x.title + t(": stopped", ": berhenti"); toast(msg, "err"); announce(other + msg); notify(t("✗ A conversation stopped", "✗ Sebuah percakapan berhenti"), x.title + "\n" + x.stuck); }
       else if (prev.busy && !x.busy && !x.asking) { toast(x.title + t(": done", ": selesai"), "ok"); announce(other + x.title + t(": done", ": selesai")); notify(t("✓ Claude is done", "✓ Claude selesai"), x.title); }
     }
     slotPrev[x.id] = x;
@@ -17194,7 +17392,7 @@ class WebUI(UI):
             "worktree": (self.worktree or {}).get("name", ""), "ci": self.ci_status,
             "limit": self.limit_label() if self.limit_at else "",
             "edits": edits_label(self),
-            "sleeping": bool(getattr(self, "sleeping", False)),
+            "sleeping": bool(getattr(self, "sleeping", False)), "stuck": self.stuck, "stuck_n": self.stuck_n,
         }
 
     async def show_turn_changes(self, files: list[dict[str, Any]]) -> None:
@@ -17246,6 +17444,7 @@ class WebUI(UI):
                 self.cycle_mode()
             elif mode in MODES:
                 self.args.mode = mode
+                remember_choice(self, "mode", mode)
                 if self.client:
                     asyncio.ensure_future(self._call(self.client.set_permission_mode(mode)))
         elif action == "model":
@@ -17258,6 +17457,7 @@ class WebUI(UI):
                         await self.client.set_model(model)
                     self.args.model = model
                     self.args.model_alias = alias
+                    remember_choice(self, "model", alias or model)
                     console.print(T(f"[green]✓ Model switched to {model}[/]", f"[green]✓ Model diganti ke {model}[/]"))
                 except Exception as e:
                     err = rich_escape(str(e) or type(e).__name__)
@@ -17273,8 +17473,6 @@ class WebUI(UI):
             if level not in EFFORTS and level != "":
                 return {"ok": False, "error": T("unknown effort", "effort tidak dikenal")}
             if level != (self.args.effort or ""):
-                if not self.client:
-                    return {"ok": False, "error": T("Claude isn't connected yet", "Claude belum tersambung")}
                 return {"ok": await set_effort(self.client, self, level)}
         elif action == "complete":
             return {"items": self.completions(str(body.get("text") or ""))}
@@ -17581,6 +17779,7 @@ async def status_ticker(ui: WebUI, hub: WebHub) -> None:
         await asyncio.sleep(0.25)
 
 
+REOPEN = object()  # in a stopped conversation's message box: "Try again" was pressed
 MAX_SLOTS = 8  # percakapan paralel di GUI (tiap percakapan = satu proses Claude Code)
 
 
@@ -17614,7 +17813,7 @@ class GuiApp:
 
     def total_cost(self) -> float:
         """Biaya semua percakapan GUI di run ini (yang terbuka + yang sudah ditutup)."""
-        return self.closed_cost + sum(sl.ui.cost_total for sl in self.slots.values())
+        return self.closed_cost + sum(sl.ui.cost_total + sl.ui.cost_live for sl in self.slots.values())
 
     def budget_left(self) -> float | None:
         return None if not self.args.budget else self.args.budget - self.total_cost()
@@ -17679,12 +17878,19 @@ class GuiApp:
             if rid:
                 ui.new_view("resume", rid)
             while True:
-                ui.awake_since = time.time()
-                action = await session(ui, rid, cont)
+                try:
+                    ui.awake_since = time.time()
+                    action = await session(ui, rid, cont)
+                    done, rid = after_session(ui, action, self.repo)
+                    if isinstance(action, tuple) and action[0] == "sleep":
+                        done = not await hibernate_wait(ui)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:
+                    if self.stops_everything(slot, e):
+                        raise
+                    done, rid = await self.slot_stuck(slot, e, ui.session_id or rid)
                 cont = False
-                done, rid = after_session(ui, action, self.repo)
-                if isinstance(action, tuple) and action[0] == "sleep":
-                    await hibernate_wait(ui)
                 if done:  # /exit (tombol Keluar) dari percakapan mana pun menutup seluruh GUI
                     self.finish()
                     return
@@ -17699,6 +17905,62 @@ class GuiApp:
         finally:
             ticker.cancel()
             sleeper.cancel()
+
+    def stops_everything(self, slot: GuiSlot, err: BaseException) -> bool:
+        """Close the whole GUI for this error? Only when no conversation can run: the wrong account would be billed,
+        the engine is missing, or the first conversation never got going (the terminal then shows what to check)."""
+        if isinstance(err, (WrongAuthSource, CLINotFoundError)):
+            return True
+        return len(self.slots) == 1 and not getattr(slot.ui, "was_connected", False)
+
+    async def slot_stuck(self, slot: GuiSlot, err: Exception, rid: str | None) -> tuple[bool, str | None]:
+        """One conversation can't go on (its folder is gone, its Claude process keeps stopping): say why in that
+        conversation, keep the others running, and wait until the user tries again with the button or a message.
+        Returns (close the GUI?, session id to continue with), like after_session."""
+        ui, box = slot.ui, slot.ui.prompt._box()
+        LOG.error("percakapan %s berhenti: %s: %s", slot.id, type(err).__name__, err)
+        why = explain_error(err, ui.args.buffer_mb)
+        if not ui.repo.is_dir():
+            why = T(f"The folder {ui.repo} no longer exists. Put it back and try again, or continue in another conversation.",
+                    f"Folder {ui.repo} sudah tidak ada. Kembalikan foldernya lalu coba lagi, atau lanjut di percakapan lain.")
+        unsent = [*ui.prompt.queue]
+        ui.prompt.queue.clear()
+        while not box.empty():  # a message that was waiting goes back to the message box instead of getting lost
+            item = box.get_nowait()
+            if isinstance(item, EOFError):
+                return True, None
+            if isinstance(item, str):
+                unsent.append(item)
+        ui.on_reconnect()
+        ui.failures = 0
+        ui.client = None  # model, mode and effort can still be changed: they apply when it is reopened
+        text = clip(oneline(T(f"This conversation stopped: {why}", f"Percakapan ini berhenti: {why}")), 500)
+        ui.stuck, ui.stuck_n = text, ui.stuck_n + 1  # the page shows it with a "Try again" button (status_snapshot)
+        console.print(f"[red]✗ {rich_escape(text)}[/] " + T(
+            "[dim]Your other conversations aren't affected. Try again with the button above, or send a message.[/]",
+            "[dim]Percakapan lain tidak terpengaruh. Coba lagi dengan tombol di atas, atau kirim pesan.[/]"))
+        if unsent:
+            slot.hub.emit("prefill", {"text": "\n\n".join(unsent)})
+        phone_notify(ui, "event", clip(text, 300))
+        try:
+            while True:
+                item = await box.get()
+                if isinstance(item, EOFError):  # Ctrl+C in the terminal closes the GUI
+                    return True, None
+                if item is REOPEN:
+                    break
+                if not isinstance(item, str):
+                    continue
+                word = item.strip().lower()
+                if word in ("/exit", "/quit"):
+                    return True, None
+                if word in ("/clear", "/new"):
+                    return after_session(ui, "clear", self.repo)
+                box.put_nowait(item)
+                break
+        finally:
+            ui.stuck = ""
+        return False, rid
 
     def finish(self, err: BaseException | None = None) -> None:
         if err is not None and self.error is None:
@@ -17731,7 +17993,7 @@ class GuiApp:
                         "worktree": (ui.worktree or {}).get("name", ""),
                         "folder": "" if ui.repo == self.repo or ui.worktree else ui.repo.name,  # another project
                         "busy": bool(ui.busy() or ui.auto_running()), "asking": bool(ui.waiters),
-                        "sleeping": bool(getattr(ui, "sleeping", False)),
+                        "sleeping": bool(getattr(ui, "sleeping", False)), "stuck": getattr(ui, "stuck", ""),
                         "tasks": len(ui.running_bg()), "cost": f"${ui.cost_total:.4f}"})
         return out
 
@@ -17812,6 +18074,10 @@ class GuiApp:
             err = await self.close_slot(str(body.get("id") or ""))
             return {"ok": not err, "error": err, "items": self.summary()}
         slot = self.get(body.get("slot"))
+        if action == "reopen":  # "Try again" on a conversation that stopped (slot_stuck)
+            if getattr(slot.ui, "stuck", ""):
+                slot.ui.prompt.submit(REOPEN)
+            return {"ok": True}
         if action == "send" and self.budget_hit:
             return {"ok": False, "error": T(f"The ${self.args.budget} budget for all conversations is used up.",
                                                 f"Budget ${self.args.budget} untuk semua percakapan sudah habis.")}
@@ -18049,6 +18315,9 @@ def after_session(ui: UI, action: Any, repo: Path) -> tuple[bool, str | None]:
         return False, action[1]
     # action == "recover": sambung ulang otomatis, lanjutkan percakapan yang sama
     ui.failures += 1
+    if ui.failures > MAX_RECOVERY and getattr(ui, "gui", False):
+        raise GaveUp(T(f"Claude's process stopped {ui.failures} times in a row.",
+                       f"Proses Claude berhenti {ui.failures} kali berturut-turut."))
     if ui.failures > MAX_RECOVERY:
         console.print(T(f"[red]✗ Could not recover after {MAX_RECOVERY} attempts. Stopping.[/]",
                         f"[red]✗ Gagal pulih setelah {MAX_RECOVERY}x percobaan. Script dihentikan.[/]"))
@@ -18476,6 +18745,8 @@ def json_error_reason(ui: Any, code: int) -> str:
         return T("a permission prompt couldn't be asked without a terminal; set up permission rules or use --yolo "
                  "in a sandbox",
                  "ada izin yang tidak bisa ditanyakan tanpa terminal; siapkan aturan izin atau pakai --yolo di sandbox")
+    if getattr(ui, "budget_reason", ""):
+        return str(ui.budget_reason)
     if getattr(ui, "bg_timed_out", False):
         return T("background tasks didn't finish before the time limit (CCMINI_BG_TIMEOUT)",
                  "tugas background belum selesai saat batas waktu (CCMINI_BG_TIMEOUT) habis")
@@ -18524,15 +18795,17 @@ def main() -> None:
                                               "claude-code-mini: Claude Code versi mini via API key (Claude Agent SDK)"))
     p.add_argument("repo", nargs="?", default=".", help=T("repo folder to work in (default: current folder)",
                                                           "folder repo yang dikerjakan (default: folder sekarang)"))
-    p.add_argument("--model", default=DEFAULT_MODEL,
+    p.add_argument("--model",
                    help=T(f"Claude model or alias {'/'.join(MODEL_FAMILIES)}, an older version such as opus-5.5, or a full id "
-                          f"(default: {DEFAULT_MODEL})",
+                          f"(default: your last choice, or {DEFAULT_MODEL})",
                           f"model Claude atau alias {'/'.join(MODEL_FAMILIES)}, versi lama seperti opus-5.5, atau id lengkap "
-                          f"(default: {DEFAULT_MODEL})"))
-    p.add_argument("--mode", default="acceptEdits", choices=MODES,
-                   help=T("initial permission mode (default: acceptEdits)", "mode izin awal (default: acceptEdits)"))
-    p.add_argument("--effort", choices=EFFORTS, help=T("how hard Claude thinks (default: model default)",
-                                                       "seberapa keras Claude berpikir (default: bawaan model)"))
+                          f"(default: pilihan terakhirmu, atau {DEFAULT_MODEL})"))
+    p.add_argument("--mode", choices=MODES,
+                   help=T(f"initial permission mode (default: your last choice, or {DEFAULT_MODE})",
+                          f"mode izin awal (default: pilihan terakhirmu, atau {DEFAULT_MODE})"))
+    p.add_argument("--effort", choices=[*EFFORTS, "auto"],
+                   help=T("how hard Claude thinks; auto = the model's default (default: your last choice, or auto)",
+                          "seberapa keras Claude berpikir; auto = bawaan model (default: pilihan terakhirmu, atau auto)"))
     p.add_argument("--budget", type=arg_budget, help=T("maximum cost in USD, e.g. 5", "batas biaya maksimal dalam USD, mis. 5"))
     p.add_argument("--on-limit", choices=sorted(LIMIT_ALIASES),
                    metavar=T("{auto,manual,ask}", "{otomatis,manual,tanya}"),
@@ -18682,6 +18955,7 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
         p.error(T("--host and --allow-host only work with --gui", "--host dan --allow-host hanya untuk --gui"))
     if args.yolo:
         args.mode = "bypassPermissions"
+    start_choices(args)
     args.model, args.model_alias = resolve_model(args.model)
 
     repo = Path(args.repo).expanduser().resolve()

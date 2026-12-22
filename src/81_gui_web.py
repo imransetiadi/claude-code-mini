@@ -473,7 +473,7 @@ class WebUI(UI):
             "worktree": (self.worktree or {}).get("name", ""), "ci": self.ci_status,
             "limit": self.limit_label() if self.limit_at else "",
             "edits": edits_label(self),
-            "sleeping": bool(getattr(self, "sleeping", False)),
+            "sleeping": bool(getattr(self, "sleeping", False)), "stuck": self.stuck, "stuck_n": self.stuck_n,
         }
 
     async def show_turn_changes(self, files: list[dict[str, Any]]) -> None:
@@ -525,6 +525,7 @@ class WebUI(UI):
                 self.cycle_mode()
             elif mode in MODES:
                 self.args.mode = mode
+                remember_choice(self, "mode", mode)
                 if self.client:
                     asyncio.ensure_future(self._call(self.client.set_permission_mode(mode)))
         elif action == "model":
@@ -537,6 +538,7 @@ class WebUI(UI):
                         await self.client.set_model(model)
                     self.args.model = model
                     self.args.model_alias = alias
+                    remember_choice(self, "model", alias or model)
                     console.print(T(f"[green]✓ Model switched to {model}[/]", f"[green]✓ Model diganti ke {model}[/]"))
                 except Exception as e:
                     err = rich_escape(str(e) or type(e).__name__)
@@ -552,8 +554,6 @@ class WebUI(UI):
             if level not in EFFORTS and level != "":
                 return {"ok": False, "error": T("unknown effort", "effort tidak dikenal")}
             if level != (self.args.effort or ""):
-                if not self.client:
-                    return {"ok": False, "error": T("Claude isn't connected yet", "Claude belum tersambung")}
                 return {"ok": await set_effort(self.client, self, level)}
         elif action == "complete":
             return {"items": self.completions(str(body.get("text") or ""))}
