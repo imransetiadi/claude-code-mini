@@ -13,6 +13,51 @@ async def catch_up_choices(client: Any, ui: UI, mode: str, model: str, effort: s
         console.print(T(f"[red]✗ Could not switch the model or effort: {err}[/]", f"[red]✗ Gagal mengganti model atau effort: {err}[/]"))
 
 
+async def close_engine(client: Any, working: bool, unread: bool = False) -> None:
+    """Close the Claude process, and with it what Claude is doing (working). Closing its input isn't enough then: it
+    first waits for the command that runs, the SDK ends it after 5 seconds, and on Windows the command goes on alone.
+    So Claude is stopped first, as with Esc. unread: Claude would go on with a message it hasn't read yet, and that
+    message goes back to the message box; the process is then ended at once."""
+    if not working:
+        with contextlib.suppress(Exception):
+            await client.disconnect()
+        return
+    process = getattr(getattr(client, "_transport", None), "_process", None)
+    tree: WindowsProcessTree | None = None
+    if WINDOWS and process is not None:
+        with contextlib.suppress(Exception):
+            tree = WindowsProcessTree(process.pid)
+
+    async def swallow() -> None:  # nobody reads the messages any more: a full pipe would hold up the answer to interrupt()
+        async for _ in client.receive_messages():
+            pass
+
+    async def follow() -> None:
+        while tree is not None:
+            await asyncio.sleep(0.3)
+            tree.look()
+
+    helpers = [asyncio.ensure_future(swallow()), asyncio.ensure_future(follow())]
+    try:
+        with contextlib.suppress(Exception):
+            if unread and process is not None:
+                process.terminate()
+            else:
+                await asyncio.wait_for(client.interrupt(), 3)
+        with contextlib.suppress(Exception):
+            await client.disconnect()
+        until = time.monotonic() + 1.5  # what stops by itself (an MCP server, a command that cleans up) may do so
+        while tree is not None and tree.left() and time.monotonic() < until:
+            await asyncio.sleep(0.1)
+    finally:
+        for job in helpers:
+            job.cancel()
+        await asyncio.gather(*helpers, return_exceptions=True)
+        if tree is not None:
+            with contextlib.suppress(Exception):
+                tree.stop()
+
+
 async def session(ui: UI, resume_id: str | None, continue_last: bool = False) -> Any:
     """Satu proses Claude. Return "exit", "clear", "recover" (error), atau ("resume", id)."""
     # asyncio.run (Python 3.11+) membatalkan seluruh sesi saat Ctrl+C; kita mau perilaku klasik:
@@ -246,6 +291,12 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
                 return "recover"
             prefill = ui.keys.take_typeahead()
     finally:
+        working = ui.pump_error is None and (ui.turn_task is not None or ui.fg_active or ui.cli_busy or bool(ui.running_bg()))
+        unread = bool(ui.sent_pending)
+        shell = ui.shell_proc
+        if shell is not None:  # GUI: a !command still runs (its thread would keep the program open until it ends)
+            ui.shell_stopped = True
+            await asyncio.to_thread(kill_tree, shell)
         task = ui.turn_task
         if task is not None:  # keluar / /clear / /resume / recover saat giliran masih jalan
             task.cancel()
@@ -263,10 +314,7 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
         if n:
             console.print(T(f"[dim]⏹ {n} background tasks stopped because the Claude process closed.[/]",
                             f"[dim]⏹ {n} tugas background dihentikan karena proses Claude ditutup.[/]"))
-        try:
-            await client.disconnect()
-        except Exception:
-            pass
+        await close_engine(client, working, unread)
 
 
 def keep_awake() -> None:

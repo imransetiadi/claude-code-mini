@@ -1041,7 +1041,7 @@ def setup() -> None:
 
 # Versi rilis (GitHub Releases, tag vX.Y.Z, CHANGELOG.md). Dinaikkan saat rilis; workflow release memastikan tag dan
 # angka ini sama. --update dan pemberitahuan versi baru hanya melihat rilis (02_update.py).
-VERSION = "1.8.1"
+VERSION = "1.8.2"
 GITHUB_REPO = "imransetiadi/claude-code-mini"
 UPDATE_FILE = DATA_DIR / "update-check.json"
 

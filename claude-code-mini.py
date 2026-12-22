@@ -1041,7 +1041,7 @@ def setup() -> None:
 
 # Versi rilis (GitHub Releases, tag vX.Y.Z, CHANGELOG.md). Dinaikkan saat rilis; workflow release memastikan tag dan
 # angka ini sama. --update dan pemberitahuan versi baru hanya melihat rilis (02_update.py).
-VERSION = "1.8.1"
+VERSION = "1.8.2"
 GITHUB_REPO = "imransetiadi/claude-code-mini"
 UPDATE_FILE = DATA_DIR / "update-check.json"
 
@@ -4078,6 +4078,82 @@ def kill_tree(proc: Any) -> None:
     with contextlib.suppress(Exception):
         if proc.poll() is None:
             proc.kill()
+
+
+class WindowsProcessTree:
+    """The processes under one process, also after that one has ended (Windows). The SDK ends only claude.exe there, and
+    a command it started goes on without it. Every process found is kept open: Windows gives a process id to another
+    program only after that, so stop() can't hit a program that has nothing to do with Claude."""
+
+    def __init__(self, pid: int):
+        import ctypes
+        from ctypes import wintypes
+
+        class Entry(ctypes.Structure):  # PROCESSENTRY32W
+            _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("pid", wintypes.DWORD),
+                        ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
+                        ("parent", wintypes.DWORD), ("pcPriClassBase", wintypes.LONG), ("dwFlags", wintypes.DWORD),
+                        ("szExeFile", wintypes.WCHAR * 260)]
+
+        self.ctypes, self.wintypes, self.entry = ctypes, wintypes, Entry
+        k = self.k32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+        k.CreateToolhelp32Snapshot.argtypes, k.CreateToolhelp32Snapshot.restype = [wintypes.DWORD, wintypes.DWORD], wintypes.HANDLE
+        for name in ("Process32FirstW", "Process32NextW"):
+            getattr(k, name).argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
+        k.OpenProcess.argtypes, k.OpenProcess.restype = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD], wintypes.HANDLE
+        k.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+        k.WaitForSingleObject.argtypes, k.WaitForSingleObject.restype = [wintypes.HANDLE, wintypes.DWORD], wintypes.DWORD
+        k.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        k.CloseHandle.argtypes = [wintypes.HANDLE]
+        self.root = pid
+        self.held: dict[int, tuple[Any, int]] = {}  # pid -> (open handle, when it started)
+        self.hold(pid, 0)
+        self.look()
+
+    def hold(self, pid: int, after: int) -> None:
+        """Keep a process open, unless it is older than its parent: then the id of its real parent was given away again."""
+        handle = self.k32.OpenProcess(0x0001 | 0x1000 | 0x00100000, False, pid)  # terminate, query, wait
+        if not handle:
+            return
+        made, *rest = [self.wintypes.FILETIME() for _ in range(4)]
+        ok = self.k32.GetProcessTimes(handle, *(self.ctypes.byref(t) for t in (made, *rest)))
+        started = made.dwHighDateTime << 32 | made.dwLowDateTime
+        if ok and started >= after:
+            self.held[pid] = (handle, started)
+        else:
+            self.k32.CloseHandle(handle)
+
+    def look(self) -> None:
+        """Find the processes that were started since the last look."""
+        snap = self.k32.CreateToolhelp32Snapshot(0x2, 0)  # all processes
+        if not snap or snap == self.wintypes.HANDLE(-1).value:
+            return
+        rows, e = [], self.entry()
+        e.dwSize = self.ctypes.sizeof(e)
+        more = self.k32.Process32FirstW(snap, self.ctypes.byref(e))
+        while more:
+            rows.append((e.pid, e.parent))
+            more = self.k32.Process32NextW(snap, self.ctypes.byref(e))
+        self.k32.CloseHandle(snap)
+        found = True
+        while found:
+            found = False
+            for pid, parent in rows:
+                if parent in self.held and pid not in self.held and pid != parent:
+                    self.hold(pid, self.held[parent][1])
+                    found = found or pid in self.held
+
+    def left(self) -> list[int]:
+        """The processes below the first one that still run."""
+        return [pid for pid, (handle, _) in self.held.items() if pid != self.root and self.k32.WaitForSingleObject(handle, 0) == 0x102]
+
+    def stop(self) -> None:
+        self.look()
+        for pid in self.left():
+            self.k32.TerminateProcess(self.held[pid][0], 1)
+        for handle, _ in self.held.values():
+            self.k32.CloseHandle(handle)
+        self.held.clear()
 
 
 def shell_command(cmd: str) -> list[str]:
@@ -7477,9 +7553,77 @@ def visible_user_text(text: str) -> str:
     return text.strip()
 
 
+@dataclass
+class FollowUp:
+    """A message the user sent while Claude was working. The same fields as SessionMessage of the SDK."""
+    uuid: str
+    message: dict[str, Any]
+    sent_as: str = ""  # the id it had on the page before Claude Code saved it
+    type: str = "user"
+    parent_tool_use_id: str | None = None
+
+
+def follow_up(entry: dict[str, Any]) -> FollowUp | None:
+    """A line of a conversation file -> the follow-up message in it, or None. Claude Code doesn't save a message that
+    Claude read in the middle of its work as a message, but as an attachment "queued_command" (which also carries notices
+    from background tasks and hooks)."""
+    att = entry.get("attachment")
+    if (entry.get("type") != "attachment" or not isinstance(att, dict) or att.get("type") != "queued_command"
+            or att.get("commandMode", "prompt") != "prompt" or att.get("isMeta") or not is_ours(att.get("origin"))
+            or entry.get("isSidechain") or not att.get("prompt")):
+        return None
+    return FollowUp(entry["uuid"], {"role": "user", "content": att["prompt"]}, att.get("source_uuid") or "")
+
+
+def saved_messages(session_id: str, directory: str | None) -> list[Any]:
+    """get_session_messages() of the SDK, plus the messages it leaves out: see follow_up()."""
+    if get_session_messages is None:
+        return []
+    msgs = list(get_session_messages(session_id, directory=directory))
+    file = session_file(session_id)
+    try:
+        raw = file.read_text(encoding="utf-8", errors="replace") if file is not None and msgs else ""
+    except OSError:
+        return msgs
+    if '"queued_command"' not in raw:
+        return msgs
+    entries: dict[str, dict[str, Any]] = {}
+    for line in raw.split("\n"):
+        with contextlib.suppress(ValueError):
+            e = json.loads(line)
+            if isinstance(e, dict) and isinstance(e.get("uuid"), str):
+                entries[e["uuid"]] = e
+    shown = {m.uuid for m in msgs}
+    placed: set[str] = set()
+
+    def before(uuid: str | None) -> list[FollowUp]:  # the follow-ups between this entry and the message above it
+        out = []
+        while uuid and uuid in entries and uuid not in shown and uuid not in placed:
+            placed.add(uuid)
+            m = follow_up(entries[uuid])
+            if m is not None:
+                out.append(m)
+            uuid = entries[uuid].get("parentUuid")
+        return out[::-1]
+
+    full = []
+    for m in msgs:
+        full += before(entries.get(m.uuid, {}).get("parentUuid"))
+        full.append(m)
+    # Claude was stopped before it answered: the last ones have no message below them
+    after, tail = {msgs[-1].uuid}, []
+    for uuid, e in entries.items():
+        if e.get("parentUuid") in after and uuid not in shown:
+            after.add(uuid)
+            m = follow_up(e)
+            if m is not None and uuid not in placed:
+                tail.append(m)
+    return full + tail
+
+
 def conversation_markdown(ui: UI, session_id: str) -> str:
     """Percakapan (dari file sesi Claude Code) sebagai Markdown: pesan user, jawaban Claude, dan tool yang dipakai."""
-    msgs = get_session_messages(session_id, directory=str(ui.repo)) if get_session_messages else []
+    msgs = saved_messages(session_id, str(ui.repo))
     info = find_session(ui.repo, session_id)
     title = (session_title(info) if info else "") or ui.repo.name
     out = [f"# {title}", "",
@@ -7584,10 +7728,8 @@ def export_conversation(ui: UI, arg: str) -> Path | None:
 
 
 def show_history(session_id: str, repo: Path, n: int = 6) -> None:
-    if get_session_messages is None:
-        return
     try:
-        msgs = get_session_messages(session_id, directory=str(repo))
+        msgs = saved_messages(session_id, str(repo))
     except Exception:
         return
     rows = []
@@ -9797,10 +9939,11 @@ async def edit_command(client: Any, ui: UI, arg: str) -> Any:
     if not sid or get_session_messages is None:
         console.print(T("[dim]No conversation to edit yet.[/]", "[dim]Belum ada percakapan yang bisa diedit.[/]"))
         return None
-    msgs = await asyncio.to_thread(lambda: list(get_session_messages(sid, directory=str(ui.repo))))
+    msgs = await asyncio.to_thread(saved_messages, sid, str(ui.repo))
     users = [(m.uuid, visible_user_text(text)) for m in msgs if m.type == "user" and not m.parent_tool_use_id
              for text in [_message_text(m)] if text and not internal_user_text(text) and visible_user_text(text)]
     target = arg.strip()
+    target = next((m.uuid for m in msgs if target and getattr(m, "sent_as", "") == target), target)  # as the page knew it before it was saved
     if not target:
         recent = users[-10:]
         if not recent:
@@ -9855,7 +9998,10 @@ async def edit_command(client: Any, ui: UI, arg: str) -> Any:
     ui.next_prefill = text  # type: ignore[attr-defined]
     if idx == 0:  # pesan pertama: sama dengan percakapan baru
         return "clear"
-    ui.fork_at = (msgs[idx - 1].uuid, target)  # type: ignore[attr-defined]
+    # The engine checks that what goes away is the turn of this message, and refuses when a follow-up is in there. That
+    # one was on the page when the user chose to go back, so it may go too: no check then.
+    drops = None if any(isinstance(m, FollowUp) for m in msgs[idx:]) else target
+    ui.fork_at = (msgs[idx - 1].uuid, drops)  # type: ignore[attr-defined]
     return ("fork", sid)
 
 
@@ -11357,10 +11503,8 @@ def session_file(sid: str) -> Path | None:
 def session_texts(sid: str, directory: str | None) -> list[tuple[str, str]]:
     """[(peran, teks)] pesan yang terlihat di sebuah percakapan: ketikan user dan jawaban Claude, tanpa obrolan
     internal mesin dan tanpa isi tool."""
-    if get_session_messages is None:
-        return []
     out = []
-    for m in get_session_messages(sid, directory=directory):
+    for m in saved_messages(sid, directory):
         if m.parent_tool_use_id or m.type not in ("user", "assistant"):
             continue
         text = _message_text(m)
@@ -13807,6 +13951,51 @@ async def catch_up_choices(client: Any, ui: UI, mode: str, model: str, effort: s
         console.print(T(f"[red]✗ Could not switch the model or effort: {err}[/]", f"[red]✗ Gagal mengganti model atau effort: {err}[/]"))
 
 
+async def close_engine(client: Any, working: bool, unread: bool = False) -> None:
+    """Close the Claude process, and with it what Claude is doing (working). Closing its input isn't enough then: it
+    first waits for the command that runs, the SDK ends it after 5 seconds, and on Windows the command goes on alone.
+    So Claude is stopped first, as with Esc. unread: Claude would go on with a message it hasn't read yet, and that
+    message goes back to the message box; the process is then ended at once."""
+    if not working:
+        with contextlib.suppress(Exception):
+            await client.disconnect()
+        return
+    process = getattr(getattr(client, "_transport", None), "_process", None)
+    tree: WindowsProcessTree | None = None
+    if WINDOWS and process is not None:
+        with contextlib.suppress(Exception):
+            tree = WindowsProcessTree(process.pid)
+
+    async def swallow() -> None:  # nobody reads the messages any more: a full pipe would hold up the answer to interrupt()
+        async for _ in client.receive_messages():
+            pass
+
+    async def follow() -> None:
+        while tree is not None:
+            await asyncio.sleep(0.3)
+            tree.look()
+
+    helpers = [asyncio.ensure_future(swallow()), asyncio.ensure_future(follow())]
+    try:
+        with contextlib.suppress(Exception):
+            if unread and process is not None:
+                process.terminate()
+            else:
+                await asyncio.wait_for(client.interrupt(), 3)
+        with contextlib.suppress(Exception):
+            await client.disconnect()
+        until = time.monotonic() + 1.5  # what stops by itself (an MCP server, a command that cleans up) may do so
+        while tree is not None and tree.left() and time.monotonic() < until:
+            await asyncio.sleep(0.1)
+    finally:
+        for job in helpers:
+            job.cancel()
+        await asyncio.gather(*helpers, return_exceptions=True)
+        if tree is not None:
+            with contextlib.suppress(Exception):
+                tree.stop()
+
+
 async def session(ui: UI, resume_id: str | None, continue_last: bool = False) -> Any:
     """Satu proses Claude. Return "exit", "clear", "recover" (error), atau ("resume", id)."""
     # asyncio.run (Python 3.11+) membatalkan seluruh sesi saat Ctrl+C; kita mau perilaku klasik:
@@ -14040,6 +14229,12 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
                 return "recover"
             prefill = ui.keys.take_typeahead()
     finally:
+        working = ui.pump_error is None and (ui.turn_task is not None or ui.fg_active or ui.cli_busy or bool(ui.running_bg()))
+        unread = bool(ui.sent_pending)
+        shell = ui.shell_proc
+        if shell is not None:  # GUI: a !command still runs (its thread would keep the program open until it ends)
+            ui.shell_stopped = True
+            await asyncio.to_thread(kill_tree, shell)
         task = ui.turn_task
         if task is not None:  # keluar / /clear / /resume / recover saat giliran masih jalan
             task.cancel()
@@ -14057,10 +14252,7 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
         if n:
             console.print(T(f"[dim]⏹ {n} background tasks stopped because the Claude process closed.[/]",
                             f"[dim]⏹ {n} tugas background dihentikan karena proses Claude ditutup.[/]"))
-        try:
-            await client.disconnect()
-        except Exception:
-            pass
+        await close_engine(client, working, unread)
 
 
 def keep_awake() -> None:
@@ -14439,6 +14631,8 @@ main { flex: 1; overflow-y: auto; position: relative; scroll-behavior: smooth; }
 /* Mermaid diagrams, HTML previews, formulas, Markdown and PDF files (ideas from jcode) */
 .codewrap > .cpy.pvbtn { right: 48px; width: auto; padding: 0 10px; gap: 6px; font: 500 12px/16px var(--sans); opacity: .85; }
 .codewrap > .pvbtn::after { right: 0; }
+.codewrap.bar { padding-top: 40px; }  /* the buttons get a line of their own: on a phone they covered the last box of a diagram */
+.codewrap.bar > .cpy { top: 0; right: 0; } .codewrap.bar > .cpy.pvbtn { right: 40px; } .codewrap.bar > pre { margin-top: 0; padding-right: 16px; }
 iframe.pv { display: block; width: 100%; height: 120px; margin: 0 0 8px; border: 1px solid var(--border); border-radius: 12px;
   background: transparent; }  /* same color-scheme as the page: anything else gives the frame an opaque canvas */
 iframe.pv.html { background: #fff; color-scheme: normal; }
@@ -16306,7 +16500,7 @@ function codePreview(pre, wrap) {
     paint();
   };
   b.onclick = (e) => { e.stopPropagation(); shown = !shown; show(); };
-  wrap.appendChild(b);
+  wrap.appendChild(b); wrap.classList.add("bar");
   if (shown && nearView) { shown = false; wrap._show = () => { if (!frame && !shown) { shown = true; show(); } }; nearView.observe(wrap); }
   paint();
   if (shown) show();
@@ -16859,10 +17053,7 @@ const H = {
   },
   prefill(ev) {  // /edit: the text of the message to change (an unsent one comes back from the drafts, not from the replay)
     if (replaying && !ev.again) return;
-    if (ev.again) {  // after the restart for an update: messages Claude didn't get yet, in front of what is being typed
-      if (input.value.includes(ev.text)) return;
-      input.value = ev.text + (input.value.trim() ? "\n\n" + input.value : ""); autosize(); saveDraft(); return;
-    }
+    if (ev.again) { giveBack(ev); return; }
     input.value = ev.text || ""; autosize(); input.focus(); toast(t("Edit the message, then send it", "Ubah pesannya lalu kirim"), "pencil-simple");
   },
   plan(ev) { setPlan(ev.items); },
@@ -17133,7 +17324,7 @@ function handle(ev) {
     title();
     return;
   }
-  if (ev.type === "ready") { replaying = false; loadStart(); useDraft(draftKey.startsWith("new:")); backToSpot(); return; }
+  if (ev.type === "ready") { replaying = false; loadStart(); useDraft(draftKey.startsWith("new:")); givenBack.splice(0).forEach(giveBack); backToSpot(); return; }
   if (ev.type !== "status") grew = performance.now();
   if (ev.seq) { if (ev.seq <= lastSeq) return; lastSeq = ev.seq; }
   if (!["draft", "status", "update", "copy", "models", "lang"].includes(ev.type)) dropDraft();
@@ -17329,8 +17520,13 @@ function choose(id, o) {
 // ---------- kolom chat ----------
 // ---------- drafts: text that isn't sent yet stays with its conversation, also after a reload ----------
 // Kept in this browser only: {conversation id, or "new:<folder>:<slot>" before it has one: {t: text, at: time}}.
+// Two tabs can show the same conversation: a tab only writes what was typed in it, and only takes away what it wrote or
+// read itself. Text typed here is also kept for this tab alone, so it is back after a reload when another tab wrote its own.
 const DRAFT_DAYS = 30, DRAFT_MAX = 40;
 let draftConv = "", draftKey = "", draftTimer = null, draftMem = {};  // draftKey "" = not known yet (page is loading)
+let draftSeen = "", draftMine = false;  // the text this tab last read or wrote (null = unknown); true = it was typed in this tab
+let draftOwn = {};  // {conversation: text typed in this tab}
+try { draftOwn = JSON.parse(sessionStorage.getItem("ccmini.owndrafts") || "{}") || {}; } catch (e) { /* no storage */ }
 const draftKeyNow = () => draftConv || "new:" + (st.repo || "") + ":" + (st.slot || "");
 function draftsRead() {  // read again each time: another tab may have written its own
   try {
@@ -17347,20 +17543,50 @@ function draftWrite(key, text) {
   draftMem = Object.fromEntries(kept);
   try { localStorage.setItem("ccmini.drafts", JSON.stringify(draftMem)); } catch (e) { /* full or no storage */ }
 }
+const draftStored = (key) => { const d = draftsRead()[key]; return (d && d.t) || ""; };
+const draftText = () => histIdx < 0 && input.value.trim() ? input.value : "";  // a sent message called back with ↑ isn't a draft
+function keepOwn(key, text) {
+  if (text) draftOwn[key] = text; else delete draftOwn[key];
+  try { sessionStorage.setItem("ccmini.owndrafts", JSON.stringify(draftOwn)); } catch (e) { /* full or no storage */ }
+}
 function saveDraft() {
   clearTimeout(draftTimer);
-  if (draftKey) draftWrite(draftKey, histIdx >= 0 ? "" : input.value);  // a sent message called back with ↑ isn't a draft
+  if (!draftKey) return;
+  const text = draftText(), there = draftStored(draftKey);
+  if (text !== draftSeen) { draftMine = !!text; keepOwn(draftKey, text); }
+  else if (!draftMine || there) return;  // nothing new was typed here
+  if (text || there === draftSeen) draftWrite(draftKey, text);
+  draftSeen = text;
 }
 function useDraft(carry) {  // the page now shows another conversation; carry = what is in the box goes along
   const key = draftKeyNow(), old = draftKey;
   if (key === old) return;
   saveDraft();
-  draftKey = key;
-  if (input.value.trim() && (carry || !old)) { if (old) draftWrite(old, ""); saveDraft(); return; }
-  const d = draftsRead()[key];
-  input.value = (d && d.t) || ""; histIdx = -1; autosize(); keyHint();
+  const text = draftText();
+  if (text && (carry || !old)) {
+    if (old) { if (draftStored(old) === text) draftWrite(old, ""); keepOwn(old, ""); }
+    draftKey = key;
+    const mine = draftMine || !old, there = draftStored(key);  // !old: typed while the page was loading, or kept by switchSlot()
+    if (there === text || (there && !mine)) draftSeen = text; else { draftSeen = null; saveDraft(); }
+    draftMine = mine; keepOwn(key, mine ? text : ""); return;
+  }
+  draftKey = key; draftMine = !!draftOwn[key];
+  input.value = draftSeen = draftOwn[key] || draftStored(key); histIdx = -1; autosize(); keyHint();
 }
 window.addEventListener("pagehide", saveDraft);
+// Messages Claude didn't get because the app closed or restarted go back to the message box, in front of what is typed
+// there. In one tab, and once: the event is part of the conversation's replay, so every reload brings it again.
+let givenBack = [];
+function giveBack(ev) {
+  if (!draftKey) { givenBack.push(ev); return; }  // the page is still loading: after its draft is in the box (see "ready")
+  const id = [upd.run, st.slot, ev.seq].join(":");
+  let done = [];
+  try { done = JSON.parse(localStorage.getItem("ccmini.givenback") || "[]"); } catch (e) { /* no storage */ }
+  if (done.includes(id) || input.value.includes(ev.text)) return;
+  try { localStorage.setItem("ccmini.givenback", JSON.stringify(done.concat(id).slice(-20))); } catch (e) { /* no storage */ }
+  const typed = draftText() || draftStored(draftKey);  // perhaps typed in another tab
+  input.value = ev.text + (typed ? "\n\n" + typed : ""); histIdx = -1; autosize(); saveDraft();
+}
 
 function autosize() {
   clearTimeout(draftTimer); draftTimer = setTimeout(saveDraft, 250);
@@ -18009,8 +18235,8 @@ document.addEventListener("keydown", (e) => {  // Alt+↑ / Alt+↓, also while 
 const drafts = {}, slotPrev = {};
 function switchSlot(id) {
   if (!id || id === st.slot) return;
-  drafts[st.slot] = input.value;  // ketikan yang belum dikirim tetap milik percakapannya
   saveDraft(); draftKey = "";
+  drafts[st.slot] = draftMine ? input.value : "";  // ketikan yang belum dikirim tetap milik percakapannya
   st.slot = id; closed = false;
   if (es) es.close();
   lastSeq = 0; replaying = true;
@@ -18018,7 +18244,7 @@ function switchSlot(id) {
   Object.assign(st, { busy: false, asking: false, tasks: [], stuck: "" });
   switching(true);
   input.disabled = false; $("send").disabled = false; banner("");
-  input.value = drafts[id] || ""; autosize();
+  input.value = drafts[id] || ""; histIdx = -1; autosize();
   connect(); renderRunning(); loadSessions(); loadPrompts(); loadActions();
   chg.git = ""; chg.hasTurn = false; if (chgOpen()) loadChanges();
   backToBox();
@@ -19562,9 +19788,7 @@ class WebUI(UI):
                 self.replay_history(session_id)
 
     def replay_history(self, session_id: str, limit: int = 400) -> None:
-        if get_session_messages is None:
-            return
-        msgs = [m for m in get_session_messages(session_id, directory=str(self.repo))
+        msgs = [m for m in saved_messages(session_id, str(self.repo))
                 if not m.parent_tool_use_id and m.type in ("user", "assistant")]
         until = getattr(self, "view_until", None)
         if until:  # cabang /edit: tampilkan hanya sampai titik fork
@@ -20488,6 +20712,15 @@ class GuiApp:
             self.error = err
         self.done.set()
 
+    def quit(self) -> None:
+        """Quit (the page has already asked) or Ctrl+C: the app closes now, whatever its conversations are doing. As a
+        message to a conversation it would wait there for the command or the question that is open."""
+        for slot in self.slots.values():
+            unsent = unsent_messages(slot.ui)
+            if unsent:  # back to the message box, where the page keeps them as a draft
+                slot.hub.emit("prefill", {"text": "\n\n".join(unsent), "again": True})
+        self.finish()
+
     async def close_slot(self, slot_id: str) -> str:
         """Tutup satu percakapan (prosesnya dihentikan, percakapannya tetap tersimpan). "" kalau berhasil."""
         slot = self.slots.get(slot_id)
@@ -20602,6 +20835,9 @@ class GuiApp:
         if action == "close":
             err = await self.close_slot(str(body.get("id") or ""))
             return {"ok": not err, "error": err, "items": self.summary()}
+        if action == "send" and str(body.get("text") or "").strip().lower() in ("/exit", "/quit"):
+            self.quit()
+            return {"ok": True}
         slot = self.get(body.get("slot"))
         if action == "reopen":  # "Try again" on a conversation that stopped (slot_stuck)
             if getattr(slot.ui, "stuck", ""):
@@ -20758,8 +20994,7 @@ def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continu
                 release()
                 with contextlib.suppress(ValueError):
                     signal.signal(signal.SIGINT, signal.default_int_handler)
-                for sl in list(app.slots.values()):
-                    sl.ui.prompt.abort(EOFError())
+                app.quit()
 
             release = on_ctrl_c(asyncio.get_running_loop(), request_stop)
             await asyncio.to_thread(clean_uploads)
@@ -21471,14 +21706,18 @@ class GuiUpdate:
         return {"ok": not err, "error": err, **self.snapshot()}
 
 
+def unsent_messages(ui: "WebUI") -> list[str]:
+    """What the user sent while Claude was working and Claude hasn't got yet."""
+    return [*(label for _, label in ui.sent_pending), *ui.prompt.queue]
+
+
 def handoff_row(slot: "GuiSlot") -> dict[str, Any]:
     """What a conversation needs to go on after the restart. Messages that Claude didn't get yet go back to the message
     box; permissions given "until claude-code-mini closes" are asked again."""
     ui = slot.ui
-    unsent = [*(label for _, label in ui.sent_pending), *ui.prompt.queue]
     return {"id": slot.id, "session": ui.session_id or "", "repo": str(ui.repo), "worktree": ui.worktree, "title": ui.slot_title,
             "model": ui.args.model, "alias": ui.args.model_alias, "mode": ui.args.mode, "effort": ui.args.effort, "cost": ui.cost_total + ui.cost_live,
-            "context": list(ui.pending_context), "dirs": list(ui.extra_dirs), "unsent": unsent, "cut": ui.working()}
+            "context": list(ui.pending_context), "dirs": list(ui.extra_dirs), "unsent": unsent_messages(ui), "cut": ui.working()}
 
 
 def restart_args(args: argparse.Namespace, state: dict[str, Any]) -> list[str]:

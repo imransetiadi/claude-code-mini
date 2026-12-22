@@ -1246,6 +1246,82 @@ def kill_tree(proc: Any) -> None:
             proc.kill()
 
 
+class WindowsProcessTree:
+    """The processes under one process, also after that one has ended (Windows). The SDK ends only claude.exe there, and
+    a command it started goes on without it. Every process found is kept open: Windows gives a process id to another
+    program only after that, so stop() can't hit a program that has nothing to do with Claude."""
+
+    def __init__(self, pid: int):
+        import ctypes
+        from ctypes import wintypes
+
+        class Entry(ctypes.Structure):  # PROCESSENTRY32W
+            _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("pid", wintypes.DWORD),
+                        ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
+                        ("parent", wintypes.DWORD), ("pcPriClassBase", wintypes.LONG), ("dwFlags", wintypes.DWORD),
+                        ("szExeFile", wintypes.WCHAR * 260)]
+
+        self.ctypes, self.wintypes, self.entry = ctypes, wintypes, Entry
+        k = self.k32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+        k.CreateToolhelp32Snapshot.argtypes, k.CreateToolhelp32Snapshot.restype = [wintypes.DWORD, wintypes.DWORD], wintypes.HANDLE
+        for name in ("Process32FirstW", "Process32NextW"):
+            getattr(k, name).argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
+        k.OpenProcess.argtypes, k.OpenProcess.restype = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD], wintypes.HANDLE
+        k.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+        k.WaitForSingleObject.argtypes, k.WaitForSingleObject.restype = [wintypes.HANDLE, wintypes.DWORD], wintypes.DWORD
+        k.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        k.CloseHandle.argtypes = [wintypes.HANDLE]
+        self.root = pid
+        self.held: dict[int, tuple[Any, int]] = {}  # pid -> (open handle, when it started)
+        self.hold(pid, 0)
+        self.look()
+
+    def hold(self, pid: int, after: int) -> None:
+        """Keep a process open, unless it is older than its parent: then the id of its real parent was given away again."""
+        handle = self.k32.OpenProcess(0x0001 | 0x1000 | 0x00100000, False, pid)  # terminate, query, wait
+        if not handle:
+            return
+        made, *rest = [self.wintypes.FILETIME() for _ in range(4)]
+        ok = self.k32.GetProcessTimes(handle, *(self.ctypes.byref(t) for t in (made, *rest)))
+        started = made.dwHighDateTime << 32 | made.dwLowDateTime
+        if ok and started >= after:
+            self.held[pid] = (handle, started)
+        else:
+            self.k32.CloseHandle(handle)
+
+    def look(self) -> None:
+        """Find the processes that were started since the last look."""
+        snap = self.k32.CreateToolhelp32Snapshot(0x2, 0)  # all processes
+        if not snap or snap == self.wintypes.HANDLE(-1).value:
+            return
+        rows, e = [], self.entry()
+        e.dwSize = self.ctypes.sizeof(e)
+        more = self.k32.Process32FirstW(snap, self.ctypes.byref(e))
+        while more:
+            rows.append((e.pid, e.parent))
+            more = self.k32.Process32NextW(snap, self.ctypes.byref(e))
+        self.k32.CloseHandle(snap)
+        found = True
+        while found:
+            found = False
+            for pid, parent in rows:
+                if parent in self.held and pid not in self.held and pid != parent:
+                    self.hold(pid, self.held[parent][1])
+                    found = found or pid in self.held
+
+    def left(self) -> list[int]:
+        """The processes below the first one that still run."""
+        return [pid for pid, (handle, _) in self.held.items() if pid != self.root and self.k32.WaitForSingleObject(handle, 0) == 0x102]
+
+    def stop(self) -> None:
+        self.look()
+        for pid in self.left():
+            self.k32.TerminateProcess(self.held[pid][0], 1)
+        for handle, _ in self.held.values():
+            self.k32.CloseHandle(handle)
+        self.held.clear()
+
+
 def shell_command(cmd: str) -> list[str]:
     """argv untuk '!command'. Windows: PowerShell (pwsh kalau ada, kalau tidak Windows PowerShell bawaan) dengan
     output UTF-8; script dikirim sebagai -EncodedCommand supaya tanda kutip di dalamnya tidak rusak.

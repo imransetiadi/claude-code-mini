@@ -52,10 +52,7 @@ const H = {
   },
   prefill(ev) {  // /edit: the text of the message to change (an unsent one comes back from the drafts, not from the replay)
     if (replaying && !ev.again) return;
-    if (ev.again) {  // after the restart for an update: messages Claude didn't get yet, in front of what is being typed
-      if (input.value.includes(ev.text)) return;
-      input.value = ev.text + (input.value.trim() ? "\n\n" + input.value : ""); autosize(); saveDraft(); return;
-    }
+    if (ev.again) { giveBack(ev); return; }
     input.value = ev.text || ""; autosize(); input.focus(); toast(t("Edit the message, then send it", "Ubah pesannya lalu kirim"), "pencil-simple");
   },
   plan(ev) { setPlan(ev.items); },
@@ -326,7 +323,7 @@ function handle(ev) {
     title();
     return;
   }
-  if (ev.type === "ready") { replaying = false; loadStart(); useDraft(draftKey.startsWith("new:")); backToSpot(); return; }
+  if (ev.type === "ready") { replaying = false; loadStart(); useDraft(draftKey.startsWith("new:")); givenBack.splice(0).forEach(giveBack); backToSpot(); return; }
   if (ev.type !== "status") grew = performance.now();
   if (ev.seq) { if (ev.seq <= lastSeq) return; lastSeq = ev.seq; }
   if (!["draft", "status", "update", "copy", "models", "lang"].includes(ev.type)) dropDraft();

@@ -9,6 +9,25 @@ To release: bump `VERSION` in `src/00_bootstrap.py`, add a section here, run `py
 **Run workflow** at [Actions > release](https://github.com/imransetiadi/claude-code-mini/actions/workflows/release.yml).
 It checks that everything is in place and publishes the release with this section as its notes.
 
+## [1.8.2] - 2026-12-23
+
+Fixes from using the app for real work on Windows: closing it, restarting it after an update, and coming back to a
+conversation.
+
+### Fixed
+
+- **Quit closes the app at once while Claude is working.** It waited until the running command was done, sometimes for
+  minutes, although it had just said that the work would be stopped. The same goes for Ctrl+C in its terminal while a
+  `!command` runs.
+- **What Claude was running stops too, on Windows as well**: with Quit, with **Restart now** after an update, and when you
+  close one conversation. On Windows the command went on in the background without the app.
+- **A message you sent while Claude was working is there again when you reopen the conversation.** Claude had read it, but the
+  history left it out; so did `/export` and `/search`. **Edit from here** now works on such a message, and on the one before it.
+- **Two tabs with the same conversation no longer take each other's unsent text.** An empty tab deleted what was typed in the
+  other one. A restart with a message Claude hadn't read yet also replaced the unsent text, and that message came back at every
+  reload, even after it was sent.
+- **The Code and Copy buttons no longer cover a diagram.** On a phone they hid its last box; they have a line of their own now.
+
 ## [1.8.1] - 2026-12-22
 
 Fixes from a second round of testing: on Macs with an Apple and with an Intel processor, and in Chrome on an Android emulator

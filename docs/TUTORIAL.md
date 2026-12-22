@@ -516,8 +516,10 @@ dilanjutkan dari mana saja (`--resume`, `-c`, atau sidebar riwayat).
 
 <img src="images/gui-themes.png" width="100%" alt="Enam gambar kecil dari kartu izin yang sama, masing-masing dengan tema lain: Neon luar angkasa (biru tua dengan pendar biru), Tengah malam (hampir hitam, datar), Synthwave (ungu dengan neon merah muda), Aurora (toska gelap dengan neon hijau), Kontras tinggi (hitam dengan garis putih dan aksen kuning), dan Kertas (krem dengan teks cokelat).">
 
-Untuk berhenti, pilih **⋯ → Keluar**, ketik `/exit`, atau tekan **Ctrl+C** di terminalnya. Me-reload atau membuka tab
-baru tidak memutus apa pun: percakapan yang sedang berjalan langsung tampil lagi.
+Untuk berhenti, pilih **⋯ → Keluar**, ketik `/exit`, atau tekan **Ctrl+C** di terminalnya. Aplikasi langsung tertutup, juga
+saat Claude sedang bekerja: command yang sedang ia jalankan dan tugas background-nya ikut berhenti, dan pesan yang belum
+dibaca Claude kembali ke kolom pesan. Me-reload atau membuka tab baru tidak memutus apa pun: percakapan yang sedang berjalan
+langsung tampil lagi.
 
 > **Keamanan.** Bawaannya, server GUI hanya menerima koneksi dari komputer itu sendiri (lihat bagian 16.2
 > untuk HP), dan setiap permintaan harus membawa token acak yang dicetak di terminal (bagian `?t=…` di alamatnya). Halaman web lain yang kamu buka tidak bisa
@@ -1417,7 +1419,8 @@ karena checksum-nya berasal dari tempat yang sama. Installer memeriksa file deng
 **Di GUI**, strip di atas halaman (atau **⋯ > Cek versi baru**) melakukan hal yang sama lewat tombol. Kamu bisa terus bekerja
 selama pemasangan. Setelah itu pilih **Mulai ulang sekarang**, atau **Mulai ulang setelah Claude selesai**: aplikasi mulai lagi
 di alamat yang sama, halamannya dimuat ulang sendiri, dan percakapan yang terbuka serta teks yang belum dikirim kembali. Kalau
-dimulai ulang saat Claude bekerja, jawaban itu terputus; percakapannya kembali dengan pesanmu siap dikirim lagi. Versi baru
+dimulai ulang saat Claude bekerja, jawaban itu dan command yang sedang jalan berhenti; percakapannya kembali, dan pesan yang
+belum dibaca Claude ada di kolom pesan, siap dikirim lagi. Versi baru
 yang tidak bisa jalan tidak akan dipakai. Di Windows, `--update` bisa memintamu menutup aplikasi dulu kalau file library sedang
 dipakai; itu dikatakan dengan jelas dan versi yang terpasang tetap seperti semula.
 

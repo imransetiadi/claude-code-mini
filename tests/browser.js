@@ -374,6 +374,33 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
     await page.locator("#sheet button.primary", { hasText: "Done" }).click();
   });
 
+  await check("B48 two tabs with the same conversation don't take each other's unsent text", async () => {
+    const first = page, second = await context.newPage();
+    second.on("dialog", (d) => d.accept());
+    const other = async () => { page = second; await reload(); const v = await box().inputValue(); page = first; return v; };
+    try {
+      page = second; await openPage(); page = first;
+      await box().fill("typed in the first tab");
+      await page.waitForTimeout(500);
+      await second.evaluate(() => window.dispatchEvent(new Event("pagehide")));  // nothing was typed there: nothing to save, nothing to delete
+      await reload();
+      same(await box().inputValue(), "typed in the first tab", "first tab");
+      same(await other(), "typed in the first tab", "second tab after a reload");
+      page = second; await box().fill("typed in the second tab"); await page.waitForTimeout(500); page = first;
+      await reload();
+      same(await box().inputValue(), "typed in the first tab", "first tab, after typing in both");
+      same(await other(), "typed in the second tab", "second tab, after typing in both");
+      page = second; await say("[[say:sent from the second tab]]"); await answered("sent from the second tab"); page = first;
+      await reload();
+      same(await box().inputValue(), "typed in the first tab", "first tab, after sending from the second");
+      same(await other(), "typed in the first tab", "second tab, after sending: what is still unsent");
+    } finally { page = first; await second.close(); }
+    await box().fill("");
+    await page.waitForTimeout(500);
+    await reload();
+    same(await box().inputValue(), "", "message box after clearing it");
+  });
+
   // ---- formulas and diagrams come from the app: the browser asks no other site for anything
   await check("B27 a formula and a diagram are drawn without internet", async () => {
     await say("[[say:The area is $\\pi r^2$.\\n\\n```mermaid\\ngraph TD; Alpha-->Beta\\n```\\n]]");
@@ -383,6 +410,26 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
     await idle();
     await page.waitForFunction(() => [...document.fonts].some((f) => f.family.includes("KaTeX_Main") && f.status === "loaded"));
     same(foreign, [], "requests to other sites");
+  });
+
+  await check("B49 the buttons of a diagram and of a code block don't cover it, on a phone neither", async () => {
+    await say("[[say:```mermaid\\ngraph LR; First-->Second-->Third-->Fourth-->Fifth\\n```\\n\\n```html\\n<b>" + "wide ".repeat(30) + "</b>\\n```\\n]]");
+    await answered("wide");
+    for (const width of [390, 1280]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.locator("iframe.pv.mermaid").last().scrollIntoViewIfNeeded();
+      await page.frameLocator("iframe.pv.mermaid").last().locator("svg .node", { hasText: "Fifth" }).waitFor({ timeout: 60000 });
+      const covered = () => page.evaluate(() => [...document.querySelectorAll(".codewrap.bar")].flatMap((w) => {
+        const box = (e) => e.getBoundingClientRect(), under = [...w.querySelectorAll("iframe.pv, pre")].filter((e) => !e.hidden).map(box);
+        return [...w.querySelectorAll(":scope > .cpy")].map(box).filter((b) => under.some((u) => b.left < u.right && b.right > u.left && b.top < u.bottom && b.bottom > u.top));
+      }).length);
+      same(await covered(), 0, "buttons over the diagram at " + width);
+      const code = page.locator(".codewrap.bar", { has: page.locator("iframe.pv.mermaid") }).last().locator(".pvbtn");
+      await code.click();
+      same(await covered(), 0, "buttons over the code at " + width);
+      await code.click();
+      await page.screenshot({ path: path.join(out, "diagram-" + width + ".png") });
+    }
   });
 
   // ---- a phone-sized window
@@ -507,6 +554,22 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
   });
   line.close(); page = desktop;
   await check("B21 no script errors or blocked resources along the way", async () => { same(errors, [], "errors"); });
+  await check("B50 Quit while Claude works: the app closes, and what Claude hadn't read stays as unsent text, once", async () => {
+    const second = await context.newPage(), first = page;
+    page = second; await openPage(); page = first;
+    await box().fill("[[sleep:30:1]]"); await box().press("Enter");
+    await page.locator("#chat .tool", { hasText: "sleep 30" }).last().waitFor({ timeout: 60000 });
+    await say("not read yet");
+    await page.locator("body", { hasText: "not read yet" }).waitFor();
+    await box().fill("and this isn't sent");
+    await page.locator("#morebtn").click();
+    await page.locator("#moremenu button.danger").click();
+    await page.locator("#conn", { hasText: "stopped" }).waitFor({ timeout: 20000 });
+    await second.locator("#conn", { hasText: "stopped" }).waitFor({ timeout: 20000 });
+    const kept = await page.evaluate(() => Object.values(JSON.parse(window.localStorage.getItem("ccmini.drafts"))).map((d) => d.t).join(" / "));
+    same(kept.split("not read yet").length - 1, 1, "times it was kept");
+    same(kept.includes("and this isn't sent"), true, "what was being typed is kept");
+  });
   await browser.close();
   process.exit(failed ? 1 : 0);
 })().catch((e) => { console.log("FAIL browser (exception)  [" + e + "]"); process.exit(1); });

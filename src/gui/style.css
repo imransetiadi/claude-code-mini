@@ -267,6 +267,8 @@ main { flex: 1; overflow-y: auto; position: relative; scroll-behavior: smooth; }
 /* Mermaid diagrams, HTML previews, formulas, Markdown and PDF files (ideas from jcode) */
 .codewrap > .cpy.pvbtn { right: 48px; width: auto; padding: 0 10px; gap: 6px; font: 500 12px/16px var(--sans); opacity: .85; }
 .codewrap > .pvbtn::after { right: 0; }
+.codewrap.bar { padding-top: 40px; }  /* the buttons get a line of their own: on a phone they covered the last box of a diagram */
+.codewrap.bar > .cpy { top: 0; right: 0; } .codewrap.bar > .cpy.pvbtn { right: 40px; } .codewrap.bar > pre { margin-top: 0; padding-right: 16px; }
 iframe.pv { display: block; width: 100%; height: 120px; margin: 0 0 8px; border: 1px solid var(--border); border-radius: 12px;
   background: transparent; }  /* same color-scheme as the page: anything else gives the frame an opaque canvas */
 iframe.pv.html { background: #fff; color-scheme: normal; }

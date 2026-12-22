@@ -1086,6 +1086,98 @@ def test_host():
     check("GH3 --host with somebody else's address names this computer's own", r.returncode == 1 and "doesn't have that address" in text and ip in text, text[-300:])
 
 
+# A command that shows whether it still runs: its file grows for two minutes. Python under the shell, like a real build.
+BEAT = "import sys, time\nfor _ in range(400):\n    open(sys.argv[1], 'a').write('.')\n    time.sleep(0.3)\n"
+
+
+def beat(name):
+    """The command line; and beating(name) says whether it runs."""
+    (REPO / "beat.py").write_text(BEAT, encoding="utf-8")
+    return f"{Path(sys.executable).as_posix()} beat.py {name}.beat"
+
+
+def beating(*names):
+    def sizes():
+        return [(REPO / f"{n}.beat").stat().st_size if (REPO / f"{n}.beat").exists() else 0 for n in names]
+    before = sizes()
+    time.sleep(1.5)
+    return [now > old for old, now in zip(before, sizes(), strict=True)]
+
+
+def test_follow_up_and_quit():
+    """A message sent while Claude works stays in the conversation, and Quit ends the app with everything that runs in it."""
+    g = Gui("--yolo")
+    try:
+        m = g.mark()
+        g.api("send", {"text": "first request [[sleep:3:2]]"})
+        g.wait(is_type("tool"), 60, m)
+        time.sleep(0.5)
+        g.api("send", {"text": "a follow-up [[say:both are done]]"})
+        g.wait(is_type("assistant", text="both are done"), 60, m)
+        g.turn_done(m)
+        live = [e for e in g.events[m:] if e["type"] == "checkpoint"][-1]["uuid"]
+        sid = g.api("slots")["items"][0]["session"]
+        m = g.mark()
+        g.api("send", {"text": "/clear"})
+        g.wait(is_type("reset", kind="clear"), 30, m)
+        m = g.mark()
+        g.api("send", {"text": "/resume " + sid})
+        g.wait(is_type("assistant", text="both are done"), 60, m)
+        said = [e["text"].split(" [[")[0] for e in g.events[m:] if e["type"] in ("user", "assistant") and not e["text"].startswith("/")]
+        check("GQ1 a message Claude read in the middle of its work is there again when the conversation is reopened, at its place",
+              said == ["first request", "a follow-up", "both are done"], repr(said))
+        m = g.mark()
+        g.api("send", {"text": "/export talk.md"})
+        g.wait(is_type("log", html="talk.md"), 30, m)
+        found = g.api("search", {"q": "a follow-up"})
+        check("GQ2 it is in the export and the search too", "a follow-up" in (REPO / "talk.md").read_text(encoding="utf-8")
+              and sid in json.dumps(found), json.dumps(found)[:400])
+        m = g.mark()
+        g.api("send", {"text": "/edit " + live})
+        ask = g.wait(is_type("ask"), 30, m)
+        g.api("answer", {"id": ask["id"], "value": "keep"})
+        back = g.wait(is_type("prefill"), 60, m)
+        said = [e["text"].split(" [[")[0] for e in g.events[m:] if e["type"] in ("user", "assistant") and not e["text"].startswith("/")]
+        check("GQ3 'Edit from here' on it goes back to before it", said == ["first request"] and back["text"].startswith("a follow-up")
+              and not back.get("again"), repr(said) + g.logs(m)[-500:])
+
+        slots = ["s1"] + [g.api("spawn", {})["slot"] for _ in range(4)]
+        g.api("send", {"slot": slots[0], "text": f"[[sh:{beat('one')}]]"})
+        g.api("send", {"slot": slots[1], "text": f"!{beat('two')}"})
+        g.api("send", {"slot": slots[2], "text": f"[[bg:{beat('three')}]]"})
+        g.api("send", {"slot": slots[3], "text": f"[[sh:{beat('four')}]]"})
+        g.api("mode", {"slot": slots[4], "mode": "default"})
+        g.api("send", {"slot": slots[4], "text": "[[sh:echo asked > asked.txt]]"})
+        end = time.time() + 60
+        while time.time() < end and not (all(beating("one", "two", "three", "four")) and g.api("slots")["items"][4]["asking"]):
+            pass
+        t0 = time.time()
+        g.api("close", {"id": slots[3]})
+        took = time.time() - t0
+        runs = beating("one", "two", "three", "four")
+        check("GQ4 closing a conversation stops its command, and only that one", runs == [True, True, True, False] and took < 15,
+              f"{runs} {took:.1f}s")
+        g.api("send", {"slot": slots[0], "text": "not read yet"})
+        g.wait(lambda e: e["type"] == "status" and "not read yet" in e.get("pending", []), 10)
+        t0, m = time.time(), g.mark()
+        g.api("send", {"slot": slots[4], "text": "/exit"})
+        code = g.proc.wait(60)
+        took = time.time() - t0
+        check("GQ5 Quit closes the app at once while Claude works, a !command runs and a question is open", code == 0 and took < 20
+              and "Traceback" not in "".join(g.out), f"code={code} {took:.1f}s {''.join(g.out)[-600:]}")
+        runs = beating("one", "two", "three")
+        check("GQ6 and nothing goes on without it: Claude's command, the !command, the background task", runs == [False] * 3, repr(runs))
+        kinds = [e["type"] for e in g.events[m:] if e["type"] in ("prefill", "bye")]
+        check("GQ7 a message Claude hadn't read goes back to the message box", kinds == ["prefill", "bye"]
+              and any(e.get("again") and e["text"] == "not read yet" for e in g.events[m:]), repr(kinds))
+    except Exception as e:
+        check("GQ (exception)", False, f"{type(e).__name__}: {e}"[-1500:] + "".join(g.out)[-600:])
+    finally:
+        (OUT / "gui-quit-events.json").write_text(json.dumps(g.events, ensure_ascii=False, indent=1), encoding="utf-8")
+        if g.proc.poll() is None:
+            g.proc.kill()
+
+
 def test_ctrl_c():
     """Ctrl+C di terminal: GUI ditutup rapi (tanpa traceback), exit 0."""
     t = Term(APP + [str(REPO), "--model", "haiku", "--gui", "--no-browser", "--port", "0"], env=env(),
@@ -1129,6 +1221,7 @@ def main():
         test_english()
         test_backup()
         test_host()
+        test_follow_up_and_quit()
         test_ctrl_c()
     finally:
         fake.terminate()

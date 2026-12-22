@@ -2,8 +2,8 @@
 const drafts = {}, slotPrev = {};
 function switchSlot(id) {
   if (!id || id === st.slot) return;
-  drafts[st.slot] = input.value;  // ketikan yang belum dikirim tetap milik percakapannya
   saveDraft(); draftKey = "";
+  drafts[st.slot] = draftMine ? input.value : "";  // ketikan yang belum dikirim tetap milik percakapannya
   st.slot = id; closed = false;
   if (es) es.close();
   lastSeq = 0; replaying = true;
@@ -11,7 +11,7 @@ function switchSlot(id) {
   Object.assign(st, { busy: false, asking: false, tasks: [], stuck: "" });
   switching(true);
   input.disabled = false; $("send").disabled = false; banner("");
-  input.value = drafts[id] || ""; autosize();
+  input.value = drafts[id] || ""; histIdx = -1; autosize();
   connect(); renderRunning(); loadSessions(); loadPrompts(); loadActions();
   chg.git = ""; chg.hasTurn = false; if (chgOpen()) loadChanges();
   backToBox();

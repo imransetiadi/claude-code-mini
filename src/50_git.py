@@ -848,10 +848,11 @@ async def edit_command(client: Any, ui: UI, arg: str) -> Any:
     if not sid or get_session_messages is None:
         console.print(T("[dim]No conversation to edit yet.[/]", "[dim]Belum ada percakapan yang bisa diedit.[/]"))
         return None
-    msgs = await asyncio.to_thread(lambda: list(get_session_messages(sid, directory=str(ui.repo))))
+    msgs = await asyncio.to_thread(saved_messages, sid, str(ui.repo))
     users = [(m.uuid, visible_user_text(text)) for m in msgs if m.type == "user" and not m.parent_tool_use_id
              for text in [_message_text(m)] if text and not internal_user_text(text) and visible_user_text(text)]
     target = arg.strip()
+    target = next((m.uuid for m in msgs if target and getattr(m, "sent_as", "") == target), target)  # as the page knew it before it was saved
     if not target:
         recent = users[-10:]
         if not recent:
@@ -906,7 +907,10 @@ async def edit_command(client: Any, ui: UI, arg: str) -> Any:
     ui.next_prefill = text  # type: ignore[attr-defined]
     if idx == 0:  # pesan pertama: sama dengan percakapan baru
         return "clear"
-    ui.fork_at = (msgs[idx - 1].uuid, target)  # type: ignore[attr-defined]
+    # The engine checks that what goes away is the turn of this message, and refuses when a follow-up is in there. That
+    # one was on the page when the user chose to go back, so it may go too: no check then.
+    drops = None if any(isinstance(m, FollowUp) for m in msgs[idx:]) else target
+    ui.fork_at = (msgs[idx - 1].uuid, drops)  # type: ignore[attr-defined]
     return ("fork", sid)
 
 
