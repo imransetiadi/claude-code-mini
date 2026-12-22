@@ -20,6 +20,7 @@ OUT = ROOT / "claude-code-mini.py"
 # style.css dan gabungan app/*.js). "ICONS" = ikon aplikasi dari src/app/icon-*.png sebagai string base64.
 PARTS = [
     "00_bootstrap.py",
+    "02_update.py",  # releases with their checksum: --update, --rollback
     "ICONS",  # APP_ICON_256 / APP_ICON_512: PNG dari src/app/ sebagai base64 (dibuat ulang: python tools/app_icon.py)
     "05_desktop_app.py",  # ikon aplikasi (--setup) + --app; di akhirnya bootstrap() dipanggil
     "10_core.py",

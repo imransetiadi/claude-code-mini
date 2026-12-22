@@ -5,9 +5,10 @@
    ditolak, lalu key yang benar. Dicek: tidak ada key yang tampil di layar, key tersimpan (file 600 / environment
    variable user), PATH ditambahkan, dan perintah claude-code-mini yang terpasang jalan (-p) dengan PATH dan key dari
    konfigurasi yang disimpan installer.
-2. Installer dijalankan lagi tanpa terminal (= update): tidak bertanya lagi dan tidak menggandakan apa pun. Dengan
-   --download, run kedua memakai perintah dari README (`curl … | bash` / `irm … | iex`) dan mengunduh dari GitHub
-   pada commit GITHUB_SHA.
+2. Installer dijalankan lagi tanpa terminal (= update): tidak bertanya lagi dan tidak menggandakan apa pun, dan mengambil
+   versi rilis (dari tiruan GitHub, fakegithub.py) yang checksum-nya diperiksa. Dengan --download, run kedua memakai
+   perintah dari README (`curl … | bash` / `irm … | iex`) dengan installer dari GitHub pada commit GITHUB_SHA.
+3. --update dan --rollback pada perintah yang terpasang, dengan rilis dari tiruan GitHub yang sama.
 
     python tests/install.py [--download]
 Butuh pyte + ptyprocess (Linux/macOS) atau pyte + pywinpty (Windows). Di Windows installer menulis PATH dan
@@ -29,6 +30,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import e2e  # noqa: E402
 from e2e import OUT, PORT, WIN, check, fails, start_fake  # noqa: E402
+from fakegithub import FakeGitHub  # noqa: E402
 from term import Term  # noqa: E402
 
 if WIN:
@@ -84,7 +86,7 @@ def user_path_entries():
 def inst_env(**extra):
     e = dict(os.environ)
     for k in ("ANTHROPIC_API_KEY", "CCMINI_SOURCE", "CCMINI_NEW_KEY", "CCMINI_PYTHON", "CCMINI_REF", "CCMINI_REPO",
-              "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_BIN_HOME", "ZDOTDIR"):
+              "CCMINI_GITHUB", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_BIN_HOME", "ZDOTDIR"):
         e.pop(k, None)
     e["CCMINI_LANG"] = "id"  # tes ini memeriksa teks installer dan aplikasi dalam bahasa Indonesia
     e.update(ANTHROPIC_BASE_URL=f"http://127.0.0.1:{PORT}", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",
@@ -191,22 +193,31 @@ def test_interactive():
           rc == 0 and "halo dari installer" in out, out[-800:])
 
 
+def piped_installer():
+    """The installer without the checkout around it, as `curl … | bash` and `irm … | iex` run it."""
+    if WIN:
+        ps = "pwsh" if shutil.which("pwsh") else "powershell.exe"
+        return [ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", f"Get-Content -Raw -LiteralPath '{ROOT / 'install.ps1'}' | iex"]
+    return ["bash", "-c", f'cat "{ROOT / "install.sh"}" | bash']
+
+
 def test_again(download):
-    env = inst_env()
-    cmd = installer_cmd()
+    site = FakeGitHub()
+    app = (ROOT / "claude-code-mini.py").read_bytes().replace(b"\r\n", b"\n")
+    version = re.search(rb'^VERSION = "([^"]+)"', app, re.M)[1].decode()
+    site.publish(version, app)
+    env = inst_env(CCMINI_GITHUB=site.url)
+    cmd = piped_installer()
     if download:
         repo, sha = os.environ.get("GITHUB_REPOSITORY"), os.environ.get("GITHUB_SHA")
         base = f"https://raw.githubusercontent.com/{repo}/{sha}"
         try:
             urllib.request.urlopen(f"{base}/install.sh", timeout=30).close()
         except Exception as e:  # mis. commit dari fork, atau dijalankan di luar GitHub Actions
-            print(f"skip N9: {base} tidak bisa diunduh ({e})", flush=True)
-            download = False
+            print(f"installer dari checkout: {base} tidak bisa diunduh ({e})", flush=True)
         else:
-            env.update(CCMINI_REF=sha, CCMINI_REPO=repo)
             if WIN:
-                ps = "pwsh" if shutil.which("pwsh") else "powershell.exe"
-                cmd = [ps, "-NoProfile", "-Command", f"irm {base}/install.ps1 | iex"]
+                cmd = [cmd[0], "-NoProfile", "-Command", f"irm {base}/install.ps1 | iex"]
             else:
                 cmd = ["bash", "-c", f"curl -fsSL {base}/install.sh | bash"]
     # tanpa terminal (start_new_session: tidak ada /dev/tty) -> installer tidak boleh bertanya apa pun
@@ -224,9 +235,25 @@ def test_again(download):
     check("N8b versi yang diganti installer disimpan untuk --rollback",
           kept.is_file() and kept.read_bytes().endswith(b"# versi lama\n") and not (data_dir / ".claude-code-mini.py.old").exists(),
           str(sorted(p.name for p in data_dir.iterdir())))
-    if download:
-        check("N9 lewat perintah README: claude-code-mini.py diunduh dari GitHub", "Mengunduh claude-code-mini.py" in out,
-              out[-800:])
+    installed = data_dir / "claude-code-mini.py"
+    check("N9 lewat perintah README: versi rilis diunduh dan diperiksa", f"Mengunduh claude-code-mini.py v{version}" in out
+          and "Diperiksa: ini file yang dirilis" in out and installed.read_bytes() == app, out[-800:])
+
+    def refused():
+        r = subprocess.run(piped_installer(), env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=300, cwd=str(HOMEDIR),
+                           **({} if WIN else {"start_new_session": True}))
+        return (r.stdout + r.stderr).decode("utf-8", "replace")
+
+    site.damage = lambda d: d[:len(d) // 2]
+    cut = refused()
+    site.damage, site.api = (lambda d: d.replace(b"ANTHROPIC", b"anthropic", 1)), False  # the API is used up: SHA256SUMS says it too
+    changed = refused()
+    site.damage, site.releases = None, {}
+    none = refused()
+    site.publish(version, app)
+    check("N9b unduhan terpotong, file yang diubah, atau tanpa rilis: versi yang terpasang tidak disentuh",
+          "SHA-256-nya berbeda" in cut and "SHA-256-nya berbeda" in changed and "tidak ditemukan di GitHub" in none
+          and installed.read_bytes() == app and not (data_dir / ".claude-code-mini.py.new").exists(), "\n".join(x[-400:] for x in (cut, changed, none)))
     if WIN:
         check("N10 tidak ada yang digandakan (PATH user)", user_path_entries().count(str(BIN).lower()) == 1)
     else:
@@ -234,48 +261,46 @@ def test_again(download):
     rc, out = run_installed("[[say:masih jalan setelah update]]")
     check("N11 perintah terpasang masih jalan setelah update", rc == 0 and "masih jalan setelah update" in out,
           out[-800:])
-    if download:  # --update: ambil versi GitHub (commit ini) dan pulihkan salinan yang berubah
-        installed = HOMEDIR / ".local" / "share" / "claude-code-mini" / "claude-code-mini.py"
-        installed.write_bytes(installed.read_bytes() + b"\n# diubah tes\n")
-        upd = subprocess.run([str(LAUNCHER), "--update"], env=env, stdin=subprocess.DEVNULL, capture_output=True,
-                             timeout=900)
-        out = (upd.stdout + upd.stderr).decode("utf-8", "replace")
-        same = installed.read_bytes().replace(b"\r\n", b"\n") == (ROOT / "claude-code-mini.py").read_bytes().replace(b"\r\n", b"\n")
-        again = subprocess.run([str(LAUNCHER), "--update"], env=env, stdin=subprocess.DEVNULL, capture_output=True,
-                               timeout=900)
-        out2 = (again.stdout + again.stderr).decode("utf-8", "replace")
-        check("N13 claude-code-mini --update: versi GitHub dipasang, lalu 'sudah versi terbaru'",
-              upd.returncode == 0 and "diperbarui" in out and same and again.returncode == 0
-              and "Sudah versi terbaru" in out2, (out + out2)[-1200:])
-        back = subprocess.run([str(LAUNCHER), "--rollback"], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=900)
-        changed = installed.read_bytes().endswith(b"# diubah tes\n")
-        rc, said = run_installed("[[say:jalan setelah rollback]]")
-        there = subprocess.run([str(LAUNCHER), "--rollback"], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=900)
-        check("N13b --rollback: kembali ke versi sebelum update dan tetap jalan; sekali lagi = versi yang baru",
-              back.returncode == 0 and changed and rc == 0 and "jalan setelah rollback" in said and there.returncode == 0
-              and not installed.read_bytes().endswith(b"# diubah tes\n"),
-              (back.stdout + back.stderr + there.stdout + there.stderr).decode("utf-8", "replace")[-1200:] + said[-300:])
-        # aplikasi masih terbuka saat --update (Windows: file yang sedang dipakai tidak bisa ditimpa)
-        installed.write_bytes(installed.read_bytes() + b"\n# diubah tes\n")
-        with (OUT / "open-gui.txt").open("wb") as shown:
-            gui = subprocess.Popen([str(LAUNCHER), str(e2e.REPO), "--gui", "--no-browser", "--port", "0"], env=env,
-                                   stdin=subprocess.DEVNULL, stdout=shown, stderr=subprocess.STDOUT)
-            try:
-                for _ in range(300):
-                    if b"http://127.0.0.1:" in (OUT / "open-gui.txt").read_bytes() or gui.poll() is not None:
-                        break
-                    time.sleep(0.2)
-                time.sleep(3)
-                upd = subprocess.run([str(LAUNCHER), "--update"], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=900)
-                still = gui.poll() is None
-            finally:
-                if WIN:  # launcher -> python -> claude.exe
-                    subprocess.run(["taskkill", "/PID", str(gui.pid), "/T", "/F"], capture_output=True)
-                gui.kill()
-        out = (upd.stdout + upd.stderr).decode("utf-8", "replace")
-        check("N13c --update saat GUI masih terbuka: berhasil sampai selesai, versi lama disimpan",
-              still and upd.returncode == 0 and "Versi yang tadi terpasang disimpan" in out and "WinError" not in out
-              and not installed.read_bytes().endswith(b"# diubah tes\n"), f"terbuka={still} {out[-1200:]}")
+    installed.write_bytes(installed.read_bytes() + b"\n# diubah tes\n")
+    upd = subprocess.run([str(LAUNCHER), "--update"], env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                         timeout=900)
+    out = (upd.stdout + upd.stderr).decode("utf-8", "replace")
+    same = installed.read_bytes().replace(b"\r\n", b"\n") == (ROOT / "claude-code-mini.py").read_bytes().replace(b"\r\n", b"\n")
+    again = subprocess.run([str(LAUNCHER), "--update"], env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                           timeout=900)
+    out2 = (again.stdout + again.stderr).decode("utf-8", "replace")
+    check("N13 claude-code-mini --update: versi rilis diperiksa dan dipasang (juga saat API GitHub menolak), lalu 'sudah versi terbaru'",
+          upd.returncode == 0 and f"diperbarui ke versi {version}" in out and "Diperiksa: ini file yang dirilis" in out and same and again.returncode == 0
+          and "Sudah versi terbaru" in out2, (out + out2)[-1200:])
+    back = subprocess.run([str(LAUNCHER), "--rollback"], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=900)
+    changed = installed.read_bytes().endswith(b"# diubah tes\n")
+    rc, said = run_installed("[[say:jalan setelah rollback]]")
+    there = subprocess.run([str(LAUNCHER), "--rollback"], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=900)
+    check("N13b --rollback: kembali ke versi sebelum update dan tetap jalan; sekali lagi = versi yang baru",
+          back.returncode == 0 and changed and rc == 0 and "jalan setelah rollback" in said and there.returncode == 0
+          and not installed.read_bytes().endswith(b"# diubah tes\n"),
+          (back.stdout + back.stderr + there.stdout + there.stderr).decode("utf-8", "replace")[-1200:] + said[-300:])
+    # aplikasi masih terbuka saat --update (Windows: file yang sedang dipakai tidak bisa ditimpa)
+    installed.write_bytes(installed.read_bytes() + b"\n# diubah tes\n")
+    with (OUT / "open-gui.txt").open("wb") as shown:
+        gui = subprocess.Popen([str(LAUNCHER), str(e2e.REPO), "--gui", "--no-browser", "--port", "0"], env=env,
+                               stdin=subprocess.DEVNULL, stdout=shown, stderr=subprocess.STDOUT)
+        try:
+            for _ in range(300):
+                if b"http://127.0.0.1:" in (OUT / "open-gui.txt").read_bytes() or gui.poll() is not None:
+                    break
+                time.sleep(0.2)
+            time.sleep(3)
+            upd = subprocess.run([str(LAUNCHER), "--update"], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=900)
+            still = gui.poll() is None
+        finally:
+            if WIN:  # launcher -> python -> claude.exe
+                subprocess.run(["taskkill", "/PID", str(gui.pid), "/T", "/F"], capture_output=True)
+            gui.kill()
+    out = (upd.stdout + upd.stderr).decode("utf-8", "replace")
+    check("N13c --update saat GUI masih terbuka: berhasil sampai selesai, versi lama disimpan",
+          still and upd.returncode == 0 and "Versi yang tadi terpasang disimpan" in out and "WinError" not in out
+          and not installed.read_bytes().endswith(b"# diubah tes\n"), f"terbuka={still} {out[-1200:]}")
 
 
 def stored_key():

@@ -427,14 +427,20 @@ ng.UPDATE_FILE = tmpd / "update-check.json"
 saved_env = {k: os.environ.pop(k, None) for k in ("CCMINI_LAUNCHER", "CCMINI_NO_UPDATE_CHECK",
                                                   "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")}
 os.environ["CCMINI_LAUNCHER"] = "1"
-here_sha = ng.blob_sha(Path(ng.__file__).read_bytes())
-ng.UPDATE_FILE.write_text(_json.dumps({"checked": time.time(), "remote": "0" * 40}))
-check("U3 versi di GitHub beda -> pemberitahuan --update", "--update" in (ng.update_notice() or ""))
-ng.UPDATE_FILE.write_text(_json.dumps({"checked": time.time(), "remote": here_sha}))
-check("U4 versi sama -> tanpa pemberitahuan", ng.update_notice() is None)
-check("U5 sudah dicek dalam 12 jam: pakai cache, tanpa jaringan", ng.check_for_update() == here_sha)
+def _known(latest, ago=0): ng.UPDATE_FILE.write_text(_json.dumps({"checked": time.time() - ago, "latest": latest}))
+_known("99.0.0")
+check("U3 a newer release: the notice names both versions and --update", all(x in (ng.update_notice() or "") for x in ("99.0.0", ng.VERSION, "--update")))
+_got = []
+for _v in (ng.VERSION, "0.9.0", "", "not a version", None):
+    _known(_v); _got.append(ng.update_notice())
+ng.UPDATE_FILE.write_text(_json.dumps({"checked": time.time(), "remote": "0" * 40})); _got.append(ng.update_notice())  # as 1.6.2 wrote it
+check("U4 the same or an older release, or nothing usable in the cache: no notice", _got == [None] * 6, repr(_got))
+_known("99.0.0")
+check("U5 sudah dicek dalam 12 jam: pakai cache, tanpa jaringan", ng.check_for_update() == "99.0.0")
+os.environ["CCMINI_REF"] = "main"; _ref = ng.update_notice(); del os.environ["CCMINI_REF"]
 os.environ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
-check("U6 cek versi mati di CI/tes", ng.update_notice() is None and ng.check_for_update() is None)
+check("U6 no version check in CI and tests, or with CCMINI_REF", ng.update_notice() is None and ng.check_for_update() is None and _ref is None)
+check("U7 1.10.0 is newer than 1.9.2", ng.version_key("1.10.0") > ng.version_key("v1.9.2") > ng.version_key("1.9.2-rc1") == ng.version_key("?"))
 for k, v in saved_env.items():
     os.environ.pop(k, None)
     if v is not None:
@@ -2424,10 +2430,13 @@ check("RB6 an installer replaces the app before --setup: the version it replaced
 (ng.PREVIOUS_DIR / "claude-code-mini.py").write_bytes(b"half")
 check("RB4 a damaged copy is never installed", ng.read_state(ng.PREVIOUS_DIR) == (b"", {}))
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fakegithub import FakeGitHub
+_gh = FakeGitHub(); os.environ["CCMINI_GITHUB"] = _gh.url  # releases for --update and --rollback come from this computer
 def _rollback(version="", served=b""):
     """--rollback as the command runs it: (exit code, what it printed). `served`: what GitHub has for that release."""
     buf, http, pip = io.StringIO(), ng.http_open, ng.pip_exact
-    ng.http_open = lambda *a, **k: contextlib.nullcontext(io.BytesIO(served))
+    if version: _gh.publish(version, served)
     ng.pip_exact = lambda info: (_libs.update({k: info[k] for k in ng.LIBRARIES if info.get(k)}), True)[1]
     try:
         with contextlib.redirect_stdout(buf): ng.rollback(version)
@@ -2555,7 +2564,7 @@ print("\nFAILS (real Windows test of 1.6.0):", fails[nfails:] or "none")
 
 # ---------------------------------------------------------------- 1.6.2: the release button, --update, limits, API errors
 nfails = len(fails)
-import http.server as _hs, json as _js, threading as _th, types as _ty, urllib.error as _ue, urllib.request as _ur
+import http.server as _hs, json as _js, threading as _th, types as _ty, urllib.error as _ue
 
 # --- tools/release.py: what the "Run workflow" button does. `gh` is replaced; nothing reaches GitHub.
 _rspec = importlib.util.spec_from_file_location("ccm_release", str(Path(__file__).resolve().parents[1] / "tools" / "release.py"))
@@ -2590,9 +2599,9 @@ def _release(ref="refs/heads/main", tags=(), runs=(_green,), files_ok=True, refu
     return code, calls, summary.read_text(encoding="utf-8") if summary.exists() else buf.getvalue(), clock[0]
 _c, _calls, _t, _ = _release()
 _a = _calls[0][0] if _calls else ()
-check("RL1 the button on main: one release for VERSION, on exactly the tested commit, with the three files and the notes", _c == 0
+check("RL1 the button on main: one release for VERSION, on exactly the tested commit, with the files, their checksums and the notes", _c == 0
       and len(_calls) == 1 and _a[:3] == ("release", "create", _RELV) and _a[_a.index("--target") + 1] == "abc123" and "--verify-tag" not in _a
-      and [Path(x).name for x in _a[3:6]] == ["claude-code-mini.py", "install.sh", "install.ps1"] and "releases/tag" in _t, repr((_c, _calls, _t))[:600])
+      and [Path(x).name for x in _a[3:7]] == ["claude-code-mini.py", "install.sh", "install.ps1", "SHA256SUMS"] and "releases/tag" in _t, repr((_c, _calls, _t))[:600])
 _c, _calls, _t, _ = _release(tags=(_RELV,))
 _c2, _calls2, _, _ = _release(tags=(_RELV + "0", _RELV + "-rc1"))
 check("RL2 a version that is already released is refused; a longer tag that starts the same isn't mistaken for it",
@@ -2618,14 +2627,7 @@ try: rel.check_files("v0.0.1")
 except rel.Refused as e: _why = str(e)
 check("RL7 the real check refuses a version that isn't the one in the code", bool(_why), _why)
 
-# --- --update: the download comes from a server on this computer
-class _Site(_hs.BaseHTTPRequestHandler):
-    body, cut = b"", False
-    def do_GET(self):
-        self.send_response(200); self.send_header("Content-Length", str(len(self.body))); self.end_headers()
-        self.wfile.write(self.body[:len(self.body) // 2] if self.cut else self.body)
-    def log_message(self, *a): pass
-_srv = _hs.ThreadingHTTPServer(("127.0.0.1", 0), _Site); _th.Thread(target=_srv.serve_forever, daemon=True).start()
+# --- --update: the releases come from a server on this computer (fakegithub.py)
 _ud = Path(_tf.mkdtemp()); _uapp = _ud / "claude-code-mini.py"
 _names = ("DATA_DIR", "PREVIOUS_DIR", "PREVIOUS_NEXT", "REPLACED_FILE", "ROLLED_BACK", "UPDATE_FILE", "install_facts", "http_open")
 _keep = {k: getattr(ng, k) for k in _names}
@@ -2633,48 +2635,75 @@ ng.DATA_DIR, ng.PREVIOUS_DIR, ng.PREVIOUS_NEXT = _ud, _ud / "previous", _ud / "p
 ng.REPLACED_FILE, ng.ROLLED_BACK, ng.UPDATE_FILE = _ud / "replaced.py", _ud / "rolled-back", _ud / "update-check.json"
 ng.install_facts = lambda: dict(_libs)
 _libs["sdk"] = "0.2.201"
-_asked = []
-def _local(req, timeout):
-    _asked.append(req.full_url)
-    return _ur.build_opener(_ur.ProxyHandler({})).open(f"http://127.0.0.1:{_srv.server_port}/", timeout=10)
-ng.http_open = _local
-def _update(body=b"", cut=False, setup=0, http=None, broken_disk=False):
-    """--update with this file on GitHub: (exit code, output, how --setup was started)."""
-    _Site.body, _Site.cut = body, cut; started, buf = [], io.StringIO()
-    call, move = ng.subprocess.call, ng.os.replace
+def _update(new="", body=b"", damage=None, api=True, sums=True, setup=0, http=None, broken_disk=False, ref=""):
+    """--update with `new` as the newest release: (exit code, output, how --setup was started)."""
+    _gh.releases.clear(); _gh.asked.clear(); _gh.damage, _gh.api = damage, api
+    if new: _gh.publish(new, body or _ver(new) + b"# x\n" * 5000, sums)
+    started, buf = [], io.StringIO()
+    call, move, web = ng.subprocess.call, ng.os.replace, ng.http_open
     def _full(*a): raise OSError(28, "No space left on device")
     ng.subprocess.call = lambda argv, **k: (started.append((argv, _uapp.read_bytes())), setup)[1]
-    ng.http_open = http or _local
+    if http: ng.http_open = http
     if broken_disk: ng.os.replace = _full
+    if ref: os.environ["CCMINI_REF"] = ref
     try:
         with contextlib.redirect_stdout(buf): ng.update_self()
     except SystemExit as e: return e.code, buf.getvalue(), started
-    finally: ng.subprocess.call, ng.os.replace, ng.http_open = call, move, _local
-def _left(): return sorted(p.name for p in _ud.iterdir())
+    finally:
+        ng.subprocess.call, ng.os.replace, ng.http_open = call, move, web; os.environ.pop("CCMINI_REF", None)
+        _gh.damage, _gh.api = None, True
+def _left(): return sorted(p.name for p in _ud.iterdir() if p.name != "update.lock")
 _uapp.write_bytes(_ver("1.6.0"))
 def _offline(req, timeout): raise _ue.URLError("getaddrinfo failed")
 _new17 = _ver("1.7.0") + b"# x\n" * 5000
-_bad = {"offline": _update(http=_offline), "cut off": _update(_new17, cut=True), "a web page": _update(b"<html>Sign in to the hotel Wi-Fi</html>"),
-        "another script": _update(b"print('hello')\n"), "half a line": _update(_new17 + b"def (")}
-check("UP1 --update when the download fails, stops halfway or isn't the app: the installed app stays exactly as it was and --setup isn't run",
-      all(c == 1 and "Gagal mengambil versi terbaru" in t and s == [] for c, t, s in _bad.values())
-      and _uapp.read_bytes() == _ver("1.6.0") and _left() == ["claude-code-mini.py"], repr((_bad, _left()))[:900])
-_c, _t, _s = _update(_new17, broken_disk=True)
+_bad = {"offline": _update("1.7.0", http=_offline), "cut off": _update("1.7.0", damage=lambda d: d[:len(d) // 2]),
+        "one byte changed": _update("1.7.0", damage=lambda d: d.replace(b"# x", b"# y", 1)),
+        "the same without the API": _update("1.7.0", damage=lambda d: d + b"#", api=False),
+        "a web page": _update("1.7.0", damage=lambda d: b"<html>Sign in to the hotel Wi-Fi</html>"),
+        "another version in it": _update("1.7.0", _ver("1.6.9")), "another script": _update("1.7.0", b"VERSION = \"1.7.0\"\nprint('hello')\n"),
+        "no checksum anywhere": _update("1.7.0", api=False, sums=False), "no release": _update(), "no release, no API": _update(api=False),
+        "no such version": _update("1.7.0", ref="v1.6.9")}
+check("UP1 --update when the download fails, isn't exactly the published file, or can't be checked: the installed app stays as it was and --setup isn't run",
+      all(c == 1 and "Versi terbaru tidak bisa diambil" in t and "Tidak ada yang diubah" in t and s == [] for c, t, s in _bad.values())
+      and all("SHA-256-nya berbeda" in _bad[k][1] for k in ("cut off", "one byte changed", "the same without the API", "a web page"))
+      and "checksum versi 1.7.0" in _bad["no checksum anywhere"][1] and "belum ada rilis" in _bad["no release"][1] and "1.6.9 tidak ada" in _bad["no such version"][1]
+      and _uapp.read_bytes() == _ver("1.6.0") and _left() == ["claude-code-mini.py"], repr((_bad, _left()))[:1500])
+_c, _t, _s = _update("1.7.0", broken_disk=True)
 check("UP2 a full disk: said in plain words, the old app is still there and complete, no half file is left",
       _c == 1 and "No space left" in _t and "tidak berubah" in _t and _s == [] and _uapp.read_bytes() == _ver("1.6.0")
       and ".claude-code-mini.py.new" not in _left(), repr((_c, _t, _left())))
-_c, _t, _s = _update(_new17, setup=3)
-check("UP3 a new version: installed, --setup is run with the new file and its exit code is passed on", _c == 3 and "diperbarui ke versi terbaru" in _t
-      and len(_s) == 1 and _s[0][0][1:] == [str(_uapp), "--setup"] and _s[0][1] == _new17 and "/main/claude-code-mini.py" in _asked[-1], repr((_c, _t, _asked[-1:])))
+_c, _t, _s = _update("1.7.0", setup=3)
+check("UP3 a new release: checked, installed, --setup is run with the new file and its exit code is passed on", _c == 3
+      and "Diperiksa: ini file yang dirilis" in _t and "diperbarui ke versi 1.7.0 (dari 1.6.0)" in _t
+      and len(_s) == 1 and _s[0][0][1:] == [str(_uapp), "--setup"] and _s[0][1] == _new17 and not any("main" in a for a in _gh.asked), repr((_c, _t, _gh.asked)))
 check("UP4 ... the version before it is kept, and the next start knows that there is nothing newer",
-      ng.read_state(ng.PREVIOUS_NEXT)[1].get("version") == "1.6.0" and _js.loads(ng.UPDATE_FILE.read_text())["remote"] == ng.blob_sha(_new17))
+      ng.read_state(ng.PREVIOUS_NEXT)[1].get("version") == "1.6.0" and _js.loads(ng.UPDATE_FILE.read_text())["latest"] == "1.7.0")
 _c, _t = _rollback()  # the --setup above failed (exit 3), so this is what --setup itself tells the user to do
 check("UP5 the update's --setup failed: --rollback brings back the version that worked", _c == 0 and "kembali ke versi 1.6.0" in _t
       and _uapp.read_bytes() == _ver("1.6.0") and not ng.PREVIOUS_NEXT.exists(), _t)
 ng.shutil.rmtree(ng.PREVIOUS_DIR, ignore_errors=True)
-_c, _t, _s = _update(_ver("1.6.0").replace(b"\n", b"\r\n"))
-check("UP6 already the newest version, also with Windows line ends: said so, the file isn't touched, the libraries are still updated",
-      _c == 0 and "Sudah versi terbaru" in _t and len(_s) == 1 and _uapp.read_bytes() == _ver("1.6.0") and not ng.PREVIOUS_NEXT.exists(), _t)
+_uapp.write_bytes(_ver("1.6.0").replace(b"\n", b"\r\n"))
+_c, _t, _s = _update("1.6.0", _ver("1.6.0"))
+check("UP6 already the newest version, also with Windows line ends: said so, nothing is downloaded, the libraries are still updated",
+      _c == 0 and "Sudah versi terbaru (1.6.0)" in _t and len(_s) == 1 and b"\r\n" in _uapp.read_bytes() and not ng.PREVIOUS_NEXT.exists()
+      and not any("download" in a for a in _gh.asked), _t)
+_uapp.write_bytes(_ver("1.8.0")); _c, _t, _s = _update("1.7.0")
+check("UP7 a version that isn't released yet is never replaced by an older release", _c == 0 and "1.8.0" in _t and "--rollback 1.7.0" in _t
+      and len(_s) == 1 and _uapp.read_bytes() == _ver("1.8.0"), _t)
+_uapp.write_bytes(_ver("1.7.0") + b"# not released"); _c, _t, _s = _update("1.7.0", api=False)
+check("UP8 the same version number but another file (from a branch): the released file replaces it, also when GitHub's API refuses",
+      _c == 0 and _uapp.read_bytes() == _new17 and any(a.endswith("/SHA256SUMS") for a in _gh.asked), repr((_t, _gh.asked)))
+_uapp.write_bytes(_ver("1.6.0"))
+def _branch(req, timeout): return contextlib.nullcontext(_ty.SimpleNamespace(read=lambda n: _asked.append(req.full_url) or _ver("1.9.0"), geturl=lambda: ""))
+_asked = []; _c, _t, _s = _update("1.7.0", ref="my-branch", http=_branch)
+check("UP9 CCMINI_REF with a branch: that file, and it says that there is no checksum", _c == 0 and _asked == ["https://raw.githubusercontent.com/imransetiadi/claude-code-mini/my-branch/claude-code-mini.py"]
+      and "tidak ada checksum" in _t and _uapp.read_bytes() == _ver("1.9.0"), repr((_c, _t, _asked)))
+_uapp.write_bytes(_ver("1.6.0")); _c, _t, _s = _update("1.7.0", _ver("1.7.0"), ref="v1.7.0")
+check("UP10 CCMINI_REF with a release: that release, checked", _c == 0 and "Diperiksa" in _t and any("/tags/v1.7.0" in a for a in _gh.asked) and _uapp.read_bytes() == _ver("1.7.0"), _t)
+_uapp.write_bytes(_ver("1.6.0"))
+with ng.one_update_at_a_time(): _c, _t, _s = _update("1.7.0")
+check("UP11 a second update at the same time doesn't start", _c == 1 and "Update lain sedang berjalan" in _t and _s == [] and _uapp.read_bytes() == _ver("1.6.0"), _t)
+for _d in (ng.PREVIOUS_DIR, ng.PREVIOUS_NEXT): ng.shutil.rmtree(_d, ignore_errors=True)
 
 # --- --rollback: the libraries, and what happens when a step fails
 ng.write_state(ng.PREVIOUS_DIR, _ver("1.5.0"), {"version": "1.5.0", "sha": ng.blob_sha(_ver("1.5.0")), "sdk": "0.2.189", "rich": "15.0.0", "prompt_toolkit": "3.0.53"})
@@ -2713,7 +2742,7 @@ except SystemExit as e: _c = e.code
 ng.install_deps, ng.__file__ = _deps, _file
 check("RB14 --setup that can't install the libraries: exit 1, and it names the way back to the version that worked",
       _c == 1 and "claude-code-mini --rollback" in _buf.getvalue() and ng.read_state(ng.PREVIOUS_NEXT)[1]["version"] == "1.6.0", _buf.getvalue())
-_srv.shutdown(); _srv.server_close()
+_gh.server.shutdown(); os.environ.pop("CCMINI_GITHUB", None)
 for k, v in _keep.items(): setattr(ng, k, v)
 def _args_rollback(*argv):
     keep, back, got = sys.argv, ng.rollback, []
