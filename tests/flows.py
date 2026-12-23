@@ -649,6 +649,242 @@ check("P23 /commit <message>: the message is used exactly as typed, without aski
       and not pc.written and not pc.unasked, out)
 
 
+# ================================================================ a conversation: main() -> session() -> the exit code
+SID = "11111111-2222-3333-4444-555555555555"
+os.environ.update(CCMINI_NO_UPDATE_CHECK="1", ANTHROPIC_API_KEY=NEW)
+
+
+def message(kind, **fields):
+    return parse_message({"type": kind, "session_id": SID, "uuid": f"{kind}-1", **fields})
+
+
+def says(text):
+    return message("assistant", parent_tool_use_id=None, message={"id": "m", "type": "message", "role": "assistant", "model": MODEL, "stop_reason": "end_turn",
+                                                                  "content": [{"type": "text", "text": text}]})
+
+
+def ends(turns=1, subtype="success", error=False, text="", cost=0.01, origin=None):
+    return message("result", subtype=subtype, is_error=error, num_turns=turns, duration_ms=5, duration_api_ms=5, result=text, total_cost_usd=cost, usage={},
+                   origin=origin, terminal_reason="completed")
+
+
+class Engine:
+    """Claude Code, as far as session() sees it. `reply(text, engine)` gives the messages (or the error) for one message."""
+
+    def __init__(self, talk, options):
+        self.talk, self.options, self.sent, self.box, self.closed = talk, options, [], asyncio.Queue(), False
+        talk.engines.append(self)
+
+    async def connect(self):
+        if self.talk.start_errors:
+            error = self.talk.start_errors.pop(0)
+            if error is not None:
+                raise error
+        self.box.put_nowait(message("system", subtype="init", apiKeySource=self.talk.auth, model=MODEL, cwd=".", tools=[], mcp_servers=[]))
+
+    async def query(self, text):
+        self.sent.append(text)
+        self.box.put_nowait(message("user", message={"role": "user", "content": text}, parent_tool_use_id=None, origin=None))
+        for item in self.talk.reply(text, self) or [says("ANSWER"), ends()]:
+            self.box.put_nowait(item)
+
+    async def receive_messages(self):
+        while True:
+            item = await self.box.get()
+            if isinstance(item, BaseException):
+                raise item
+            yield item
+
+    async def get_server_info(self):
+        return {"commands": [{"name": "compact"}, {"name": "goal"}]}
+
+    async def get_context_usage(self):
+        return {"percentage": 1}
+
+    async def set_permission_mode(self, mode):
+        raise RuntimeError(f"Cannot set permission mode to {mode}")
+
+    async def interrupt(self):
+        self.box.put_nowait(ends(subtype="error_during_execution", error=True))
+
+    async def disconnect(self):
+        self.closed = True
+
+
+class Talk:
+    """Starts the app as `claude-code-mini <folder> <argv>`, types `typed` one after another and closes the input (Ctrl+D)."""
+
+    def __init__(self, *typed, argv=(), reply=lambda text, engine: None, start_errors=(), auth="ANTHROPIC_API_KEY", piped=None, ui=None, home_setup=None):
+        self.typed, self.reply, self.start_errors, self.auth = list(typed), reply, list(start_errors), auth
+        self.engines, self.prefills, self.ui = [], [], None
+        self.repo = Path(tempfile.mkdtemp(dir=TMP))
+        out, talk = io.StringIO(), self
+        source = self.repo.with_name(self.repo.name + "-stdin")
+        source.write_text(piped or "", encoding="utf-8")
+
+        async def read(box, prefill=""):
+            talk.prefills.append(prefill)
+            await asyncio.sleep(0)
+            item = talk.typed.pop(0) if talk.typed else EOFError()
+            if callable(item):
+                item = item(box.ui)
+            if isinstance(item, BaseException):
+                raise item
+            return item
+
+        class SeenUI(ng.UI):
+            def __init__(self, *a):
+                super().__init__(*a)
+                talk.ui = self
+                if ui:
+                    ui(self)
+
+        with (open(source if piped is not None else os.devnull, encoding="utf-8") as stdin,
+              patched(ng, console=ng.Console(file=out, force_terminal=False, width=200, highlight=False), UI=SeenUI,
+                      ClaudeSDKClient=lambda options: Engine(talk, options)),
+              patched(ng.PromptInput, read=read), patched(sys, stdin=stdin, argv=["claude-code-mini", str(self.repo), *argv])):
+            try:
+                ng.main()
+                self.code = 0
+            except SystemExit as e:
+                self.code = 0 if e.code is None else e.code
+        self.out = out.getvalue()
+        check("  every Claude process is closed", all(e.closed for e in self.engines[len(start_errors):]))
+
+    @property
+    def sent(self):
+        return [text for e in self.engines for text in e.sent]
+
+
+t = Talk("hello", "and now?")
+check("S1 two messages: sent in order, answered, and the way back is shown at the end", t.sent == ["hello", "and now?"] and t.code == 0
+      and t.out.count("ANSWER") == 2 and f"--resume {SID}" in t.out and "Total cost: $0.0100" in t.out, t.out)
+t = Talk("hello", start_errors=[RuntimeError("spawn EACCES")])
+check("S2 Claude doesn't start: the reason and what to check, exit 1", t.code == 1 and "failed to start: spawn EACCES" in t.out and not t.sent, t.out)
+t = Talk("hello", "more", auth="oauth")
+check("S3 Claude would use the subscription instead of the API key: stops, and sends nothing more", t.code == 1 and "auth 'oauth'" in t.out and "more" not in t.sent, t.out)
+
+died = ng.ClaudeSDKError("Command failed with exit code 137")
+t = Talk("first", "second", "third", reply=lambda text, e: [died] if text == "second" else None)
+check("S4 Claude's process dies while it works: starts it again with the same conversation, and the next message works",
+      len(t.engines) == 2 and t.engines[1].options.resume == SID and t.engines[1].sent[-1] == "third" and "exit code 137" in t.out and "Reconnecting (1/" in t.out
+      and t.code == 0 and "ANSWER" in t.out.split("Reconnecting")[1], t.out)
+t = Talk("first", "second", "third", reply=lambda text, e: None if text == "first" else [died])
+check("S5 every new process dies right away as well: gives up after a few times instead of starting them for ever, exit 1", t.code == 1
+      and len(t.engines) == ng.MAX_RECOVERY + 1 and "Could not recover" in t.out and t.typed == ["third"], f"{len(t.engines)} {t.typed} {t.out}")
+
+
+def edit_here(ui):
+    ui.fork_at, ui.session_id = ("u-1", False), SID
+    return "/reopen"
+
+
+with patched(ng, COMMANDS={**ng.COMMANDS, "/reopen": lambda client, ui, arg: asyncio.sleep(0, ("resume", SID))}):
+    t = Talk(edit_here, "hello", start_errors=[None, RuntimeError("no such message")], reply=lambda text, e: [says("No goal set"), ends(0)] if text == "/goal" else None)
+check("S6 /edit to a point that Claude refuses: says so, and the conversation goes on unchanged", len(t.engines) == 3 and t.engines[1].options.fork_session
+      and t.engines[2].options.resume == SID and not t.engines[2].options.fork_session and "Couldn't take the conversation back" in t.out and t.sent[-1] == "hello" and t.code == 0, t.out)
+
+t = Talk("?", "/nonsense", "", "hello")
+check("S7 ? shows the help, an unknown command is named, and neither goes to Claude", t.sent == ["hello"] and "Commands:" in t.out and "Unknown command: /nonsense" in t.out, t.out)
+t = Talk("#use tabs", "## not a note", f'!"{sys.executable}" -c "print(6*7)"' if not ng.WINDOWS else "!echo 42", "go on")
+memory = (t.repo / "CLAUDE.md").read_text(encoding="utf-8")
+check("S8 #note goes to CLAUDE.md and !command runs here; Claude hears of both with the next message, once", memory.endswith("- use tabs\n") and len(t.sent) == 2
+      and t.sent[0].startswith("## not a note") and "use tabs" in t.sent[0] and t.sent[1].startswith("go on") and "42" in t.sent[1] and "use tabs" not in t.sent[1], repr(t.sent))
+t = Talk("/mode plan", "hello")
+check("S9 a command that Claude refuses: its reason, and the conversation goes on", "/mode failed: Cannot set permission mode to plan" in t.out and t.sent == ["hello"]
+      and t.ui.args.mode != "plan" and t.code == 0, t.out)
+ng.save_pref("prompts", {"release": "Check the changelog"})
+t = Talk("/prompts release", "/compact")
+check("S10 a saved prompt is sent as a message; Claude's own commands are passed on as they are", t.sent == ["Check the changelog", "/compact"], repr(t.sent))
+with patched(ng, compose=lambda ui, prompt: (_ for _ in ()).throw(PermissionError("notes.txt: access denied"))):
+    t = Talk("read @notes.txt")
+check("S11 a message that can't be put together (an attachment that can't be read): the reason, nothing is sent, no crash",
+      not t.sent and "Couldn't prepare the message" in t.out and "access denied" in t.out and t.code == 0, t.out)
+
+ng.COST_LOG.parent.mkdir(parents=True, exist_ok=True)
+ng.COST_LOG.write_text(json.dumps({"t": int(time.time()), "cost": 5.0, "model": MODEL, "repo": "x"}) + "\n", encoding="utf-8")
+with environ(CCMINI_BUDGET_DAY="5"):
+    t = Talk("expensive question", KeyboardInterrupt())
+    check("S12 the limit for today is used up: nothing is sent, and the message is back in the input", not t.sent and "limit for today" in t.out and t.prefills[1] == "expensive question", t.out)
+    t = Talk(argv=["-p", "expensive question"])
+    check("S13 ... with -p: exit 1 and nothing is sent", t.code == 1 and not t.sent and "limit for today" in t.out, t.out)
+ng.COST_LOG.unlink()
+
+t = Talk(KeyboardInterrupt(), "hello", KeyboardInterrupt(), KeyboardInterrupt(), "too late")
+check("S14 Ctrl+C once asks for a second one and changes nothing; twice in a row closes the app", t.sent == ["hello"] and "press Ctrl+C again to exit" in t.out
+      and t.typed == ["too late"] and t.code == 0, f"{t.typed} {t.out}")
+
+# --- goals: the engine's own words, as in unit.py
+GOAL = "Goal active: tests pass (2 turns)\nLast check: one test fails"
+
+
+def goal_engine(after):
+    """/goal <condition> starts one, `after` is what the engine says about it once the turn is over."""
+    def reply(text, engine):
+        if text == "/goal":
+            return [says(after), ends(0)]
+        if text == "/goal clear":
+            return [says("Goal cleared: tests pass"), ends(0)]
+        return [says("Goal set: tests pass"), says("WORKING"), ends(3)] if text.startswith("/goal ") else None
+    return reply
+
+
+t = Talk(argv=["-p", "/goal tests pass"], reply=goal_engine("No goal set"))
+check("S15 -p /goal, reached: exit 0", t.code == 0 and t.sent == ["/goal tests pass", "/goal"] and "Goal ended: tests pass" in t.out, t.out)
+t = Talk(argv=["-p", "/goal tests pass"], reply=goal_engine(GOAL))
+check("S16 -p /goal, not reached: exit 3, with the command that continues it", t.code == 3 and "Goal not finished" in t.out and f"--resume {SID}" in t.out, t.out)
+t = Talk(argv=["-p", "/goal tests pass"], reply=lambda text, e: [says("Goal condition is limited to 4000 characters (got 4001)"), ends(0)])
+check("S17 -p /goal, refused: exit 3", t.code == 3 and "Goal not set" in t.out, t.out)
+t = Talk("/goal tests pass", "/goal batal", reply=goal_engine(GOAL))
+check("S18 '/goal batal' reaches Claude as '/goal clear'", t.sent[-1] == "/goal clear" and t.ui.goal is None and "Goal cleared: tests pass" in t.out, repr(t.sent) + t.out)
+t = Talk(argv=["-p", "/goal hapus"], reply=goal_engine(GOAL))
+check("S19 ... with -p too", t.sent[0] == "/goal clear", repr(t.sent))
+for after, words, kept in ((GOAL, "Goal still active after reconnecting", True), ("No goal set", "Goal lost after reconnecting", False)):
+    answers = iter([GOAL, after, after])
+    t = Talk("/goal tests pass", "second", reply=lambda text, e, answers=answers, r=goal_engine(GOAL): [died] if text == "second"
+             else [says(next(answers)), ends(0)] if text == "/goal" else r(text, e))
+    check(f"S20 the process dies while a goal is active: '{words}'", words in t.out and bool(t.ui.goal) is kept and len(t.engines) == 2, t.out)
+t = Talk("hello", ui=lambda ui: setattr(ui, "goal", ng.Goal(condition="tests pass")))
+check("S21 a new process without the earlier conversation: says that the goal is lost", "Goal lost because the Claude process restarted" in t.out and t.ui.goal is None
+      and t.sent == ["hello"], t.out)
+
+
+def automatic_error(ui):
+    ui.goal_auto_err = "error_during_execution"
+    return "go on"
+
+
+t = Talk("/goal tests pass", automatic_error, reply=lambda text, e, answers=iter([GOAL, "No goal set"]), r=goal_engine(GOAL):
+         [says(next(answers)), ends(0)] if text == "/goal" else r(text, e))
+check("S22 a turn that Claude started by itself failed and ended the goal: that is said before the next message, not 'reached'",
+      t.sent[-3:] == ["/goal", "/goal", "go on"] and "Goal cleared automatically by Claude Code after an error (error_during_execution)" in t.out and "Goal ended" not in t.out, repr(t.sent) + t.out)
+
+# --- -p: what a script sees
+t = Talk(argv=["-p", "review this"], piped="line one\nline two\n")
+check("S23 -p with a pipe: the text goes along behind the question", t.code == 0 and t.sent[0].startswith("review this") and "<stdin>\nline one\nline two\n</stdin>" in t.sent[0]
+      and "(2 lines)" in t.out, repr(t.sent))
+with patched(ng, STDIN_MAX=10):
+    t = Talk(argv=["-p", "review this"], piped="0123456789ABCDEF")
+check("S24 ... a pipe that is too long is cut, and both sides are told", "0123456789\n" in t.sent[0] and "ABC" not in t.sent[0] and "(truncated)" in t.sent[0] and "truncated" in t.out, repr(t.sent))
+for how, items, code in (("the turn ends with an error", [says("x"), ends(subtype="error_max_turns", error=True)], 1), ("the process dies", [died], 1)):
+    t = Talk(argv=["-p", "hello"], reply=lambda text, e, items=items: items)
+    check(f"S25 -p, {how}: exit {code}, with the reason", t.code == code and ("error_max_turns" in t.out or "exit code 137" in t.out), f"{t.code} {t.out}")
+
+
+def stop_it(text, engine):
+    asyncio.get_running_loop().call_later(0.05, engine.talk.ui.interrupt_turn)  # what Ctrl+C and Esc call
+    return [says("WORKING")]
+
+
+t = Talk(argv=["-p", "hello"], reply=stop_it)
+check("S26 -p, stopped with Ctrl+C or Esc: exit 130", t.code == 130 and "Stopping Claude" in t.out, f"{t.code} {t.out}")
+log = ng.LOG_FILE.read_text(encoding="utf-8")
+check("S27 all these conversations are in the log, without the key and without what was typed", " start " in log and NEW not in log
+      and not any(x in log for x in ("expensive question", "tests pass", "review this")), log[-1500:])
+
+
 print("\nFAILS:", fails or "none", flush=True)
+for _handler in list(ng.LOG.handlers):  # Windows can't delete a log file that is open
+    _handler.close()
 shutil.rmtree(TMP, ignore_errors=True)
 sys.exit(1 if fails else 0)
