@@ -14,11 +14,12 @@ It checks that everything is in place and publishes the release with this sectio
 ### Changed
 
 - **Long conversations are fast in the GUI, above all on a phone.** Measured with a conversation of 150 questions on a phone
-  profile (a processor four times slower): it can be read 1.5 seconds after opening instead of 13.7, scrolling and Claude's
-  answer coming in run at about 60 pictures per second instead of 8, and a key you press shows after 20 ms instead of 60. The newest
-  messages are drawn first; the ones above follow when the page has time, or as soon as you scroll or jump there.
+  profile (a processor four times slower): it can be read less than 2 seconds after opening instead of 14. Scrolling ran at 8
+  to 15 pictures per second and an answer coming in at about 8; both are now at about 60. A key you press shows after 20 ms
+  instead of 60. The newest messages are drawn first; the ones above follow when the page has time, or as soon as you scroll
+  or jump there.
 - **A phone that connects again gets only what it missed.** Before, the whole conversation was downloaded and drawn again
-  every time the screen had been off (6 MB and 12 seconds in the same test). Now it takes under half a second, and the page
+  every time the connection had been gone (6 MB and 12 seconds in the same test). Now it takes under half a second, and the page
   stays where you were reading. What goes to other devices is also sent compressed, about half as much.
 
 ### Fixed
