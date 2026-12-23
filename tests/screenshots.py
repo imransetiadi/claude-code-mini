@@ -180,7 +180,7 @@ def page(html, events, sessions, theme):
 # galeri tema: "Light" sudah tampil di screenshot utama, jadi enam petak ini sisanya
 TILES = (("dark", "Neon space"), ("midnight", "Midnight"), ("synthwave", "Synthwave"),
          ("aurora", "Aurora"), ("contrast", "High contrast"), ("paper", "Paper"))
-TILE_W, TILE_H, SCALE = 566, 336, 566 / 1180  # dua kolom dalam lebar 1180: tiap petak halaman 1180x700 yang diperkecil
+TILE_W, TILE_H, SCALE = 566, 432, 566 / 1180  # dua kolom dalam lebar 1180: tiap petak halaman 1180x900 yang diperkecil
 GALLERY = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>claude-code-mini themes</title>
 <style>
@@ -189,7 +189,7 @@ body { margin: 0; background: #0B0F1A; color: #E8ECF4; font: 600 14px/20px "Geis
 main { display: grid; grid-template-columns: %dpx %dpx; gap: 16px; padding: 16px; }
 figure { margin: 0; border-radius: 12px; overflow: hidden; border: 1px solid rgba(255,255,255,.16); background: #05070D; }
 .shot { width: %dpx; height: %dpx; overflow: hidden; }
-iframe { width: 1180px; height: 700px; border: 0; transform: scale(%.5f); transform-origin: 0 0; }
+iframe { width: 1180px; height: 900px; border: 0; transform: scale(%.5f); transform-origin: 0 0; }
 figcaption { padding: 8px 12px; border-top: 1px solid rgba(255,255,255,.12); }
 </style></head><body><main>
 %s
@@ -281,7 +281,8 @@ def main():
     work = OUT / "shots"
     work.mkdir(exist_ok=True)
     dest.mkdir(parents=True, exist_ok=True)
-    for name, height in (("permission", 700), ("typing", 900), ("session", 1100)):
+    # tinggi yang memuat seluruh momen: rekaman datang sekaligus, dan halaman yang harus digulir berhenti di atas
+    for name, height in (("permission", 900), ("typing", 900), ("session", 1100)):
         events, sessions = scenes[name]
         for theme, suffix in (("light", ""), ("dark", "-dark")):
             html_file = work / f"gui-{name}{suffix}.html"

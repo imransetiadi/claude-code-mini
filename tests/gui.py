@@ -1163,7 +1163,7 @@ def test_long():
               asked == [f"Long question {i:03d}" for i in range(1, LONG + 1)] and encoding == "", f"{len(asked)} questions, from {asked[:1]}")
         numbered = [e for e in whole if e.get("seq")]
         check("GL2 every numbered event says its name (id), and hello how much follows",
-              len(ids) == len(numbered) and all(i.endswith(":" + str(e["seq"])) for i, e in zip(ids, numbered))
+              len(ids) == len(numbered) and all(i.endswith(":" + str(e["seq"])) for i, e in zip(ids, numbered, strict=True))
               and whole[0]["type"] == "hello" and whole[0]["resume"] is False and whole[0]["replay"] >= len(numbered), str((len(ids), len(numbered), whole[0].get("replay"))))
         for name, args in (("the page", {"query": "&after=" + ids[-4]}), ("the browser", {"Last_Event_ID": ids[-4]})):
             again, more, _ = stream(**args)
@@ -1232,7 +1232,7 @@ def test_follow_up_and_quit():
         g.api("send", {"text": "/clear"})
         g.wait(is_type("reset", kind="clear"), 30, m)
         m = g.mark()
-        g.api("send", {"text": "/resume " + sid2})
+        g.api("send", {"text": "/resume " + sid})
         g.wait(is_type("assistant", text="both are done"), 60, m)
         said = [e["text"].split(" [[")[0] for e in g.events[m:] if e["type"] in ("user", "assistant") and not e["text"].startswith("/")]
         check("GQ1 a message Claude read in the middle of its work is there again when the conversation is reopened, at its place",

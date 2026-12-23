@@ -148,7 +148,7 @@ function hello(ev) {
     switching(false);
     if ((ev.lang === "id" ? "id" : "en") !== LANG) H.lang(ev); else H.models(ev);
     st.speak = !!ev.speak; showUpdate(ev.update);
-    noPicture.splice(0).forEach(([span, im]) => { if (span.isConnected) { span.replaceWith(im); im.src = im.src; } });  // they may only have failed because the connection was gone
+    noPicture.splice(0).forEach(([span, im]) => { if (span.isConnected) { span.replaceWith(im); im.src = im.getAttribute("src"); } });  // they may only have failed because the connection was gone
     return;
   }
   redrawn = sameSlot; stale = true; held = []; opening = false;

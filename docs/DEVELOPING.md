@@ -80,6 +80,7 @@ Windows, Ubuntu and macOS, plus the oldest supported Python (3.10). They also ru
 | File | What it tests |
 |---|---|
 | `tests/unit.py` | functions, the git commands against throwaway repositories, `--update` and `--rollback` when a step fails, backups (also hostile ones), and `tools/release.py` |
+| `tests/flows.py` | whole flows, answered as a user would: `--set-key`, `--doctor` (also the zip for a bug report), `/pr` and `/commit` against a real git remote, and the conversation loop (Claude's process dies, limits, goals, Ctrl+C, pipes, exit codes). Offline, with a home folder of its own |
 | `tests/e2e.py` | the terminal in a pseudo-terminal: permission questions, menus with real key presses, typing while Claude works, `-p` and its exit codes |
 | `tests/gui.py` | the GUI's server over HTTP: the event stream, changes panel, parallel conversations |
 | `tests/browser.py`, `browser.js` | the GUI's page in a real browser (Playwright): sending, permission cards, the "/" menu, the history, drafts after a reload, a narrow window |
@@ -98,6 +99,7 @@ python3 -m venv .venv && .venv/bin/pip install pyte ptyprocess
 .venv/bin/python tests/gui.py
 .venv/bin/python tests/install.py
 ~/.local/share/claude-code-mini/venv/bin/python tests/unit.py
+~/.local/share/claude-code-mini/venv/bin/python tests/flows.py
 ```
 
 The browser tests need Node.js and Playwright:
