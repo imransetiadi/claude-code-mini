@@ -419,6 +419,236 @@ if not ng.WINDOWS and os.geteuid() != 0:  # root may write everywhere
 no_keys()
 
 
+# ================================================================ /pr and /commit
+loop = asyncio.new_event_loop()
+asyncio.set_event_loop(loop)
+real_run = subprocess.run
+MODEL = ng.MODEL_ALIASES["haiku"]
+
+
+def new_ui(repo, **args):
+    options = {"mode": "acceptEdits", "model": MODEL, "budget": None, "effort": None, "print": None, "buffer_mb": 64, "cont": False, "resume": None}
+    return ng.UI(repo, argparse.Namespace(**{**options, **args}))
+
+
+def git(*args, cwd):
+    r = real_run(["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode == 0, f"git {args}: {r.stderr}"
+    return r.stdout.strip()
+
+
+class Computer:
+    """A repository with a real remote next to it, gh (a stand-in that looks at that remote) and Claude as the writer."""
+
+    def __init__(self):
+        self.folder = Path(tempfile.mkdtemp(dir=TMP))
+        self.repo, self.remote = self.folder / "repo", self.folder / "remote.git"
+        git("init", "-q", "--bare", "-b", "main", str(self.remote), cwd=self.folder)
+        git("clone", "-q", str(self.remote), str(self.repo), cwd=self.folder)
+        git("switch", "-q", "-C", "main", cwd=self.repo)
+        self.commit("start")
+        git("push", "-q", "-u", "origin", "main", cwd=self.repo)
+        git("remote", "set-head", "origin", "main", cwd=self.repo)
+        self.ui = new_ui(self.repo)
+        self.prs: dict[str, dict] = {}  # by branch
+        self.gh_error, self.written, self.haiku_error = "", [], ""
+        self.message, self.text = "Add a cache", "Add a cache for pages\n\nPages are read once."
+
+    def git(self, *args):
+        return git(*args, cwd=self.repo)
+
+    def commit(self, subject):
+        (self.repo / f"{subject.replace(' ', '-')}.txt").write_text(subject + "\n", encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", subject)
+
+    def on_remote(self, branch):
+        """The subjects of the commits that branch has there and main hasn't; None when there is no such branch."""
+        if f"refs/heads/{branch}" not in git("for-each-ref", "--format=%(refname)", cwd=self.remote).splitlines():
+            return None
+        return git("log", "--format=%s", f"main..{branch}", cwd=self.remote).splitlines()
+
+    def branches(self):
+        return set(git("for-each-ref", "--format=%(refname:short)", "refs/heads", cwd=self.remote).split())
+
+    def gh(self, *args):
+        done = lambda code, out="", err="": subprocess.CompletedProcess(["gh", *args], code, out, err)
+        if args[:2] == ("pr", "view"):
+            pr = self.prs.get(args[2])
+            return done(1, err="no pull requests found") if pr is None else done(0, pr["url"] + "\n" if pr["state"] == "OPEN" else "")
+        assert args[:2] == ("pr", "create") and len(args) == 10, args
+        given = dict(zip(args[2::2], args[3::2], strict=True))
+        if self.gh_error:
+            return done(1, err=self.gh_error)
+        if self.on_remote(given["--head"]) is None:
+            return done(1, err="pull request create failed: Head sha can't be blank")
+        url = f"https://github.com/o/r/pull/{len(self.prs) + 1}"
+        self.prs[given["--head"]] = {"url": url, "state": "OPEN", **{k[2:]: v for k, v in given.items()}}
+        return done(0, f"\nCreating pull request\n\n{url}\n")
+
+    async def haiku(self, *, prompt, options):
+        self.written.append(prompt)
+        yield parse_message({"type": "system", "subtype": "init", "apiKeySource": "ANTHROPIC_API_KEY", "session_id": "q", "uuid": "i"})
+        text = self.message if options.system_prompt == ng.COMMIT_SYSTEM else self.text
+        if not self.haiku_error:
+            yield parse_message({"type": "assistant", "message": {"id": "m", "type": "message", "role": "assistant", "model": MODEL, "stop_reason": "end_turn",
+                                 "content": [{"type": "text", "text": text}]}, "parent_tool_use_id": None, "session_id": "q", "uuid": "a"})
+        yield parse_message({"type": "result", "subtype": "success", "is_error": bool(self.haiku_error), "num_turns": 1, "duration_ms": 1, "duration_api_ms": 1,
+                             "result": self.haiku_error or text, "session_id": "q", "total_cost_usd": 0.001, "usage": {}, "uuid": "r"})
+
+    def run(self, command, *answers, tools=("git", "gh")):
+        """Types a slash command and gives these answers to its questions; returns what was on the screen."""
+        left, out = list(answers), io.StringIO()
+
+        def reply(prompt=""):
+            if not left:
+                raise EOFError  # a question more than expected: shows up as a cancelled step
+            return left.pop(0)
+
+        def run_program(cmd, *a, **k):
+            return self.gh(*cmd[1:]) if cmd[0] == "gh" else real_run(cmd, *a, **k)
+
+        with (patched(ng, console=ng.Console(file=out, force_terminal=False, width=200, highlight=False), input=reply),
+              patched(subprocess, run=run_program), patched(claude_agent_sdk, query=self.haiku),
+              patched(ng.shutil, which=lambda name, *a, **k: (_which(name) or name) if name in tools else None)):
+            self.result = loop.run_until_complete(ng.handle_command(command, None, self.ui))
+        self.unasked = left
+        return out.getvalue()
+
+    def here(self):
+        return self.git("branch", "--show-current")
+
+
+pc = Computer()
+(pc.repo / "cache.py").write_text("cache = {}\n", encoding="utf-8")
+out = pc.run("/pr", "", "")
+new = "ccm/add-a-cache-for-pages"
+check("P1 /pr with changes on main: Enter twice makes a commit, a branch, the push and the pull request",
+      pc.prs.get(new) == {"url": "https://github.com/o/r/pull/1", "state": "OPEN", "base": "main", "head": new, "title": "Add a cache for pages", "body": "Pages are read once."}
+      and pc.on_remote(new) == ["Add a cache"] and pc.here() == new and "Pull request created: https://github.com/o/r/pull/1" in out, f"{pc.prs} {out}")
+check("P2 local main is back at origin/main, so the next pull is clean", pc.git("rev-parse", "main") == pc.git("rev-parse", "origin/main")
+      and "reset to origin/main" in out and pc.git("status", "--porcelain") == "", out)
+check("P3 the texts are written from the real changes, and Claude is told about the commit and the pull request",
+      "+cache = {}" in pc.written[0] and "cache.py" in pc.written[0] and "+cache = {}" in pc.written[1] and "Add a cache" in pc.written[1]
+      and any("pull/1" in c for c in pc.ui.pending_context) and round(pc.ui.cost_total, 4) == 0.002, repr(pc.written))
+
+(pc.repo / "cache.py").write_text("cache = {1: 2}\n", encoding="utf-8")
+pc.message = "Fill the cache"
+out = pc.run("/pr", "", "n")
+check("P4 again on that branch: asks before it pushes to the open pull request; 'n' pushes nothing", "already has an open pull request" in out
+      and "Push canceled" in out and pc.on_remote(new) == ["Add a cache"] and pc.git("log", "-1", "--format=%s") == "Fill the cache", out)
+out = pc.run("/pr", "")
+check("P5 ... and Enter pushes the commit to it, without a second pull request", pc.on_remote(new) == ["Fill the cache", "Add a cache"] and len(pc.prs) == 1
+      and "pushed to the existing pull request" in out, out)
+
+# the pull request is merged; the next one happens to get the same title
+git("update-ref", "refs/heads/main", new, cwd=pc.remote)
+git("update-ref", "-d", f"refs/heads/{new}", cwd=pc.remote)
+pc.prs[new]["state"] = "MERGED"
+pc.git("switch", "-q", "main")
+pc.git("pull", "-q", "--prune")
+(pc.repo / "cache.py").write_text("cache = {3: 4}\n", encoding="utf-8")
+pc.message = "Change the cache"
+out = pc.run("/pr", "", "")
+again = pc.here()
+check("P6 a later pull request with the same title as an earlier one: gets a branch of its own", again == new + "-2"
+      and pc.on_remote(again) == ["Change the cache"] and pc.prs.get(again, {}).get("title") == "Add a cache for pages", f"{again} {out}")
+
+pc = Computer()
+pc.commit("one")
+git("update-ref", f"refs/heads/{new}", "main", cwd=pc.remote)  # made on another computer, never fetched here
+out = pc.run("/pr", "")
+check("P6b ... also when that branch is only on GitHub", pc.here() == new + "-2" and pc.on_remote(new + "-2") == ["one"] and len(pc.prs) == 1, out)
+
+pc = Computer()
+(pc.repo / "cache.py").write_text("cache = {}\n", encoding="utf-8")
+out = pc.run("/pr", "n")
+check("P7 'cancel' at the commit message: no commit, no branch, nothing pushed", "Commit canceled" in out and pc.here() == "main" and pc.git("status", "--porcelain") == "?? cache.py"
+      and pc.branches() == {"main"} and not pc.prs, out)
+out = pc.run("/pr", "", "3")
+check("P8 'cancel' at the pull request: the commit stays on main, nothing is pushed", "PR canceled" in out and pc.here() == "main"
+      and pc.git("log", "-1", "--format=%s") == "Add a cache" and pc.branches() == {"main"} and not pc.prs, out)
+out = pc.run("/pr mention the tests", "2", "Cache pages in memory")
+pr = pc.prs.get("ccm/cache-pages-in-memory", {})
+check("P9 'edit the text': the typed title is used, for the branch too, and extra instructions reach Claude", pr.get("title") == "Cache pages in memory" and pr.get("body") == "Cache pages in memory"
+      and "mention the tests" in pc.written[-1], f"{pc.prs} {out}")
+out = pc.run("/pr", "n")
+check("P10 nothing changed since: asks about the open pull request, 'n' leaves it alone", "Push canceled" in out and len(pc.prs) == 1, out)
+
+pc = Computer()
+pc.commit("fix login")
+pc.ui.issue_ref = {"number": 12, "url": "https://github.com/o/r/issues/12"}
+pc.gh_error = "GraphQL: Resource not accessible by personal access token (createPullRequest)"
+out = pc.run("/pr", "")
+check("P11 GitHub refuses the pull request: its reason is shown, and nothing claims that there is one", "Couldn't create the PR" in out and "Resource not accessible" in out
+      and "Pull request created" not in out and not any("created pull request" in c for c in pc.ui.pending_context), out)
+pc.gh_error = ""
+out = pc.run("/pr", "")
+check("P12 /pr again carries on from there: same branch, and the pull request closes the issue that the work started with", len(pc.prs) == 1 and pc.here() in pc.prs
+      and pc.prs[pc.here()]["body"].endswith("Closes #12") and pc.ui.issue_ref is None, f"{pc.prs} {out}")
+
+for body, closes in (("Fixes #12 for good.", 0), ("Like #123.", 1)):
+    pc = Computer()
+    pc.commit("fix login")
+    pc.ui.issue_ref, pc.text = {"number": 12, "url": "x"}, f"Fix the login\n\n{body}"
+    pc.run("/pr", "")
+    check(f"P13 the text says {body!r}: 'Closes #12' is added {closes} times", pc.prs[pc.here()]["body"].count("Closes #12") == closes, repr(pc.prs))
+
+pc = Computer()
+pc.commit("one")
+hook = pc.remote / "hooks" / "pre-receive"
+hook.write_text("#!/bin/sh\necho 'this repository is read-only' >&2\nexit 1\n", encoding="utf-8", newline="\n")
+hook.chmod(0o755)
+out = pc.run("/pr", "")
+check("P14 the push is refused: the server's reason, and no pull request", "Push failed" in out and "read-only" in out and not pc.prs
+      and pc.git("log", "-1", "--format=%s") == "one", out)
+hook.unlink()
+out = pc.run("/pr", "")
+check("P15 ... and once it may, /pr carries on", len(pc.prs) == 1 and pc.on_remote(pc.here()) == ["one"], out)
+
+pc = Computer()
+pc.git("switch", "-q", "-c", "my-work")
+pc.commit("one")
+pc.commit("two")
+pc.prs["my-work"] = {"url": "https://github.com/o/r/pull/1", "state": "CLOSED"}
+pc.haiku_error = "Credit balance is too low"
+out = pc.run("/pr", "")
+check("P16 own branch whose old pull request is closed, and Claude can't write the text: a new one with the commits as text, on the same branch",
+      pc.prs["my-work"].get("title") == "two" and "one" in pc.prs["my-work"]["body"] and pc.here() == "my-work" and "Credit balance is too low" in out, f"{pc.prs} {out}")
+
+pc = Computer()
+pc.git("switch", "-q", "--detach")
+pc.commit("without a branch")
+out = pc.run("/pr", "")
+check("P17 work without a branch (detached HEAD) gets one", pc.here() == new and pc.on_remote(new) == ["without a branch"] and new in pc.prs, out)
+
+pc = Computer()
+out = pc.run("/pr")
+check("P18 nothing new: says so, asks nothing", "No new commits compared to origin/main" in out and not pc.written and not pc.prs, out)
+out = pc.run("/pr", tools=("git",))
+check("P19 without gh: how to get it", "https://cli.github.com" in out and "gh auth login" in out, out)
+pc.git("remote", "remove", "origin")
+check("P20 without a remote: how to make one", "gh repo create" in pc.run("/pr"))
+plain = Path(tempfile.mkdtemp(dir=TMP))
+pc.ui = new_ui(plain)
+check("P21 a folder without git: says so", "isn't a git repo" in pc.run("/pr") and "isn't a git repo" in pc.run("/commit"))
+
+pc = Computer()
+(pc.repo / "a.txt").write_text("a\n", encoding="utf-8")
+hook = pc.repo / ".git" / "hooks" / "pre-commit"
+hook.parent.mkdir(exist_ok=True)
+hook.write_text("#!/bin/sh\necho 'lint: a.txt is wrong' >&2\nexit 1\n", encoding="utf-8", newline="\n")
+hook.chmod(0o755)
+out = pc.run("/pr", "")
+check("P22 a pre-commit hook refuses: its message, and /pr stops there", "Commit failed" in out and "lint: a.txt is wrong" in out and pc.branches() == {"main"} and not pc.prs
+      and pc.here() == "main", out)
+hook.unlink()
+pc.written.clear()
+out = pc.run('/commit Say "hi" $HOME; `ls`')
+check("P23 /commit <message>: the message is used exactly as typed, without asking Claude", pc.git("log", "-1", "--format=%B") == 'Say "hi" $HOME; `ls`'
+      and not pc.written and not pc.unasked, out)
+
+
 print("\nFAILS:", fails or "none", flush=True)
 shutil.rmtree(TMP, ignore_errors=True)
 sys.exit(1 if fails else 0)

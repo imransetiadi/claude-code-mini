@@ -9532,6 +9532,18 @@ def slugify(text: str, limit: int = 40) -> str:
     return s[:limit].rstrip("-") or time.strftime("%Y%m%d-%H%M")
 
 
+def free_branch(repo: Path, name: str) -> str:
+    """`name`, or name-2, name-3, … when that branch exists here or on origin: an earlier pull request with the same title
+    leaves its branch behind."""
+    refs = ((git_out(repo, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes/origin") or "")
+            + (git_out(repo, "ls-remote", "--heads", "origin") or ""))
+    taken = {b.lower() for b in re.findall(r"refs/(?:heads|remotes/origin)/(\S+)", refs)}
+    free, n = name, 2
+    while free.lower() in taken:
+        free, n = f"{name}-{n}", n + 1
+    return free
+
+
 async def pr_command(ui: UI, arg: str) -> None:
     """/pr: (commit dulu kalau ada perubahan) -> branch baru kalau masih di branch utama -> push -> gh pr create.
     Semua langkah keluar (push, membuat PR) ditanyakan dulu."""
@@ -9601,7 +9613,7 @@ async def pr_command(ui: UI, arg: str) -> None:
     title, _, body = text.partition("\n")
     title, body = title.strip().lstrip("# ").strip(), body.strip()
     if branch in (base_name, "") or branch.startswith("HEAD "):
-        new = f"ccm/{slugify(title)}"
+        new = await asyncio.to_thread(free_branch, repo, f"ccm/{slugify(title)}")
         r = await asyncio.to_thread(git_run, repo, "switch", "-c", new)
         if r.returncode:
             console.print(T(f"[red]✗ Couldn't create branch {new}:[/] {rich_escape(clip(r.stderr.strip(), 400))}",
