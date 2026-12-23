@@ -56,6 +56,14 @@ jobs:
           else VPY="$HOME/.local/share/claude-code-mini/venv/bin/python"; fi
           "$VPY" tests/unit.py
 
+      - name: Whole flows, offline (--set-key, --doctor, /pr, the conversation loop)
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then VPY="$HOME/.local/share/claude-code-mini/venv/Scripts/python.exe"
+          else VPY="$HOME/.local/share/claude-code-mini/venv/bin/python"; fi
+          "$VPY" tests/flows.py
+
       - name: End-to-end tests (setup, -p, interactive UI)
         if: ${{ !cancelled() }}
         run: python tests/e2e.py
