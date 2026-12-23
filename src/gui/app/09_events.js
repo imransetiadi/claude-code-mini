@@ -1,6 +1,7 @@
 // ---------- event dari claude-code-mini ----------
 let lastAsk = null;
 function doing() {  // the line above the message box while Claude works
+  if (into) return;
   const s = st.lastStatus;
   if (!s || !(s.busy || s.asking)) return;
   $("workingText").textContent = s.asking ? t("Waiting for your answer…", "Menunggu jawabanmu…") : s.stats ? nowDoing() + "… · " + s.stats
@@ -9,8 +10,8 @@ function doing() {  // the line above the message box while Claude works
 const H = {
   user(ev) {  // lampiran tampil sebagai label kecil, bukan daftar path
     lastSpeaker = "user"; lastUserText = ev.text || "";
-    if (planOver()) setPlan([]);  // the finished plan belongs to the request before
-    chat.querySelectorAll(".retry, .retryrow").forEach(x => x.remove());  // giliran baru: tombol ulangi lama tidak relevan
+    if (planOver() && !into) setPlan([]);  // the finished plan belongs to the request before
+    retries.splice(0).forEach(x => x.remove());  // giliran baru: tombol ulangi lama tidak relevan
     const d = mk("div", "user"), text = ev.text || "";
     const i = attIndex(text);
     if (i < 0) d.textContent = text;
@@ -24,7 +25,7 @@ const H = {
         if (!img) { att.appendChild(span); return; }
         const im = mk("img"); im.alt = name; im.title = name + t(" (click to enlarge)", " (klik untuk memperbesar)"); im.loading = "lazy";
         im.src = "/upload?p=" + encodeURIComponent(path);
-        im.onerror = () => im.replaceWith(span);  // file sudah dihapus / bukan lampiran tersimpan: label saja
+        im.onerror = () => { im.replaceWith(span); noPicture.push([span, im]); };  // file sudah dihapus / bukan lampiran tersimpan: label saja
         im.onclick = () => showImage(im.src, name);
         im.tabIndex = 0; im.setAttribute("role", "button"); im.setAttribute("aria-label", t("Enlarge image ", "Perbesar gambar ") + name);
         im.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showImage(im.src, name); } };
@@ -32,13 +33,14 @@ const H = {
       });
       d.appendChild(att);
     }
-    add(d);
+    add(d); asked.push(d);
     if (ev.uuid) attachEdit(d, ev.uuid);
+    if (into) return;
     stuck = true; $("tobottom").hidden = true; readerActs = -Infinity;  // pesan sendiri selalu terlihat, walau layar sedang digulir ke atas
   },
   draft(ev) {  // teks yang sedang ditulis Claude; diganti jawaban final (event assistant)
     speaker();
-    let d = chat.querySelector(".reply.draft");
+    let d = draftReply();
     const stick = nearBottom();
     if (!d) { d = mk("div", "reply draft"); d.appendChild(mk("div", "md")); add(d); }
     d.firstChild.innerHTML = ev.html; links(d.firstChild);
@@ -46,7 +48,7 @@ const H = {
   },
   update(ev) { showUpdate(ev); },
   checkpoint(ev) {  // uuid prompt yang baru tercatat -> gelembung terakhir yang cocok dapat tombol Edit
-    const bubbles = [...chat.querySelectorAll(".user:not([data-uuid])")];
+    const bubbles = asked.filter(x => !x.dataset.uuid);
     const b = bubbles.reverse().find(x => (x.textContent || "").startsWith((ev.text || "").slice(0, 40))) || bubbles[0];
     attachEdit(b, ev.uuid);
   },
@@ -71,7 +73,7 @@ const H = {
     draftConv = sessCurrent = ev.session || "";  // the history knows at once too: the conversation just left can be clicked again
     if (!replaying) useDraft(ev.kind !== "resume");  // text typed before "+ New" goes along to the new conversation
     switching(false); stopSpeaking();
-    chat.textContent = ""; tools.clear(); asks.clear(); lastLog = null; steps = null; lastAsk = null; setPlan([]); answers.length = 0; lastSpeaker = ""; lastUserText = "";
+    newPage();
     if (ev.kind === "resume") {
       const ct = mk("div", "convtitle"); ct.appendChild(mk("span", null, ev.title || t("Previous conversation", "Percakapan sebelumnya"))); chat.appendChild(ct);
     } else chat.appendChild(emptyState());
@@ -86,7 +88,7 @@ const H = {
     d.innerHTML = ev.html; dressMarkdown(d);
     box.appendChild(d);
     if (ev.text) {
-      answers.push(ev.text);
+      if (!into) answers.push(ev.text);
       const acts = mk("div", "acts");
       acts.appendChild(copyBtn(t("Copy answer · /copy", "Salin jawaban · /copy"), () => ev.text, t("Copy", "Salin")));
       const listen = window.speechSynthesis ? speakBtn(ev.text) : null;
@@ -101,18 +103,19 @@ const H = {
   thinking(ev) {
     speaker();
     const row = stepRow("Thinking", clipText(ev.text, 160), {});
-    stepDone(row, {}); stepMore(row, mk("div", "think", ev.text));
+    stepDone(row, {}); stepMore(row, () => mk("div", "think", ev.text));
     addTool(row);
   },
   tool(ev) {
     if (!ev.nested) speaker();
-    const said = chat.lastElementChild;
+    const said = lastNode();
     if (said && said.classList.contains("reply")) said.classList.add("mid");  // only the last answer of a turn keeps its buttons in view
     const row = toolRow(ev);
     tools.set(ev.id, row);
     addTool(row); doing();
   },
   tool_result(ev) {
+    if (!tools.has(ev.id)) fillWith(x => x.type === "tool" && x.id === ev.id);
     const row = tools.get(ev.id), stick = nearBottom();
     if (!row) return;
     toolResult(row, ev); doing();
@@ -125,10 +128,10 @@ const H = {
     const txt = tmp.textContent.trim();
     const head = /^(✓ (?:Selesai|Respons otomatis selesai|Done|Auto-response done))(?:\s+·\s+(.+))?$/s.exec(txt);
     const tail = !head && lastLog && lastLog.classList.contains("donestat") && !lastLog.dataset.full
-      && lastLog === chat.lastElementChild && /^·\s+(.+)$/s.exec(txt);
+      && lastLog === lastNode() && /^·\s+(.+)$/s.exec(txt);
     if (head || tail) {
       const row = head ? mk("div", "donestat") : lastLog;
-      if (head) { row.appendChild(mk("span", "ok", head[1])); row.title = head[1]; add(row, true); }
+      if (head) { row.appendChild(mk("span", "ok", head[1])); row.title = head[1]; add(row, true); lastDone = row; }
       const stats = head ? head[2] : tail[1];
       if (stats) {
         const parts = stats.split(" · ").map(x => x.trim());
@@ -140,7 +143,7 @@ const H = {
       }
       return;
     }
-    if (lastLog && lastLog === chat.lastElementChild) {
+    if (lastLog && lastLog === lastNode()) {
       const stick = nearBottom();
       lastLog.insertAdjacentHTML("beforeend", ev.html);
       toBottom(stick);
@@ -154,7 +157,7 @@ const H = {
       const b = mk("button"); b.type = "button"; b.innerHTML = icon("arrow-counter-clockwise");
       b.appendChild(document.createTextNode(t("Resend the last message", "Kirim ulang pesan terakhir")));
       const again = lastUserText; b.onclick = () => { row.remove(); sendCmd(again); };
-      row.appendChild(b); add(row);
+      row.appendChild(b); add(row); retries.push(row);
     }
   },
   ask(ev) {
@@ -218,7 +221,7 @@ const H = {
       const typed = shown.length === 1 && ev.value === "no" && ev.label.startsWith(shown[0] + " · ") ? t("No: ", "Tidak: ") + ev.label.slice(shown[0].length + 3) : "";
       a.card.appendChild(mk("div", "answer", typed || "→ " + ev.label));
     }
-    if (document.activeElement === document.body || a.card.contains(document.activeElement)) backToBox();
+    if (into) { /* drawn again: the focus stays where it is */ } else if (document.activeElement === document.body || a.card.contains(document.activeElement)) backToBox();
     askDone(a.ev, ev.value === "no"); lastAsk = a.card;
     title();
   },
@@ -282,55 +285,6 @@ const H = {
   },
 };
 
-let helloSlot = "", spot = null;
-function readingSpot() {  // the message at the top of the view, for a reader who scrolled up
-  if (stuck) return null;
-  const i = [...chat.children].findIndex(n => n.offsetTop + n.offsetHeight > main.scrollTop);
-  return i < 0 ? null : { i, by: main.scrollTop - chat.children[i].offsetTop };
-}
-function backToSpot() {
-  const n = spot && chat.children[spot.i];
-  if (n) {
-    main.style.scrollBehavior = "auto";
-    main.scrollTop = n.offsetTop + spot.by; main.scrollTop = n.offsetTop + spot.by;  // twice: the first one gives skipped messages their real height
-    main.style.scrollBehavior = ""; stuck = false; lastTop = main.scrollTop; $("tobottom").hidden = false;
-  }
-  spot = null;
-}
-function handle(ev) {
-  if (ev.type === "hello") {
-    spot = ev.slot && ev.slot === helloSlot ? readingSpot() : null;  // connected again: the conversation is drawn anew
-    helloSlot = ev.slot || "";
-    if (ev.slot) st.slot = ev.slot;
-    try { sessionStorage.setItem("ccmini.slot", RUN + st.slot); } catch (e) { /* no storage */ }
-    st.repo = ev.repo || ""; draftConv = ""; givenBack = [];
-    LANG = ev.lang === "id" ? "id" : "en";  // before anything is drawn
-    st.langs = ev.langs || st.langs;
-    switching(false);
-    chat.textContent = ""; chat.appendChild(emptyState());
-    tools.clear(); asks.clear(); lastLog = null; steps = null; lastAsk = null; setPlan([]); answers.length = 0; lastSeq = 0; replaying = true; lastSpeaker = ""; lastUserText = "";
-    st.modes = ev.modes || {}; st.cycle = ev.cycle || []; st.models = ev.models || {}; st.efforts = ev.efforts || {};
-    st.modelInfo = ev.model_info || {};
-    st.name = ev.name || "";
-    st.katex = ev.katex || null; st.speak = !!ev.speak;
-    staticLabels();
-    $("repo").innerHTML = icon("folder-simple"); $("repo").appendChild(document.createTextNode(ev.repo)); $("repo").title = ev.repo;
-    if (ev.update && ev.update.run) {
-      if (upd.run && upd.run !== ev.update.run) { location.reload(); return; }  // the app restarted while this page wasn't connected (a sleeping phone)
-      upd.run = ev.update.run;
-    }
-    showUpdate(ev.update);
-    title();
-    return;
-  }
-  if (ev.type === "ready") { replaying = false; loadStart(); useDraft(draftKey.startsWith("new:")); givenBack.splice(0).forEach(giveBack); backToSpot(); return; }
-  if (ev.type !== "status") grew = performance.now();
-  if (ev.seq) { if (ev.seq <= lastSeq) return; lastSeq = ev.seq; }
-  if (!["draft", "status", "update", "copy", "models", "lang"].includes(ev.type)) dropDraft();
-  const f = H[ev.type];
-  if (f) f(ev);
-}
-
 let connState = "connecting";
 function connLabel(state) {  // status koneksi di footer (teksnya mengikuti bahasa)
   if (state) connState = state;
@@ -346,7 +300,9 @@ const LOST = () => t("Lost the connection to claude-code-mini — retrying…", 
 let heard = 0, retryTimer = null, wakeTimer = null;  // heard: when the server last said something
 function connect() {
   clearTimeout(retryTimer);
-  const src = es = new EventSource("/events?t=" + encodeURIComponent(TOKEN) + (st.slot ? "&s=" + encodeURIComponent(st.slot) : ""));
+  // "after": the page still shows this conversation up to there, so only what it missed has to come (a phone that was off)
+  const after = lastId && st.slot && st.slot === helloSlot ? "&after=" + encodeURIComponent(lastId) : "";
+  const src = es = new EventSource("/events?t=" + encodeURIComponent(TOKEN) + (st.slot ? "&s=" + encodeURIComponent(st.slot) : "") + after);
   heard = Date.now();
   es.onopen = () => { heard = Date.now(); connLabel("connected"); if (!closed) { banner(""); st.stuck = ""; } };
   es.onerror = () => {
@@ -365,6 +321,7 @@ function connect() {
     let ev;
     try { ev = JSON.parse(e.data); } catch (err) { return; }
     if (ev.type === "ping") return;
+    if (e.lastEventId) lastId = e.lastEventId;
     try { handle(ev); } catch (err) { console.error(err); }
   };
 }

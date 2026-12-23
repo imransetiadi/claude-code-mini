@@ -12123,7 +12123,7 @@ def search_sessions(repo: Path, query: str, everywhere: bool = False, limit: int
         if not all(t in whole for t in terms):
             continue
         matching = [(role, t) for role, t in texts if any(x in t.lower() for x in terms)]
-        role, text = matching[0] if matching else ("title", title)
+        role, text = max(matching, key=lambda m: sum(x in m[1].lower() for x in terms), default=("title", title))  # most of the words, then the first
         hits.append({"id": s.session_id, "title": clip(title, 120), "when": ago(s.last_modified),
                      "ts": epoch_seconds(s.last_modified), "cwd": cwd, "here": Path(cwd) == repo or not everywhere,
                      "role": role, "snippet": snippet(text, terms), "count": len(matching)})
@@ -15118,14 +15118,19 @@ main { flex: 1; overflow-y: auto; position: relative; scroll-behavior: smooth; }
 #qtext:focus-visible { outline-offset: -2px; }
 #qcount { flex: none; font: 400 12px/16px var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; padding: 0 4px; }
 #qnav .iconbtn svg { width: 16px; height: 16px; } #qnav.one :is(#qcount, #qnext) { display: none; }
-.user.found { animation: found 1.2s var(--ease); }
+#chat .part > .user.found { animation: found 1.2s var(--ease); }
 @keyframes found { 30% { box-shadow: 0 0 0 3px var(--accent-line); } }
 #chat { max-width: 960px; margin: 0 auto; padding: 24px 16px 32px; display: flex; flex-direction: column; gap: 12px;
   transition: opacity var(--t-ui); }
-#chat > * { animation: rise var(--t-move) both; }
+/* "backwards", not "both": an animation that holds its last frame stays with every message for good, and in a long
+   conversation each of them costs time whenever the page moves. What is drawn again (.still) doesn't move at all. */
+#chat > .empty, .part > * { animation: rise var(--t-move) backwards; }
+.part > .still, .far > * { animation: none; }
 /* long conversations: messages far from the screen are not laid out or painted until they come near it. The last ones
    always are, so jumping to the newest message lands exactly; the clip margin leaves room for glows and tooltips. */
-#chat > .far { content-visibility: auto; contain-intrinsic-size: auto 240px; overflow-clip-margin: 40px; }
+.part { display: flex; flex-direction: column; gap: 12px; min-width: 0; contain-intrinsic-size: auto 5000px; }  /* a guess, until it has been drawn once */
+.part.far { content-visibility: auto; overflow-clip-margin: 40px; }
+.part.wait { content-visibility: hidden; }  /* not drawn yet (09_replay.js) */
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 /* pindah percakapan: lembar lama meredup, lembar baru masuk dengan halus */
 #chat.switching { opacity: .4; pointer-events: none; }
@@ -15413,6 +15418,7 @@ body.chg-open .chg-inner { animation: slideleft var(--t-move) both; }
 .tool.show[data-kind="think"] .what { visibility: hidden; }  /* its whole text is open right below */
 .tool .think { white-space: pre-wrap; overflow-wrap: anywhere; font: 400 14px/20px var(--sans); color: var(--muted); max-width: 72ch; max-height: 480px; overflow: auto; }
 pre.log { padding: 0 2px; color: var(--muted); }
+.outwrap { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .morerows { align-self: flex-start; font: 500 12px/16px var(--sans); padding: 4px 8px; color: var(--accent); border-color: transparent; background: none; }
 .cutrows { font: 400 12px/16px var(--sans); color: var(--faint); padding: 4px 12px; }
 /* a change, drawn the same way under a step, in a permission and in the Changes panel */
@@ -16342,30 +16348,62 @@ let stuck = true, readerActs = -Infinity, readerScrolls = -Infinity, grew = 0, l
 const atBottom = () => main.scrollHeight - main.scrollTop - main.clientHeight < 160;
 function nearBottom() { return stuck; }
 function jump() { const sb = main.style.scrollBehavior; main.style.scrollBehavior = "auto"; main.scrollTop = main.scrollHeight; main.style.scrollBehavior = sb; }
-function toBottom(stick) { if (!stick) { $("tobottom").hidden = false; $("tobottom").classList.add("new"); } }
+function toBottom(stick) { if (!stick && !into) { $("tobottom").hidden = false; $("tobottom").classList.add("new"); } }
 if (window.ResizeObserver) {
   const ro = new ResizeObserver(() => {
     grew = performance.now();
     if (performance.now() - readerActs < 400) { stuck = atBottom(); return; }  // the reader opened something: leave the view where it is
     const field = document.activeElement;  // on a phone: what is being typed into a card stays in view when the keyboard opens
     if (touch() && chat.contains(field) && field.matches("input, textarea")) { field.scrollIntoView({ block: "center", behavior: "instant" }); return; }
-    if (stuck && !chat.querySelector(":scope > .empty")) jump();
+    if (stuck && !startPage()) jump();
   });
   ro.observe(chat); ro.observe(main);
   chat.addEventListener("click", ev => {  // answering a card is not opening something: what comes next must be followed
     if (!ev.target.closest(".ask")) readerActs = performance.now();
   }, true);
 }
-const KEEP = 40;  // the newest elements always have their real height, so "to the bottom" lands exactly
-function place(node) {  // append to the chat; elements far above are skipped by the browser until they come near (.far in the CSS)
-  chat.appendChild(node);
-  const old = chat.children[chat.children.length - KEEP - 1];
-  if (old) old.classList.add("far");
+// In a conversation of hundreds of messages a search through the whole page for each new event is what takes the time. So
+// what is at a known place is looked up there: the start page is the first element, the answer being written the last.
+const startPage = () => { const e = chat.firstElementChild; return e && e.classList.contains("empty") ? e : null; };
+const lastNode = () => {
+  if (into) return into.lastElementChild;
+  let e = chat.lastElementChild;
+  if (e && !e.children.length && e.previousElementSibling) e = e.previousElementSibling;  // a new part whose only element, a draft, is gone again
+  return e && e.classList.contains("part") ? e.lastElementChild : e;
+};
+const draftReply = () => { const e = lastNode(); return e && e.classList.contains("draft") ? e : null; };
+const asked = [];  // your messages on the page, in order (.user)
+let retries = [];  // the retry buttons and rows: they go away with the next message
+let lastDone = null;  // the newest "Done" line
+function clearChat() { waiting.forEach(p => { p._events = null; }); waiting = []; chat.textContent = ""; asked.length = 0; retries = []; lastDone = null; }
+// The messages are kept in parts of PART_SIZE elements (div.part). The browser skips a part that is far from the screen as a
+// whole (.far in the CSS), so scrolling and typing take the same time after ten messages and after a thousand. The two
+// newest parts are never skipped: they have their real height, so "to the bottom" lands exactly.
+const PART_SIZE = 30;
+// A part above the view gets another height when the browser draws it after all. Safari then doesn't keep the text you are
+// reading in its place (overflow-anchor), so the page does it there.
+const heights = window.ResizeObserver && !(window.CSS && window.CSS.supports("overflow-anchor", "auto")) ? new ResizeObserver(list => list.forEach(({ target: p }) => {
+  const was = p._height, now = p._height = p.offsetHeight;
+  if (was == null || was === now || stuck || !p.isConnected || topOf(p) + was > main.scrollTop + 1) return;
+  main.style.scrollBehavior = "auto"; main.scrollTop += now - was; main.style.scrollBehavior = ""; lastTop = main.scrollTop;
+})) : null;
+function keepView(part) { if (heights) heights.observe(part); }
+function place(node) {
+  let part = into || chat.lastElementChild;
+  if (!into && (!part || !part.matches(".part:not(.far)") || part.children.length >= PART_SIZE)) {
+    const old = part && part.previousElementSibling;
+    if (old && old.classList.contains("part")) old.classList.add("far");
+    part = mk("div", "part"); part._n = chat.children.length;
+    chat.appendChild(part); keepView(part);
+  }
+  if (replaying) node.classList.add("still");
+  node._seq = drawing;  // the event it was drawn for (readingSpot)
+  part.appendChild(node);
 }
 function add(node, isLog) {
   const stick = nearBottom();
   sealSteps();
-  const empty = chat.querySelector(".empty");
+  const empty = startPage();
   if (empty) empty.remove();
   place(node);
   lastLog = isLog ? node : null;
@@ -16463,9 +16501,9 @@ function startChanges(ch) {
   acts.append(see, save); box.appendChild(acts);
   return box;
 }
-function redrawStart() { const e = chat.querySelector(".empty"); if (e) e.replaceWith(emptyState()); }
+function redrawStart() { const e = startPage(); if (e) e.replaceWith(emptyState()); }
 async function loadStart() {
-  if (!chat.querySelector(".empty")) return;
+  if (!startPage()) return;
   const slot = st.slot, r = await post("start");
   if (!r.ok || slot !== st.slot) return;
   startFacts = r; redrawStart();
@@ -16577,6 +16615,7 @@ function copyCmd(text) {  // "/copy" / "/copy N" diketik di kolom pesan: disalin
   if (!m) return false;
   let what = t("Claude's last answer", "Jawaban terakhir Claude"), val = answers[answers.length - 1];
   if (m[1]) {
+    fillAll();
     const pre = /^\d+$/.test(m[1]) ? chat.querySelector('pre[data-copy="' + m[1] + '"]') : null;
     what = t("Code block ", "Blok kode ") + m[1]; val = pre ? codeText(pre) : undefined;
   }
@@ -16968,6 +17007,7 @@ function retryBtn(text) {
   b.setAttribute("aria-label", t("Retry the last request", "Ulangi permintaan terakhir"));
   b.innerHTML = icon("arrow-counter-clockwise"); b.appendChild(document.createTextNode(t("Retry", "Ulangi")));
   b.onclick = () => { b.remove(); sendCmd(text); };
+  retries.push(b);
   return b;
 }
 // ---------- formulas (KaTeX), Mermaid diagrams and HTML previews (ideas from jcode) ----------
@@ -17123,7 +17163,7 @@ function speakBtn(text) {
   return b;
 }
 
-function dropDraft() { const d = chat.querySelector(".reply.draft"); if (d) d.remove(); }
+function dropDraft() { const d = draftReply(); if (d) d.remove(); }
 
 // ---------- colours in code: answers, diffs, the file viewer (our own small tokenizer: nothing to download) ----------
 // A token is [class, text]: xc comment, xs string, xn number, xk keyword, xf function, xt type or tag, xa attribute or key.
@@ -17370,20 +17410,21 @@ function stepsSentence(cards) {  // "Read 3 files, edited 2 files, ran 1 command
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 function stepsGroup() {
-  if (steps && steps.el === chat.lastElementChild) return steps;
+  if (steps && steps.el === lastNode()) return steps;
   sealSteps();
   const el = mk("div", "steps live"), head = mk("button", "steps-head"), body = mk("div", "steps-body");
   head.type = "button"; head.innerHTML = ICON_CARET; head.append(mk("span", "steps-sum"), mk("span", "steps-bad"));
   const g = steps = { el, head, body, cards: [] };
   head.onclick = () => { el.classList.toggle("open"); el.dataset.user = "1"; stepsSummary(g); };
   el.append(head, body);
-  const stick = nearBottom(), empty = chat.querySelector(".empty");
+  const stick = nearBottom(), empty = startPage();
   if (empty) empty.remove();
   place(el); lastLog = null;
   toBottom(stick);
   return g;
 }
 function stepsSummary(g) {
+  if (bulk && g === steps) return;  // more steps follow: once is enough, when the group is complete
   const live = g.el.classList.contains("live"), open = g.el.classList.contains("open"), n = g.cards.length;
   const early = live ? g.cards.slice(0, -LIVE_ROWS) : [];
   g.cards.forEach((c, i) => c.classList.toggle("early", i < early.length && !c.classList.contains("run")));
@@ -17404,7 +17445,7 @@ function sealSteps() {  // something else came after the group: fold it (what fa
   if (!g) return;
   steps = null;
   g.el.classList.remove("live");
-  if (!g.el.dataset.user) g.cards.forEach(c => { if (!c.dataset.user) stepShow(c, false); });
+  if (!g.el.dataset.user) g.cards.forEach(c => { if (!c.dataset.user) { stepShow(c, false); stepForget(c); } });
   stepsSummary(g);
 }
 function groupOf(card) {  // a result can come after its group was folded
@@ -17417,12 +17458,16 @@ function addTool(card) {
   g.body.appendChild(card); g.cards.push(card); stepsSummary(g);
   toBottom(stick);
 }
+// The details of a step (a diff, the whole output) are drawn when it is opened, not before: a long conversation has
+// thousands of steps, and nearly all of them stay closed.
 function stepShow(card, on) {
-  const line = card.querySelector(".line"), more = card.querySelector(".more");
-  if (!more.children.length) on = false;
+  const line = card.querySelector(".line"), more = card.querySelector(".more"), parts = card._more || [];
+  if (!parts.length) on = false;
+  if (on) while (more.children.length < parts.length) more.appendChild(parts[more.children.length]());
   card.classList.toggle("show", on);
-  if (more.children.length) line.setAttribute("aria-expanded", on ? "true" : "false");
+  if (parts.length) line.setAttribute("aria-expanded", on ? "true" : "false");
 }
+function stepForget(card) { card.querySelector(".more").textContent = ""; }  // a folded step: its details are drawn again when it is opened
 function stepRow(tool, what, opts) {  // -> div.tool; opts: name, nested, kind
   const card = mk("div", "tool run" + (opts.nested ? " nested" : "")), head = mk("div", "head"), line = mk("button", "line");
   const kind = opts.kind || STEP_KIND[tool] || "other";
@@ -17437,8 +17482,9 @@ function stepRow(tool, what, opts) {  // -> div.tool; opts: name, nested, kind
   line.onclick = () => { card.dataset.user = "1"; if (card._open) card._open(); else stepShow(card, !card.classList.contains("show")); };
   return card;
 }
-function stepMore(card, node) {  // something to open: the line becomes a button that does something
-  card.querySelector(".more").appendChild(node);
+function stepMore(card, draw) {  // something to open: the line becomes a button that does something. draw() -> one element
+  (card._more = card._more || []).push(draw);
+  if (card.classList.contains("show")) card.querySelector(".more").appendChild(draw());
   const line = card.querySelector(".line"); line.disabled = false;
   if (!line.hasAttribute("aria-expanded")) line.setAttribute("aria-expanded", "false");
 }
@@ -17485,27 +17531,35 @@ function toolRow(ev) {  // event "tool" -> its line
   if (ev.path) card.dataset.path = ev.path;
   if (shell) {
     card.dataset.desc = ev.desc || "";
-    if (ev.desc) stepMore(card, mk("p", "desc", ev.desc));
+    if (ev.desc) stepMore(card, () => mk("p", "desc", ev.desc));
     if (ev.copy) {
       if (ev.copy.length > 72 || ev.copy.includes("\n")) {  // a short one is already on the line itself
-        const cmd = mk("pre", "cmd"); cmd.appendChild(mk("code", "language-sh", ev.copy)); hlBlock(cmd);
-        stepMore(card, cmd);
+        stepMore(card, () => { const cmd = mk("pre", "cmd"); cmd.appendChild(mk("code", "language-sh", ev.copy)); hlBlock(cmd); return cmd; });
       }
       card.querySelector(".head").appendChild(copyBtn(t("Copy command", "Salin command"), () => ev.copy));
     }
   }
   if (ev.add || ev.del) card.querySelector(".note").replaceWith(sumEl(ev.add, ev.del));
   if (ev.diff && ev.diff.rows.length) {
-    stepMore(card, diffView(ev.path || "", ev.diff));
+    stepMore(card, () => diffView(ev.path || "", ev.diff));
     if (!replaying) stepShow(card, true);  // an edit is what you want to see as it happens; it folds with its group
   } else if (ev.detail && !shell && !ev.diff && ev.add == null) {
-    const pre = mk("pre", "detail"); pre.innerHTML = ev.detail; stepMore(card, pre);
+    stepMore(card, () => { const pre = mk("pre", "detail"); pre.innerHTML = ev.detail; return pre; });
   }
   if (tool === "Read" && ev.path) {
     const line = card.querySelector(".line"); line.disabled = false; line.title = t("Open this file", "Buka file ini");
     card._open = () => openFile(ev.path);
   }
   return card;
+}
+function outView(text, error) {
+  const lines = text.split("\n"), long = error && lines.length > 14;
+  const out = mk("pre", "out" + (error ? " err" : ""), long ? "…\n" + lines.slice(-12).join("\n") : text);
+  if (!long) return out;
+  const box = mk("div", "outwrap"), all = mk("button", "morerows", t("Show the full output", "Tampilkan output lengkap")); all.type = "button";
+  all.onclick = () => { out.textContent = text; all.remove(); };
+  box.append(all, out);
+  return box;
 }
 function toolResult(card, ev) {
   const quiet = card.dataset.kind === "read" || card.dataset.kind === "edit" || card.dataset.kind === "write";
@@ -17514,15 +17568,8 @@ function toolResult(card, ev) {
   stepDone(card, denied ? { error: true, note: t("not allowed", "tidak diizinkan") } : ev);
   if (denied) card.querySelector(".verb").textContent = stepVerb(card.dataset.tool, true) || card.dataset.name;  // it was never run
   else if (ev.error || (!quiet && text)) {
-    const lines = text.split("\n"), long = ev.error && lines.length > 14;
-    const out = mk("pre", "out" + (ev.error ? " err" : ""), long ? "…\n" + lines.slice(-12).join("\n") : text);
-    if (long) {
-      const all = mk("button", "morerows", t("Show the full output", "Tampilkan output lengkap")); all.type = "button";
-      all.onclick = () => { out.textContent = text; all.remove(); };
-      stepMore(card, all);
-    }
     if (ev.error) card._open = null;
-    stepMore(card, out);
+    stepMore(card, () => outView(text, ev.error));
   }
   const g = groupOf(card);
   if (ev.error && !denied && !replaying && g && g.el.classList.contains("live")) stepShow(card, true);
@@ -17557,13 +17604,14 @@ function askBody(ev) {  // what the permission is about: the command, or the cha
   return box;
 }
 function nowDoing() {  // for the line above the message box: the step that is running, in words
-  const row = [...tools.values()].reverse().find(c => c.classList.contains("run") && c.isConnected);
+  const row = [...tools.values()].reverse().find(c => c.classList.contains("run") && c.isConnected && !c.closest(".far"));
   if (row) return row.querySelector(".verb").textContent + " " + (row.dataset.desc || row.querySelector(".what").textContent);
-  return chat.querySelector(".reply.draft") ? t("Writing the answer", "Menulis jawaban") : t("Thinking", "Berpikir");
+  return draftReply() ? t("Writing the answer", "Menulis jawaban") : t("Thinking", "Berpikir");
 }
 // ---------- event dari claude-code-mini ----------
 let lastAsk = null;
 function doing() {  // the line above the message box while Claude works
+  if (into) return;
   const s = st.lastStatus;
   if (!s || !(s.busy || s.asking)) return;
   $("workingText").textContent = s.asking ? t("Waiting for your answer…", "Menunggu jawabanmu…") : s.stats ? nowDoing() + "… · " + s.stats
@@ -17572,8 +17620,8 @@ function doing() {  // the line above the message box while Claude works
 const H = {
   user(ev) {  // lampiran tampil sebagai label kecil, bukan daftar path
     lastSpeaker = "user"; lastUserText = ev.text || "";
-    if (planOver()) setPlan([]);  // the finished plan belongs to the request before
-    chat.querySelectorAll(".retry, .retryrow").forEach(x => x.remove());  // giliran baru: tombol ulangi lama tidak relevan
+    if (planOver() && !into) setPlan([]);  // the finished plan belongs to the request before
+    retries.splice(0).forEach(x => x.remove());  // giliran baru: tombol ulangi lama tidak relevan
     const d = mk("div", "user"), text = ev.text || "";
     const i = attIndex(text);
     if (i < 0) d.textContent = text;
@@ -17587,7 +17635,7 @@ const H = {
         if (!img) { att.appendChild(span); return; }
         const im = mk("img"); im.alt = name; im.title = name + t(" (click to enlarge)", " (klik untuk memperbesar)"); im.loading = "lazy";
         im.src = "/upload?p=" + encodeURIComponent(path);
-        im.onerror = () => im.replaceWith(span);  // file sudah dihapus / bukan lampiran tersimpan: label saja
+        im.onerror = () => { im.replaceWith(span); noPicture.push([span, im]); };  // file sudah dihapus / bukan lampiran tersimpan: label saja
         im.onclick = () => showImage(im.src, name);
         im.tabIndex = 0; im.setAttribute("role", "button"); im.setAttribute("aria-label", t("Enlarge image ", "Perbesar gambar ") + name);
         im.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showImage(im.src, name); } };
@@ -17595,13 +17643,14 @@ const H = {
       });
       d.appendChild(att);
     }
-    add(d);
+    add(d); asked.push(d);
     if (ev.uuid) attachEdit(d, ev.uuid);
+    if (into) return;
     stuck = true; $("tobottom").hidden = true; readerActs = -Infinity;  // pesan sendiri selalu terlihat, walau layar sedang digulir ke atas
   },
   draft(ev) {  // teks yang sedang ditulis Claude; diganti jawaban final (event assistant)
     speaker();
-    let d = chat.querySelector(".reply.draft");
+    let d = draftReply();
     const stick = nearBottom();
     if (!d) { d = mk("div", "reply draft"); d.appendChild(mk("div", "md")); add(d); }
     d.firstChild.innerHTML = ev.html; links(d.firstChild);
@@ -17609,7 +17658,7 @@ const H = {
   },
   update(ev) { showUpdate(ev); },
   checkpoint(ev) {  // uuid prompt yang baru tercatat -> gelembung terakhir yang cocok dapat tombol Edit
-    const bubbles = [...chat.querySelectorAll(".user:not([data-uuid])")];
+    const bubbles = asked.filter(x => !x.dataset.uuid);
     const b = bubbles.reverse().find(x => (x.textContent || "").startsWith((ev.text || "").slice(0, 40))) || bubbles[0];
     attachEdit(b, ev.uuid);
   },
@@ -17634,7 +17683,7 @@ const H = {
     draftConv = sessCurrent = ev.session || "";  // the history knows at once too: the conversation just left can be clicked again
     if (!replaying) useDraft(ev.kind !== "resume");  // text typed before "+ New" goes along to the new conversation
     switching(false); stopSpeaking();
-    chat.textContent = ""; tools.clear(); asks.clear(); lastLog = null; steps = null; lastAsk = null; setPlan([]); answers.length = 0; lastSpeaker = ""; lastUserText = "";
+    newPage();
     if (ev.kind === "resume") {
       const ct = mk("div", "convtitle"); ct.appendChild(mk("span", null, ev.title || t("Previous conversation", "Percakapan sebelumnya"))); chat.appendChild(ct);
     } else chat.appendChild(emptyState());
@@ -17649,7 +17698,7 @@ const H = {
     d.innerHTML = ev.html; dressMarkdown(d);
     box.appendChild(d);
     if (ev.text) {
-      answers.push(ev.text);
+      if (!into) answers.push(ev.text);
       const acts = mk("div", "acts");
       acts.appendChild(copyBtn(t("Copy answer · /copy", "Salin jawaban · /copy"), () => ev.text, t("Copy", "Salin")));
       const listen = window.speechSynthesis ? speakBtn(ev.text) : null;
@@ -17664,18 +17713,19 @@ const H = {
   thinking(ev) {
     speaker();
     const row = stepRow("Thinking", clipText(ev.text, 160), {});
-    stepDone(row, {}); stepMore(row, mk("div", "think", ev.text));
+    stepDone(row, {}); stepMore(row, () => mk("div", "think", ev.text));
     addTool(row);
   },
   tool(ev) {
     if (!ev.nested) speaker();
-    const said = chat.lastElementChild;
+    const said = lastNode();
     if (said && said.classList.contains("reply")) said.classList.add("mid");  // only the last answer of a turn keeps its buttons in view
     const row = toolRow(ev);
     tools.set(ev.id, row);
     addTool(row); doing();
   },
   tool_result(ev) {
+    if (!tools.has(ev.id)) fillWith(x => x.type === "tool" && x.id === ev.id);
     const row = tools.get(ev.id), stick = nearBottom();
     if (!row) return;
     toolResult(row, ev); doing();
@@ -17688,10 +17738,10 @@ const H = {
     const txt = tmp.textContent.trim();
     const head = /^(✓ (?:Selesai|Respons otomatis selesai|Done|Auto-response done))(?:\s+·\s+(.+))?$/s.exec(txt);
     const tail = !head && lastLog && lastLog.classList.contains("donestat") && !lastLog.dataset.full
-      && lastLog === chat.lastElementChild && /^·\s+(.+)$/s.exec(txt);
+      && lastLog === lastNode() && /^·\s+(.+)$/s.exec(txt);
     if (head || tail) {
       const row = head ? mk("div", "donestat") : lastLog;
-      if (head) { row.appendChild(mk("span", "ok", head[1])); row.title = head[1]; add(row, true); }
+      if (head) { row.appendChild(mk("span", "ok", head[1])); row.title = head[1]; add(row, true); lastDone = row; }
       const stats = head ? head[2] : tail[1];
       if (stats) {
         const parts = stats.split(" · ").map(x => x.trim());
@@ -17703,7 +17753,7 @@ const H = {
       }
       return;
     }
-    if (lastLog && lastLog === chat.lastElementChild) {
+    if (lastLog && lastLog === lastNode()) {
       const stick = nearBottom();
       lastLog.insertAdjacentHTML("beforeend", ev.html);
       toBottom(stick);
@@ -17717,7 +17767,7 @@ const H = {
       const b = mk("button"); b.type = "button"; b.innerHTML = icon("arrow-counter-clockwise");
       b.appendChild(document.createTextNode(t("Resend the last message", "Kirim ulang pesan terakhir")));
       const again = lastUserText; b.onclick = () => { row.remove(); sendCmd(again); };
-      row.appendChild(b); add(row);
+      row.appendChild(b); add(row); retries.push(row);
     }
   },
   ask(ev) {
@@ -17781,7 +17831,7 @@ const H = {
       const typed = shown.length === 1 && ev.value === "no" && ev.label.startsWith(shown[0] + " · ") ? t("No: ", "Tidak: ") + ev.label.slice(shown[0].length + 3) : "";
       a.card.appendChild(mk("div", "answer", typed || "→ " + ev.label));
     }
-    if (document.activeElement === document.body || a.card.contains(document.activeElement)) backToBox();
+    if (into) { /* drawn again: the focus stays where it is */ } else if (document.activeElement === document.body || a.card.contains(document.activeElement)) backToBox();
     askDone(a.ev, ev.value === "no"); lastAsk = a.card;
     title();
   },
@@ -17845,55 +17895,6 @@ const H = {
   },
 };
 
-let helloSlot = "", spot = null;
-function readingSpot() {  // the message at the top of the view, for a reader who scrolled up
-  if (stuck) return null;
-  const i = [...chat.children].findIndex(n => n.offsetTop + n.offsetHeight > main.scrollTop);
-  return i < 0 ? null : { i, by: main.scrollTop - chat.children[i].offsetTop };
-}
-function backToSpot() {
-  const n = spot && chat.children[spot.i];
-  if (n) {
-    main.style.scrollBehavior = "auto";
-    main.scrollTop = n.offsetTop + spot.by; main.scrollTop = n.offsetTop + spot.by;  // twice: the first one gives skipped messages their real height
-    main.style.scrollBehavior = ""; stuck = false; lastTop = main.scrollTop; $("tobottom").hidden = false;
-  }
-  spot = null;
-}
-function handle(ev) {
-  if (ev.type === "hello") {
-    spot = ev.slot && ev.slot === helloSlot ? readingSpot() : null;  // connected again: the conversation is drawn anew
-    helloSlot = ev.slot || "";
-    if (ev.slot) st.slot = ev.slot;
-    try { sessionStorage.setItem("ccmini.slot", RUN + st.slot); } catch (e) { /* no storage */ }
-    st.repo = ev.repo || ""; draftConv = ""; givenBack = [];
-    LANG = ev.lang === "id" ? "id" : "en";  // before anything is drawn
-    st.langs = ev.langs || st.langs;
-    switching(false);
-    chat.textContent = ""; chat.appendChild(emptyState());
-    tools.clear(); asks.clear(); lastLog = null; steps = null; lastAsk = null; setPlan([]); answers.length = 0; lastSeq = 0; replaying = true; lastSpeaker = ""; lastUserText = "";
-    st.modes = ev.modes || {}; st.cycle = ev.cycle || []; st.models = ev.models || {}; st.efforts = ev.efforts || {};
-    st.modelInfo = ev.model_info || {};
-    st.name = ev.name || "";
-    st.katex = ev.katex || null; st.speak = !!ev.speak;
-    staticLabels();
-    $("repo").innerHTML = icon("folder-simple"); $("repo").appendChild(document.createTextNode(ev.repo)); $("repo").title = ev.repo;
-    if (ev.update && ev.update.run) {
-      if (upd.run && upd.run !== ev.update.run) { location.reload(); return; }  // the app restarted while this page wasn't connected (a sleeping phone)
-      upd.run = ev.update.run;
-    }
-    showUpdate(ev.update);
-    title();
-    return;
-  }
-  if (ev.type === "ready") { replaying = false; loadStart(); useDraft(draftKey.startsWith("new:")); givenBack.splice(0).forEach(giveBack); backToSpot(); return; }
-  if (ev.type !== "status") grew = performance.now();
-  if (ev.seq) { if (ev.seq <= lastSeq) return; lastSeq = ev.seq; }
-  if (!["draft", "status", "update", "copy", "models", "lang"].includes(ev.type)) dropDraft();
-  const f = H[ev.type];
-  if (f) f(ev);
-}
-
 let connState = "connecting";
 function connLabel(state) {  // status koneksi di footer (teksnya mengikuti bahasa)
   if (state) connState = state;
@@ -17909,7 +17910,9 @@ const LOST = () => t("Lost the connection to claude-code-mini — retrying…", 
 let heard = 0, retryTimer = null, wakeTimer = null;  // heard: when the server last said something
 function connect() {
   clearTimeout(retryTimer);
-  const src = es = new EventSource("/events?t=" + encodeURIComponent(TOKEN) + (st.slot ? "&s=" + encodeURIComponent(st.slot) : ""));
+  // "after": the page still shows this conversation up to there, so only what it missed has to come (a phone that was off)
+  const after = lastId && st.slot && st.slot === helloSlot ? "&after=" + encodeURIComponent(lastId) : "";
+  const src = es = new EventSource("/events?t=" + encodeURIComponent(TOKEN) + (st.slot ? "&s=" + encodeURIComponent(st.slot) : "") + after);
   heard = Date.now();
   es.onopen = () => { heard = Date.now(); connLabel("connected"); if (!closed) { banner(""); st.stuck = ""; } };
   es.onerror = () => {
@@ -17928,6 +17931,7 @@ function connect() {
     let ev;
     try { ev = JSON.parse(e.data); } catch (err) { return; }
     if (ev.type === "ping") return;
+    if (e.lastEventId) lastId = e.lastEventId;
     try { handle(ev); } catch (err) { console.error(err); }
   };
 }
@@ -17955,6 +17959,218 @@ document.addEventListener("visibilitychange", awake);
 window.addEventListener("online", awake);
 window.addEventListener("pageshow", awake);
 
+// ---------- a conversation that is drawn again: the newest messages first ----------
+// After a reload, a switch to another conversation or /resume, the server sends the conversation from its start. Drawing
+// hundreds of messages takes seconds on a phone, and the newest ones came last. So the events are held until all of them
+// are in. Then the end of the conversation is drawn, and what is above it becomes parts that wait (div.part.wait, with a
+// guessed height): each draws itself when the page has time for it, or as soon as you come near.
+let held = null;  // the events that came in so far, null = draw each one as it comes
+let stale = false;  // the page still shows what it showed before "hello": it is cleared when the new events are all in
+let opening = false;  // the held events are an older conversation being opened (up to "history_end"), not a new connection
+let into = null;  // the waiting part that is being drawn
+let bulk = false;  // many events are drawn in one go: what sums them up is worked out once, at the end
+let waiting = [];  // the parts that wait, in order
+let drawing = 0;  // the number (seq) of the event that is being drawn
+const DRAWN = new Set(["user", "assistant", "thinking", "tool", "tool_result", "log", "ask", "answered", "answer_note", "changes", "checkpoint"]);
+const AT_ONCE = new Set(["update", "models", "lang"]);
+const noPicture = [];  // attached pictures that didn't load: [the name shown instead, the picture]
+const NEWEST = 150, PIECE = 90;  // events that are drawn at once, and in one waiting part (about five questions)
+
+function draw(ev) {
+  drawing = ev.seq || drawing;
+  if (!["draft", "status", "update", "copy", "models", "lang"].includes(ev.type)) dropDraft();
+  if (H[ev.type]) H[ev.type](ev);
+}
+function drawAll(events) {
+  bulk = true;
+  events.forEach(ev => { try { draw(ev); } catch (err) { console.error(err); } });  // one bad event doesn't cost the rest
+  bulk = false;
+}
+// Where the events can be divided: at a question, or at something Claude says in a long turn, when nothing below it still
+// belongs to what is above it. A message that was sent while Claude worked can stand between a step and its result, or
+// between a turn and its "files changed" card.
+function dividers(events) {
+  const ends = new Map(), cuts = [], loose = [];
+  events.forEach((ev, i) => { if (ev.type === "tool_result" || ev.type === "answered") ends.set(ev.id, i); });
+  let open = -1, done = -1, answered = -1, claude = false;  // claude: the last one to say something was Claude
+  const back = (i) => { while (cuts.length && cuts[cuts.length - 1] > i) cuts.pop(); };
+  events.forEach((ev, i) => {
+    if (ev.type === "tool") open = Math.max(open, ends.has(ev.id) ? ends.get(ev.id) : -1);
+    else if (ev.type === "ask") open = Math.max(open, ends.has(ev.id) ? ends.get(ev.id) : Infinity);  // it still waits for you
+    else if (ev.type === "log" && String(ev.html).includes("✓")) done = i;
+    else if (ev.type === "answered") answered = i;
+    else if (ev.type === "changes") back(done);
+    else if (ev.type === "answer_note") back(answered);
+    else if (ev.type === "checkpoint") {  // the same choice as in H.checkpoint
+      const mine = loose.filter(k => String(events[k].text || "").startsWith((ev.text || "").slice(0, 40))).pop(), k = mine == null ? loose[loose.length - 1] : mine;
+      if (k != null) { back(k); loose.splice(loose.indexOf(k), 1); }
+    } else if ((ev.type === "user" || (ev.type === "assistant" && claude)) && i > open) cuts.push(i);
+    if (ev.type === "user") { claude = false; if (!ev.uuid) loose.push(i); }
+    else if (ev.type === "assistant" || ev.type === "thinking" || (ev.type === "tool" && !ev.nested)) claude = true;
+  });
+  return cuts;
+}
+function guessHeight(events) {  // of a part that isn't drawn yet, in pixels: close enough for the scroll bar
+  const wide = Math.max(20, Math.min(928, main.clientWidth - 32) / 7.4), lines = (s) => String(s || "").split("\n").reduce((n, l) => n + Math.max(0.6, Math.ceil(l.length / wide)), 0);
+  let h = 0, steps1 = false;
+  events.forEach(ev => {
+    const step = ev.type === "tool" || ev.type === "thinking" || ev.type === "tool_result";
+    if (ev.type === "user") h += 80 + 24 * lines(ev.text) * 1.2;
+    else if (ev.type === "assistant") h += 60 + 22 * lines(ev.text);
+    else if (ev.type === "tool_result") h += ev.error ? 28 : 0;
+    else if (step && !steps1) h += 44;
+    else if (ev.type === "log") h += 32;
+    else if (ev.type === "changes" || ev.type === "ask") h += 60;
+    steps1 = step;
+  });
+  return Math.round(h);
+}
+function newPage() {  // nothing of the conversation that was shown stays
+  clearChat(); tools.clear(); asks.clear(); answers.length = 0; setPlan([]);
+  lastLog = steps = lastAsk = null; lastSpeaker = lastUserText = "";
+  stale = false;
+}
+function drawHeld() {
+  const events = held;
+  held = null; opening = false;
+  if (!events) return;
+  if (stale) {
+    spot = redrawn ? readingSpot() : null;
+    newPage(); chat.appendChild(emptyState());
+  }
+  switching(false);
+  const cuts = dividers(events), from = cuts.filter(c => events.length - c >= NEWEST).pop() || 0;
+  let start = 0;
+  if (from >= PIECE) {
+    cuts.filter(c => c <= from).forEach(c => {
+      if (c - start < PIECE && c !== from) return;
+      waitingPart(events.slice(start, c)); start = c;
+    });
+    if (events[start].type !== "user") lastSpeaker = "claude";
+    lastUserText = events.slice(0, start).reduce((s, ev) => ev.type === "user" ? ev.text || "" : s, "");
+  }
+  drawAll(events.slice(start));
+  if (steps) stepsSummary(steps);
+  fillLater();
+}
+function waitingPart(events) {
+  const part = mk("div", "part far wait");
+  part._events = [];
+  events.forEach(ev => {
+    if (!DRAWN.has(ev.type)) { drawAll([ev]); return; }  // it says how things are (the plan, for example): that can't wait
+    if (ev.type === "user" && planOver()) setPlan([]);
+    part._events.push(ev);
+  });
+  part._asked = part._events.filter(ev => ev.type === "user").length;
+  part.style.containIntrinsicSize = "auto " + guessHeight(part._events) + "px";
+  part._show = () => fillPart(part);
+  if (startPage()) startPage().remove();
+  part._n = chat.children.length;
+  chat.appendChild(part); waiting.push(part); keepView(part);
+  if (nearView) nearView.observe(part);
+}
+function fillPart(part) {
+  const events = part._events;
+  if (!events) return;
+  part._events = null; waiting = waiting.filter(x => x !== part);
+  if (nearView) nearView.unobserve(part);
+  const now = { steps, lastLog, lastDone, lastAsk, lastSpeaker, lastUserText, retries, replaying, drawing }, below = asked.splice(0);
+  steps = lastLog = lastDone = lastAsk = null; lastSpeaker = events[0].type === "assistant" ? "claude" : ""; lastUserText = ""; retries = []; replaying = true;
+  into = part;
+  drawAll(events); sealSteps(); retries.forEach(x => x.remove());
+  into = null;
+  ({ steps, lastLog, lastDone, lastAsk, lastSpeaker, lastUserText, retries, replaying, drawing } = now);
+  const at = below.findIndex(q => q.parentNode._n > part._n);  // the questions stay in order, whichever part is drawn first
+  asked.unshift(...below.splice(0, at < 0 ? below.length : at)); asked.push(...below);
+  part.classList.remove("wait");
+  navSoon();
+}
+function fillAll() { while (waiting.length) fillPart(waiting[waiting.length - 1]); }
+function fillWith(test) { waiting.filter(p => p._events.some(test)).forEach(fillPart); }
+const whenIdle = window.requestIdleCallback ? (f) => window.requestIdleCallback(f, { timeout: 500 }) : (f) => setTimeout(f, 30);
+let filling = false;
+function fillLater() {
+  if (filling || !waiting.length) return;
+  filling = true;
+  whenIdle(() => { filling = false; if (waiting.length) fillPart(waiting[waiting.length - 1]); fillLater(); });
+}
+document.addEventListener("keydown", (e) => {  // the browser's own search only finds what is drawn
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "f") fillAll();
+}, true);
+
+let helloSlot = "", lastId = "", redrawn = false, spot = null;  // lastId: names the last event this page got, for the next connection
+function hello(ev) {
+  const sameSlot = !!ev.slot && ev.slot === helloSlot;
+  helloSlot = ev.slot || "";
+  if (ev.slot) st.slot = ev.slot;
+  try { sessionStorage.setItem("ccmini.slot", RUN + st.slot); } catch (e) { /* no storage */ }
+  replaying = true;
+  if (ev.resume) {  // connected again: only what this page missed follows, and the conversation stays as it is
+    switching(false);
+    if ((ev.lang === "id" ? "id" : "en") !== LANG) H.lang(ev); else H.models(ev);
+    st.speak = !!ev.speak; showUpdate(ev.update);
+    noPicture.splice(0).forEach(([span, im]) => { if (span.isConnected) { span.replaceWith(im); im.src = im.getAttribute("src"); } });  // they may only have failed because the connection was gone
+    return;
+  }
+  redrawn = sameSlot; stale = true; held = []; opening = false;
+  st.repo = ev.repo || ""; draftConv = ""; givenBack = []; lastSeq = 0;
+  LANG = ev.lang === "id" ? "id" : "en";  // before anything is drawn
+  st.langs = ev.langs || st.langs;
+  if (ev.replay && startPage()) startPage().remove();  // a conversation is on its way: not "What should we work on?"
+  st.modes = ev.modes || {}; st.cycle = ev.cycle || []; st.models = ev.models || {}; st.efforts = ev.efforts || {};
+  st.modelInfo = ev.model_info || {};
+  st.name = ev.name || "";
+  st.katex = ev.katex || null; st.speak = !!ev.speak;
+  staticLabels();
+  $("repo").innerHTML = icon("folder-simple"); $("repo").appendChild(document.createTextNode(ev.repo)); $("repo").title = ev.repo;
+  if (ev.update && ev.update.run) {
+    if (upd.run && upd.run !== ev.update.run) { location.reload(); return; }  // the app restarted while this page wasn't connected (a sleeping phone)
+    upd.run = ev.update.run;
+  }
+  showUpdate(ev.update);
+  title();
+}
+function handle(ev) {
+  if (ev.type === "hello") { hello(ev); return; }
+  if (ev.type === "ready") {
+    drawHeld(); replaying = false;
+    loadStart(); useDraft(draftKey.startsWith("new:")); givenBack.splice(0).forEach(giveBack); backToSpot();
+    return;
+  }
+  if (ev.type !== "status") grew = performance.now();
+  if (ev.seq) { if (ev.seq <= lastSeq) return; lastSeq = ev.seq; }
+  if (ev.type === "history_end") {
+    if (opening) { drawHeld(); replaying = false; }
+    return;
+  }
+  if (held && !AT_ONCE.has(ev.type)) {
+    if (ev.type === "reset") held = [];  // what came before it belongs to another conversation
+    if (ev.type !== "bye" && ev.type !== "fatal") { if (ev.type !== "draft") held.push(ev); return; }
+    drawHeld();
+  }
+  draw(ev);
+  if (ev.type === "reset" && ev.history && !held) { held = []; opening = replaying = true; }
+}
+
+const drawnFor = (seq) => [...chat.querySelectorAll(":scope > .part > *")].filter(x => x._seq === seq);
+function readingSpot() {  // the message at the top of the view, for a reader who scrolled up
+  if (stuck) return null;
+  const part = partAt(main.scrollTop);
+  const n = part && [...part.children].find(x => x._seq && topOf(x) + x.offsetHeight > main.scrollTop);
+  return n ? { seq: n._seq, nth: drawnFor(n._seq).indexOf(n), by: main.scrollTop - topOf(n) } : null;
+}
+function backToSpot() {
+  if (spot) fillWith(ev => ev.seq === spot.seq);
+  const n = spot && drawnFor(spot.seq)[spot.nth];
+  if (n) {
+    showPart(n);
+    main.style.scrollBehavior = "auto";
+    main.scrollTop = topOf(n) + spot.by; main.scrollTop = topOf(n) + spot.by;  // twice: the first one gives skipped messages their real height
+    main.style.scrollBehavior = ""; stuck = false; lastTop = main.scrollTop; $("tobottom").hidden = false;
+    requestAnimationFrame(() => setTimeout(hideParts));
+  }
+  spot = null;
+}
 // ---------- AskUserQuestion: Claude bertanya pilihan ganda ----------
 function questionsCard(ev) {
   notify(t("❓ Claude asks", "❓ Claude bertanya"), (st.name ? st.name + ": " : "") + ((ev.questions[0] || {}).question || ""));
@@ -18621,8 +18837,8 @@ H.changes = (ev) => {  // kartu "N file berubah" di bawah jawaban giliran itu
   const b = mk("button", null, t("View changes", "Lihat perubahan")); b.onclick = () => setChanges(true, "turn"); card.appendChild(b);
   const c = mk("button", null, "Commit"); c.title = t("Commit all changes (/commit)", "Commit semua perubahan (/commit)"); c.onclick = () => sendCmd("/commit"); card.appendChild(c);
   // it arrives a moment after the turn: when the next message is already there, the card still goes under its own turn
-  const done = [...chat.querySelectorAll(":scope > .donestat")].pop(), later = chat.querySelectorAll(":scope > .user");
-  if (done && later.length && done.compareDocumentPosition(later[later.length - 1]) & Node.DOCUMENT_POSITION_FOLLOWING) done.after(card);
+  const next = asked[asked.length - 1];
+  if (lastDone && next && lastDone.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING) lastDone.after(card);
   else add(card);
   if (!replaying && chgOpen()) loadChanges();
 };
@@ -18763,41 +18979,73 @@ H.open_usage = () => { if (!replaying) openUsage(); };
 
 // ---------- your questions in a long conversation: the one you are reading about stays in view, ↑ ↓ jump between them ----------
 const qnav = { at: -1, busy: false, to: null, top: 0, timer: 0 };  // to, top = where a jump that is still scrolling goes
-function questions() { return [...chat.querySelectorAll(":scope > .user")]; }
+const questions = () => asked;
+// Where things are. Asking a skipped part where its messages are makes the browser lay it out after all, so the part that
+// is at that height is looked up first, and only the messages in it are measured.
+const topOf = (el) => el.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop;
+function partAt(y) {  // the part (or start page, or title) at this height; the last one when it is below everything
+  const list = chat.children;
+  let a = 0, b = list.length - 1;
+  while (a < b) { const m = (a + b) >> 1; if (topOf(list[m]) + list[m].offsetHeight > y) b = m; else a = m + 1; }
+  if (list[a]) fillPart(list[a]);
+  return list[a] || null;
+}
+function lastAbove(y, edge) {  // the index of the last question whose top (or edge(question)) is at or above y, -1 = none
+  const p = partAt(y);
+  if (!p) return -1;
+  let i = asked.length - 1;
+  while (i >= 0 && (asked[i].parentNode._n > p._n || (asked[i].parentNode === p && (edge || topOf)(asked[i]) > y))) i--;
+  const above = p.previousElementSibling;
+  if (above && above._events && (i < 0 || asked[i].parentNode !== p)) { fillPart(above); return lastAbove(y, edge); }  // it is in there
+  return i;
+}
+let shown = [];
+function showPart(el) {  // its part and the one above get their real height now, not while the view is on its way there
+  const p = el.closest(".part");
+  [p, p && p.previousElementSibling].forEach(x => { if (x && x.classList.contains("far")) { x.classList.remove("far"); shown.push(x); } });
+}
+function hideParts() { shown.splice(0).forEach(x => x.classList.add("far")); }  // the browser remembers their height now
 const questionText = (el) => clipText(el.firstChild && el.firstChild.nodeType === 3 ? el.firstChild.textContent : el.textContent, 160);
 function drawNav() {
   qnav.busy = false;
-  const box = $("qnav"), list = questions(), top = main.scrollTop;
-  let at = -1;
-  for (let i = list.length - 1; i >= 0; i--) if (list[i].offsetTop + list[i].offsetHeight - 8 <= top) { at = i; break; }
-  const next = list[at + 1], covered = next && next.offsetTop < top + 56;  // the next question is arriving at the top: it speaks for itself
+  const box = $("qnav"), top = main.scrollTop, list = questions();
+  const at = lastAbove(top, el => topOf(el) + el.offsetHeight - 8);
+  const next = list[at + 1], covered = next && topOf(next.parentNode) < top + 56 && topOf(next) < top + 56;  // the next question is arriving at the top: it speaks for itself
   box.hidden = at < 0 || covered;
   if (box.hidden) { qnav.at = -1; return; }
+  const above = waiting.reduce((n, p) => n + (p._n < list[at].parentNode._n ? p._asked : 0), 0), all = waiting.reduce((n, p) => n + p._asked, list.length);
   if (qnav.at === at && qnav.n === list.length) return;
   qnav.at = at; qnav.n = list.length;
   const text = questionText(list[at]) || t("(attachment)", "(lampiran)");
   $("qtext").textContent = text; $("qtext").title = t("Go to this question", "Ke pertanyaan ini") + ": " + text;
-  $("qcount").textContent = (at + 1) + "/" + list.length;
-  box.classList.toggle("one", list.length === 1);
+  $("qcount").textContent = (above + at + 1) + "/" + all;
+  box.classList.toggle("one", all === 1);
   $("qnext").disabled = at >= list.length - 1;
 }
 function navSoon() { if (!qnav.busy) { qnav.busy = true; requestAnimationFrame(drawNav); } }
 function toQuestion(el) {
   if (!el) return;
   stuck = false; readerScrolls = performance.now();
-  qnav.to = el; qnav.top = Math.max(0, el.offsetTop - 12); clearTimeout(qnav.timer); qnav.timer = setTimeout(arrived, 1200);
+  qnav.to = el; showPart(el); qnav.top = Math.max(0, topOf(el) - 12); clearTimeout(qnav.timer); qnav.timer = setTimeout(arrived, 1200);
   main.scrollTo({ top: qnav.top, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   el.classList.remove("found"); void el.offsetWidth; el.classList.add("found");
 }
 function arrived() {  // from here on the view follows new text again only when the page can't scroll any further down
+  const el = qnav.to, there = Math.abs(main.scrollTop - qnav.top) < 3;
   clearTimeout(qnav.timer); qnav.to = null;
+  if (el && there && el.isConnected && Math.abs(topOf(el) - 12 - qnav.top) > 2) {  // a picture above it came in on the way
+    main.style.scrollBehavior = "auto"; main.scrollTop = topOf(el) - 12; main.style.scrollBehavior = "";
+  }
+  hideParts();
   stuck = main.scrollHeight - main.scrollTop - main.clientHeight < 2; $("tobottom").hidden = stuck || atBottom();
 }
 main.addEventListener("scrollend", () => { if (qnav.to && Math.abs(main.scrollTop - qnav.top) < 3) arrived(); });
 function stepQuestion(d) {  // -1 = the question above what is in view, 1 = the next one below
-  const list = questions(), top = main.scrollTop + 16;
-  if (qnav.to && qnav.to.isConnected) { toQuestion(list[list.indexOf(qnav.to) + d]); return; }  // pressed again before the page got there
-  toQuestion(d < 0 ? list.filter(q => q.offsetTop < top - 8).pop() : list.find(q => q.offsetTop > top + 8));
+  const top = main.scrollTop + 16, list = questions(), from = qnav.to && qnav.to.isConnected ? qnav.to : null, part = from ? from.parentNode : partAt(top);
+  const beside = part && (d < 0 ? part.previousElementSibling : part.nextElementSibling);
+  if (beside) fillPart(beside);  // the question can be in a part that isn't drawn yet
+  if (from) { toQuestion(list[list.indexOf(from) + d]); return; }  // pressed again before the page got there
+  toQuestion(d < 0 ? list[lastAbove(top - 9)] : list[lastAbove(top + 8) + 1]);
 }
 main.addEventListener("scroll", navSoon, { passive: true });
 if (window.ResizeObserver) new ResizeObserver(navSoon).observe(chat);
@@ -18806,7 +19054,7 @@ $("qprev").onclick = () => stepQuestion(-1);
 $("qnext").onclick = () => stepQuestion(1);
 document.addEventListener("keydown", (e) => {  // Alt+↑ / Alt+↓, also while typing
   if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown") || dialogOpen()) return;
-  if (!questions().length) return;
+  if (!questions().length && !waiting.length) return;
   e.preventDefault(); e.stopPropagation(); stepQuestion(e.key === "ArrowUp" ? -1 : 1);
 }, true);  // before the message box, where ↑ alone brings back an earlier message
 // ---------- percakapan paralel: beberapa percakapan jalan bersamaan, pindah tanpa menghentikan ----------
@@ -19050,7 +19298,7 @@ function staticLabels() {  // semua teks yang tidak datang dari server, dalam ba
 }
 function relabel() {  // bahasa berganti tanpa reload: teks statis + bagian yang digambar JS
   staticLabels();
-  const empty = chat.querySelector(".empty");
+  const empty = startPage();
   if (empty) empty.replaceWith(emptyState());
   loadSessions(); renderRunning(); renderChips(); keyHint();
   showUpdate(st.update);
@@ -20146,7 +20394,7 @@ class WebHub:
     """Event dari UI ke semua tab browser (Server-Sent Events). Riwayatnya disimpan, jadi tab yang baru dibuka atau
     di-reload langsung menampilkan percakapan yang sedang berjalan. Aman dipanggil dari thread lain."""
 
-    LOG_MAX_EVENTS = 5000
+    LOG_MAX_EVENTS = 12000  # about 600 questions with their steps
     LOG_MAX_BYTES = 8 * 1024 * 1024  # per percakapan: banyak percakapan panjang tetap hemat memori
 
     def __init__(self) -> None:
@@ -20154,6 +20402,7 @@ class WebHub:
         self.log: deque[dict[str, Any]] = deque()
         self.log_bytes = 0
         self.trimmed = 0  # event awal yang dibuang dari riwayat putar ulang
+        self.trimmed_to = 0  # seq of the newest event that was dropped: a page that saw it can go on from what is left
         self.clients: set[asyncio.Queue] = set()
         self.seq = 0
         self.status: dict[str, Any] | None = None
@@ -20191,10 +20440,18 @@ class WebHub:
             self.log.append(ev)
             self.log_bytes += self.ev_size(ev)
             while self.log and (len(self.log) > self.LOG_MAX_EVENTS or self.log_bytes > self.LOG_MAX_BYTES):
-                self.log_bytes -= self.ev_size(self.log.popleft())  # paling lama dibuang dulu
+                old = self.log.popleft()  # paling lama dibuang dulu
+                self.log_bytes -= self.ev_size(old)
+                self.trimmed_to = old["seq"]
                 self.trimmed += 1
         for q in list(self.clients):
             q.put_nowait(ev)
+
+    def missed(self, after: int | None) -> list[dict[str, Any]] | None:
+        """What a page that has everything up to seq `after` still needs, or None: it has to draw the conversation anew."""
+        if after is None or not self.trimmed_to <= after <= self.seq:
+            return None
+        return [ev for ev in self.log if ev["seq"] > after]
 
     def close(self) -> None:
         for q in list(self.clients):
@@ -20361,12 +20618,14 @@ class WebUI(UI):
         self.todos = []  # the plan belongs to the conversation that was left
         self.conn_note = ""
         self.hub.reset()
-        self.hub.emit("reset", {"kind": kind, "session": session_id or "", "title": title})
-        if kind == "resume" and session_id:
+        history = kind == "resume" and bool(session_id)
+        self.hub.emit("reset", {"kind": kind, "session": session_id or "", "title": title, "history": history})
+        if history:
             with contextlib.suppress(Exception):
-                self.replay_history(session_id)
+                self.replay_history(str(session_id))
+            self.hub.emit("history_end")  # the page draws it now, the newest messages first (gui/app/09_replay.js)
 
-    def replay_history(self, session_id: str, limit: int = 400) -> None:
+    def replay_history(self, session_id: str) -> None:
         msgs = [m for m in saved_messages(session_id, str(self.repo))
                 if not m.parent_tool_use_id and m.type in ("user", "assistant")]
         until = getattr(self, "view_until", None)
@@ -20374,7 +20633,6 @@ class WebUI(UI):
             cut = next((i for i, m in enumerate(msgs) if m.uuid == until), None)
             if cut is not None:
                 msgs = msgs[:cut + 1]
-        msgs = msgs[-limit:]
         for m in msgs:
             content = m.message.get("content") if isinstance(m.message, dict) else None
             blocks = [{"type": "text", "text": content}] if isinstance(content, str) else (content or [])
@@ -20792,6 +21050,20 @@ PING_EVERY = 10  # seconds between signs of life on a quiet event stream. A phon
 #                 dead connection that never reports an error: the page notices the silence and connects again (gui/app/09_events.js)
 
 
+def packed(parts: Any) -> Any:
+    """An event stream compressed with gzip, every part sent on at once: a long conversation is mostly repetition, and
+    over mobile data it arrives several times sooner."""
+    import zlib
+
+    async def gen() -> Any:
+        z = zlib.compressobj(4, zlib.DEFLATED, 31)
+        async with contextlib.aclosing(parts):
+            async for part in parts:
+                yield z.compress(part.encode()) + z.flush(zlib.Z_SYNC_FLUSH)
+
+    return gen()
+
+
 def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | None = None,
                   extra_hosts: set[str] | None = None, any_ip: bool = False) -> Any:
     from starlette.applications import Starlette
@@ -20866,21 +21138,28 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
         ui, hub = slot.ui, slot.hub
         q: asyncio.Queue = asyncio.Queue()
         hub.clients.add(q)
+        # The name of an event: this run, the conversation, its number. A page that connects again says which one it had last
+        # (the browser by itself, or gui/app/09_events.js), and gets only what it missed.
+        name = f"{app.update.run}:{slot.id}:"
+        last = str(request.headers.get("last-event-id") or request.query_params.get("after") or "")
+        after = int(last[len(name):]) if last.startswith(name) and re.fullmatch(r"[0-9]{1,15}", last[len(name):]) else None
 
         def sse(ev: dict[str, Any]) -> str:  # ASCII saja: surrogate yang terpotong di output tool tidak memutus stream
-            return "data: " + json.dumps(ev) + "\n\n"
+            return (f"id: {name}{ev['seq']}\n" if ev.get("seq") else "") + "data: " + json.dumps(ev) + "\n\n"
 
         async def gen() -> Any:
             try:
-                yield sse({"type": "hello", **ui.hello()})
-                if hub.trimmed:  # riwayat putar ulang dipangkas: beri tahu, percakapan lengkap tetap di Riwayat
+                missed = hub.missed(after)
+                log = list(hub.log) if missed is None else missed
+                yield sse({"type": "hello", **ui.hello(), "resume": missed is not None, "replay": len(log)})
+                if hub.trimmed and missed is None:  # riwayat putar ulang dipangkas: beri tahu, percakapan lengkap tetap di Riwayat
                     yield sse({"type": "log", "seq": 0, "html": "<span class='d'>" + T(
                         "… the start of this conversation isn't replayed in this tab (to save memory). Reopen it from "
-                        "the history to see all of it.",
+                        "the history to see more of it; /export saves all of it.",
                         "… bagian awal percakapan ini tidak ditampilkan ulang di tab ini (hemat memori). Buka lagi dari "
-                        "Riwayat untuk melihat semuanya.") + "</span>\n"})
-                for ev in list(hub.log):
-                    yield sse(ev)
+                        "Riwayat untuk melihat lebih banyak; /export menyimpan semuanya.") + "</span>\n"})
+                for i in range(0, len(log), 100):
+                    yield "".join(map(sse, log[i:i + 100]))
                 if hub.status:  # tanpa seq lama: kalau tidak, browser membuangnya sebagai event basi
                     yield sse({**hub.status, "seq": 0})
                 yield sse({"type": "ready"})  # akhir putar ulang: mulai dari sini event adalah kejadian baru
@@ -20890,14 +21169,24 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
                     except asyncio.TimeoutError:  # an event, not an SSE comment: the page must see it (PING_EVERY)
                         yield sse({"type": "ping"})
                         continue
+                    out = []
+                    while ev is not None:  # everything that is there: an older conversation arrives as thousands of events
+                        out.append(sse(ev))
+                        if q.empty() or len(out) >= 100:
+                            break
+                        ev = q.get_nowait()
+                    if out:
+                        yield "".join(out)
                     if ev is None:
                         break
-                    yield sse(ev)
             finally:
                 hub.clients.discard(q)
 
-        return StreamingResponse(gen(), media_type="text/event-stream",
-                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+        headers = {"Cache-Control": "no-store", "X-Accel-Buffering": "no"}
+        away = request.client is not None and request.client.host not in loopback  # another device: a phone, for example
+        if away and "gzip" in (request.headers.get("accept-encoding") or "").lower():
+            return StreamingResponse(packed(gen()), media_type="text/event-stream", headers={**headers, "Content-Encoding": "gzip"})
+        return StreamingResponse(gen(), media_type="text/event-stream", headers=headers)
 
     async def api(request: Any) -> Any:
         if not (host_ok(request) and token_ok(request.headers.get("x-ccmini-token"))):

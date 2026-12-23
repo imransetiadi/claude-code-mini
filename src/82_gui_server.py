@@ -2,6 +2,20 @@ PING_EVERY = 10  # seconds between signs of life on a quiet event stream. A phon
 #                 dead connection that never reports an error: the page notices the silence and connects again (gui/app/09_events.js)
 
 
+def packed(parts: Any) -> Any:
+    """An event stream compressed with gzip, every part sent on at once: a long conversation is mostly repetition, and
+    over mobile data it arrives several times sooner."""
+    import zlib
+
+    async def gen() -> Any:
+        z = zlib.compressobj(4, zlib.DEFLATED, 31)
+        async with contextlib.aclosing(parts):
+            async for part in parts:
+                yield z.compress(part.encode()) + z.flush(zlib.Z_SYNC_FLUSH)
+
+    return gen()
+
+
 def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | None = None,
                   extra_hosts: set[str] | None = None, any_ip: bool = False) -> Any:
     from starlette.applications import Starlette
@@ -76,21 +90,28 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
         ui, hub = slot.ui, slot.hub
         q: asyncio.Queue = asyncio.Queue()
         hub.clients.add(q)
+        # The name of an event: this run, the conversation, its number. A page that connects again says which one it had last
+        # (the browser by itself, or gui/app/09_events.js), and gets only what it missed.
+        name = f"{app.update.run}:{slot.id}:"
+        last = str(request.headers.get("last-event-id") or request.query_params.get("after") or "")
+        after = int(last[len(name):]) if last.startswith(name) and re.fullmatch(r"[0-9]{1,15}", last[len(name):]) else None
 
         def sse(ev: dict[str, Any]) -> str:  # ASCII saja: surrogate yang terpotong di output tool tidak memutus stream
-            return "data: " + json.dumps(ev) + "\n\n"
+            return (f"id: {name}{ev['seq']}\n" if ev.get("seq") else "") + "data: " + json.dumps(ev) + "\n\n"
 
         async def gen() -> Any:
             try:
-                yield sse({"type": "hello", **ui.hello()})
-                if hub.trimmed:  # riwayat putar ulang dipangkas: beri tahu, percakapan lengkap tetap di Riwayat
+                missed = hub.missed(after)
+                log = list(hub.log) if missed is None else missed
+                yield sse({"type": "hello", **ui.hello(), "resume": missed is not None, "replay": len(log)})
+                if hub.trimmed and missed is None:  # riwayat putar ulang dipangkas: beri tahu, percakapan lengkap tetap di Riwayat
                     yield sse({"type": "log", "seq": 0, "html": "<span class='d'>" + T(
                         "… the start of this conversation isn't replayed in this tab (to save memory). Reopen it from "
-                        "the history to see all of it.",
+                        "the history to see more of it; /export saves all of it.",
                         "… bagian awal percakapan ini tidak ditampilkan ulang di tab ini (hemat memori). Buka lagi dari "
-                        "Riwayat untuk melihat semuanya.") + "</span>\n"})
-                for ev in list(hub.log):
-                    yield sse(ev)
+                        "Riwayat untuk melihat lebih banyak; /export menyimpan semuanya.") + "</span>\n"})
+                for i in range(0, len(log), 100):
+                    yield "".join(map(sse, log[i:i + 100]))
                 if hub.status:  # tanpa seq lama: kalau tidak, browser membuangnya sebagai event basi
                     yield sse({**hub.status, "seq": 0})
                 yield sse({"type": "ready"})  # akhir putar ulang: mulai dari sini event adalah kejadian baru
@@ -100,14 +121,24 @@ def build_web_app(app: "GuiApp", token: str, cookie: str, launch: list[str] | No
                     except asyncio.TimeoutError:  # an event, not an SSE comment: the page must see it (PING_EVERY)
                         yield sse({"type": "ping"})
                         continue
+                    out = []
+                    while ev is not None:  # everything that is there: an older conversation arrives as thousands of events
+                        out.append(sse(ev))
+                        if q.empty() or len(out) >= 100:
+                            break
+                        ev = q.get_nowait()
+                    if out:
+                        yield "".join(out)
                     if ev is None:
                         break
-                    yield sse(ev)
             finally:
                 hub.clients.discard(q)
 
-        return StreamingResponse(gen(), media_type="text/event-stream",
-                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+        headers = {"Cache-Control": "no-store", "X-Accel-Buffering": "no"}
+        away = request.client is not None and request.client.host not in loopback  # another device: a phone, for example
+        if away and "gzip" in (request.headers.get("accept-encoding") or "").lower():
+            return StreamingResponse(packed(gen()), media_type="text/event-stream", headers={**headers, "Content-Encoding": "gzip"})
+        return StreamingResponse(gen(), media_type="text/event-stream", headers=headers)
 
     async def api(request: Any) -> Any:
         if not (host_ok(request) and token_ok(request.headers.get("x-ccmini-token"))):

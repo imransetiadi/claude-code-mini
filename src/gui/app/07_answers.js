@@ -24,6 +24,7 @@ function retryBtn(text) {
   b.setAttribute("aria-label", t("Retry the last request", "Ulangi permintaan terakhir"));
   b.innerHTML = icon("arrow-counter-clockwise"); b.appendChild(document.createTextNode(t("Retry", "Ulangi")));
   b.onclick = () => { b.remove(); sendCmd(text); };
+  retries.push(b);
   return b;
 }
 // ---------- formulas (KaTeX), Mermaid diagrams and HTML previews (ideas from jcode) ----------
@@ -179,5 +180,5 @@ function speakBtn(text) {
   return b;
 }
 
-function dropDraft() { const d = chat.querySelector(".reply.draft"); if (d) d.remove(); }
+function dropDraft() { const d = draftReply(); if (d) d.remove(); }
 
