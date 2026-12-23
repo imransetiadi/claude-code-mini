@@ -16,7 +16,6 @@ import importlib.util
 import io
 import json
 import os
-import re
 import shutil
 import socket
 import subprocess
@@ -24,7 +23,6 @@ import sys
 import tempfile
 import threading
 import time
-import types
 import zipfile
 from pathlib import Path
 
@@ -680,10 +678,10 @@ class Engine:
             error = self.talk.start_errors.pop(0)
             if error is not None:
                 raise error
-        self.box.put_nowait(message("system", subtype="init", apiKeySource=self.talk.auth, model=MODEL, cwd=".", tools=[], mcp_servers=[]))
 
     async def query(self, text):
         self.sent.append(text)
+        self.box.put_nowait(message("system", subtype="init", apiKeySource=self.talk.auth, model=MODEL, cwd=".", tools=[], mcp_servers=[]))  # every turn
         self.box.put_nowait(message("user", message={"role": "user", "content": text}, parent_tool_use_id=None, origin=None))
         for item in self.talk.reply(text, self) or [says("ANSWER"), ends()]:
             self.box.put_nowait(item)
@@ -810,19 +808,30 @@ with environ(CCMINI_BUDGET_DAY="5"):
     check("S13 ... with -p: exit 1 and nothing is sent", t.code == 1 and not t.sent and "limit for today" in t.out, t.out)
 ng.COST_LOG.unlink()
 
-t = Talk(KeyboardInterrupt(), "hello", KeyboardInterrupt(), KeyboardInterrupt(), "too late")
-check("S14 Ctrl+C once asks for a second one and changes nothing; twice in a row closes the app", t.sent == ["hello"] and "press Ctrl+C again to exit" in t.out
+
+
+def later_ctrl_c(ui):
+    ui.last_ctrl_c -= 3  # the press before this one was three seconds ago
+    return KeyboardInterrupt()
+
+
+t = Talk(KeyboardInterrupt(), "hello", later_ctrl_c, KeyboardInterrupt(), "too late")
+check("S14 Ctrl+C once asks for a second one and changes nothing; twice in a row closes the app", t.sent == ["hello"] and t.out.count("press Ctrl+C again to exit") == 2
       and t.typed == ["too late"] and t.code == 0, f"{t.typed} {t.out}")
 
 # --- goals: the engine's own words, as in unit.py
 GOAL = "Goal active: tests pass (2 turns)\nLast check: one test fails"
 
 
-def goal_engine(after):
-    """/goal <condition> starts one, `after` is what the engine says about it once the turn is over."""
+def goal_engine(*status, dies_on=None):
+    """/goal <condition> starts one; `status` is what the engine says each time it is asked about it (the last one again and again)."""
+    left = list(status)
+
     def reply(text, engine):
+        if text == dies_on:
+            return [died]
         if text == "/goal":
-            return [says(after), ends(0)]
+            return [says(left.pop(0) if len(left) > 1 else left[0]), ends(0)]
         if text == "/goal clear":
             return [says("Goal cleared: tests pass"), ends(0)]
         return [says("Goal set: tests pass"), says("WORKING"), ends(3)] if text.startswith("/goal ") else None
@@ -840,9 +849,7 @@ check("S18 '/goal batal' reaches Claude as '/goal clear'", t.sent[-1] == "/goal 
 t = Talk(argv=["-p", "/goal hapus"], reply=goal_engine(GOAL))
 check("S19 ... with -p too", t.sent[0] == "/goal clear", repr(t.sent))
 for after, words, kept in ((GOAL, "Goal still active after reconnecting", True), ("No goal set", "Goal lost after reconnecting", False)):
-    answers = iter([GOAL, after, after])
-    t = Talk("/goal tests pass", "second", reply=lambda text, e, answers=answers, r=goal_engine(GOAL): [died] if text == "second"
-             else [says(next(answers)), ends(0)] if text == "/goal" else r(text, e))
+    t = Talk("/goal tests pass", "second", reply=goal_engine(GOAL, after, dies_on="second"))
     check(f"S20 the process dies while a goal is active: '{words}'", words in t.out and bool(t.ui.goal) is kept and len(t.engines) == 2, t.out)
 t = Talk("hello", ui=lambda ui: setattr(ui, "goal", ng.Goal(condition="tests pass")))
 check("S21 a new process without the earlier conversation: says that the goal is lost", "Goal lost because the Claude process restarted" in t.out and t.ui.goal is None
@@ -854,8 +861,7 @@ def automatic_error(ui):
     return "go on"
 
 
-t = Talk("/goal tests pass", automatic_error, reply=lambda text, e, answers=iter([GOAL, "No goal set"]), r=goal_engine(GOAL):
-         [says(next(answers)), ends(0)] if text == "/goal" else r(text, e))
+t = Talk("/goal tests pass", automatic_error, reply=goal_engine(GOAL, "No goal set"))
 check("S22 a turn that Claude started by itself failed and ended the goal: that is said before the next message, not 'reached'",
       t.sent[-3:] == ["/goal", "/goal", "go on"] and "Goal cleared automatically by Claude Code after an error (error_during_execution)" in t.out and "Goal ended" not in t.out, repr(t.sent) + t.out)
 
