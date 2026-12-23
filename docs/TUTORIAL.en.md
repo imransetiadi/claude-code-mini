@@ -1430,8 +1430,23 @@ claude-code-mini --update
 ```
 
 It downloads `claude-code-mini.py` from the newest [release](https://github.com/imransetiadi/claude-code-mini/releases) on
-GitHub into the install folder, then updates the libraries (including the Claude Code engine) as `--setup` does. Windows of
+GitHub and installs it with its libraries (including the Claude Code engine) next to the version you have. Windows of
 claude-code-mini that are open can stay open, but they keep using the old version until you close and reopen them.
+
+**If something goes wrong halfway**, you keep the version you had. The new version is first installed beside it, then really
+started once, and only then does the `claude-code-mini` command switch to it, in a single step. So when the connection drops,
+the disk is full, a library can't be installed, the new version doesn't run on your computer, or the computer is switched off
+in the middle, the command still starts the old version. `--update` ends with what happened, for example:
+
+```text
+✗ Version 1.9.1 wasn't installed: the disk is full (212 MB free; it needs about 1 GB for a moment). Nothing was changed: you still have version 1.9.0.
+```
+
+When the update was cut off without a chance to say so (the terminal was closed, the power went out), claude-code-mini tells
+you the next time you start it. What the unfinished update left is cleaned up by itself; just run `--update` again.
+
+For a moment an update needs about 1 GB of free disk space. Afterwards the version before it stays, for `--rollback`; files
+that are the same in both take up space only once.
 
 Before anything is replaced, the file has to match the SHA-256 checksum that GitHub has for that release. That catches a
 download that was cut off or changed on the way. It doesn't protect against someone who can publish releases in this
@@ -1442,11 +1457,10 @@ working while it installs. Then choose **Restart now**, or **Restart when Claude
 address, the page reloads by itself, and your open conversations and unsent text come back. If you restart while Claude is
 working, that answer and the command it is running stop; the conversation comes back, and a message Claude hadn't read yet is
 in the message box, ready to send again. A new version that
-doesn't start is not switched to. On Windows, `--update` may ask you to close the app first when library files are in use; it
-says so, and the installed version stays as it was.
+doesn't start is not switched to. When an update fails, the strip says why, and you keep working in the version you have.
 
-**Going back.** Every update keeps the version it replaces, with the exact library versions it used. If the new one gives you
-trouble:
+**Going back.** Every update keeps the version it replaces, with its libraries, so going back takes a moment and needs no
+internet. If the new one gives you trouble:
 
 ```bash
 claude-code-mini --rollback          # the version you had before the update
@@ -1498,8 +1512,7 @@ cd ~\claude-code-mini; git pull; py claude-code-mini.py --setup
 claude-code-mini --setup    # libraries only
 ```
 
-Close any other claude-code-mini windows before updating, because Windows cannot overwrite library files that are in
-use. To uninstall:
+Other claude-code-mini windows can stay open while you update. To uninstall, close them first:
 
 ```powershell
 claude-code-mini --remove-app
@@ -1585,15 +1598,25 @@ It first shows what is in the file and asks. **Nothing that is there already is 
 Restore only files you made yourself: Claude reads a restored conversation when you continue it. Close conversations that
 are open in another window first.
 
-**Projects in another place.** Conversations belong to a folder. A project in your home folder is looked for at the same
-place in the new home folder, also between Windows, macOS and Linux. Is it somewhere else? The GUI has a box for each
-project; in the terminal, say it with `--map`, as often as needed:
+**From Windows to a Mac or Linux, or the other way around.** That works with the same file: folders are rewritten the way the
+new computer writes them, and Claude is told about the new folder and system when you continue a conversation. A
+`/statusline` command from another system is marked as such, because it may not work there.
+
+**Where the projects go.** Conversations belong to a folder. A project in your home folder is looked for at the same place in
+the new home folder. One from somewhere else, such as `D:\work\shop` on a computer without a `D:` drive, goes to its own name in
+the home folder (`~/shop`), or to `~/work/shop` when two projects have the same name. Conversations from a worktree (section 20)
+go to the project itself. Is a project somewhere else? The GUI has a box for each one; in the terminal, say it with `--map`, as
+often as needed:
 
 ```bash
 claude-code-mini --restore backup.zip --map "C:\Users\dana\code=/home/dana/projects"
 ```
 
 A folder above the projects is enough, and an empty new folder (`--map "/old/app="`) leaves that project out.
+
+A project folder that isn't there yet is no problem: its conversations are kept, and they show up once you copy or clone the
+project to that folder and open it. The folders that are still missing are listed at the end. If you put the project somewhere
+else after all, restore the same file again with that folder; what is there already is not doubled.
 
 ## 18. Troubleshooting
 
@@ -2057,7 +2080,8 @@ usage: claude-code-mini [-h] [--model MODEL]
 |---|---|
 | `~/.local/bin/claude-code-mini` | the launcher command |
 | `~/.local/share/claude-code-mini/claude-code-mini.py` | the copy of the script that actually runs |
-| `~/.local/share/claude-code-mini/venv/` | libraries: claude-agent-sdk (with the Claude Code engine), rich, prompt_toolkit |
+| `~/.local/share/claude-code-mini/venv/`, `venv-2/`, … | libraries: claude-agent-sdk (with the Claude Code engine), rich, prompt_toolkit. One folder for the installed version, one for the version before it |
+| `~/.local/share/claude-code-mini/venvs.json` | which of those folders belongs to which version |
 | `~/.local/share/claude-code-mini/uploads/` | attachments from the GUI (deleted after 14 days) |
 | `~/.local/share/claude-code-mini/update-check.json` | the result of the last version check |
 | `~/.local/share/claude-code-mini/update.log`, `update.lock` | what the last update from the GUI printed; keeps two updates from running at once |

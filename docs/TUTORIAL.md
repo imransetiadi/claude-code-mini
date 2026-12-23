@@ -1409,8 +1409,23 @@ claude-code-mini --update
 ```
 
 Perintah ini mengunduh `claude-code-mini.py` dari [rilis](https://github.com/imransetiadi/claude-code-mini/releases) terbaru
-di GitHub ke folder instalasi, lalu memperbarui library (termasuk mesin Claude Code) seperti `--setup`. Jendela
+di GitHub dan memasangnya bersama library-nya (termasuk mesin Claude Code) di samping versi yang kamu punya. Jendela
 claude-code-mini yang masih terbuka boleh dibiarkan, tapi tetap memakai versi lama sampai kamu menutup dan membukanya lagi.
+
+**Kalau ada yang gagal di tengah jalan**, versi yang kamu punya tetap ada. Versi baru dipasang dulu di sampingnya, lalu
+benar-benar dijalankan sekali, dan baru setelah itu perintah `claude-code-mini` berpindah ke versi baru, dalam satu langkah.
+Jadi kalau internet putus, disk penuh, ada library yang tidak bisa dipasang, versi barunya tidak jalan di komputermu, atau
+komputer mati di tengah update, perintahnya tetap membuka versi lama. `--update` ditutup dengan apa yang terjadi, misalnya:
+
+```text
+✗ Versi 1.9.1 tidak jadi dipasang: disk penuh (sisa 212 MB; sementara butuh sekitar 1 GB). Tidak ada yang diubah: kamu tetap memakai versi 1.9.0.
+```
+
+Kalau update terputus tanpa sempat mengatakannya (terminal ditutup, listrik mati), claude-code-mini memberitahumu saat dibuka
+berikutnya. Sisa update yang belum selesai dibersihkan sendiri; jalankan saja `--update` lagi.
+
+Selama update dibutuhkan sekitar 1 GB ruang disk kosong. Sesudahnya versi sebelumnya tetap disimpan untuk `--rollback`; file
+yang sama di keduanya hanya memakan tempat satu kali.
 
 Sebelum ada yang diganti, file-nya harus cocok dengan checksum SHA-256 yang dicatat GitHub untuk rilis itu. Unduhan yang
 terputus atau berubah di jalan jadi ketahuan. Ini tidak melindungi dari orang yang bisa menerbitkan rilis di repositori ini,
@@ -1421,11 +1436,11 @@ selama pemasangan. Setelah itu pilih **Mulai ulang sekarang**, atau **Mulai ulan
 di alamat yang sama, halamannya dimuat ulang sendiri, dan percakapan yang terbuka serta teks yang belum dikirim kembali. Kalau
 dimulai ulang saat Claude bekerja, jawaban itu dan command yang sedang jalan berhenti; percakapannya kembali, dan pesan yang
 belum dibaca Claude ada di kolom pesan, siap dikirim lagi. Versi baru
-yang tidak bisa jalan tidak akan dipakai. Di Windows, `--update` bisa memintamu menutup aplikasi dulu kalau file library sedang
-dipakai; itu dikatakan dengan jelas dan versi yang terpasang tetap seperti semula.
+yang tidak bisa jalan tidak akan dipakai. Kalau update gagal, strip itu mengatakan sebabnya, dan kamu tetap bekerja di versi
+yang kamu punya.
 
-**Kembali ke versi sebelumnya.** Setiap update menyimpan versi yang digantikannya, lengkap dengan versi library yang persis
-sama. Kalau versi barunya bermasalah:
+**Kembali ke versi sebelumnya.** Setiap update menyimpan versi yang digantikannya, lengkap dengan library-nya, jadi kembali ke
+sana hanya sebentar dan tidak butuh internet. Kalau versi barunya bermasalah:
 
 ```bash
 claude-code-mini --rollback          # versi sebelum update terakhir
@@ -1477,8 +1492,7 @@ cd ~\claude-code-mini; git pull; py claude-code-mini.py --setup
 claude-code-mini --setup    # library saja
 ```
 
-Tutup dulu jendela claude-code-mini lain yang masih jalan sebelum update, karena file library yang sedang dipakai
-tidak bisa ditimpa. Uninstall:
+Jendela claude-code-mini lain boleh tetap terbuka selama update. Untuk uninstall, tutup dulu semuanya:
 
 ```powershell
 claude-code-mini --remove-app
@@ -1566,15 +1580,25 @@ Isinya ditampilkan dulu, lalu kamu ditanya. **Tidak ada yang sudah ada di sana d
 Pulihkan hanya file buatanmu sendiri: Claude membaca percakapan yang dipulihkan saat kamu melanjutkannya. Tutup dulu
 percakapan yang masih terbuka di jendela lain.
 
-**Proyek di tempat lain.** Percakapan terikat pada folder. Proyek di folder home dicari di tempat yang sama di folder home
-yang baru, juga antara Windows, macOS, dan Linux. Letaknya berbeda? Di GUI ada kotak untuk tiap proyek; di terminal,
-sebutkan dengan `--map`, boleh lebih dari sekali:
+**Dari Windows ke Mac atau Linux, atau sebaliknya.** Bisa dengan file yang sama: folder ditulis ulang dengan cara komputer
+yang baru, dan Claude diberi tahu folder serta sistem yang baru saat kamu melanjutkan percakapan. Command `/statusline` dari
+sistem lain diberi tanda, karena belum tentu jalan di sana.
+
+**Ke mana proyeknya.** Percakapan terikat pada folder. Proyek di folder home dicari di tempat yang sama di folder home yang
+baru. Proyek dari tempat lain, misalnya `D:\kerja\toko` di komputer yang tidak punya drive `D:`, ditaruh dengan namanya sendiri
+di folder home (`~/toko`), atau di `~/kerja/toko` kalau ada dua proyek dengan nama yang sama. Percakapan dari worktree
+(bagian 20) masuk ke proyeknya sendiri. Letaknya berbeda? Di GUI ada kotak untuk tiap proyek; di terminal, sebutkan dengan
+`--map`, boleh lebih dari sekali:
 
 ```bash
 claude-code-mini --restore backup.zip --map "C:\Users\dana\code=/home/dana/proyek"
 ```
 
 Folder di atas proyeknya sudah cukup, dan folder baru yang kosong (`--map "/lama/app="`) membuat proyek itu tidak ikut.
+
+Folder proyek yang belum ada bukan masalah: percakapannya tetap disimpan, dan muncul begitu proyeknya kamu salin atau clone ke
+folder itu lalu kamu buka. Folder yang masih kurang disebutkan di akhir. Kalau proyeknya ternyata kamu taruh di tempat lain,
+pulihkan file yang sama sekali lagi dengan folder itu; yang sudah ada tidak menjadi dobel.
 
 ## 18. Troubleshooting
 
@@ -2038,7 +2062,8 @@ usage: claude-code-mini [-h] [--model MODEL]
 |---|---|
 | `~/.local/bin/claude-code-mini` | perintah peluncur |
 | `~/.local/share/claude-code-mini/claude-code-mini.py` | salinan script yang dijalankan |
-| `~/.local/share/claude-code-mini/venv/` | library: claude-agent-sdk (dengan mesin Claude Code), rich, prompt_toolkit |
+| `~/.local/share/claude-code-mini/venv/`, `venv-2/`, … | library: claude-agent-sdk (dengan mesin Claude Code), rich, prompt_toolkit. Satu folder untuk versi yang terpasang, satu untuk versi sebelumnya |
+| `~/.local/share/claude-code-mini/venvs.json` | folder mana yang dipakai versi mana |
 | `~/.local/share/claude-code-mini/uploads/` | lampiran dari GUI (dihapus otomatis setelah 14 hari) |
 | `~/.local/share/claude-code-mini/update-check.json` | hasil pengecekan versi terakhir |
 | `~/.local/share/claude-code-mini/update.log`, `update.lock` | keluaran update terakhir dari GUI; mencegah dua update berjalan bersamaan |

@@ -3135,10 +3135,30 @@ _r = ng.restore_backup(_b, {"p1": str(_else)}); _none = ng.restore_backup(_b, {"
 check("BK17 another folder can be chosen, also one that isn't there yet, or none; not half a path", _r["new"] == 2 and _get(_s1, _else)[0]["cwd"] == str(_else) and _none["new"] == 0 and _rel["failed"] and not _rel["new"], repr((_r, _none, _rel)))
 check("BK18 --map: a folder above the project is enough; empty leaves it out", ng.map_targets(_b, [str(_old / "work") + "=" + str(_else)]) == {"p1": str(_else / "app")}
       and ng.map_targets(_b, [_app + "="]) == {"p1": ""} and ng.map_targets(_b, ["/nowhere=/x"]) == {})
-check("BK19 a Windows folder on this computer", ng.here_path("C:\\Users\\Dana\\work\\app", "C:\\Users\\Dana") == _there and ng.here_path("D:\\code\\web", "C:\\Users\\Dana") == (str(_new / "web") if os.name != "nt" else "D:\\code\\web")
+def _to(*paths, home="C:\\Users\\Dana", system="win32"):  # where the projects of another computer go here
+    got = ng.here_paths(list(paths), home, system); return [got[p] for p in paths]
+_foreign = "linux" if os.name == "nt" else "win32"  # what this computer is not
+check("BK19 a Windows folder on this computer", _to("C:\\Users\\Dana\\work\\app", "c:\\users\\dana\\Work\\app\\") == [_there, _there]
       and ng.moved_path("C:\\a\\b\\c", "C:\\a", str(_new)) == str(_new / "b" / "c") and ng.moved_path("C:\\ab", "C:\\a", "/x") == "C:\\ab")
-_net = [ng.here_path(p, "C:\\Users\\Dana") for p in ("\\\\evil\\share\\web", "//evil/share/web", "/\\evil\\share\\web", "\\\\?\\C:\\web")]
+_net = [_to(p)[0] for p in ("\\\\evil\\share\\web", "//evil/share/web", "/\\evil\\share\\web", "\\\\?\\C:\\web")]
 check("BK27 a network folder from the file is never opened (Windows would sign in there): the home folder is proposed", _net == [str(_new / "web")] * 4, repr(_net))
+_two = _to("Q:\\one\\shop", "Q:\\two\\shop", "Q:\\three", system=_foreign), _to("/srv/one/shop", "/srv/two/shop", "/opt/three", home="/home/dana", system=_foreign)
+check("BK29 projects from outside the home folder: their own name here, and two with the same name stay two", _two == ([str(_new / "one" / "shop"), str(_new / "two" / "shop"), str(_new / "three")],) * 2, repr(_two))
+(_new / "Shop" / "Web").mkdir(parents=True); (_new / "client" / "tool").mkdir(parents=True)
+check("BK30 the folder that is here is found, whatever capitals the other computer used, and before a new name",
+      _to("C:\\Users\\Dana\\shop\\web")[0].lower() == str(_new / "Shop" / "Web").lower() and Path(_to("C:\\Users\\Dana\\shop\\web")[0]).is_dir()
+      and _to("Q:\\client\\tool", system=_foreign) == [str(_new / "client" / "tool")])
+_wt = "C:\\Users\\Dana\\.local\\share\\claude-code-mini\\worktrees\\my app-" + ng.hashlib_short("C:\\Users\\Dana\\my app") + "\\fix"
+check("BK31 the conversations of a worktree go to its project, also when that was opened in a folder inside it; without the project they keep their own",
+      _to(_wt, "C:\\Users\\Dana\\my app") == [str(_new / "my app")] * 2 and _to(_wt + "\\api", "C:\\Users\\Dana\\my app\\api") == [str(_new / "my app" / "api")] * 2
+      and _to(_wt, "C:\\Users\\Dana\\other\\my app")[0].endswith("fix"), repr(_to(_wt, "C:\\Users\\Dana\\my app")))
+check("BK32 Windows folders inside a conversation: capitals and / don't matter", ng.moved_path("d:\\Work/app\\Sub\\x", "D:\\work\\App", str(_new)) == str(_new / "Sub" / "x")
+      and ng.moved_path("D:\\", "D:\\", str(_new)) == str(_new) and ng.moved_path("/a/B", "/a/b", "/x") == "/a/B")
+_r = {**dict.fromkeys(("new", "copy", "more", "same", "open", "settings", "prompts", "usage"), 0), "kept": "", "waiting": [str(_new / "later")]}
+check("BK33 a project folder that isn't here yet is named after the restore; one that is here isn't", "later" in ng.waiting_words(_r) and ng.waiting_words({**_r, "waiting": []}) == ""
+      and ng.restore_backup(_b, {"p1": str(_bk / "not yet")})["waiting"] == [str(_bk / "not yet")] and ng.restore_backup(_b)["waiting"] == [])
+_row = {"key": "statusline", "name": "x", "value": "date", "here": None}
+check("BK34 a status line command from another system says so", "Windows" in ng.setting_words(_row, {"moved": True, "system": "Windows"}) and "Windows" not in ng.setting_words(_row, {"moved": False, "system": "Windows"}))
 check("BK28 --backup FOLDER/ with a folder that isn't there doesn't make a file with that name", "Tidak ada folder" in _no(ng.backup_cli, str(_bk / "usb") + "/") and not (_bk / "usb").exists())
 
 def _evil(change=None, extra=(), manifest=None, name="evil.zip"):  # the good file with something else in it

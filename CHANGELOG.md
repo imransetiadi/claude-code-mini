@@ -11,8 +11,25 @@ It checks that everything is in place and publishes the release with this sectio
 
 ## Unreleased
 
+### Changed
+
+- **An update that fails halfway can no longer leave you without a working app.** `--update` used to change the libraries of the
+  version in use, so when it was cut off at the wrong moment (in 4 of 10 tries), claude-code-mini didn't start any more. Now the
+  new version is installed next to the one you have, really started once, and only then switched to, in a single step. Connection
+  lost, disk full, computer switched off, a library that can't be installed, a new version that doesn't run on your computer: you
+  keep the version you had, and are told what happened, at the next start if need be. The button in the GUI works the same way.
+  This already helps when you update from 1.8.2 or older: if that goes wrong, the old version puts itself back.
+- **`--rollback` needs no internet** and takes a moment, because the version before keeps its libraries.
+- On Windows, `--update` no longer asks you to close other windows of the app first.
+
 ### Fixed
 
+- **A backup from another system goes to the right places.** Made on Windows and restored on a Mac or Linux (or the other way
+  around), two projects with the same name outside your home folder (`D:\one\app` and `D:\two\app`) ended up in one folder with
+  their conversations mixed. They now stay two. A folder is also found when its capitals differ, conversations from a worktree go
+  to the project itself, and a drive that the new computer doesn't have is no problem.
+- **After a restore you see which project folders aren't here yet**, and what to do about them. Their conversations were there, but
+  nothing said why they didn't show up.
 - **`/pr` works when an earlier pull request had the same title.** The branch from last time was still there, so it stopped with
   "Couldn't create branch". The new branch now gets a number (`ccm/update-readme-2`).
 - **The zip from `--doctor --bundle` no longer has your user name in it on Windows.** The settings and some log lines write the
@@ -22,6 +39,8 @@ It checks that everything is in place and publishes the release with this sectio
 
 ### Tests
 
+- Two new suites, on real Windows, macOS and Linux: `tests/update.py` breaks an update in every way we know and checks that the
+  command still answers, `tests/move.py` restores backups from each system on each other.
 - A new suite, `tests/flows.py`, for the parts that no test ran yet: replacing the API key, `--doctor`, `/pr`, and what the app
   does when Claude's process dies, a limit is used up, or a goal isn't reached.
 
