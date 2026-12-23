@@ -2964,6 +2964,21 @@ os.environ.pop("CLAUDE_CODE_ENABLE_TODO_TOOLS"); _pd = ng.plan_env()
 if _was is not None: os.environ["CLAUDE_CODE_ENABLE_TODO_TOOLS"] = _was
 check("PL5 the engine's plan tools are switched on, unless your environment switches them off", _pe["CLAUDE_CODE_ENABLE_TODO_TOOLS"] == "0"
       and _pd["CLAUDE_CODE_ENABLE_TODO_TOOLS"] == "1" and "CLAUDE_CODE_ENABLE_TODO_TOOLS" in ng.build_options(mkui()).env)
+def _plan_said(tools=None, **k):
+    """What build_options adds to the engine's system prompt, with CLAUDE_CODE_ENABLE_TODO_TOOLS=tools."""
+    was = os.environ.pop("CLAUDE_CODE_ENABLE_TODO_TOOLS", None)
+    if tools is not None: os.environ["CLAUDE_CODE_ENABLE_TODO_TOOLS"] = tools
+    try:
+        u = mkui(); vars(u.args).update(k)
+        return ng.build_options(u).system_prompt
+    finally:
+        os.environ.pop("CLAUDE_CODE_ENABLE_TODO_TOOLS", None)
+        if was is not None: os.environ["CLAUDE_CODE_ENABLE_TODO_TOOLS"] = was
+_engine = {"type": "preset", "preset": "claude_code"}
+check("PP1 Claude is told to keep a plan by itself for work with several parts, on top of the engine's own prompt",
+      _plan_said() == {**_engine, "append": ng.PLAN_PROMPT} == _plan_said("1") and all(w in ng.PLAN_PROMPT for w in ("TaskCreate", "TaskUpdate")), repr(_plan_said()))
+check("PP2 not for -p, where nobody sees the plan, nor with the plan tools switched off", _plan_said(print="hai") == _engine
+      and all(_plan_said(v) == _engine for v in ("0", "false", " Off ")), repr((_plan_said(print="hai"), _plan_said("0"))))
 _su = mkui(); _su.repo = Path(tempfile.mkdtemp()).resolve(); _sf = _su.repo / "a.py"; _sf.write_text("satu\ndua\ntiga\nempat\n", encoding="utf-8")
 _sd = ng.step_facts(_su, "Edit", {"file_path": str(_sf), "old_string": "dua\n", "new_string": "DUA\nlagi\n"})
 check("SF1 an edit reaches the browser as rows with line numbers, and how many lines came and went", (_sd["add"], _sd["del"], _sd["path"]) == (2, 1, "a.py")

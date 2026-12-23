@@ -9,6 +9,15 @@ To release: bump `VERSION` in `src/00_bootstrap.py`, add a section here, run `py
 **Run workflow** at [Actions > release](https://github.com/imransetiadi/claude-code-mini/actions/workflows/release.yml).
 It checks that everything is in place and publishes the release with this section as its notes.
 
+## [Unreleased]
+
+### Changed
+
+- **Claude makes its plan by itself.** For a task with three or more parts, the plan above the message box (in the terminal:
+  the `● Plan(…)` lines) now appears without asking for it, and its items are ticked off one by one. Until now you had to ask:
+  in a test with three such tasks, Opus 5.6 and Sonnet 5.6 never made one. Questions and small changes stay without a plan,
+  and so does `-p`. Conversations you started before this version go on as they were.
+
 ## [1.8.2] - 2026-12-23
 
 Fixes from using the app for real work on Windows: closing it, restarting it after an update, and coming back to a

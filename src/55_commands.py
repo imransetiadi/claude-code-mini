@@ -653,7 +653,7 @@ def build_options(ui: UI, resume_id: str | None = None, continue_last: bool = Fa
         cwd=str(ui.repo),
         max_buffer_size=a.buffer_mb * 1024 * 1024,
         model=a.model,
-        system_prompt={"type": "preset", "preset": "claude_code"},
+        system_prompt=plan_system_prompt(a),
         setting_sources=setting_sources(a),  # CLAUDE.md & .claude/settings*.json repo (+ ~/.claude: --user-settings)
         allowed_tools=AUTO_TOOLS,
         disallowed_tools=BLOCKED_TOOLS,
