@@ -426,7 +426,7 @@ browser. The terminal stays open and shows the address:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/gui-permission-dark.png">
-  <img src="images/gui-permission.png" width="100%" alt="The GUI asking for permission: the top bar with the project folder and the git branch, the chat history on the left, the step 'Running python3 -m unittest -v' with the card 'Claude needs your permission' and its three numbered buttons under it, Claude's plan ('1 of 2, Running all tests') and a status line with a Stop button above the message box, and the model, mode and cost at the bottom.">
+  <img src="images/gui-permission.png" width="100%" alt="The GUI asking for permission: the top bar with the project folder and the git branch, the chat history on the left, Claude's steps with the edit of test_calculator.py in color, the step 'Running python3 -m unittest -v' with the card 'Claude needs your permission' and its three numbered buttons under it, Claude's plan ('1 of 2, Running all tests') and a status line with a Stop button above the message box, and the model, mode and cost at the bottom.">
 </picture>
 
 Everything works as in the terminal; only the presentation differs:
