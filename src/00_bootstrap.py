@@ -609,6 +609,13 @@ def replace_startup_exports(found: list[tuple[Path, int]]) -> None:
         os.replace(tmp, f)
 
 
+def piped_key() -> str:
+    """The first line of stdin (`--set-key < new-key.txt`). Notepad can start the file with a byte order mark, and
+    `echo … > new-key.txt` in Windows PowerShell writes UTF-16."""
+    raw = sys.stdin.buffer.readline()
+    return raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig", "ignore")
+
+
 def set_key() -> None:
     """--set-key: ganti API key yang tersimpan (rotate). Key tidak pernah tampil di layar; dicek dulu ke Anthropic.
     Tanpa terminal (mis. `… --set-key < file`), key dibaca dari baris pertama stdin."""
@@ -635,7 +642,7 @@ def set_key() -> None:
         try:
             raw = (getpass.getpass(T("Paste the new API key (hidden; empty Enter = cancel): ",
                                      "Tempel API key baru (tidak tampil di layar; Enter kosong = batal): "))
-                   if interactive else sys.stdin.readline())
+                   if interactive else piped_key())
         except (EOFError, KeyboardInterrupt):
             print()
             raw = ""
@@ -1061,7 +1068,14 @@ def redact(text: str) -> str:
     """API key Anthropic -> disensor, folder home -> ~ (supaya log dan bundle --doctor aman dibagikan)."""
     text = _SECRET_RE.sub(T("sk-ant-…(redacted)", "sk-ant-…(disensor)"), text)
     home = str(Path.home())
-    return text.replace(home, "~") if len(home) > 1 else text
+    if len(home) < 2:
+        return text
+    # C:\Users\Name is C:\\Users\\Name in JSON (prefs.json) and in Python's quotes, and some programs write C:/Users/Name;
+    # JSON also writes the letters outside ASCII differently
+    spellings = {home, home.replace("\\", "\\\\"), home.replace("\\", "/"), json.dumps(home)[1:-1]}
+    for spelling in sorted(spellings, key=len, reverse=True):
+        text = re.sub(re.escape(spelling), "~", text, flags=re.IGNORECASE if WINDOWS else 0)
+    return text
 
 
 class _RedactFormatter(logging.Formatter):
@@ -1109,7 +1123,7 @@ def write_doctor_bundle(report: str) -> Path | None:
                 with contextlib.suppress(OSError):
                     text = redact(prefs.read_text(encoding="utf-8", errors="replace"))
                     # the notification address holds an ntfy topic or a bot token: never in a bug report
-                    text = re.sub(r'("notify_url"\s*:\s*)"[^"]*"', r'\1"(redacted)"', text)
+                    text = re.sub(r'("notify_url"\s*:\s*)"(?:[^"\\]|\\.)*"', r'\1"(redacted)"', text)
                     z.writestr("prefs.json", text)
     except OSError:
         return None
