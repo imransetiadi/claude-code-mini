@@ -158,14 +158,12 @@ class GuiUpdate:
         if sha in self.broken:
             return "?"
         try:
-            r = subprocess.run([sys.executable, str(DATA_DIR / APP_FILE), "--version"], capture_output=True, text=True, encoding="utf-8",
-                               errors="replace", timeout=120, stdin=subprocess.DEVNULL, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
-        except (OSError, subprocess.SubprocessError) as e:
-            return str(e)  # perhaps only this once (a slow computer): not remembered
-        if r.returncode == 0:
-            return ""
-        self.broken.add(sha)
-        return (r.stderr or r.stdout).strip()[-1500:] or f"exit {r.returncode}"
+            error = app_problem(venv_of((DATA_DIR / APP_FILE).read_bytes()), DATA_DIR / APP_FILE, engine=False)
+        except OSError as e:
+            return str(e)
+        if error:
+            self.broken.add(sha)
+        return error
 
     # --- the restart ---
     def busy_titles(self) -> list[str]:
@@ -253,7 +251,9 @@ def restart_program(args: argparse.Namespace, state: dict[str, Any]) -> None:
     fd, name = tempfile.mkstemp(prefix=".restart-", suffix=".json", dir=DATA_DIR)  # only this user can read it: it has the token
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(state, f)
-    argv = [sys.executable, str(DATA_DIR / APP_FILE), *restart_args(args, state)]
+    app = DATA_DIR / APP_FILE
+    python = venv_python(venv_of(app.read_bytes()))  # the new version's libraries are in a virtualenv of their own
+    argv = [str(python) if python.exists() else sys.executable, str(app), *restart_args(args, state)]
     env = {**{k: v for k, v in os.environ.items() if k != "CCMINI_BOOTSTRAPPED"}, "CCMINI_RESTART": name}
     LOG.info("mulai ulang sesudah update")
     atexit._run_exitfuncs()  # exec skips them: parallel tasks stop here, not when the new version closes

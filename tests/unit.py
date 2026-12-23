@@ -488,16 +488,22 @@ def fake_run(cmd, *a, **k):
     if "pip" in cmd and "install" in cmd:
         return _R(1 if "gnureadline" in cmd else 0)
     return _R(0)
-saved = (ng.subprocess.run, ng.VENV_PY, ng.OPTIONAL_REQUIREMENTS)
-fake_py = tmpd / "venv-python"; fake_py.write_text("")
-ng.subprocess.run, ng.VENV_PY, ng.OPTIONAL_REQUIREMENTS = fake_run, fake_py, ["gnureadline"]
+saved = {n: getattr(ng, n) for n in ("OPTIONAL_REQUIREMENTS", "venv_works", "create_venv", "free_venv", "build_windows_launcher")}
+class _Pip(_R):
+    def __init__(self, cmd, **k): super().__init__(fake_run(cmd).returncode); self.stdout = []
+    def wait(self): return self.returncode
+    poll = wait
+run_, ng.subprocess.run, popen_, ng.subprocess.Popen = ng.subprocess.run, fake_run, ng.subprocess.Popen, _Pip
+ng.OPTIONAL_REQUIREMENTS, ng.venv_works, ng.create_venv, ng.free_venv = ["gnureadline"], lambda v: False, lambda v: "", lambda: tmpd / "venv"
+ng.build_windows_launcher = lambda v: None
 buf = io.StringIO()
 with contextlib.redirect_stdout(buf):
     res = ng.install_deps()
-ng.subprocess.run, ng.VENV_PY, ng.OPTIONAL_REQUIREMENTS = saved
+ng.subprocess.run, ng.subprocess.Popen = run_, popen_
+for n, v in saved.items(): setattr(ng, n, v)
 pips = [c for c in calls if "pip" in c]
 check("V1 gnureadline gagal (mis. Python 3.15 tanpa wheel) -> instalasi tetap berhasil, dengan catatan",
-      res is True and "dilewati" in buf.getvalue(), buf.getvalue())
+      res == (tmpd / "venv", "") and "dilewati" in buf.getvalue(), buf.getvalue())
 check("V2 gnureadline terpisah dari library wajib dan hanya dari wheel (tanpa compile)",
       not any("gnureadline" in x for x in ng.REQUIREMENTS) and len(pips) == 2
       and "--only-binary=:all:" in pips[1] and "gnureadline" in pips[1] and "gnureadline" not in pips[0], repr(pips))
@@ -2456,62 +2462,9 @@ for _t in ('{"guard": "rm"}', '{"guard": [5]}', "{broken", '{"scripts": []}'):
     _gj.write_text(_t, encoding="utf-8"); _res.append(ng.guard_rules(_gp))
 check("GC4 guard: a list that can't be used is reported, not skipped in silence", all(r[0] == [] and r[1] for r in _res[:3]) and _res[3] == ([], ""), repr(_res))
 
-# 10. the version before the last update (--rollback)
-_pd = Path(_tf.mkdtemp()); _old10 = (ng.DATA_DIR, ng.PREVIOUS_DIR, ng.PREVIOUS_NEXT, ng.REPLACED_FILE, ng.install_facts)
-ng.DATA_DIR, ng.PREVIOUS_DIR, ng.PREVIOUS_NEXT, ng.REPLACED_FILE = _pd, _pd / "previous", _pd / "previous-next", _pd / "replaced.py"
-_old10b, ng.ROLLED_BACK = ng.ROLLED_BACK, _pd / "rolled-back"
-_libs = {"sdk": "0.2.189", "rich": "15.0.0", "prompt_toolkit": "3.0.53", "script": "x", "engine": "y"}
-ng.install_facts = lambda: dict(_libs)
-_ver = lambda v: f'VERSION = "{v}"\ndef bootstrap(): pass\n'.encode()
-ng.stage_previous(); _none = not ng.PREVIOUS_NEXT.exists()
-(_pd / "claude-code-mini.py").write_bytes(_ver("1.0.0")); ng.stage_previous(); _same = ng.commit_previous()
-check("RB1 nothing installed or nothing changed: no version is kept", _none and _same == "" and not ng.PREVIOUS_DIR.exists() and not ng.PREVIOUS_NEXT.exists())
-ng.stage_previous(); (_pd / "claude-code-mini.py").write_bytes(_ver("1.1.0")); ng.stage_previous(); _libs["sdk"] = "0.2.201"
-_said = ng.commit_previous(); _kept10 = ng.read_state(ng.PREVIOUS_DIR)
-check("RB2 after an update the old app file and its exact library versions are kept, also when the update needed two tries",
-      _kept10[0] == _ver("1.0.0") and _kept10[1]["sdk"] == "0.2.189" and _kept10[1]["version"] == "1.0.0" and "1.0.0" in _said, repr((_said, _kept10[1])))
-ng.stage_previous(); ng.commit_previous()
-check("RB3 checking for updates again doesn't replace the kept version", ng.read_state(ng.PREVIOUS_DIR) == _kept10)
-ng.REPLACED_FILE.write_bytes(_ver("0.9.0")); ng.stage_previous(); ng.commit_previous()
-check("RB6 an installer replaces the app before --setup: the version it replaced is the one that is kept",
-      ng.read_state(ng.PREVIOUS_DIR)[1].get("version") == "0.9.0" and not ng.REPLACED_FILE.exists(), repr(ng.read_state(ng.PREVIOUS_DIR)[1]))
-(ng.PREVIOUS_DIR / "claude-code-mini.py").write_bytes(b"half")
-check("RB4 a damaged copy is never installed", ng.read_state(ng.PREVIOUS_DIR) == (b"", {}))
-
+# 10. releases, for --update and --rollback (further down)
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fakegithub import FakeGitHub
-_gh = FakeGitHub(); os.environ["CCMINI_GITHUB"] = _gh.url  # releases for --update and --rollback come from this computer
-def _rollback(version="", served=b""):
-    """--rollback as the command runs it: (exit code, what it printed). `served`: what GitHub has for that release."""
-    buf, http, pip = io.StringIO(), ng.http_open, ng.pip_exact
-    if version: _gh.publish(version, served)
-    ng.pip_exact = lambda info: (_libs.update({k: info[k] for k in ng.LIBRARIES if info.get(k)}), True)[1]
-    try:
-        with contextlib.redirect_stdout(buf): ng.rollback(version)
-    except SystemExit as e:
-        return e.code, buf.getvalue()
-    finally:
-        ng.http_open, ng.pip_exact = http, pip
-_app10 = _pd / "claude-code-mini.py"
-for _d in (ng.PREVIOUS_DIR, ng.PREVIOUS_NEXT): ng.shutil.rmtree(_d, ignore_errors=True)
-_app10.write_bytes(_ver("1.6.0")); _libs["sdk"] = "0.2.201"
-_r7 = _rollback("1.5.0", _ver("1.5.0")); _at7 = _app10.read_bytes()
-_app10.write_bytes(_ver("1.6.0")); ng.stage_previous(replaced=True); _said = ng.commit_previous()  # --update as 1.5.0 does it: it keeps nothing itself
-_r7b = _rollback()
-check("RB7 --rollback 1.5.0, --update, --rollback: really back at 1.5.0", _r7[0] == 0 and _at7 == _ver("1.5.0") and "1.5.0" in _said
-      and _r7b[0] == 0 and "kembali ke versi 1.5.0" in _r7b[1] and _app10.read_bytes() == _ver("1.5.0"), repr((_r7, _said, _r7b)))
-_r7c = _rollback()
-check("RB8 --rollback again: back to the newer version", _r7c[0] == 0 and "kembali ke versi 1.6.0" in _r7c[1] and _app10.read_bytes() == _ver("1.6.0"), repr(_r7c))
-_app10.write_bytes(_ver("1.6.0") + b"# mine"); ng.stage_previous(); _app10.write_bytes(_ver("1.6.1"))  # --update as 1.6.0 and newer do it
-ng.stage_previous(replaced=True); ng.commit_previous()
-check("RB10 a file that was changed after --rollback: the update keeps that one, and forgets what --rollback installed",
-      ng.read_state(ng.PREVIOUS_DIR)[0] == _ver("1.6.0") + b"# mine" and not ng.ROLLED_BACK.exists())
-_app10.write_bytes(_ver("1.6.0")); ng.write_state(ng.PREVIOUS_DIR, *ng.installed_state())  # what 1.6.0 could leave behind
-_r9, _r9b = _rollback(), _rollback("1.6.0", _ver("1.6.0"))
-check("RB9 the only kept version is the installed one: --rollback says that nothing changed instead of claiming it went back",
-      _r9[0] == 1 and "tidak ada yang diubah" in _r9[1] and "kembali ke versi" not in _r9[1] and ng.kept_state(ng.installed_state()[1]) == (b"", {})
-      and _r9b[0] == 0 and "memang sudah terpasang" in _r9b[1], repr((_r9, _r9b)))
-ng.DATA_DIR, ng.PREVIOUS_DIR, ng.PREVIOUS_NEXT, ng.REPLACED_FILE, ng.install_facts = _old10; ng.ROLLED_BACK = _old10b
 check("RB5 the SDK stays within the tested series", any(r.startswith("claude-agent-sdk") and "<0.3" in r for r in ng.REQUIREMENTS))
 
 # found by the browser tests: a mode picked while the engine is still starting
@@ -2549,7 +2502,7 @@ check("DOC2 both guides list every command", not _missing, _missing)
 _opts = set(_re.findall(r'add_argument\((?:"-\w", )?"(--[a-z-]+)"', (_root / "src/90_main.py").read_text(encoding="utf-8")))
 _missing = [(n, o) for n, t in _guides.items() for o in _opts if not _re.search(r"^\| .*`(?:-\w`, `)?(?:--doctor )?" + o + r"[ `]", t.split("### A. ")[1].split("### B. ")[0], _re.M)]
 check("DOC3 both guides list every command-line option", len(_opts) > 25 and not _missing, _missing)
-_internal = {"CCMINI_BOOTSTRAPPED", "CCMINI_INSTALLER", "CCMINI_LAUNCHER", "CCMINI_PASTE_OUT", "CCMINI_SESSION_FILE", "CCMINI_CLIPBOARD_IMAGE", "CCMINI_RESTART"}
+_internal = {"CCMINI_BOOTSTRAPPED", "CCMINI_INSTALLER", "CCMINI_LAUNCHER", "CCMINI_PASTE_OUT", "CCMINI_SESSION_FILE", "CCMINI_CLIPBOARD_IMAGE", "CCMINI_RESTART", "CCMINI_UPDATING"}
 _vars = set().union(*(_re.findall(r'"(CCMINI_[A-Z_]+)"', f.read_text(encoding="utf-8")) for f in (_root / "src").glob("*.py"))) - _internal
 _missing = [(n, v) for n, t in _guides.items() for v in _vars if v not in t.split("### E. ")[1]]
 check("DOC4 both guides list every CCMINI_ variable", len(_vars) > 25 and not _missing, _missing)
@@ -2675,33 +2628,197 @@ try: rel.check_files("v0.0.1")
 except rel.Refused as e: _why = str(e)
 check("RL7 the real check refuses a version that isn't the one in the code", bool(_why), _why)
 
-# --- --update: the releases come from a server on this computer (fakegithub.py)
+# --- --setup, --update and --rollback, step by step: releases come from fakegithub.py, and the virtualenvs only look like one
+# (tests/update.py does the same with real ones). What is installed has to stay as it is until the last step.
+_ver = lambda v: f'VERSION = "{v}"\ndef bootstrap(): pass\n# venvs.json\n'.encode()  # venvs.json: from 1.9.0 on
+_ver_old = lambda v: f'VERSION = "{v}"\ndef bootstrap(): pass\n'.encode()
 _ud = Path(_tf.mkdtemp()); _uapp = _ud / "claude-code-mini.py"
-_names = ("DATA_DIR", "PREVIOUS_DIR", "PREVIOUS_NEXT", "REPLACED_FILE", "ROLLED_BACK", "UPDATE_FILE", "install_facts", "http_open")
-_keep = {k: getattr(ng, k) for k in _names}
-ng.DATA_DIR, ng.PREVIOUS_DIR, ng.PREVIOUS_NEXT = _ud, _ud / "previous", _ud / "previous-next"
-ng.REPLACED_FILE, ng.ROLLED_BACK, ng.UPDATE_FILE = _ud / "replaced.py", _ud / "rolled-back", _ud / "update-check.json"
-ng.install_facts = lambda: dict(_libs)
-_libs["sdk"] = "0.2.201"
-def _update(new="", body=b"", damage=None, api=True, sums=True, setup=0, http=None, broken_disk=False, ref=""):
-    """--update with `new` as the newest release: (exit code, output, how --setup was started)."""
+_fake = {**{n: _ud / p for n, p in (("DATA_DIR", "."), ("PREVIOUS_DIR", "previous"), ("PREVIOUS_NEXT", "previous-next"), ("REPLACED_FILE", ".claude-code-mini.py.old"),
+         ("ROLLED_BACK", "rolled-back"), ("UPDATE_FILE", "update-check.json"), ("UNFINISHED", "update-unfinished.json"), ("VENVS_FILE", "venvs.json"),
+         ("BIN_DIR", "bin"), ("LAUNCHER", "bin/claude-code-mini"), ("VENV_DIR", "venv"), ("VENV_PY", "venv/python"), ("__file__", "claude-code-mini.py"))},
+         **{n: (lambda *a, **k: None) for n in ("setup_desktop_app", "setup_libs", "setup_hints", "windows_engine_notes", "settle", "build_windows_launcher")},
+         "launcher_ready": lambda v: True, "OPTIONAL_REQUIREMENTS": []}
+_keep = {k: getattr(ng, k) for k in (*_fake, "venv_works", "libraries_newest", "create_venv", "run_pip", "app_problem", "make_command", "http_open", "write_file")}
+for k, v in _fake.items(): setattr(ng, k, v)
+_pypi, _pips, _tried, _made, _fault = {"sdk": "0.2.201", "rich": "15.0.0", "prompt_toolkit": "3.0.53"}, [], [], [], {}
+def _site(venv): return venv / ("Lib/site-packages" if ng.WINDOWS else "lib/python3.13/site-packages")
+def _libs_in(venv, **want):
+    for k, v in want.items():
+        for d in _site(venv).glob(ng.LIBRARIES[k].replace("-", "_") + "-*.dist-info"): ng.shutil.rmtree(d)
+        d = _site(venv) / f"{ng.LIBRARIES[k].replace('-', '_')}-{v}.dist-info"; d.mkdir(parents=True); (d / "RECORD").write_text("")
+def _venv(name, **want):
+    (_ud / name).mkdir(exist_ok=True); (_ud / name / "engine").write_text(name); _libs_in(_ud / name, **{**_pypi, **want}); return _ud / name
+def _pip(venv, *args):
+    _pips.append((venv.name, *args))
+    if _fault.get("pip"): return _fault["pip"]
+    _libs_in(venv, **(_pypi if "-U" in args else {k: a.split("==")[1] for a in args for k, n in ng.LIBRARIES.items() if a.startswith(n + "==")}))
+    return ""
+def _starts(venv, app, engine=True):
+    _tried.append((venv.name, ng.app_version(app.read_bytes()), _uapp.read_bytes() if _uapp.exists() else b""))
+    return "Traceback\nNameError: x" if b"broken" in app.read_bytes() else ""
+ng.venv_works = lambda v: (v / "engine").is_file()
+ng.libraries_newest = lambda v: ng.library_versions(v) == _pypi
+ng.create_venv = lambda v: (_venv(v.name, sdk=""), "")[1]
+ng.run_pip, ng.app_problem, ng.make_command = _pip, _starts, lambda v: _made.append(v.name)
+def _run(what, *a):
+    """(exit code, what it printed)"""
+    buf = io.StringIO(); _pips.clear(); _tried.clear(); _made.clear(); ng.use_venv(ng.my_venv())
+    try:
+        with contextlib.redirect_stdout(buf): what(*a)
+    except SystemExit as e: return e.code or 0, buf.getvalue()
+    return 0, buf.getvalue()
+def _setup_from(path=_uapp):
+    ng.__file__ = str(path)
+    try: return _run(ng.setup)
+    finally: ng.__file__ = str(_uapp)
+def _new_file(body, name="download.py"): (_ud / name).write_bytes(body); return _ud / name
+def _state(): return (ng.app_version(_uapp.read_bytes()), ng.venv_of(_uapp.read_bytes()).name, sorted(p.name for p in _ud.glob("venv*") if p.is_dir()))
+def _kept(): return ng.read_state(ng.PREVIOUS_DIR)[1].get("version", "")
+
+_c = _setup_from(_new_file(_ver("2.0.0")))
+check("VE1 the first --setup makes the virtualenv `venv`, tries the app and keeps no version", _c[0] == 0 and _state() == ("2.0.0", "venv", ["venv"])
+      and _tried[0][2] == b"" and _made == ["venv"] and _kept() == "" and not ng.UNFINISHED.exists(), repr((_c, _state(), _tried)))
+_c = _setup_from()
+check("VE2 --setup again with nothing newer changes nothing and makes no second virtualenv", _c[0] == 0 and _state() == ("2.0.0", "venv", ["venv"]) and _pips == [] and _kept() == "", repr((_c, _pips)))
+_pypi["sdk"] = "0.2.203"
+_c = _setup_from(); _now = _state()
+check("VE3 newer libraries go into a virtualenv of their own; the one before it is kept, unchanged, for --rollback",
+      _c[0] == 0 and _now == ("2.0.0", "venv-2", ["venv", "venv-2"]) and ng.library_versions(_ud / "venv")["sdk"] == "0.2.201" and ng.library_versions(_ud / "venv-2") == _pypi
+      and ng.read_state(ng.PREVIOUS_DIR)[1]["sdk"] == "0.2.201" and _made == ["venv-2"], repr((_c, _now)))
+_pypi["sdk"] = "0.2.204"
+_c = _setup_from(_new_file(_ver("2.1.0")))
+check("VE4 the update after that: the new file is tried before it is put in place, and the virtualenv that nothing needs any more is deleted",
+      _state() == ("2.1.0", "venv-3", ["venv-2", "venv-3"]) and _tried == [("venv-3", "2.1.0", _ver("2.0.0"))] and _kept() == "2.0.0", repr((_c, _state(), _tried)))
+_src, _dst = _ud / "venv-3" / "engine", _ud / "copy"
+ng.clone_venv(_ud / "venv-3", _dst); ng.os.replace(_new_file(b"new engine", "x"), _dst / "engine")
+check("VE5 a new virtualenv shares its files with the one before it, and what pip replaces in it doesn't change that one",
+      _src.read_text() == "venv" and (_dst / "engine").read_bytes() == b"new engine" and _site(_dst).is_dir(), _src.read_text())
+ng.shutil.rmtree(_dst); (_ud / "download.py").unlink()
+
+# every way in which it can stop: the version, its virtualenv and the kept version are the same afterwards, and nothing is left behind
+_was = (_state(), _kept(), sorted(p.name for p in _ud.iterdir())); _bad = {}
+_pypi["sdk"] = "0.2.205"
+def _write_fails(at):
+    real, n = _keep["write_file"], [0]
+    def write(path, data, mode=None):
+        n[0] += 1
+        if n[0] == at: raise OSError(28, "No space left on device")
+        real(path, data, mode)
+    return write
+for _why, _body, _set in (("no connection", _ver("2.2.0"), {"pip": "the libraries couldn't be downloaded"}), ("doesn't start", _ver("2.2.0") + b"# broken", {}),
+                          ("disk full at venvs.json", _ver("2.2.0"), {"write": 1}), ("disk full at the app", _ver("2.2.0"), {"write": 2})):
+    _new = _new_file(_body); _fault.clear(); _fault.update(_set)
+    if "write" in _set: ng.write_file = _write_fails(_set["write"])
+    _c = _setup_from(_new); ng.write_file = _keep["write_file"]; _fault.clear(); _new.unlink()
+    _bad[_why] = (_c, (_state(), _kept(), sorted(p.name for p in _ud.iterdir())) == _was)
+check("VE6 whatever stops an update, the installed version, its libraries and the kept version stay as they were, and it says so",
+      all(c[0] == 1 and same and "Versi 2.2.0 tidak jadi dipasang" in c[1] and "kamu tetap memakai versi 2.1.0" in c[1] for c, same in _bad.values())
+      and "disk penuh" in _bad["disk full at the app"][0][1] and "NameError: x" in _bad["doesn't start"][0][1], repr(_bad))
+def _ctrl_c(venv, *a): raise KeyboardInterrupt
+ng.run_pip = _ctrl_c; _new = _new_file(_ver("2.2.0")); _c = _setup_from(_new); ng.run_pip = _pip; _new.unlink()
+check("VE7 Ctrl+C in the middle: the same, exit 130", _c[0] == 130 and "Dibatalkan" in _c[1] and (_state(), _kept(), sorted(p.name for p in _ud.iterdir())) == _was, repr((_c, _state())))
+_venv("venv-9"); (_ud / "venv-8.gone1").mkdir(); ng.UNFINISHED.write_text('{"version": "2.2.0"}')
+_say1 = ng.interrupted_update()
+for _ in range(100):
+    if not (_ud / "venv-9").exists() and not (_ud / "venv-8.gone1").exists(): break
+    time.sleep(0.05)
+_say2 = ng.interrupted_update()
+check("VE8 an update that was killed: said once at the next start, and what it left is deleted, but not what is in use or kept",
+      "Versi 2.2.0 belum terpasang: update-nya terputus" in _say1 and _say2 == "" and _state()[2] == ["venv-2", "venv-3"], repr((_say1, _say2, _state())))
+ng.UNFINISHED.write_text('{"version": "2.2.0"}')
+with ng.one_update_at_a_time(): _say1 = ng.interrupted_update()
+_left = ng.UNFINISHED.exists(); ng.UNFINISHED.write_text(_js.dumps({"version": ng.VERSION})); _say2 = ng.interrupted_update()
+check("VE9 ... but not while the update is still running, and not when it was killed after the new version was in place", (_say1, _left, _say2) == ("", True, ""), repr((_say1, _say2)))
+for _t in ng.threading.enumerate():
+    if _t.name == "update-clean": _t.join()
+if not ng.WINDOWS:
+    _venv("venv-9"); _prefix, sys.prefix = sys.prefix, str(_ud / "venv-9"); ng.hold_venv(); sys.prefix = _prefix
+    ng.drop_unused_venvs(); _there = (_ud / "venv-9").is_dir(); ng._HELD.pop().close(); ng.drop_unused_venvs()
+    check("VE10 a virtualenv isn't deleted while a program runs from it", _there and not (_ud / "venv-9").exists(), repr((_there, _state())))
+_checkout = _new_file(_ver("9.9.9"), "checkout.py"); ng.__file__ = str(_checkout); _mine = ng.my_venv().name; ng.__file__ = str(_uapp); _checkout.unlink()
+check("VE11 a checkout of the repository uses the libraries of the installed version", _mine == "venv-3", _mine)
+(_ud / "venv-3" / "engine").unlink(); _c = _setup_from()
+check("VE12 a virtualenv that is broken (its Python was removed) is replaced by a new one, not copied", _c[0] == 0 and "tidak bisa dipakai" in _c[1] and _state()[1] == "venv", repr((_c, _state())))
+
+# --- --rollback
+_c = _run(ng.rollback); _back = _state()
+check("RB1 --rollback goes back to the app and the virtualenv from before the last update, without pip", _c[0] == 0 and "kembali ke versi 2.0.0" in _c[1] and _back[:2] == ("2.0.0", "venv-2")
+      and _pips == [] and _made == ["venv-2"], repr((_c, _back)))
+_c = _run(ng.rollback)
+check("RB2 --rollback again: back to the newer version", _c[0] == 0 and _state()[:2] == ("2.1.0", "venv") and _kept() == "2.0.0", repr((_c, _state())))
+ng.shutil.rmtree(_ud / "venv-2"); _c = _run(ng.rollback)
+check("RB3 the virtualenv of the kept version is gone: a new one with exactly its library versions", _c[0] == 0 and _state()[0] == "2.0.0" and _state()[1] != "venv"
+      and _pips == [("venv-2", "claude-agent-sdk==0.2.203")] and ng.library_versions(_ud / "venv-2")["sdk"] == "0.2.203", repr((_c, _pips, _state())))
+_c = _run(ng.rollback); ng.shutil.rmtree(_ud / "venv-2"); _was = _state(); _bad = {}
+for _why, _set in (("no connection", {"pip": "the libraries couldn't be downloaded"}), ("disk full", {"write": 2})):
+    _fault.clear(); _fault.update(_set)
+    if "write" in _set: ng.write_file = _write_fails(_set["write"])
+    _bad[_why] = (_run(ng.rollback), _state() == _was, _kept()); ng.write_file = _keep["write_file"]; _fault.clear()
+check("RB4 --rollback that can't finish: says so instead of claiming it went back, and nothing has changed",
+      all(c[0] == 1 and "Tidak bisa kembali ke versi 2.0.0" in c[1] and "kembali ke versi 2.0.0 (" not in c[1] and same and kept == "2.0.0" for c, same, kept in _bad.values()), repr(_bad))
+(ng.PREVIOUS_DIR / "claude-code-mini.py").write_bytes(b"half"); _c = _run(ng.rollback)
+check("RB6 a damaged copy is never installed: it says that no other version is kept, and changes nothing", ng.read_state(ng.PREVIOUS_DIR) == (b"", {}) and _c[0] == 1
+      and "tidak ada yang diubah" in _c[1] and _state() == _was, repr(_c))
+ng.write_state(ng.PREVIOUS_DIR, *ng.installed_state()); _c = _run(ng.rollback)
+check("RB7 the only kept version is the installed one: the same, instead of claiming it went back", _c[0] == 1 and "tidak ada yang diubah" in _c[1] and "kembali ke versi" not in _c[1], repr(_c))
+_gh = FakeGitHub(); os.environ["CCMINI_GITHUB"] = _gh.url  # releases come from this computer
+_gh.publish("1.5.0", _ver_old("1.5.0")); _gh.publish("2.1.0", _uapp.read_bytes())
+_same = _run(ng.rollback, "2.1.0"); _c = _run(ng.rollback, "1.5.0"); _at15 = _state()
+check("RB8 --rollback 1.5.0: a version from before 1.9.0 always uses `venv`, and gets one that works", _same[0] == 0 and "memang sudah terpasang" in _same[1] and _c[0] == 0 and _at15[:2] == ("1.5.0", "venv")
+      and _tried[0][:2] == ("venv", "1.5.0") and _kept() == "2.1.0", repr((_same, _c, _at15)))
+_gone = _run(ng.rollback, "1.4.0")
+check("RB9 --rollback to a release that isn't there: nothing changes, and where to find the versions", _gone[0] == 1 and "/releases" in _gone[1] and _state() == _at15, repr(_gone))
+
+# --- an update by 1.8.2 or older: it puts the new file in place before this version's --setup runs
+def _old_update(body, staged=True):
+    """What 1.6.0 to 1.8.2 do (1.5.0 and older: staged=False)."""
+    if staged: ng.write_state(ng.PREVIOUS_NEXT, _uapp.read_bytes(), {k: v for k, v in ng.installed_state()[1].items() if k != "venv"})
+    _uapp.write_bytes(body)
+_old_update(_ver("2.3.0"), staged=False); _c = _setup_from(); _back = _run(ng.rollback)
+check("OL1 --rollback 1.5.0, its --update, --rollback: really back at 1.5.0", _c[0] == 0 and "1.5.0" in _c[1] and _back[0] == 0 and _state()[0] == "1.5.0", repr((_c, _back)))
+_uapp.write_bytes(_ver_old("1.8.2") + b"# mine"); ng.shutil.rmtree(ng.PREVIOUS_DIR); _pypi["sdk"] = "0.2.206"
+_old_update(_ver("2.3.1")); _fault["pip"] = "the libraries couldn't be downloaded"; _c = _setup_from(); _fault.clear()
+check("OL2 1.8.2's update fails: the version it replaced comes back by itself", _c[0] == 1 and "kamu tetap memakai versi 1.8.2" in _c[1] and _uapp.read_bytes().endswith(b"# mine")
+      and _state()[1] == "venv" and not ng.PREVIOUS_NEXT.exists(), repr((_c, _state())))
+_old_update(_ver("2.3.1")); _started = []; _exec, ng.os.execv = ng.os.execv, lambda py, argv: _started.append(argv); _call, ng.subprocess.call = ng.subprocess.call, lambda argv, **k: (_started.append(argv), 0)[1]
+_err = io.StringIO()
+with contextlib.redirect_stderr(_err), contextlib.suppress(SystemExit), ng.one_update_at_a_time(): ng.undo_half_update()
+_running = (_uapp.read_bytes() == _ver("2.3.1"), list(_started))
+with contextlib.redirect_stderr(_err), contextlib.suppress(SystemExit): ng.undo_half_update()
+ng.os.execv, ng.subprocess.call = _exec, _call
+check("OL3 1.8.2's update was killed: at the next start the version it replaced is put back and starts; not while the update still runs",
+      _running == (True, []) and len(_started) == 1 and _started[0][1] == str(_uapp) and _uapp.read_bytes().endswith(b"# mine") and "versi 1.8.2 dipakai lagi" in _err.getvalue(), repr((_running, _started, _err.getvalue())))
+_old_update(_ver("2.3.1")); _c = _setup_from()
+check("OL4 1.8.2's update works: 1.8.2 is kept with its own `venv`", _c[0] == 0 and _state()[0] == "2.3.1" and _state()[1] != "venv" and _kept() == "1.8.2" and "venv" in _state()[2], repr((_c, _state())))
+ng.REPLACED_FILE.write_bytes(_ver_old("0.9.0")); _uapp.write_bytes(_ver("2.3.2")); _c = _setup_from()
+check("OL5 an installer from that time does the same: the version it replaced is the one that is kept", _c[0] == 0 and _kept() == "0.9.0" and not ng.REPLACED_FILE.exists(), repr((_c, _kept())))
+with contextlib.redirect_stderr(_err): ng.undo_half_update()
+check("OL6 a complete version is never undone", _state()[0] == "2.3.2")
+
+# --- --update: what it downloads, and that nothing is installed when the download can't be trusted
+def _update(new="", body=b"", damage=None, api=True, sums=True, setup=None, http=None, full=False, ref=""):
+    """--update with `new` as the newest release: (exit code, output, how --setup was started). setup: its exit code (it isn't really run)."""
     _gh.releases.clear(); _gh.asked.clear(); _gh.damage, _gh.api = damage, api
     if new: _gh.publish(new, body or _ver(new) + b"# x\n" * 5000, sums)
-    started, buf = [], io.StringIO()
-    call, move, web = ng.subprocess.call, ng.os.replace, ng.http_open
-    def _full(*a): raise OSError(28, "No space left on device")
-    ng.subprocess.call = lambda argv, **k: (started.append((argv, _uapp.read_bytes())), setup)[1]
+    started, call = [], ng.subprocess.call
+    def _start(argv, env, **k):
+        started.append((argv, Path(argv[1]).read_bytes()))
+        if setup is not None: return setup
+        ng.__file__ = argv[1]; os.environ["CCMINI_UPDATING"] = env["CCMINI_UPDATING"]
+        try: ng.setup(); return 0
+        except SystemExit as e: return e.code
+        finally: ng.__file__ = str(_uapp)
+    ng.subprocess.call = _start
     if http: ng.http_open = http
-    if broken_disk: ng.os.replace = _full
+    if full: ng.write_file = _write_fails(1)
     if ref: os.environ["CCMINI_REF"] = ref
-    try:
-        with contextlib.redirect_stdout(buf): ng.update_self()
-    except SystemExit as e: return e.code, buf.getvalue(), started
+    try: return *_run(ng.update_self), started
     finally:
-        ng.subprocess.call, ng.os.replace, ng.http_open = call, move, web; os.environ.pop("CCMINI_REF", None)
+        ng.subprocess.call, ng.http_open, ng.write_file = call, _keep["http_open"], _keep["write_file"]; os.environ.pop("CCMINI_REF", None)
         _gh.damage, _gh.api = None, True
-def _left(): return sorted(p.name for p in _ud.iterdir() if p.name != "update.lock")
-_uapp.write_bytes(_ver("1.6.0"))
+def _left(): return sorted(p.name for p in _ud.iterdir() if p.is_file() and p.name not in ("update.lock", "update-check.json", "venvs.json"))
+def _have(body): _uapp.write_bytes(body); ng.shutil.rmtree(ng.PREVIOUS_DIR, ignore_errors=True)
+_have(_ver("1.6.0"))
 def _offline(req, timeout): raise _ue.URLError("getaddrinfo failed")
 _new17 = _ver("1.7.0") + b"# x\n" * 5000
 _bad = {"offline": _update("1.7.0", http=_offline), "cut off": _update("1.7.0", damage=lambda d: d[:len(d) // 2]),
@@ -2716,80 +2833,36 @@ check("UP1 --update when the download fails, isn't exactly the published file, o
       and all("SHA-256-nya berbeda" in _bad[k][1] for k in ("cut off", "one byte changed", "the same without the API", "a web page"))
       and "checksum versi 1.7.0" in _bad["no checksum anywhere"][1] and "belum ada rilis" in _bad["no release"][1] and "1.6.9 tidak ada" in _bad["no such version"][1]
       and _uapp.read_bytes() == _ver("1.6.0") and _left() == ["claude-code-mini.py"], repr((_bad, _left()))[:1500])
-_c, _t, _s = _update("1.7.0", broken_disk=True)
+_c, _t, _s = _update("1.7.0", full=True)
 check("UP2 a full disk: said in plain words, the old app is still there and complete, no half file is left",
-      _c == 1 and "No space left" in _t and "tidak berubah" in _t and _s == [] and _uapp.read_bytes() == _ver("1.6.0")
-      and ".claude-code-mini.py.new" not in _left(), repr((_c, _t, _left())))
+      _c == 1 and "disk penuh" in _t and "kamu tetap memakai versi 1.6.0" in _t and _s == [] and _uapp.read_bytes() == _ver("1.6.0") and _left() == ["claude-code-mini.py"], repr((_c, _t, _left())))
 _c, _t, _s = _update("1.7.0", setup=3)
-check("UP3 a new release: checked, installed, --setup is run with the new file and its exit code is passed on", _c == 3
-      and "Diperiksa: ini file yang dirilis" in _t and "diperbarui ke versi 1.7.0 (dari 1.6.0)" in _t
-      and len(_s) == 1 and _s[0][0][1:] == [str(_uapp), "--setup"] and _s[0][1] == _new17 and not any("main" in a for a in _gh.asked), repr((_c, _t, _gh.asked)))
-check("UP4 ... the version before it is kept, and the next start knows that there is nothing newer",
-      ng.read_state(ng.PREVIOUS_NEXT)[1].get("version") == "1.6.0" and _js.loads(ng.UPDATE_FILE.read_text())["latest"] == "1.7.0")
-_c, _t = _rollback()  # the --setup above failed (exit 3), so this is what --setup itself tells the user to do
-check("UP5 the update's --setup failed: --rollback brings back the version that worked", _c == 0 and "kembali ke versi 1.6.0" in _t
-      and _uapp.read_bytes() == _ver("1.6.0") and not ng.PREVIOUS_NEXT.exists(), _t)
-ng.shutil.rmtree(ng.PREVIOUS_DIR, ignore_errors=True)
-_uapp.write_bytes(_ver("1.6.0").replace(b"\n", b"\r\n"))
-_c, _t, _s = _update("1.6.0", _ver("1.6.0"))
+check("UP3 a new release: checked, and its own --setup is run while the old version is still in place; its exit code is passed on and nothing claims success", _c == 3
+      and "Diperiksa: ini file yang dirilis" in _t and "diperbarui ke versi" not in _t and _uapp.read_bytes() == _ver("1.6.0") and _left() == ["claude-code-mini.py"]
+      and len(_s) == 1 and _s[0][0][1:] == [str(_ud / ".claude-code-mini.py.new"), "--setup"] and _s[0][1] == _new17 and not any("main" in a for a in _gh.asked), repr((_c, _t, _gh.asked)))
+_c, _t, _s = _update("1.7.0")
+check("UP4 ... with a --setup that works it is installed, the version before it is kept, and the next start knows that there is nothing newer",
+      _c == 0 and "diperbarui ke versi 1.7.0 (dari 1.6.0)" in _t and _uapp.read_bytes() == _new17 and _kept() == "1.6.0" and _js.loads(ng.UPDATE_FILE.read_text())["latest"] == "1.7.0"
+      and _left() == ["claude-code-mini.py"], repr((_c, _t, _kept())))
+_have(_ver("1.6.0").replace(b"\n", b"\r\n")); _c, _t, _s = _update("1.6.0", _ver("1.6.0"))
 check("UP6 already the newest version, also with Windows line ends: said so, nothing is downloaded, the libraries are still updated",
-      _c == 0 and "Sudah versi terbaru (1.6.0)" in _t and len(_s) == 1 and b"\r\n" in _uapp.read_bytes() and not ng.PREVIOUS_NEXT.exists()
-      and not any("download" in a for a in _gh.asked), _t)
-_uapp.write_bytes(_ver("1.8.0")); _c, _t, _s = _update("1.7.0")
+      _c == 0 and "Sudah versi terbaru (1.6.0)" in _t and _s[0][0][1:] == [str(_uapp), "--setup"] and b"\r\n" in _uapp.read_bytes() and not any("download" in a for a in _gh.asked), _t)
+_have(_ver("1.8.0")); _c, _t, _s = _update("1.7.0")
 check("UP7 a version that isn't released yet is never replaced by an older release", _c == 0 and "1.8.0" in _t and "--rollback 1.7.0" in _t
       and len(_s) == 1 and _uapp.read_bytes() == _ver("1.8.0"), _t)
-_uapp.write_bytes(_ver("1.7.0") + b"# not released"); _c, _t, _s = _update("1.7.0", api=False)
+_have(_ver("1.7.0") + b"# not released"); _c, _t, _s = _update("1.7.0", api=False)
 check("UP8 the same version number but another file (from a branch): the released file replaces it, also when GitHub's API refuses",
       _c == 0 and _uapp.read_bytes() == _new17 and any(a.endswith("/SHA256SUMS") for a in _gh.asked), repr((_t, _gh.asked)))
-_uapp.write_bytes(_ver("1.6.0"))
+_have(_ver("1.6.0"))
 def _branch(req, timeout): return contextlib.nullcontext(_ty.SimpleNamespace(read=lambda n: _asked.append(req.full_url) or _ver("1.9.0"), geturl=lambda: ""))
 _asked = []; _c, _t, _s = _update("1.7.0", ref="my-branch", http=_branch)
 check("UP9 CCMINI_REF with a branch: that file, and it says that there is no checksum", _c == 0 and _asked == ["https://raw.githubusercontent.com/imransetiadi/claude-code-mini/my-branch/claude-code-mini.py"]
       and "tidak ada checksum" in _t and _uapp.read_bytes() == _ver("1.9.0"), repr((_c, _t, _asked)))
-_uapp.write_bytes(_ver("1.6.0")); _c, _t, _s = _update("1.7.0", _ver("1.7.0"), ref="v1.7.0")
+_have(_ver("1.6.0")); _c, _t, _s = _update("1.7.0", _ver("1.7.0"), ref="v1.7.0")
 check("UP10 CCMINI_REF with a release: that release, checked", _c == 0 and "Diperiksa" in _t and any("/tags/v1.7.0" in a for a in _gh.asked) and _uapp.read_bytes() == _ver("1.7.0"), _t)
-_uapp.write_bytes(_ver("1.6.0"))
+_have(_ver("1.6.0"))
 with ng.one_update_at_a_time(): _c, _t, _s = _update("1.7.0")
 check("UP11 a second update at the same time doesn't start", _c == 1 and "Update lain sedang berjalan" in _t and _s == [] and _uapp.read_bytes() == _ver("1.6.0"), _t)
-for _d in (ng.PREVIOUS_DIR, ng.PREVIOUS_NEXT): ng.shutil.rmtree(_d, ignore_errors=True)
-
-# --- --rollback: the libraries, and what happens when a step fails
-ng.write_state(ng.PREVIOUS_DIR, _ver("1.5.0"), {"version": "1.5.0", "sha": ng.blob_sha(_ver("1.5.0")), "sdk": "0.2.189", "rich": "15.0.0", "prompt_toolkit": "3.0.53"})
-def _back(pip=0, broken_disk=False):
-    """--rollback with the real pip command line: (exit code, output, pip's arguments)."""
-    seen, buf, run_, move = [], io.StringIO(), ng.subprocess.run, ng.os.replace
-    def _full(*a): raise PermissionError(13, "Permission denied")
-    ng.subprocess.run = lambda argv, **k: (seen.append(argv), _ty.SimpleNamespace(returncode=pip))[1]
-    if broken_disk: ng.os.replace = _full
-    try:
-        with contextlib.redirect_stdout(buf): ng.rollback()
-    except SystemExit as e: return e.code, buf.getvalue(), seen
-    finally: ng.subprocess.run, ng.os.replace = run_, move
-_c, _t, _s = _back(pip=1)
-check("RB11 --rollback installs exactly the libraries that differ, in the app's own venv; when pip fails the app isn't touched",
-      _c == 1 and [a[0] for a in _s] == [str(ng.VENV_PY)] and [x for x in _s[0] if "==" in x] == ["claude-agent-sdk==0.2.189"]
-      and "Library-nya tidak bisa dipasang" in _t and _uapp.read_bytes() == _ver("1.6.0") and ng.read_state(ng.PREVIOUS_DIR)[1]["version"] == "1.5.0", repr((_c, _s, _t)))
-_c, _t, _ = _back(broken_disk=True)
-check("RB12 --rollback can't write the app: says so instead of claiming it went back, and the kept version stays",
-      _c == 1 and "Permission denied" in _t and "kembali ke versi" not in _t and _uapp.read_bytes() == _ver("1.6.0")
-      and ng.read_state(ng.PREVIOUS_DIR)[1]["version"] == "1.5.0", _t)
-_hs_old, ng.http_open = ng.http_open, _offline
-_buf = io.StringIO()
-try:
-    with contextlib.redirect_stdout(_buf): ng.rollback("1.4.0"); _c = None
-except SystemExit as e: _c = e.code
-ng.http_open = _hs_old
-check("RB13 --rollback 1.4.0 without internet: nothing changes, and where to find the versions",
-      _c == 1 and "/releases" in _buf.getvalue() and _uapp.read_bytes() == _ver("1.6.0"), _buf.getvalue())
-_deps, ng.install_deps = ng.install_deps, lambda: False
-_uapp.write_bytes(_ver("1.6.5")); ng.shutil.rmtree(ng.PREVIOUS_NEXT, ignore_errors=True); _buf = io.StringIO(); _file, ng.__file__ = ng.__file__, str(_uapp)
-ng.REPLACED_FILE.write_bytes(_ver("1.6.0"))
-try:
-    with contextlib.redirect_stdout(_buf): ng.setup(); _c = None
-except SystemExit as e: _c = e.code
-ng.install_deps, ng.__file__ = _deps, _file
-check("RB14 --setup that can't install the libraries: exit 1, and it names the way back to the version that worked",
-      _c == 1 and "claude-code-mini --rollback" in _buf.getvalue() and ng.read_state(ng.PREVIOUS_NEXT)[1]["version"] == "1.6.0", _buf.getvalue())
 _gh.server.shutdown(); os.environ.pop("CCMINI_GITHUB", None)
 for k, v in _keep.items(): setattr(ng, k, v)
 def _args_rollback(*argv):

@@ -74,6 +74,32 @@ jobs:
         env:
           CCMINI_OUT: ${{ github.workspace }}/test-out/install
 
+      - name: A small disk for the update that runs out of space
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux)
+              sudo mkdir /mnt/small && sudo mount -t tmpfs -o size=900m tmpfs /mnt/small && sudo chmod 777 /mnt/small
+              echo "SMALL_DISK=/mnt/small" >>"$GITHUB_ENV" ;;
+            macOS)
+              hdiutil create -quiet -size 900m -fs APFS -volname small "$RUNNER_TEMP/small.dmg" && hdiutil attach -quiet "$RUNNER_TEMP/small.dmg"
+              echo "SMALL_DISK=/Volumes/small" >>"$GITHUB_ENV" ;;
+            Windows)
+              file="$RUNNER_TEMP\\small.vhdx"
+              printf '%s\r\n' "create vdisk file=\"$file\" maximum=900 type=expandable" "select vdisk file=\"$file\"" "attach vdisk" \
+                "create partition primary" "format fs=ntfs quick label=small" "assign letter=S" >"$RUNNER_TEMP/disk.txt"
+              diskpart //s "$RUNNER_TEMP\\disk.txt"
+              echo "SMALL_DISK=S:\\" >>"$GITHUB_ENV" ;;
+          esac
+
+      - name: Updates that go wrong halfway (no connection, a full disk, killed, a broken version)
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: python tests/update.py --small-disk "$SMALL_DISK"
+        env:
+          CCMINI_OUT: ${{ github.workspace }}/test-out/update
+
       - name: Windows without Git Bash (Claude uses PowerShell)
         if: ${{ !cancelled() && runner.os == 'Windows' }}
         shell: pwsh
