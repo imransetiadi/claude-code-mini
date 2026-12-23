@@ -12,16 +12,20 @@
 
 A coding assistant in the style of Claude Code, for your terminal or your browser, that runs on an **Anthropic API
 key**. It is one Python file on top of the [Claude Agent SDK](https://pypi.org/project/claude-agent-sdk/), installs
-without admin rights, and speaks English or Bahasa Indonesia.
+without admin rights, and speaks English or Bahasa Indonesia. Claude Opus is the default model; Sonnet, Haiku and Fable
+are one command away.
 
 **[Install](#install)** · **[First steps](#first-steps)** · **[What it does](#what-it-does)** ·
 **[Full guide](docs/TUTORIAL.en.md)** · **[Panduan lengkap (Bahasa Indonesia)](docs/TUTORIAL.md)** ·
 **[What's new](CHANGELOG.md)**
 
-<img src="docs/images/terminal-session.svg" width="100%" alt="Terminal screenshot of a claude-code-mini session: Claude asks permission to run the tests, sees test_divide fail, finds that divide multiplies, fixes calculator.py with a line-numbered diff, runs the tests again, and reports 5 steps, 15.3 seconds and a cost of $0.0297, followed by '1 file changed'.">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/gui-permission-dark.png">
+  <img src="docs/images/gui-permission.png" width="100%" alt="The GUI while Claude works on 'Add a test for divide() in test_calculator.py, then run the tests': the steps 'Read test_calculator.py, 16 lines' and 'Edited test_calculator.py +3' with the three new lines in color, then 'Running python3 -m unittest -v' with the card 'Claude needs your permission' and the buttons Yes, Yes and don't ask again, and No. Above the message box is Claude's plan: 1 of 2, Running all tests.">
+</picture>
 
-*A real session with Claude Sonnet: it asks before running the tests, finds the bug, shows the fix as a diff, and runs
-the tests again.*
+*The GUI in a demo project: every step is one line, the change is right there, and Claude asks before it runs the tests.
+Its plan stays in view above the message box.*
 
 > Unofficial community project, not affiliated with or endorsed by Anthropic. "Claude" and "Claude Code" are
 > trademarks of Anthropic.
@@ -61,6 +65,11 @@ claude-code-mini --gui    # in your browser
 
 Then say what you want in plain words, for example "run the tests, then fix whatever fails".
 
+<img src="docs/images/terminal-session.svg" width="100%" alt="Terminal screenshot of a claude-code-mini session: Claude asks permission to run the tests, sees test_divide fail, finds that divide multiplies, fixes calculator.py with a line-numbered diff, runs the tests again, and reports 5 steps, 15.3 seconds and a cost of $0.0297, followed by '1 file changed'.">
+
+*A real session in the terminal, recorded with Claude Sonnet 5.5: it asks before running the tests, finds the bug, shows
+the fix as a diff, and runs the tests again.*
+
 | Type | To |
 |---|---|
 | `1`, `2` or `3` | answer a permission question: yes, yes and don't ask again, or no |
@@ -68,6 +77,7 @@ Then say what you want in plain words, for example "run the tests, then fix what
 | Shift+Tab | switch between asking before every edit, editing freely, and planning first |
 | `/` | see the commands, the ones you use most first |
 | `@file`, `!command`, `# note` | attach a file, run a command yourself, save a note for Claude |
+| `/model sonnet` | switch to a cheaper model for lighter work; `/model` lists them all with their prices |
 | `/language id` | switch the interface to Bahasa Indonesia |
 | Ctrl+D | quit; `claude-code-mini -c` continues where you left off |
 
@@ -78,6 +88,10 @@ them), and asks before it runs a command or looks outside the folder.
 
 **Feels like Claude Code.** Permission questions, line-numbered diffs, plan mode, sub-agents, background tasks, `/goal`,
 MCP servers, `CLAUDE.md`, and your own commands. You can keep typing while Claude works.
+
+**Has a full GUI.** Claude's steps in plain words, its plan, code and changes in color, and a start page with your latest
+conversations and what isn't committed yet. Also a history with search, attachments, a Changes panel where you accept or
+discard edits, formulas and diagrams (without internet too), voice input, a command palette, and seven themes.
 
 **Keeps you safe.** A [guard](docs/TUTORIAL.en.md#68-the-guard-for-dangerous-commands) stops destructive commands such as
 `rm -rf ~`, `git push --force` or `terraform destroy` and waits for your yes, in every mode. It only runs with
@@ -95,13 +109,17 @@ a task queue that runs unattended, two models compared on the same task, and a m
 **Fits into scripts.** `claude-code-mini -p "…"` answers once and exits, with
 [exit codes and JSON output](docs/TUTORIAL.en.md#13-one-shot-mode--p-for-scripts-and-ci).
 
-**Has a full GUI.** History with search, attachments, a Changes panel where you accept or discard edits, formulas and
-diagrams, voice input, a command palette, seven themes, and access from your phone.
+**Comes with you.** [Open the GUI on your phone](docs/TUTORIAL.en.md#162-the-gui-from-your-phone-or-another-computer---host)
+with a QR code, over Tailscale or your own network. A
+[backup](docs/TUTORIAL.en.md#172-back-up-or-move-to-another-computer) moves your settings and conversations to another
+computer, also between Windows, macOS and Linux.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/gui-session-dark.png">
   <img src="docs/images/gui-session.png" width="100%" alt="The GUI after two requests: the chat history on the left; in the conversation, Claude's answers with Copy, Listen and Retry buttons, its steps folded into one sentence ('Edited 1 file, ran 1 command'), and the card '2 files changed +6 −0' with View changes and Commit buttons; at the bottom the message box, the model and mode, the context usage and the cost.">
 </picture>
+
+*Later in the same demo: the steps folded into one sentence, what it cost, and the changed files, ready to review or commit.*
 
 ## Documentation
 
@@ -117,12 +135,17 @@ diagrams, voice input, a command palette, seven themes, and access from your pho
 ## Update, go back, get help
 
 ```bash
-claude-code-mini --update      # get the newest release (the GUI has a button for it)
-claude-code-mini --rollback    # go back to the version you had before the update
-claude-code-mini --backup      # settings and conversations in one file, also to move to another computer
-claude-code-mini --set-key     # replace your API key
-claude-code-mini --doctor      # check the installation and show how to fix what is wrong
+claude-code-mini --update        # get the newest release (the GUI has a button for it)
+claude-code-mini --rollback      # go back to the version you had before the update
+claude-code-mini --backup        # settings and conversations in one file, without your API key
+claude-code-mini --restore FILE  # put a backup back, also on another computer
+claude-code-mini --set-key       # replace your API key
+claude-code-mini --doctor        # check the installation and show how to fix what is wrong
 ```
+
+The installer and `--update` take the newest [release](https://github.com/imransetiadi/claude-code-mini/releases/latest)
+and replace nothing until the download matches its SHA-256 checksum. After an update in the GUI, the app restarts and your
+open conversations and unsent text come back.
 
 Found a bug? `claude-code-mini --doctor --bundle` makes a zip file for the
 [bug report](https://github.com/imransetiadi/claude-code-mini/issues), without your messages or keys. To remove
@@ -136,7 +159,7 @@ claude-code-mini, see [Updating and uninstalling](docs/TUTORIAL.en.md#17-updatin
   the guard knows a list of destructive commands, not every way to do damage.
 - Several ideas come from [T3 Code](https://github.com/pingdotgg/t3code) and [jcode](https://github.com/1jehuang/jcode).
   The GUI uses [Geist](https://github.com/vercel/geist-font) (SIL OFL 1.1) and [Phosphor](https://phosphoricons.com) icons
-  (MIT).
+  (MIT); [KaTeX](https://katex.org) and [Mermaid](https://mermaid.js.org) (MIT) draw the formulas and diagrams.
 
 ## License
 
