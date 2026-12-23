@@ -8,6 +8,7 @@ import base64
 import contextlib
 import http.client
 import json
+import os
 import re
 import shutil
 import socket
@@ -15,15 +16,53 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
+import zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import e2e  # noqa: E402
-from e2e import APP, OUT, PY, REPO, check, env, make_repo, start_fake  # noqa: E402
+from e2e import APP, APP_HOME, OUT, PY, REPO, check, env, make_repo, start_fake  # noqa: E402
 from term import Term  # noqa: E402
 
 URL_RE = re.compile(r"http://127\.0\.0\.1:(\d+)/\?t=([\w-]+)")
+
+
+def save_conversation(turns, when):
+    """A conversation of REPO as Claude Code saves it: turns = [[(role, content), ...], ...], last changed at `when`.
+    Returns its id."""
+    folder = APP_HOME / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(REPO.resolve()))
+    folder.mkdir(parents=True, exist_ok=True)
+    sid, parent, lines = str(uuid.uuid4()), None, []
+    base = {"isSidechain": False, "userType": "external", "cwd": str(REPO.resolve()), "sessionId": sid, "version": "2.0.0",
+            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(when))}
+    for role, content in (m for turn in turns for m in turn):
+        me, message = str(uuid.uuid4()), {"role": role, "content": content}
+        if role == "assistant":
+            message.update(id="msg_" + me[:12], type="message", model="claude-haiku-5-5", stop_sequence=None,
+                           stop_reason="tool_use" if content[0]["type"] == "tool_use" else "end_turn", usage={"input_tokens": 1, "output_tokens": 1})
+        lines.append(json.dumps({**base, "parentUuid": parent, "type": role, "uuid": me, "message": message}) + "\n")
+        parent = me
+    file = folder / f"{sid}.jsonl"
+    file.write_text("".join(lines), encoding="utf-8")
+    os.utime(file, (when, when))
+    return sid
+
+
+def long_turns(questions):
+    """Questions with steps and an answer: "Long question 001", its command prints "Long output 001 line 1"..., "Long answer 001"."""
+    out = []
+    for i in range(1, questions + 1):
+        n, read, run = f"{i:03d}", f"toolu_r{i}", f"toolu_b{i}"
+        out.append([
+            ("user", f"Long question {n}: " + "what does this part do? " * (i % 9)),
+            ("assistant", [{"type": "tool_use", "id": read, "name": "Read", "input": {"file_path": str(REPO / "halo.py")}}]),
+            ("user", [{"type": "tool_result", "tool_use_id": read, "content": "     1\tprint('halo')\n"}]),
+            ("assistant", [{"type": "tool_use", "id": run, "name": "Bash", "input": {"command": f"python3 step{n}.py", "description": f"Run step {n}"}}]),
+            ("user", [{"type": "tool_result", "tool_use_id": run, "content": "".join(f"Long output {n} line {k}\n" for k in range(1, 40))}]),
+            ("assistant", [{"type": "text", "text": f"Long answer {n}. " + "It adds the numbers up. " * (i % 13) + f"\n\n```python\nstep = {i}\n```\n"}])])
+    return out
 
 
 class Gui:
@@ -1086,6 +1125,78 @@ def test_host():
     check("GH3 --host with somebody else's address names this computer's own", r.returncode == 1 and "doesn't have that address" in text and ip in text, text[-300:])
 
 
+LONG = 300  # questions: 1800 messages
+
+
+def test_long():
+    """A long conversation comes back whole, and a page that connects again gets only what it missed."""
+    sid, sid2 = (save_conversation(long_turns(LONG), time.time() - 3600 * k) for k in (1, 2))
+    try:  # this computer's own address, as a phone uses it (nothing is sent)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("10.255.255.255", 1))
+            ip = s.getsockname()[0]
+    except OSError:
+        ip = ""
+    g = None
+
+    def stream(host="127.0.0.1", query="", **headers):
+        """The events up to "ready" and the ids of the lines, as one page gets them; the answer's encoding."""
+        conn = http.client.HTTPConnection(host, g.port, timeout=30)
+        conn.request("GET", f"/events?t={g.token}{query}", headers={k.replace("_", "-"): v for k, v in headers.items()})
+        r, data = conn.getresponse(), b""
+        encoding = r.getheader("Content-Encoding") or ""
+        unpack = zlib.decompressobj(31) if encoding == "gzip" else None
+        while b'"type": "ready"' not in data:  # it has to arrive although the answer goes on: nothing may wait in the packer
+            chunk = r.read1(65536)
+            if not chunk:
+                break
+            data += unpack.decompress(chunk) if unpack else chunk
+        conn.close()
+        lines = data.decode("utf-8", "replace").splitlines()
+        return ([json.loads(x[6:]) for x in lines if x.startswith("data: ")], [x[4:] for x in lines if x.startswith("id: ")], encoding)
+
+    try:
+        g = Gui("--resume", sid, *(["--host", ip] if ip else []), CCMINI_LANG="en", CCMINI_NO_QR="1")
+        whole, ids, encoding = stream()
+        asked = [e["text"][:17] for e in whole if e["type"] == "user"]
+        check("GL1 a conversation opened from the history is there from its first question on",
+              asked == [f"Long question {i:03d}" for i in range(1, LONG + 1)] and encoding == "", f"{len(asked)} questions, from {asked[:1]}")
+        numbered = [e for e in whole if e.get("seq")]
+        check("GL2 every numbered event says its name (id), and hello how much follows",
+              len(ids) == len(numbered) and all(i.endswith(":" + str(e["seq"])) for i, e in zip(ids, numbered, strict=True))
+              and whole[0]["type"] == "hello" and whole[0]["resume"] is False and whole[0]["replay"] >= len(numbered), str((len(ids), len(numbered), whole[0].get("replay"))))
+        for name, args in (("the page", {"query": "&after=" + ids[-4]}), ("the browser", {"Last_Event_ID": ids[-4]})):
+            again, more, _ = stream(**args)
+            check(f"GL3 connecting again ({name}): only what was missed", again[0]["resume"] is True and more[:3] == ids[-3:] and len(again) < 12,
+                  str((again[0].get("resume"), len(again), more[:4])))
+        check("GL4 up to date already: nothing is told twice", not [e for e in stream(query="&after=" + ids[-1])[0] if e.get("seq") and e["type"] == "user"])
+        run, slot, last = ids[-1].split(":")
+        for name, after in (("of an earlier run of the app", f"x{run}:{slot}:{last}"), ("of another conversation", f"{run}:{slot}9:{last}"),
+                            ("from the future", f"{run}:{slot}:99999999"), ("that isn't one", f"{run}:{slot}:1e3")):
+            other = stream(query="&after=" + after)[0]
+            check(f"GL5 a name {name}: the whole conversation again", other[0]["resume"] is False and sum(e["type"] == "user" for e in other) == LONG)
+        if ip:
+            packed, _, encoding = stream(ip, Accept_Encoding="gzip, deflate")
+            check("GL6 another device gets it packed, and at once", encoding == "gzip" and sum(e["type"] == "user" for e in packed) == LONG, encoding)
+            check("GL7 ... unless its browser can't unpack", stream(ip)[2] == "" and stream(Accept_Encoding="gzip")[2] == "")
+        before = len(g.events)
+        g.api("send", {"text": "/resume " + sid2})
+        g.wait(lambda e: e["type"] == "history_end", 60, before)
+        new = g.events[before:]
+        start = next(i for i, e in enumerate(new) if e["type"] == "reset")
+        kinds = [e["type"] for e in new[start:]]
+        check("GL8 opened while the page is there: it is told where the older conversation ends", new[start].get("history") is True
+              and [e["text"][:17] for e in new[start:start + kinds.index("history_end")] if e["type"] == "user"] == asked, str(kinds[:6]))
+        from_before = stream(query="&after=" + ids[-1])[0]
+        check("GL9 a page that slept through that gets the new start too", from_before[0]["resume"] is True
+              and any(e["type"] == "reset" for e in from_before) and sum(e["type"] == "user" for e in from_before) == LONG)
+    except Exception as e:
+        check("GL (exception)", False, repr(e)[-1500:])
+    finally:
+        if g is not None and g.proc.poll() is None:
+            g.proc.kill()
+
+
 # A command that shows whether it still runs: its file grows for two minutes. Python under the shell, like a real build.
 BEAT = "import sys, time\nfor _ in range(400):\n    open(sys.argv[1], 'a').write('.')\n    time.sleep(0.3)\n"
 
@@ -1221,6 +1332,7 @@ def main():
         test_english()
         test_backup()
         test_host()
+        test_long()
         test_follow_up_and_quit()
         test_ctrl_c()
     finally:

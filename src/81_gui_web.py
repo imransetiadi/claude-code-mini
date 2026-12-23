@@ -2,7 +2,7 @@ class WebHub:
     """Event dari UI ke semua tab browser (Server-Sent Events). Riwayatnya disimpan, jadi tab yang baru dibuka atau
     di-reload langsung menampilkan percakapan yang sedang berjalan. Aman dipanggil dari thread lain."""
 
-    LOG_MAX_EVENTS = 5000
+    LOG_MAX_EVENTS = 12000  # about 600 questions with their steps
     LOG_MAX_BYTES = 8 * 1024 * 1024  # per percakapan: banyak percakapan panjang tetap hemat memori
 
     def __init__(self) -> None:
@@ -10,6 +10,7 @@ class WebHub:
         self.log: deque[dict[str, Any]] = deque()
         self.log_bytes = 0
         self.trimmed = 0  # event awal yang dibuang dari riwayat putar ulang
+        self.trimmed_to = 0  # seq of the newest event that was dropped: a page that saw it can go on from what is left
         self.clients: set[asyncio.Queue] = set()
         self.seq = 0
         self.status: dict[str, Any] | None = None
@@ -47,10 +48,18 @@ class WebHub:
             self.log.append(ev)
             self.log_bytes += self.ev_size(ev)
             while self.log and (len(self.log) > self.LOG_MAX_EVENTS or self.log_bytes > self.LOG_MAX_BYTES):
-                self.log_bytes -= self.ev_size(self.log.popleft())  # paling lama dibuang dulu
+                old = self.log.popleft()  # paling lama dibuang dulu
+                self.log_bytes -= self.ev_size(old)
+                self.trimmed_to = old["seq"]
                 self.trimmed += 1
         for q in list(self.clients):
             q.put_nowait(ev)
+
+    def missed(self, after: int | None) -> list[dict[str, Any]] | None:
+        """What a page that has everything up to seq `after` still needs, or None: it has to draw the conversation anew."""
+        if after is None or not self.trimmed_to <= after <= self.seq:
+            return None
+        return [ev for ev in self.log if ev["seq"] > after]
 
     def close(self) -> None:
         for q in list(self.clients):
@@ -217,12 +226,14 @@ class WebUI(UI):
         self.todos = []  # the plan belongs to the conversation that was left
         self.conn_note = ""
         self.hub.reset()
-        self.hub.emit("reset", {"kind": kind, "session": session_id or "", "title": title})
-        if kind == "resume" and session_id:
+        history = kind == "resume" and bool(session_id)
+        self.hub.emit("reset", {"kind": kind, "session": session_id or "", "title": title, "history": history})
+        if history:
             with contextlib.suppress(Exception):
-                self.replay_history(session_id)
+                self.replay_history(str(session_id))
+            self.hub.emit("history_end")  # the page draws it now, the newest messages first (gui/app/09_replay.js)
 
-    def replay_history(self, session_id: str, limit: int = 400) -> None:
+    def replay_history(self, session_id: str) -> None:
         msgs = [m for m in saved_messages(session_id, str(self.repo))
                 if not m.parent_tool_use_id and m.type in ("user", "assistant")]
         until = getattr(self, "view_until", None)
@@ -230,7 +241,6 @@ class WebUI(UI):
             cut = next((i for i, m in enumerate(msgs) if m.uuid == until), None)
             if cut is not None:
                 msgs = msgs[:cut + 1]
-        msgs = msgs[-limit:]
         for m in msgs:
             content = m.message.get("content") if isinstance(m.message, dict) else None
             blocks = [{"type": "text", "text": content}] if isinstance(content, str) else (content or [])

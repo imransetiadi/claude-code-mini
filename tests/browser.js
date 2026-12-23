@@ -282,7 +282,7 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
       for (let i = 1; i <= 12; i++) { await frame(); last.style.paddingBottom = 6 * i + "px"; if (i === 2 || i === 4) up(); }
     });
     const inView = (text) => page.waitForFunction((want) => {
-      const q = [...document.querySelectorAll("#chat > .user")].find(x => x.textContent.includes(want)), r = q.getBoundingClientRect();
+      const q = [...document.querySelectorAll("#chat .user")].find(x => x.textContent.includes(want)), r = q.getBoundingClientRect();
       return r.top >= document.getElementById("main").getBoundingClientRect().top && r.top < 200;
     }, text, { timeout: 10000 });
     await inView("Work through the plan");
@@ -303,6 +303,78 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
   await check("B47 a conversation takes one line in the history", async () => {
     const tall = await page.evaluate(() => Math.max(...[...document.querySelectorAll("#sessions .sess")].slice(0, 12).map(x => x.offsetHeight)));
     if (tall > 40) throw new Error("a row is " + tall + " px high");
+  });
+
+  // ---- a long conversation: the newest messages are drawn first, the ones above when the page has time or you come near
+  const num = (n) => String(n).padStart(3, "0");
+  await context.addInitScript(() => {  // "hold": the page never finds time to draw what waits, so the checks below don't depend on speed
+    try { if (window.sessionStorage.getItem("hold")) window.requestIdleCallback = () => 0; } catch (e) { /* the frame of a diagram has no storage */ }
+  });
+  const hold = async (on) => { await page.evaluate((v) => window.sessionStorage.setItem("hold", v), on ? "1" : ""); await reload(); };
+  const parts = () => page.locator("#chat .part.wait").count();
+  const drawnQuestions = () => page.evaluate(() => [...document.querySelectorAll("#chat .user")].map((q) => q.textContent.slice(0, 17)));
+  const everyQuestion = Array.from({ length: facts.long }, (_, i) => "Long question " + num(i + 1));
+  await check("B51 a long conversation from the history: the newest answer comes first, then every question is there, in order", async () => {
+    await page.locator("#sesssearch").fill("Long question " + num(facts.long));
+    await page.evaluate(() => {  // what the page shows the moment the conversation is there
+      new window.MutationObserver((_, me) => {
+        const all = [...document.querySelectorAll("#chat .user")];
+        if (!all.length || !all[0].textContent.startsWith("Long")) return;
+        window.firstLook = { last: all[all.length - 1].textContent.slice(0, 17), waiting: document.querySelectorAll("#chat .part.wait").length }; me.disconnect();
+      }).observe(document.getElementById("chat"), { childList: true, subtree: true });
+    });
+    await row("Long question").click({ timeout: 30000 });
+    await page.locator("#chat .reply .md", { hasText: "Long answer " + num(facts.long) }).waitFor({ timeout: 60000 });
+    await page.locator("#sesssearch").fill("");
+    const look = await page.evaluate(() => window.firstLook);
+    same(look.last, "Long question " + num(facts.long), "last question at the first look");
+    if (!look.waiting) throw new Error("everything was drawn at once");
+    await page.waitForFunction(() => !document.querySelector("#chat .part.wait"), null, { timeout: 30000 });
+    same(await drawnQuestions(), everyQuestion, "questions");
+    const gap = await page.evaluate(() => { const m = document.getElementById("main"); return m.scrollHeight - m.scrollTop - m.clientHeight; });
+    if (gap > 2) throw new Error("not at the newest message: " + gap + " px above it");
+  });
+  await check("B52 Alt+up goes back question by question, also to those that weren't drawn yet, and each stands at the top", async () => {
+    await hold(true);
+    if (!await parts()) throw new Error("nothing waits");
+    const before = (await drawnQuestions()).length, last = facts.long - before - 3;  // three that aren't drawn yet
+    await box().press("Alt+ArrowUp");  // to the first one above what is in view
+    const from = await (await page.waitForFunction(() => { const q = document.querySelector("#chat .user.found"); return q && +q.textContent.slice(14, 17); }, null, { timeout: 10000 })).jsonValue();
+    for (let n = from; n >= last; n -= 1) {
+      if (n !== from) await box().press("Alt+ArrowUp");
+      await page.waitForFunction((want) => {
+        const q = [...document.querySelectorAll("#chat .user")].find((x) => x.textContent.startsWith(want));
+        return q && Math.abs(q.getBoundingClientRect().top - document.getElementById("main").getBoundingClientRect().top - 12) < 3;
+      }, "Long question " + num(n), { timeout: 10000 });
+    }
+    if (!await parts()) throw new Error("nothing waits any more");
+    await page.evaluate(() => { document.getElementById("main").scrollTop += 160; });
+    await page.locator("#qcount", { hasText: last + "/" + facts.long }).waitFor({ timeout: 10000 });  // those that wait count too
+  });
+  await check("B53 the browser's own search and /copy N reach what wasn't drawn yet", async () => {
+    await hold(true);
+    const blocks = await page.locator("#chat pre[data-copy]").count();
+    if (!await parts() || blocks >= facts.long) throw new Error("nothing waits: " + blocks);
+    await page.evaluate(() => document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true })));
+    same(await parts(), 0, "parts that still wait");
+    same(await drawnQuestions(), everyQuestion, "questions");
+    same(await page.evaluate(() => { window.getSelection().removeAllRanges(); return window.find("Long answer 001"); }), true, "found by the browser");
+    await page.evaluate(() => { window.getSelection().removeAllRanges(); });
+    await hold(true);
+    const first = await page.evaluate(() => Math.min(...[...document.querySelectorAll("#chat pre[data-copy]")].map((x) => +x.dataset.copy)));
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await say("/copy " + (first - 1));  // the block just above what is drawn
+    await page.waitForFunction(() => window.navigator.clipboard.readText().then((x) => /^step = \d+\s*$/.test(x)), null, { timeout: 10000 });
+  });
+  await check("B54 the output of a step is drawn when you open the step", async () => {
+    const group = page.locator("#chat .steps").last();
+    same(await group.locator("pre.out").count(), 0, "outputs drawn before anyone looks");
+    await group.locator(".steps-head").click();
+    await group.locator(".tool", { hasText: "step" + num(facts.long) }).locator(".line").click();
+    await group.locator("pre.out", { hasText: "Long output " + num(facts.long) + " line 4" }).waitFor();
+    await hold(false);
+    await row("Third answer").click();
+    await page.locator("#chat .reply .md", { hasText: "Third answer" }).waitFor({ timeout: 60000 });
   });
 
   // ---- the update bar (the update itself runs in tests/install.py; here the server's answers are made up)
@@ -535,6 +607,21 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await page.locator("#chat .reply .md", { hasText: "written while asleep" }).waitFor({ timeout: 15000 });
     same(await box().inputValue(), "one\ntwo", "message box");
+  });
+  await check("B55 phone: connecting again adds what was missed; the page isn't drawn anew", async () => {
+    const asked = page.waitForRequest((r) => r.url().includes("/events") && r.url().includes("after="), { timeout: 20000 });
+    await page.evaluate(() => { document.querySelector("#chat .user").dataset.mark = "1"; const m = document.getElementById("main"); m.style.scrollBehavior = "auto"; m.scrollTop = 40; });
+    await page.waitForTimeout(600);
+    line.sleep();
+    await fetch("http://127.0.0.1:" + new URL(url).port + "/api/send", { method: "POST", body: JSON.stringify({ text: "[[say:only this was missed]]" }),
+      headers: { "Content-Type": "application/json", "X-CCMini-Token": new URL(url).searchParams.get("t") } });
+    await page.waitForTimeout(1500);
+    line.wake();
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await asked;
+    await page.locator("#chat .reply .md", { hasText: "only this was missed" }).waitFor({ timeout: 15000 });
+    same(await page.locator("#chat .user[data-mark]").count(), 1, "the message that was marked");
+    same(await page.locator("#chat .reply .md", { hasText: "only this was missed" }).count(), 1, "times the new answer is there");
   });
   await check("B28 phone: dictation on Android doesn't repeat words", async () => {
     await box().fill("");

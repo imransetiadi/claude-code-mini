@@ -11,8 +11,24 @@ It checks that everything is in place and publishes the release with this sectio
 
 ## Unreleased
 
+### Changed
+
+- **Long conversations are fast in the GUI, above all on a phone.** Measured with a conversation of 150 questions on a phone
+  profile (a processor four times slower): it can be read less than 2 seconds after opening instead of 14. Scrolling ran at 8
+  to 15 pictures per second and an answer coming in at about 8; both are now at about 60. A key you press shows after 20 ms
+  instead of 60. The newest messages are drawn first; the ones above follow when the page has time, or as soon as you scroll
+  or jump there.
+- **A phone that connects again gets only what it missed.** Before, the whole conversation was downloaded and drawn again
+  every time the connection had been gone (6 MB and 12 seconds in the same test). Now it takes under half a second, and the page
+  stays where you were reading. What goes to other devices is also sent compressed, about half as much.
+
 ### Fixed
 
+- **A long conversation opened from the history is there in full.** The GUI left out everything but the last 400 messages
+  without saying so: of a conversation with 400 questions and their steps only 19 were shown.
+- **Alt+Up and Alt+Down stop exactly at the question** in long conversations with pictures. They could miss it by half a
+  screen, or skip one.
+- **A search in the history shows the message that has the most of your words**, not the first one that has any of them.
 - **`/pr` works when an earlier pull request had the same title.** The branch from last time was still there, so it stopped with
   "Couldn't create branch". The new branch now gets a number (`ccm/update-readme-2`).
 - **The zip from `--doctor --bundle` no longer has your user name in it on Windows.** The settings and some log lines write the
