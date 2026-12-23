@@ -37,7 +37,6 @@
     $UserHome = $env:USERPROFILE
     $DataDir = if ($env:XDG_DATA_HOME) { Join-Path $env:XDG_DATA_HOME 'claude-code-mini' } else { Join-Path $UserHome '.local\share\claude-code-mini' }
     $BinDir = Join-Path $UserHome '.local\bin'
-    $Script = Join-Path $DataDir 'claude-code-mini.py'
     $Api = if ($env:ANTHROPIC_BASE_URL) { $env:ANTHROPIC_BASE_URL.TrimEnd('/') } else { 'https://api.anthropic.com' }
     $InstallCmd = 'irm https://raw.githubusercontent.com/imransetiadi/claude-code-mini/main/install.ps1 | iex'
     $FromFile = [bool]$PSCommandPath
@@ -318,30 +317,16 @@
             Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue
             Stop-Install (T 'The downloaded claude-code-mini.py is incomplete. Try running this installer again.' 'File claude-code-mini.py yang didapat tidak utuh. Coba jalankan installer ini lagi.')
         }
-        # the version that is replaced: --setup keeps it for claude-code-mini --rollback
-        if (Test-Path -LiteralPath $Script) {
-            Copy-Item -LiteralPath $Script -Destination (Join-Path $DataDir '.claude-code-mini.py.old') -Force -ErrorAction SilentlyContinue
-        }
-        Move-Item -LiteralPath $new -Destination $Script -Force -ErrorAction Stop
 
-        # 4. --setup (library terkunci kalau claude-code-mini masih jalan di jendela lain)
-        #    (proses dari folder instalasi: launcher, python.exe venv, mesin claude.exe, atau yang menjalankan script-nya)
-        $launcher = Join-Path $BinDir 'claude-code-mini.exe'
-        $running = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-                $_.ProcessId -ne $PID -and (($_.ExecutablePath -and ($_.ExecutablePath -eq $launcher -or
-                            $_.ExecutablePath.StartsWith($DataDir, [StringComparison]::OrdinalIgnoreCase))) -or
-                    ($_.CommandLine -and $_.CommandLine.IndexOf($DataDir, [StringComparison]::OrdinalIgnoreCase) -ge 0))
-            })
-        if ($running.Count -gt 0) {
-            Say-Warn (T "claude-code-mini is still running ($($running.Count) processes). Close its windows first: Windows cannot update libraries that are in use." "claude-code-mini masih jalan ($($running.Count) proses). Tutup dulu jendelanya: Windows tidak bisa memperbarui library yang sedang dipakai.")
-            if ($Interactive -and -not (Ask (T 'Closed them, continue?' 'Sudah ditutup, lanjutkan?'))) { Stop-Install (T 'Cancelled.' 'Dibatalkan.') }
-        }
+        # 4. --setup of the new file: it puts itself in place once its libraries are there and it runs. Until then the
+        #    installed version stays as it is, and windows that are open keep working
         Say-Step (T "Running claude-code-mini --setup $Dots" "Menjalankan claude-code-mini --setup $Dots")
         $env:CCMINI_INSTALLER = '1'
         try {
-            & $py $Script --setup
+            & $py $new --setup
             $code = $LASTEXITCODE
         } finally {
+            Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue
             Remove-Item Env:CCMINI_INSTALLER -ErrorAction SilentlyContinue
         }
         if ($code -ne 0) { Stop-Install (T '--setup failed (see the messages above). Fix the cause, then run this installer again.' '--setup gagal (lihat pesan di atas). Perbaiki penyebabnya lalu jalankan installer ini lagi.') }

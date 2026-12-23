@@ -98,6 +98,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import urllib.parse
 import warnings
 from collections import deque
@@ -134,13 +135,11 @@ WINDOWS = os.name == "nt"
 # ---------- bootstrap: pasang dependency sendiri ----------
 # Ubuntu 23.04+ (termasuk 26.04) menolak `pip install` ke Python sistem (PEP 668:
 # "externally-managed-environment"). Jadi script ini memasang library-nya sendiri ke
-# virtualenv khusus di ~/.local/share/claude-code-mini/venv lalu menjalankan ulang dirinya di sana.
+# virtualenv khusus di ~/.local/share/claude-code-mini/venv lalu menjalankan ulang dirinya di sana (01_venvs.py).
 # (Windows juga di %USERPROFILE%\.local\share, bukan %LOCALAPPDATA%: Python dari Microsoft Store
 #  mengalihkan tulisan ke AppData ke folder pribadinya, sehingga venv-nya tidak ditemukan dari luar.)
 DATA_DIR = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "claude-code-mini"
-VENV_DIR = DATA_DIR / "venv"
 UPLOAD_DIR = DATA_DIR / "uploads"  # lampiran dari GUI (drag & drop / paste), dibersihkan setelah 14 hari
-VENV_PY = VENV_DIR / ("Scripts/python.exe" if WINDOWS else "bin/python")
 BIN_DIR = Path.home() / ".local" / "bin"
 # Windows: launcher .exe (dibuat pip), bukan .cmd: Ctrl+C di file .cmd memunculkan "Terminate batch job (Y/N)?".
 LAUNCHER = BIN_DIR / ("claude-code-mini.exe" if WINDOWS else "claude-code-mini")
@@ -759,73 +758,6 @@ def _reexec_in_venv() -> None:
     os.execv(str(VENV_PY), argv)
 
 
-def install_deps() -> bool:
-    """Buat/perbarui virtualenv claude-code-mini dan pasang library yang dibutuhkan."""
-    if os.path.lexists(VENV_DIR):
-        # venv lama yang rusak -> buat ulang: Python < 3.10 (mis. /usr/bin/python3 macOS = 3.9), Python asalnya sudah
-        # dihapus (symlink menggantung), atau pembuatannya dulu terputus sebelum pip terpasang.
-        try:
-            ok = subprocess.run([str(VENV_PY), "-c", "import sys, pip; sys.exit(sys.version_info < (3, 10))"],
-                                capture_output=True, timeout=120).returncode == 0
-        except (OSError, subprocess.SubprocessError):
-            ok = False
-        if not ok:
-            print(T("→ The old virtualenv is unusable (Python too old / broken), recreating it …",
-                    "→ Virtualenv lama tidak bisa dipakai (Python terlalu lama / rusak), dibuat ulang …"), flush=True)
-            shutil.rmtree(VENV_DIR, ignore_errors=True)
-    if not VENV_PY.exists():
-        print(T(f"→ Creating a virtualenv at {VENV_DIR} …", f"→ Membuat virtualenv di {VENV_DIR} …"), flush=True)
-        try:
-            r = subprocess.run([sys.executable, "-m", "venv", str(VENV_DIR)], capture_output=True, text=True)
-        except KeyboardInterrupt:  # venv setengah jadi (tanpa pip) jangan ditinggal
-            shutil.rmtree(VENV_DIR, ignore_errors=True)
-            raise
-        if r.returncode != 0 or not VENV_PY.exists():
-            shutil.rmtree(VENV_DIR, ignore_errors=True)
-            detail = (r.stdout + r.stderr).strip()
-            if detail:
-                print(detail[-600:])
-            if WINDOWS:
-                print(T("✗ Couldn't create the virtualenv. Use Python from python.org or:\n"
-                        "    winget install -e --id Python.Python.3.13\nthen run this script again with that Python.",
-                        "✗ Gagal membuat virtualenv. Pakai Python dari python.org atau:\n"
-                        "    winget install -e --id Python.Python.3.13\nlalu jalankan script ini lagi dengan Python itu."))
-            else:
-                print(T("✗ Couldn't create the virtualenv. On Ubuntu/Debian, install the venv package first:\n"
-                        "    sudo apt install -y python3-venv\nthen run this script again.",
-                        "✗ Gagal membuat virtualenv. Di Ubuntu/Debian pasang dulu paket venv:\n"
-                        "    sudo apt install -y python3-venv\nlalu jalankan script ini lagi."))
-            return False
-    if WINDOWS:  # an earlier update with a window open: pip couldn't delete the engine that was running (about 300 MB)
-        for left in (VENV_DIR / "Lib" / "site-packages").glob("~*"):
-            shutil.rmtree(left, ignore_errors=True)
-    print(T(f"→ Installing {', '.join(REQUIREMENTS)} …", f"→ Memasang {', '.join(REQUIREMENTS)} …"), flush=True)
-    # --prefer-binary: cryptography (a library of the SDK) has no ready-made package for Intel Macs since version 49. Without
-    # this, pip builds the newest one there: a compiler and Rust needed, and over ten minutes without a word.
-    r = subprocess.run([str(VENV_PY), "-m", "pip", "install", "-q", "--disable-pip-version-check", "--prefer-binary", "-U",
-                        *REQUIREMENTS])
-    if r.returncode != 0:
-        print(T("✗ pip install failed (see the messages above). Check your internet connection / proxy and try again.",
-                "✗ pip install gagal (lihat pesan di atas). Cek koneksi internet / proxy lalu coba lagi."))
-        if WINDOWS:
-            print(T("  If it says 'Access is denied' / WinError 5 / 32: close every claude-code-mini window that is "
-                    "still running (its library files are in use), then try again.",
-                    "  Kalau pesannya 'Access is denied' / WinError 5 / 32: tutup dulu semua jendela claude-code-mini "
-                    "yang masih jalan (file library-nya sedang dipakai), lalu ulangi."))
-        return False
-    if OPTIONAL_REQUIREMENTS:
-        r = subprocess.run([str(VENV_PY), "-m", "pip", "install", "-q", "--disable-pip-version-check", "-U",
-                            "--only-binary=:all:", *OPTIONAL_REQUIREMENTS], capture_output=True, text=True)
-        if r.returncode != 0:
-            print(T(f"  ({', '.join(OPTIONAL_REQUIREMENTS)} skipped: no prebuilt package for Python "
-                    f"{sys.version_info.major}.{sys.version_info.minor} yet. No problem, claude-code-mini "
-                    "works normally without it.)",
-                    f"  ({', '.join(OPTIONAL_REQUIREMENTS)} dilewati: belum ada paket siap pakai untuk Python "
-                    f"{sys.version_info.major}.{sys.version_info.minor} ini. Tidak masalah, claude-code-mini tetap "
-                    "jalan normal.)"), flush=True)
-    return True
-
-
 def _say(mark: str, text: str, color: str = "") -> None:
     """Satu baris output --setup. Sengaja tanpa rich (library belum tentu terpasang di Python ini)."""
     code = {"green": "32", "yellow": "33", "red": "31"}.get(color)
@@ -834,9 +766,31 @@ def _say(mark: str, text: str, color: str = "") -> None:
     print(f"{mark} {text}", flush=True)
 
 
-def build_windows_launcher(script: Path) -> Path:
+def launcher_script() -> str:
+    """The small program in claude-code-mini.exe."""
+    return ("import os, runpy, sys\n"
+            f"SCRIPT = {str(DATA_DIR / APP_FILE)!r}\n\n\n"
+            "def main():\n"
+            "    os.environ['CCMINI_LAUNCHER'] = '1'\n"
+            # Python has the .exe (a zip with a script in it) on sys.path, and importlib.metadata keeps every zip
+            # there open: then --update can't replace the file for as long as the app runs (WinError 32).
+            "    sys.path[:] = [p for p in sys.path if not p.lower().endswith('.exe')]\n"
+            "    sys.argv[0] = SCRIPT\n"
+            "    runpy.run_path(SCRIPT, run_name='__main__')\n")
+
+
+def launcher_ready(venv: Path) -> bool:
+    """claude-code-mini.exe was made in this virtualenv before, and is what this version would make."""
+    try:
+        return (venv / "Scripts" / "claude-code-mini.exe").is_file() and (
+            (site_packages(venv) / "ccmini_launch.py").read_text(encoding="utf-8") == launcher_script())
+    except (OSError, ValueError):
+        return False
+
+
+def build_windows_launcher(venv: Path) -> Path:
     """Windows: buat claude-code-mini.exe lewat pip (launcher .exe standar, seperti pip.exe) dari paket kecil berisi
-    satu entry point yang menjalankan `script`. Hasilnya di venv\\Scripts; setup() menyalinnya ke ~/.local/bin."""
+    satu entry point. Hasilnya di Scripts virtualenv itu; make_command() menyalinnya ke ~/.local/bin."""
     import hashlib
     import tempfile
     import zipfile
@@ -844,15 +798,7 @@ def build_windows_launcher(script: Path) -> Path:
     name, ver = "ccmini_launch", "1.0"
     info = f"{name}-{ver}.dist-info"
     files = {
-        f"{name}.py": ("import os, runpy, sys\n"
-                       f"SCRIPT = {str(script)!r}\n\n\n"
-                       "def main():\n"
-                       "    os.environ['CCMINI_LAUNCHER'] = '1'\n"
-                       # Python has the .exe (a zip with a script in it) on sys.path, and importlib.metadata keeps every zip
-                       # there open: then --update can't replace the file for as long as the app runs (WinError 32).
-                       "    sys.path[:] = [p for p in sys.path if not p.lower().endswith('.exe')]\n"
-                       "    sys.argv[0] = SCRIPT\n"
-                       "    runpy.run_path(SCRIPT, run_name='__main__')\n"),
+        f"{name}.py": launcher_script(),
         f"{info}/METADATA": f"Metadata-Version: 2.1\nName: ccmini-launch\nVersion: {ver}\n"
                             "Summary: " + T("claude-code-mini command (created by --setup)",
                                             "perintah claude-code-mini (dibuat oleh --setup)") + "\n",
@@ -870,9 +816,9 @@ def build_windows_launcher(script: Path) -> Path:
         with zipfile.ZipFile(whl, "w", zipfile.ZIP_DEFLATED) as z:
             for path, text in files.items():
                 z.writestr(path, text)
-        r = subprocess.run([str(VENV_PY), "-m", "pip", "install", "-q", "--disable-pip-version-check",
+        r = subprocess.run([str(venv_python(venv)), "-m", "pip", "install", "-q", "--disable-pip-version-check",
                             "--force-reinstall", "--no-deps", "--no-index", str(whl)], capture_output=True, text=True)
-    exe = VENV_DIR / "Scripts" / "claude-code-mini.exe"
+    exe = venv / "Scripts" / "claude-code-mini.exe"
     if r.returncode != 0 or not exe.is_file():
         raise OSError((r.stdout + r.stderr).strip()[-500:] or T(f"{exe} was not created", f"{exe} tidak terbentuk"))
     return exe
@@ -902,16 +848,28 @@ def install_windows_launcher(new: Path, dst: Path) -> None:
 
 def replace_file(src: Path, dst: Path) -> None:
     """Salin src ke dst. Windows tidak bisa menimpa .exe yang sedang jalan (mis. saat `claude-code-mini --setup`),
-    tapi bisa mengganti namanya: file lama disingkirkan dulu dan dihapus pada setup berikutnya."""
+    tapi bisa mengganti namanya: file lama disingkirkan dulu dan dihapus pada setup berikutnya. The copy is complete before
+    the old one goes, and the old one comes back when the new one can't take its place."""
     for old in dst.parent.glob(dst.name + ".old*"):
         with contextlib.suppress(OSError):
             old.unlink()
-    if dst.exists():
+    new, old = dst.with_name(f"{dst.name}.new{os.getpid()}"), dst.with_name(f"{dst.name}.old{os.getpid()}")
+    try:
+        shutil.copy2(src, new)
         try:
-            dst.unlink()
+            os.replace(new, dst)
         except OSError:
-            dst.replace(dst.with_name(f"{dst.name}.old{os.getpid()}"))
-    shutil.copy2(src, dst)
+            if not dst.exists():
+                raise
+            os.replace(dst, old)
+            try:
+                os.replace(new, dst)
+            except OSError:
+                os.replace(old, dst)
+                raise
+    finally:
+        with contextlib.suppress(OSError):
+            new.unlink()
 
 
 def git_bash() -> str | None:
@@ -959,96 +917,9 @@ def windows_engine_notes() -> None:
         print("    winget install -e --id Git.Git")
 
 
-def setup() -> None:
-    """--setup: pasang/update library ke venv sendiri, salin script ke DATA_DIR, buat perintah `claude-code-mini`.
-    Sengaja cuma memakai library bawaan Python dan dijalankan sebelum rich/claude-agent-sdk di-import: di Windows,
-    file library yang sedang dipakai proses ini tidak bisa ditimpa pip."""
-    setup_windows_console()
-    src, dst = Path(__file__).resolve(), DATA_DIR / "claude-code-mini.py"
-    # Folder data bisa dicapai lewat symlink/junction ($HOME dipindah, /tmp di macOS): bandingkan file-nya, bukan teksnya.
-    same = dst.exists() and os.path.samefile(src, dst)
-    stage_previous(replaced=same)
-    if not install_deps():
-        rollback_hint()
-        sys.exit(1)
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    if not same:
-        tmp = dst.with_name(".claude-code-mini.py.copy")
-        shutil.copy2(src, tmp)
-        os.replace(tmp, dst)  # salinan yang terputus di tengah tidak meninggalkan script terpotong
-    BIN_DIR.mkdir(parents=True, exist_ok=True)
-    try:
-        if WINDOWS:
-            install_windows_launcher(build_windows_launcher(dst), LAUNCHER)
-        else:  # ditulis ke file sementara lalu diganti: symlink lama di tempat itu tidak ikut tertimpa isinya
-            tmp = LAUNCHER.with_name(".claude-code-mini.new")
-            broken = T(f'claude-code-mini: its virtualenv is broken or missing. '
-                       f'Run the installer again or: python3 \\"{dst}\\" --setup',
-                       f'claude-code-mini: virtualenv-nya rusak atau hilang. '
-                       f'Jalankan lagi installer atau: python3 \\"{dst}\\" --setup')
-            tmp.write_text(f'#!/bin/sh\nexport CCMINI_LAUNCHER=1\n'
-                           f'[ -x "{VENV_PY}" ] || {{ echo "{broken}" >&2; exit 1; }}\n'
-                           f'exec "{VENV_PY}" "{dst}" "$@"\n')
-            tmp.chmod(0o755)
-            os.replace(tmp, LAUNCHER)
-    except OSError as e:
-        _say("✗", T(f"Couldn't create the claude-code-mini command: {e}",
-                    f"Gagal membuat perintah claude-code-mini: {e}"), "red")
-        if WINDOWS and isinstance(e, PermissionError):
-            print(T("  Close every claude-code-mini window that is still open, then try again.",
-                    "  Tutup dulu semua jendela claude-code-mini yang masih terbuka, lalu ulangi."))
-        print(T(f"  You can still run it with: {quote_arg(str(VENV_PY))} {quote_arg(str(dst))} <repo-folder>",
-                f"  Tetap bisa dijalankan dengan: {quote_arg(str(VENV_PY))} {quote_arg(str(dst))} <folder-repo>"))
-        sys.exit(1)
-    _say("✓", T(f"Libraries installed ({VENV_DIR})", f"Library terpasang ({VENV_DIR})"), "green")
-    _say("✓", T(f"Created the claude-code-mini command ({LAUNCHER} → {dst})",
-                f"Perintah claude-code-mini dibuat ({LAUNCHER} → {dst})"), "green")
-    kept = commit_previous()
-    if kept:
-        _say("✓", T(f"The version you had is kept ({kept}). Go back to it with: claude-code-mini --rollback",
-                    f"Versi yang tadi terpasang disimpan ({kept}). Kembali ke sana dengan: claude-code-mini --rollback"), "green")
-        print(T("  Windows that are still open keep using the old version: close and reopen them.",
-                "  Jendela yang masih terbuka tetap memakai versi lama: tutup lalu buka lagi."))
-    setup_desktop_app()  # ikon aplikasi (05_desktop_app.py)
-    setup_libs()  # KaTeX and Mermaid (03_page_libs.py)
-    if WINDOWS:
-        windows_engine_notes()
-    if os.environ.get("CCMINI_INSTALLER"):  # install.sh / install.ps1 mengurus PATH, API key dan pesan penutupnya
-        return
-    paths = os.environ.get("PATH", "").split(os.pathsep)
-    if not any(same_dir(p, BIN_DIR) for p in paths):
-        if WINDOWS and any(same_dir(p, BIN_DIR) for p in win_user_env("Path").split(";")):
-            _say("!", T(f"{BIN_DIR} is in your user PATH, but this terminal hasn't picked it up yet: "
-                        "open a new terminal.",
-                        f"{BIN_DIR} sudah ada di PATH user, tapi belum terbaca di terminal ini: buka terminal baru."),
-                 "yellow")
-        elif WINDOWS:
-            _say("!", T(f"{BIN_DIR} isn't on your PATH yet. Run this in PowerShell (just once):",
-                        f"{BIN_DIR} belum ada di PATH. Jalankan ini di PowerShell (sekali saja):"), "yellow")
-            print(f"    {path_hint()}")
-        else:
-            _say("!", T("~/.local/bin isn't on your PATH yet. Run this (just once):",
-                        "~/.local/bin belum ada di PATH. Jalankan ini (sekali saja):"), "yellow")
-            print(f"    {path_hint()}")
-    if not os.environ.get("ANTHROPIC_API_KEY") and not saved_key():
-        _say("!", T("ANTHROPIC_API_KEY isn't set. Save it once with (the key stays hidden):",
-                    "ANTHROPIC_API_KEY belum di-set. Simpan sekali dengan (key tidak tampil di layar):"), "yellow")
-        print(f"    {key_hint()}")
-    example = T(r"C:\path\to\repo", r"C:\path\ke\repo") if WINDOWS else T("/path/to/repo", "/path/ke/repo")
-    if not same:
-        print(T(f"\nTry: claude-code-mini {example}\n"
-                f"Install a new version (after git pull / editing {src.name}) with: "
-                f"{PY_CMD} {quote_arg(str(src))} --setup",
-                f"\nCoba: claude-code-mini {example}\n"
-                f"Versi baru (setelah git pull / edit {src.name}) dipasang dengan: {PY_CMD} {quote_arg(str(src))} --setup"))
-    else:
-        print(T(f"\nTry: claude-code-mini {example}  ·  libraries updated",
-                f"\nCoba: claude-code-mini {example}  ·  library sudah diperbarui"))
-
-
 # Versi rilis (GitHub Releases, tag vX.Y.Z, CHANGELOG.md). Dinaikkan saat rilis; workflow release memastikan tag dan
 # angka ini sama. --update dan pemberitahuan versi baru hanya melihat rilis (02_update.py).
-VERSION = "1.8.2"
+VERSION = "1.9.0"
 GITHUB_REPO = "imransetiadi/claude-code-mini"
 UPDATE_FILE = DATA_DIR / "update-check.json"
 
@@ -1348,6 +1219,7 @@ def bootstrap() -> None:
     if "--setup" in sys.argv[1:]:  # dikerjakan sebelum library berat di-import (lihat setup())
         setup()
         sys.exit(0)
+    undo_half_update()
     if "--update" in sys.argv[1:]:
         update_self()
     if any(a == "--rollback" or a.startswith("--rollback=") for a in sys.argv[1:]):
@@ -1365,7 +1237,11 @@ def bootstrap() -> None:
         doctor()
     if "--version" in sys.argv[1:]:
         show_version()
+    if (not os.environ.get("CCMINI_BOOTSTRAPPED") and is_installed(Path(__file__)) and VENV_PY.exists() and not running_from(VENV_DIR)
+            and venv_works(VENV_DIR)):
+        _reexec_in_venv()  # started with the libraries of another version: by a GUI that restarts after an update, or an older command
     if _deps_ok():
+        hold_venv()
         return
     reqs = " ".join(quote_arg(r) for r in REQUIREMENTS)
     if os.environ.get("CCMINI_BOOTSTRAPPED"):
@@ -1395,7 +1271,10 @@ def bootstrap() -> None:
         sys.exit(1)
     if ans not in ("", "y", "ya", "yes"):
         sys.exit(T("Cancelled.", "Dibatalkan."))
-    if not install_deps():
-        sys.exit(1)
+    venv, why = install_deps()
+    if venv is None:
+        sys.exit(f"✗ {why}")
+    if venv != VENV_DIR:
+        remember_venv(venv)
     _reexec_in_venv()
 

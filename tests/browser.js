@@ -533,12 +533,18 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
       stop() { /* it ends by itself */ }
     };
   });
+  // Chrome usually, but not always, reports a size while the page loads: the page must not need that to notice the keyboard (B25)
+  await phone.addInitScript(() => window.visualViewport.addEventListener("resize", (e) => { if (!window.pageIsOpen) e.stopImmediatePropagation(); }));
   page = await phone.newPage();
   page.on("pageerror", (e) => errors.push("phone: " + e));
   app.port = String(line.port);
   await page.goto(app.href);
   await page.locator("#conn", { hasText: "connected" }).waitFor({ timeout: 30000 });
+  await page.evaluate(() => { window.pageIsOpen = true; });
   const inView = (field) => field.evaluate((e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; });
+  const still = async () => {  // until the conversation has stopped moving
+    for (let was = -1, now = 0; was !== now;) { was = now; await page.waitForTimeout(250); now = await page.evaluate(() => document.getElementById("main").scrollTop); }
+  };
   const focused = () => page.evaluate(() => document.activeElement.id || document.activeElement.tagName);
   await check("B24 phone: answering a permission doesn't bring up the keyboard", async () => {
     await box().fill("[[sh:echo four > from-phone.txt]]");
@@ -584,7 +590,10 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
     await box().fill("[[ask:Which colour?|Blue|Green||*Which sizes?|Small|Medium|Large|Huge]]");
     await page.locator("#send").tap();
     const own = page.locator(".ask.questions:not(.done) .other").first();
-    await own.tap({ timeout: 60000 });
+    await own.scrollIntoViewIfNeeded({ timeout: 60000 });
+    await still();  // the page glides there; a tap while it moves lands on something else
+    await own.tap();
+    await own.and(page.locator(":focus")).waitFor({ timeout: 5000 });  // the keyboard opens because the field has the focus
     await page.setViewportSize({ width: full.width, height: 380 });
     await page.waitForTimeout(300);
     same(await inView(own), true, "field in view");
@@ -593,14 +602,38 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
     await idle();
     await box().fill("one\ntwo");
   });
+  await check("B25d phone: opening and closing the keyboard keeps the place where you are reading", async () => {
+    const full = page.viewportSize(), top = () => page.evaluate(() => Math.round(document.getElementById("main").scrollTop));
+    await box().fill("[[say:" + "enough text for more than one screen ".repeat(120) + "]]");
+    await page.locator("#send").tap();
+    await answered("enough text");
+    await page.evaluate(() => { const m = document.getElementById("main"); m.dispatchEvent(new window.WheelEvent("wheel", { deltaY: -100, bubbles: true })); m.scrollTo({ top: 300, behavior: "instant" }); });
+    await still();
+    same(await top(), 300, "place before");
+    await box().tap();
+    await page.setViewportSize({ width: full.width, height: full.height - 300 });
+    await page.locator("html.kb").waitFor({ timeout: 5000 });
+    await still();
+    same(await top(), 300, "place with the keyboard open");
+    await page.setViewportSize(full);
+    await page.locator("html:not(.kb)").waitFor({ timeout: 5000 });
+    await still();
+    same(await top(), 300, "place after closing it");
+    await page.locator("#tobottom").tap();
+    await box().fill("one\ntwo");
+  });
   await check("B29 phone: fields are large enough that iPhones don't zoom in", async () => {
     const small = await page.evaluate(() => [...document.querySelectorAll("input:not([type=file]), select, textarea")].filter(x => parseFloat(getComputedStyle(x).fontSize) < 16).map(x => x.id));
     same(small, [], "fields with small letters");
   });
   await check("B30 phone: after the screen was off, what Claude wrote in the meantime appears, and unsent text stays", async () => {
+    // connections that the browser keeps for its next requests die too, and it doesn't know: the page may get one of them again
+    const token = new URL(url).searchParams.get("t");
+    await page.evaluate((key) => Promise.all([1, 2, 3, 4, 5].map(() => fetch("/api/slots", { method: "POST", body: "{}",
+      headers: { "Content-Type": "application/json", "X-CCMini-Token": key } }).then((x) => x.text()))), token);
     line.sleep();
     const r = await fetch("http://127.0.0.1:" + new URL(url).port + "/api/send", { method: "POST", body: JSON.stringify({ text: "[[say:written while asleep]]" }),
-      headers: { "Content-Type": "application/json", "X-CCMini-Token": new URL(url).searchParams.get("t") } });
+      headers: { "Content-Type": "application/json", "X-CCMini-Token": token } });
     same(r.status, 200, "sent from somewhere else");
     await page.waitForTimeout(1500);
     line.wake();

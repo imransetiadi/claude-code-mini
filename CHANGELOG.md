@@ -9,10 +9,21 @@ To release: bump `VERSION` in `src/00_bootstrap.py`, add a section here, run `py
 **Run workflow** at [Actions > release](https://github.com/imransetiadi/claude-code-mini/actions/workflows/release.yml).
 It checks that everything is in place and publishes the release with this section as its notes.
 
-## Unreleased
+## [1.9.0] - 2026-12-23
+
+Updates that can't leave you without a working app, backups that move between Windows, Mac and Linux, long conversations that
+stay fast on a phone, and a plan that Claude makes by itself.
 
 ### Changed
 
+- **An update that fails halfway can no longer leave you without a working app.** `--update` used to change the libraries of the
+  version in use, so when it was cut off at the wrong moment (in 4 of 10 tries), claude-code-mini didn't start any more. Now the
+  new version is installed next to the one you have, really started once, and only then switched to, in a single step. Connection
+  lost, disk full, computer switched off, a library that can't be installed, a new version that doesn't run on your computer: you
+  keep the version you had, and are told what happened, at the next start if need be. The button in the GUI works the same way.
+  This already helps when you update from 1.8.2 or older: if that goes wrong, the old version puts itself back.
+- **`--rollback` needs no internet** and takes a moment, because the version before keeps its libraries.
+- On Windows, `--update` no longer asks you to close other windows of the app first.
 - **Claude makes its plan by itself.** For a task with three or more parts, the plan above the message box (in the terminal:
   the `● Plan(…)` lines) now appears without asking for it, and its items are ticked off one by one. Until now you had to ask:
   in a test with three such tasks, Opus 5.6 and Sonnet 5.6 never made one. Questions and small changes stay without a plan,
@@ -28,10 +39,21 @@ It checks that everything is in place and publishes the release with this sectio
 
 ### Fixed
 
+- **A backup from another system goes to the right places.** Made on Windows and restored on a Mac or Linux (or the other way
+  around), two projects with the same name outside your home folder (`D:\one\app` and `D:\two\app`) ended up in one folder with
+  their conversations mixed. They now stay two. A folder is also found when its capitals differ, conversations from a worktree go
+  to the project itself, and a drive that the new computer doesn't have is no problem.
+- **After a restore you see which project folders aren't here yet**, and what to do about them. Their conversations were there, but
+  nothing said why they didn't show up.
 - **A long conversation opened from the history is there in full.** The GUI left out everything but the last 400 messages
   without saying so: of a conversation with 400 questions and their steps only 19 were shown.
 - **Alt+Up and Alt+Down stop exactly at the question** in long conversations with pictures. They could miss it by half a
   screen, or skip one.
+- **A phone that wakes up connects again within seconds, also when the browser kept old connections.** Such a connection is dead
+  without the browser knowing, and when the page got one of those, new answers took 25 seconds or longer to appear.
+- **On a phone the conversation stays where you were reading when the keyboard opens.** If you had scrolled up and tapped the
+  message box, it jumped to the very first message. And the page now always notices the first time that the keyboard opens;
+  sometimes it only did from the second time on, so the line of settings took up room above the keyboard.
 - **A search in the history shows the message that has the most of your words**, not the first one that has any of them.
 - **`/pr` works when an earlier pull request had the same title.** The branch from last time was still there, so it stopped with
   "Couldn't create branch". The new branch now gets a number (`ccm/update-readme-2`).
@@ -42,6 +64,8 @@ It checks that everything is in place and publishes the release with this sectio
 
 ### Tests
 
+- Two new suites, on real Windows, macOS and Linux: `tests/update.py` breaks an update in every way we know and checks that the
+  command still answers, `tests/move.py` restores backups made on the other systems and goes on with their conversations.
 - A new suite, `tests/flows.py`, for the parts that no test ran yet: replacing the API key, `--doctor`, `/pr`, and what the app
   does when Claude's process dies, a limit is used up, or a goal isn't reached.
 

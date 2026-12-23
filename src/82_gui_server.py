@@ -747,6 +747,8 @@ def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continu
         server = task = None
         try:
             console = _SlotConsole(term)  # tiap percakapan menulis ke tab-nya sendiri (lihat GuiApp.run_slot)
+            if getattr(args, "update_note", ""):
+                app.update.state, app.update.line = "failed", args.update_note
             back = restore_slots(app, again) if again else []
             first = back[0] if back else app.spawn(resume_id, continue_last)
             result.append(first.ui)

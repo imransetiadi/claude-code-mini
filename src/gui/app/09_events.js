@@ -297,14 +297,17 @@ function connLabel(state) {  // status koneksi di footer (teksnya mengikuti baha
 const RUN = TOKEN.slice(0, 8) + ":";
 try { const was = sessionStorage.getItem("ccmini.slot") || ""; if (was.startsWith(RUN)) st.slot = was.slice(RUN.length); } catch (e) { /* no storage */ }
 const LOST = () => t("Lost the connection to claude-code-mini — retrying…", "Koneksi ke claude-code-mini terputus — mencoba lagi…");
-let heard = 0, retryTimer = null, wakeTimer = null;  // heard: when the server last said something
+let heard = 0, retryTimer = null, wakeTimer = null, openTimer = null, tries = 0;  // heard: when the server last said something
 function connect() {
-  clearTimeout(retryTimer);
+  clearTimeout(retryTimer); clearTimeout(openTimer);
   // "after": the page still shows this conversation up to there, so only what it missed has to come (a phone that was off)
   const after = lastId && st.slot && st.slot === helloSlot ? "&after=" + encodeURIComponent(lastId) : "";
   const src = es = new EventSource("/events?t=" + encodeURIComponent(TOKEN) + (st.slot ? "&s=" + encodeURIComponent(st.slot) : "") + after);
   heard = Date.now();
-  es.onopen = () => { heard = Date.now(); connLabel("connected"); if (!closed) { banner(""); st.stuck = ""; } };
+  // The browser may send this over a connection it kept from before the phone slept, which is dead without it knowing: nothing
+  // ever comes back. Closing it drops that connection too, so soon ask again, with more patience each time for a slow network.
+  openTimer = setTimeout(() => { if (src === es && src.readyState === 0) { tries++; reconnect(); } }, Math.min(3000 * 2 ** tries, 25000));
+  es.onopen = () => { heard = Date.now(); tries = 0; clearTimeout(openTimer); connLabel("connected"); if (!closed) { banner(""); st.stuck = ""; } };
   es.onerror = () => {
     if (closed || src !== es) return;
     connLabel("lost");
@@ -339,6 +342,7 @@ setInterval(() => {
 }, 5000);
 function awake() {  // the page is looked at again, or the network is back: don't wait for the next check
   if (closed || document.hidden || !es) return;
+  tries = 0;
   if (connState === "lost") { reconnect(); return; }
   const last = heard;
   post("alive");  // a living connection answers with a ping

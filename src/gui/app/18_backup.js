@@ -80,7 +80,7 @@ async function readBackup(file) {
 function showBackup(r) {  // what is in the file, and where it goes
   const body = sheet(backupTitle());
   const when = r.created ? new Date(r.created * 1000).toLocaleString(LANG === "id" ? "id-ID" : "en-GB", { dateStyle: "medium", timeStyle: "short" }) : "?";
-  body.appendChild(mk("p", "empty-u", t("Backup from ", "Backup dari ") + when + " (claude-code-mini " + r.app + ")"));
+  body.appendChild(mk("p", "empty-u", t("Backup from ", "Backup dari ") + when + " (claude-code-mini " + r.app + ", " + r.system + ")"));
   const rows = r.projects.map(p => {
     const box = mk("div", "bk-proj"), to = mk("input");
     const row = backupCheck(p.path, true, p.count + t(p.count === 1 ? " conversation" : " conversations", " percakapan"));
@@ -125,9 +125,10 @@ function showBackup(r) {  // what is in the file, and where it goes
     const done = sheet(backupTitle());
     done.appendChild(items(d.lines)); done.lastChild.classList.add("ok");
     if (d.failed.length) { done.appendChild(mk("p", "bk-sub", t("Not restored:", "Tidak dipulihkan:"))); done.appendChild(items(d.failed)); }
+    if (d.waiting) done.appendChild(mk("p", "bk-sub", d.waiting + "."));
     done.appendChild(mk("p", "empty-u", t("Open a project to see its conversations in the list on the left. Settings count from the next conversation on.",
       "Buka proyeknya untuk melihat percakapannya di daftar kiri. Setelan berlaku mulai percakapan berikutnya.")));
     const ok = mk("button", "primary", t("Done", "Selesai")); ok.type = "button"; ok.onclick = () => $("sheet").close(); done.appendChild(ok); ok.focus();
-    announce(d.lines.join(". "));
+    announce([...d.lines, ...(d.waiting ? [d.waiting] : [])].join(". "));
   };
 }

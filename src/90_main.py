@@ -364,9 +364,14 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
                 "IS_SANDBOX=1 claude-code-mini … --yolo[/]"
             ))
 
+    args.update_note = ""  # for the GUI's bar
     if not args.print:
-        note = update_notice()
-        if note and not args.gui:
+        note, cut = update_notice(), interrupted_update()
+        if args.gui:
+            args.update_note = cut
+        elif cut:
+            console.print(f"[yellow]⚠ {cut}[/] " + T("To try again:", "Untuk mencoba lagi:") + "  claude-code-mini --update")
+        elif note:
             console.print(f"[yellow]⬆ {note}[/]")
         threading.Thread(target=check_for_update, daemon=True).start()  # hasilnya dipakai saat start berikutnya / GUI
 

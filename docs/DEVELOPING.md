@@ -43,8 +43,9 @@ All parts share one namespace: a function in any part can use names from the oth
 
 | Part | Contents |
 |---|---|
-| `00_bootstrap.py` | `VERSION`, the languages (`T("English", "Indonesian")`), reading and writing the settings files, installing the libraries, `--setup`, `--set-key`, `--doctor` |
-| `02_update.py` | releases and their checksum: `--update`, `--rollback` |
+| `00_bootstrap.py` | `VERSION`, the languages (`T("English", "Indonesian")`), reading and writing the settings files, the launcher, `--set-key`, `--doctor` |
+| `01_venvs.py` | the libraries: a virtualenv per installed version (`venv`, `venv-2`, …), made beside the one in use, tried, and switched to in one step |
+| `02_update.py` | releases and their checksum: `--update`, `--rollback`, `--setup`, and what happens when one of them is cut off |
 | `03_page_libs.py` | KaTeX and Mermaid: names, hashes, the download at the end of `--setup` |
 | `05_desktop_app.py`, `app/` | the app icon (`.app`, `.desktop`, Start menu shortcuts) and `--app`; the icon pictures come from `tools/app_icon.py` and are embedded by the build |
 | `10_core.py`, `20_input.py` | imports and constants, the update check, copying, `/goal`, background tasks; arrow-key menus and the prompt |
@@ -85,6 +86,8 @@ Windows, Ubuntu and macOS, plus the oldest supported Python (3.10). They also ru
 | `tests/gui.py` | the GUI's server over HTTP: the event stream, changes panel, parallel conversations |
 | `tests/browser.py`, `browser.js` | the GUI's page in a real browser (Playwright): sending, permission cards, the "/" menu, the history, drafts after a reload, a narrow window |
 | `tests/install.py` | both installers, `--set-key`, `--update` (also from the GUI, with the restart) and `--rollback`, against a local stand-in for GitHub's releases ([`tests/fakegithub.py`](../tests/fakegithub.py), through `CCMINI_GITHUB`) |
+| `tests/update.py` | updates that go wrong halfway, with real virtualenvs: no connection, a cut-off download, a full disk, a version that doesn't run, and the process killed at one moment after another, also when coming from 1.8.2. After each the command must answer a prompt |
+| `tests/move.py` | moving to another computer: a real backup made here, and the ones in `tests/backups` that were made on the other systems, are restored, and the conversations go on |
 
 The end-to-end tests run the real Claude Code engine against a small local fake of the Messages API
 ([`tests/fakeapi.py`](../tests/fakeapi.py)), so they need no API key and cost nothing. `install.sh` is also run on fresh
@@ -97,7 +100,9 @@ python tools/build.py && python3 claude-code-mini.py --setup
 python3 -m venv .venv && .venv/bin/pip install pyte ptyprocess
 .venv/bin/python tests/e2e.py
 .venv/bin/python tests/gui.py
+.venv/bin/python tests/move.py
 .venv/bin/python tests/install.py
+.venv/bin/python tests/update.py
 ~/.local/share/claude-code-mini/venv/bin/python tests/unit.py
 ~/.local/share/claude-code-mini/venv/bin/python tests/flows.py
 ```

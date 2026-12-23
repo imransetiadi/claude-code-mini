@@ -314,6 +314,7 @@ def test_gui_update():
     site = FakeGitHub()
     site.publish("99.0.0", newer[b"99.0.0"])
     e2e.make_repo()
+    (HOMEDIR / ".local" / "share" / "claude-code-mini" / "update-unfinished.json").write_text('{"version": "98.0.0"}')  # as when the computer was switched off
     g = Gui(app=[str(LAUNCHER)], environ=inst_env(CCMINI_GITHUB=site.url, CCMINI_LANG="en", ANTHROPIC_API_KEY=KEY_OK))
 
     def update(op="status", **body):
@@ -329,6 +330,9 @@ def test_gui_update():
         return u
 
     try:
+        cut = update()
+        check("N19 the last update was cut off: the GUI says so when it starts, with a button to try again", cut.get("state") == "failed"
+              and "Version 98.0.0 isn't installed: its update was cut off" in cut.get("line", "") and cut.get("can"), str(cut))
         found = update("check")
         check("N20 'Check for updates' in the GUI finds the newest release", found.get("state") == "available" and found.get("version") == "99.0.0"
               and found.get("can") and found.get("url", "").endswith("/releases/tag/v99.0.0"), str(found))
@@ -361,13 +365,14 @@ def test_gui_update():
         g.wait(lambda e: e["type"] == "assistant" and "after the restart" in e.get("text", ""), 60)
         again = g.api("slots")["items"][0]["session"]
         check("N24 the conversation goes on in the same session", again == sid, f"{sid} -> {again}")
-        site.publish("99.1.0", newer[b"99.1.0"].replace(b"\nimport ", b"\nimport sys\nif '--version' in sys.argv: sys.exit('this one is broken')\nimport ", 1))
+        site.publish("99.1.0", newer[b"99.1.0"].replace(b"\nclass UI(", b"\nraise RuntimeError('this one is broken')\nclass UI(", 1))
         update("check")
         update("start")
         broken = until(lambda u: u.get("state") in ("ready", "failed"), 600)
-        check("N25 a new version that doesn't start: said with its error and the way back, and nothing restarts",
-              broken.get("state") == "failed" and "this one is broken" in broken.get("log", "") and "--rollback" in broken["log"]
-              and broken["current"] == "99.0.0", str(broken))
+        installed = HOMEDIR / ".local" / "share" / "claude-code-mini" / "claude-code-mini.py"
+        check("N25 a new version that doesn't start isn't installed: said with its error, and the one you have goes on",
+              broken.get("state") == "failed" and "this one is broken" in broken.get("log", "") and "still have version 99.0.0" in broken["line"]
+              and broken["current"] == "99.0.0" and installed.read_bytes() == newer[b"99.0.0"], str(broken))
         site.publish("99.2.0", newer[b"99.1.0"].replace(b"99.1.0", b"99.2.0", 1))
         update("check")
         run = update("start")["run"]
