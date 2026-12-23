@@ -16107,7 +16107,7 @@ footer { padding: 8px 0 0; } .hintkeys { padding: 8px 0 0; } .rows { padding: 0 
 @media (hover: none) { #stop kbd, .chg-hint, .setpanel .menu-note { display: none; } }  /* keyboard hints without a keyboard */
 /* the on-screen keyboard is open (11_message_box.js, fitKeyboard): the page is as high as what is visible above it, and the settings
    line makes room for the conversation */
-html.kb, html.kb body { height: var(--visible); overflow: hidden; }
+html.kb, html.kb body { height: var(--visible, 100%); overflow: hidden; }
 html.kb footer { display: none; }
 /* writing in a card (a reason, an answer of your own): the message box makes room for it. focus-within, not the field's own
    focus: the card's Send button must not move away under the finger */
@@ -18427,8 +18427,10 @@ function fitKeyboard() {
   if (v.width !== vvWidth) { vvWidth = v.width; tallest = 0; }  // the phone was turned
   tallest = Math.max(tallest, v.height, root.clientHeight);
   const open = touch() && tallest - v.height > 120;
+  // the height first: asking for v.height lays the page out, and with html.kb but no height yet it got as long as the whole
+  // conversation, so the place where you were reading was lost
+  if (open) root.style.setProperty("--visible", v.height + "px");
   root.classList.toggle("kb", open);
-  root.style.setProperty("--visible", open ? v.height + "px" : "");
   if (open && (v.offsetTop > 0 || window.scrollY > 0)) window.scrollTo(0, 0);
 }
 if (window.visualViewport) {

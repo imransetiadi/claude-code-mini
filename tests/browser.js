@@ -539,6 +539,9 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
   await page.goto(app.href);
   await page.locator("#conn", { hasText: "connected" }).waitFor({ timeout: 30000 });
   const inView = (field) => field.evaluate((e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; });
+  const still = async () => {  // until the conversation has stopped moving
+    for (let was = -1, now = 0; was !== now;) { was = now; await page.waitForTimeout(250); now = await page.evaluate(() => document.getElementById("main").scrollTop); }
+  };
   const focused = () => page.evaluate(() => document.activeElement.id || document.activeElement.tagName);
   await check("B24 phone: answering a permission doesn't bring up the keyboard", async () => {
     await box().fill("[[sh:echo four > from-phone.txt]]");
@@ -584,13 +587,36 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
     await box().fill("[[ask:Which colour?|Blue|Green||*Which sizes?|Small|Medium|Large|Huge]]");
     await page.locator("#send").tap();
     const own = page.locator(".ask.questions:not(.done) .other").first();
-    await own.tap({ timeout: 60000 });
+    await own.scrollIntoViewIfNeeded({ timeout: 60000 });
+    await still();  // the page glides there; a tap while it moves lands on something else
+    await own.tap();
+    await own.and(page.locator(":focus")).waitFor({ timeout: 5000 });  // the keyboard opens because the field has the focus
     await page.setViewportSize({ width: full.width, height: 380 });
     await page.waitForTimeout(300);
     same(await inView(own), true, "field in view");
     await page.setViewportSize(full);
     await page.locator(".ask.questions:not(.done) .qactions button").nth(1).tap();
     await idle();
+    await box().fill("one\ntwo");
+  });
+  await check("B25d phone: opening and closing the keyboard keeps the place where you are reading", async () => {
+    const full = page.viewportSize(), top = () => page.evaluate(() => Math.round(document.getElementById("main").scrollTop));
+    await box().fill("[[say:" + "enough text for more than one screen ".repeat(120) + "]]");
+    await page.locator("#send").tap();
+    await answered("enough text");
+    await page.evaluate(() => { const m = document.getElementById("main"); m.dispatchEvent(new window.WheelEvent("wheel", { deltaY: -100, bubbles: true })); m.scrollTo({ top: 300, behavior: "instant" }); });
+    await still();
+    same(await top(), 300, "place before");
+    await box().tap();
+    await page.setViewportSize({ width: full.width, height: full.height - 300 });
+    await page.locator("html.kb").waitFor({ timeout: 5000 });
+    await still();
+    same(await top(), 300, "place with the keyboard open");
+    await page.setViewportSize(full);
+    await page.locator("html:not(.kb)").waitFor({ timeout: 5000 });
+    await still();
+    same(await top(), 300, "place after closing it");
+    await page.locator("#tobottom").tap();
     await box().fill("one\ntwo");
   });
   await check("B29 phone: fields are large enough that iPhones don't zoom in", async () => {

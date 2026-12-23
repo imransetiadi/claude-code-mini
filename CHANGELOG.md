@@ -51,6 +51,8 @@ stay fast on a phone, and a plan that Claude makes by itself.
   screen, or skip one.
 - **A phone that wakes up connects again within seconds, also when the browser kept old connections.** Such a connection is dead
   without the browser knowing, and when the page got one of those, new answers took 25 seconds or longer to appear.
+- **On a phone the conversation stays where you were reading when the keyboard opens.** If you had scrolled up and tapped the
+  message box, it jumped to the very first message.
 - **A search in the history shows the message that has the most of your words**, not the first one that has any of them.
 - **`/pr` works when an earlier pull request had the same title.** The branch from last time was still there, so it stopped with
   "Couldn't create branch". The new branch now gets a number (`ccm/update-readme-2`).

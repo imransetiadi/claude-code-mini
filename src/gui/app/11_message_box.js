@@ -105,8 +105,10 @@ function fitKeyboard() {
   if (v.width !== vvWidth) { vvWidth = v.width; tallest = 0; }  // the phone was turned
   tallest = Math.max(tallest, v.height, root.clientHeight);
   const open = touch() && tallest - v.height > 120;
+  // the height first: asking for v.height lays the page out, and with html.kb but no height yet it got as long as the whole
+  // conversation, so the place where you were reading was lost
+  if (open) root.style.setProperty("--visible", v.height + "px");
   root.classList.toggle("kb", open);
-  root.style.setProperty("--visible", open ? v.height + "px" : "");
   if (open && (v.offsetTop > 0 || window.scrollY > 0)) window.scrollTo(0, 0);
 }
 if (window.visualViewport) {

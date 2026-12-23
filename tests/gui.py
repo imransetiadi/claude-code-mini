@@ -263,7 +263,8 @@ def test_flow(g):
     check("G8 kartu edit dengan diff berwarna", "return a / b" in tool["detail"] and 'class="c2"' in tool["detail"]
           and "return a / b" in (REPO / "kalkulator.py").read_text(encoding="utf-8"), tool["detail"][:300])
     if shutil.which("git"):  # perubahan per giliran (diadopsi dari T3 Code): kartu + panel Perubahan + aksi proyek
-        chg = g.wait(lambda e: e["type"] == "changes", 20, m)
+        # after the edit: on a slow computer the file written above can still be counted for the turn that was stopped (G6)
+        chg = g.wait(lambda e: e["type"] == "changes" and e["seq"] > tool["seq"], 20, m)
         data = g.api("changes", {"view": "turn"})
         status = g.wait(lambda e: e["type"] == "status" and e.get("is_git"), 20)
         (REPO / ".claude-code-mini.json").write_text(json.dumps({"scripts": [{"name": "Tes", "command": "echo ok"}]}),
