@@ -19,6 +19,7 @@ import contextlib
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -604,6 +605,42 @@ def test_paste_and_tools():
           r.returncode != 0 and "tidak ada di folder ini" in out, out[-400:])
 
 
+def test_set_key_terminal():
+    """--set-key in a real terminal: nothing that is pasted shows up on the screen, and the line in ~/.bashrc with the old
+    key is replaced. (tests/flows.py has the other cases; on Windows the key goes into the user's registry, so
+    tests/install.py does that one, in CI only.)"""
+    if WIN:
+        return
+    home = OUT / "home-key"
+    shutil.rmtree(home, ignore_errors=True)
+    home.mkdir()
+    old, new, refused = "sk-ant-fake-terminal-old-0123456789", "sk-ant-fake-terminal-new-9876543210", "sk-ant-api03-ditolak-0123456789abcdef"
+    rc = home / ".bashrc"
+    rc.write_text(f"export ANTHROPIC_API_KEY={old}\nexport EDITOR=vi\n", encoding="utf-8")
+    raw = OUT / "tui-set-key.raw"
+    t = Term(APP + ["--set-key"], env=env(HOME=str(home), ANTHROPIC_API_KEY=old, ZDOTDIR=None, XDG_CONFIG_HOME=None), log=str(raw))
+    try:
+        for n, pasted in enumerate((refused, new)):
+            t.wait(r"Tempel API key baru", after=n, timeout=60)
+            time.sleep(0.5)  # getpass switches the echo off right after it has printed the question
+            t.type(pasted + "\r")
+        t.wait(r"Ganti baris itu", timeout=60)
+        t.key("Enter")
+        t.wait(r"Diganti\.", timeout=30)
+        done = t.wait_exit(30)
+    finally:
+        t.kill()
+    shown = raw.read_text(encoding="utf-8")
+    check("KT1 --set-key di terminal: key yang ditempel tidak pernah tampil, key yang ditolak ditanya lagi",
+          done and "ditolak Anthropic (401)" in shown and not any(k in shown for k in (old, new, refused)), shown[-900:])
+    saved = home / ".config" / "claude-code-mini" / "api_key"
+    r = subprocess.run(["bash", "--norc", "-c", '. ~/.bashrc; printf %s "$ANTHROPIC_API_KEY"'], env={"HOME": str(home), "PATH": os.environ["PATH"]},
+                       capture_output=True, text=True, timeout=30)
+    check("KT2 key baru tersimpan (hanya bisa dibaca user), dan terminal baru memakainya",
+          saved.read_text(encoding="utf-8").strip() == new and saved.stat().st_mode & 0o777 == 0o600 and r.stdout == new and old not in rc.read_text(encoding="utf-8"),
+          r.stdout + r.stderr)
+
+
 def test_arrow_keys():
     """Menu panah sungguhan (Windows: ConPTY -> msvcrt \\xe0 + H/P; macOS/Linux: termios): ↓↓↑ lalu Enter memilih
     pilihan 2 di panel izin; ↓ + Enter memilih jawaban kedua di pertanyaan Claude; banner bertanda ⚛."""
@@ -924,6 +961,7 @@ def main():
             test_interactive()
             test_questions()
             test_paste_and_tools()
+            test_set_key_terminal()
             test_scripting()
             test_session_commands()
             test_parallel()

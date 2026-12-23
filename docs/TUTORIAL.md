@@ -418,7 +418,7 @@ bawaan. Terminalnya tetap terbuka dan menampilkan alamatnya:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/gui-permission-dark.png">
-  <img src="images/gui-permission.png" width="100%" alt="GUI saat minta izin: bar atas dengan folder proyek dan branch git, riwayat obrolan di kiri, baris langkah 'Running python3 -m unittest -v' dan di bawahnya kartu 'Claude needs your permission' dengan tiga tombol bernomor, rencana Claude ('1 of 2, Running all tests') dan baris status dengan tombol Stop di atas kolom pesan, serta model, mode, dan biaya di bawah.">
+  <img src="images/gui-permission.png" width="100%" alt="GUI saat minta izin: bar atas dengan folder proyek dan branch git, riwayat obrolan di kiri, langkah-langkah Claude dengan perubahan test_calculator.py yang berwarna, baris langkah 'Running python3 -m unittest -v' dan di bawahnya kartu 'Claude needs your permission' dengan tiga tombol bernomor, rencana Claude ('1 of 2, Running all tests') dan baris status dengan tombol Stop di atas kolom pesan, serta model, mode, dan biaya di bawah.">
 </picture>
 
 Isinya sama dengan versi terminal, hanya tampilannya berbeda:

@@ -9,7 +9,7 @@ To release: bump `VERSION` in `src/00_bootstrap.py`, add a section here, run `py
 **Run workflow** at [Actions > release](https://github.com/imransetiadi/claude-code-mini/actions/workflows/release.yml).
 It checks that everything is in place and publishes the release with this section as its notes.
 
-## [Unreleased]
+## Unreleased
 
 ### Changed
 
@@ -17,6 +17,20 @@ It checks that everything is in place and publishes the release with this sectio
   the `● Plan(…)` lines) now appears without asking for it, and its items are ticked off one by one. Until now you had to ask:
   in a test with three such tasks, Opus 5.6 and Sonnet 5.6 never made one. Questions and small changes stay without a plan,
   and so does `-p`. Conversations you started before this version go on as they were.
+
+### Fixed
+
+- **`/pr` works when an earlier pull request had the same title.** The branch from last time was still there, so it stopped with
+  "Couldn't create branch". The new branch now gets a number (`ccm/update-readme-2`).
+- **The zip from `--doctor --bundle` no longer has your user name in it on Windows.** The settings and some log lines write the
+  home folder as `C:\\Users\\Name`, which was not recognized and stayed in, although the message says it is taken out.
+- **`--set-key < new-key.txt` accepts a file from Notepad or from `echo … > new-key.txt` in PowerShell.** It said "That's not
+  an Anthropic API key" because of the invisible characters Windows puts at the start of such a file.
+
+### Tests
+
+- A new suite, `tests/flows.py`, for the parts that no test ran yet: replacing the API key, `--doctor`, `/pr`, and what the app
+  does when Claude's process dies, a limit is used up, or a goal isn't reached.
 
 ## [1.8.2] - 2026-12-23
 
