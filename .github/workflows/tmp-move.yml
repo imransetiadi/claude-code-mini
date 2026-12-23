@@ -1,24 +1,30 @@
 name: tmp-move
-# temporary, only on this branch: a real backup from each system, printed in the log
+# temporary, only on this branch: a real backup from each system, restored on each system
 on:
   push:
     branches: ["claude/project-thread-sr3euz"]
-    paths: ["tests/move.py", ".github/workflows/tmp-move.yml"]
+    paths: ["src/86_backup.py", "tests/move.py", ".github/workflows/tmp-move.yml"]
+concurrency:
+  group: tmp-move
+  cancel-in-progress: true
 jobs:
   make:
     name: make ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
-    strategy:
+    strategy: &systems
       fail-fast: false
       matrix:
-        os: [windows-2025, macos-latest]
+        os: [windows-2025, macos-latest, ubuntu-latest]
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - &checkout
+        uses: actions/checkout@v7
+      - &python
+        uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - name: Install
+      - &install
+        name: Install
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then
@@ -32,8 +38,31 @@ jobs:
         run: python tests/move.py make "$RUNNER_OS.zip"
         env:
           CCMINI_OUT: ${{ github.workspace }}/test-out/move
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backup-${{ matrix.os }}
+          path: "*.zip"
       - name: Print it
-        if: ${{ !cancelled() }}
         shell: bash
         run: |
           echo "BEGIN64"; python -c "import base64,sys,textwrap; print('\n'.join(textwrap.wrap(base64.b64encode(open(sys.argv[1],'rb').read()).decode(), 4000)))" "$RUNNER_OS.zip"; echo "END64"
+  restore:
+    name: restore ${{ matrix.os }}
+    needs: make
+    if: ${{ !cancelled() }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy: *systems
+    steps:
+      - *checkout
+      - *python
+      - *install
+      - uses: actions/download-artifact@v5
+        with:
+          path: backups
+          merge-multiple: true
+      - name: Restore them
+        shell: bash
+        run: python tests/move.py restore backups/*.zip
+        env:
+          CCMINI_OUT: ${{ github.workspace }}/test-out/move

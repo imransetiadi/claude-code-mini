@@ -334,6 +334,8 @@ class Handler(BaseHTTPRequestHandler):
             "key_tail": (self.headers.get("x-api-key") or "")[-6:],  # tes --set-key: key mana yang dipakai
             "effort": (body.get("output_config") or {}).get("effort"),  # tes pilihan effort
         })
+        with open(self.logfile + ".last", "w", encoding="utf-8") as f:  # the whole last request (tests/move.py)
+            json.dump(body, f)
         if decision[0] == "drop":  # seperti internet yang putus: koneksi ditutup tanpa satu byte pun
             self.close_connection = True
             return self.connection.close()

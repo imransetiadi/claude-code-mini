@@ -9,6 +9,7 @@ Releases come from fakegithub.py, libraries from a small package index in this f
     python tests/update.py [--small-disk FOLDER] [--only failures|killed|old_release|small_disk]
 FOLDER: an empty folder on a disk of about 900 MB, for the update that runs out of space (CI makes one; see tests.yml).
 """
+import contextlib
 import http.server
 import os
 import re
@@ -132,7 +133,7 @@ class Computer:
         else:
             try:
                 os.killpg(p.pid, signal.SIGKILL)
-            except ProcessLookupError:
+            except (ProcessLookupError, PermissionError):  # it had just ended by itself (PermissionError: macOS)
                 pass
         p.wait()
         return log.read_text(encoding="utf-8", errors="replace")
@@ -266,17 +267,11 @@ def test_small_disk(pc: Computer) -> None:
     ballast, results = folder / "ballast.bin", []
     for free in (250, 100, 20, 3, 0):  # MB that are left when the update starts
         ballast.unlink(missing_ok=True)
-        with ballast.open("wb") as f:
-            size = shutil.disk_usage(folder).free - free * 1024 * 1024
-            block = b"\1" * (1 << 20)
-            try:
-                for _ in range(max(size, 0) >> 20):
-                    f.write(block)
-                if not free:
-                    while f.write(b"\1" * 4096):
-                        f.flush()
-            except OSError:
-                pass
+        with ballast.open("wb", buffering=0) as f, contextlib.suppress(OSError):
+            for _ in range(max(shutil.disk_usage(folder).free - free * 1024 * 1024, 0) >> 20):
+                f.write(b"\1" * (1 << 20))
+            while not free:
+                f.write(b"\1" * 4096)
         code, said = pc.run("--update", TMPDIR=str(folder), TEMP=str(folder), TMP=str(folder))
         now = pc.works()
         last = next((ln for ln in reversed(said.splitlines()) if ln.startswith("✗")), "")

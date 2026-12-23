@@ -98,6 +98,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import urllib.parse
 import warnings
 from collections import deque
@@ -1383,10 +1384,15 @@ def drop_venv(venv: Path) -> bool:
             import fcntl
 
             with contextlib.suppress(FileNotFoundError, PermissionError, IsADirectoryError):
-                held = open(venv / IN_USE, "ab")  # noqa: SIM115 - closed below
+                held = open(venv / IN_USE, "rb")  # noqa: SIM115 - closed below
             if held:
                 fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        os.replace(venv, gone)
+        try:
+            os.replace(venv, gone)
+        except OSError as e:
+            if WINDOWS or not disk_full(e):
+                raise
+            gone = venv  # a full disk on a Mac: a new name needs space, deleting doesn't
     except OSError:
         return False
     finally:
@@ -19404,7 +19410,7 @@ async function readBackup(file) {
 function showBackup(r) {  // what is in the file, and where it goes
   const body = sheet(backupTitle());
   const when = r.created ? new Date(r.created * 1000).toLocaleString(LANG === "id" ? "id-ID" : "en-GB", { dateStyle: "medium", timeStyle: "short" }) : "?";
-  body.appendChild(mk("p", "empty-u", t("Backup from ", "Backup dari ") + when + " (claude-code-mini " + r.app + ")"));
+  body.appendChild(mk("p", "empty-u", t("Backup from ", "Backup dari ") + when + " (claude-code-mini " + r.app + ", " + r.system + ")"));
   const rows = r.projects.map(p => {
     const box = mk("div", "bk-proj"), to = mk("input");
     const row = backupCheck(p.path, true, p.count + t(p.count === 1 ? " conversation" : " conversations", " percakapan"));
@@ -19449,6 +19455,7 @@ function showBackup(r) {  // what is in the file, and where it goes
     const done = sheet(backupTitle());
     done.appendChild(items(d.lines)); done.lastChild.classList.add("ok");
     if (d.failed.length) { done.appendChild(mk("p", "bk-sub", t("Not restored:", "Tidak dipulihkan:"))); done.appendChild(items(d.failed)); }
+    if (d.waiting) done.appendChild(mk("p", "bk-note", d.waiting + "."));
     done.appendChild(mk("p", "empty-u", t("Open a project to see its conversations in the list on the left. Settings count from the next conversation on.",
       "Buka proyeknya untuk melihat percakapannya di daftar kiri. Setelan berlaku mulai percakapan berikutnya.")));
     const ok = mk("button", "primary", t("Done", "Selesai")); ok.type = "button"; ok.onclick = () => $("sheet").close(); done.appendChild(ok); ok.focus();
@@ -22376,6 +22383,7 @@ SECRET_FORMATS = re.compile(
     rb"|\d{8,10}:[A-Za-z0-9_-]{35})(?![A-Za-z0-9+/=])|-----BEGIN [A-Z ]{0,30}PRIVATE KEY-----[^\"]*?-----END [A-Z ]{0,30}PRIVATE KEY-----")
 # Lines of a conversation file that aren't messages but are kept. The others belong to the old computer: its file checkpoints
 # (/rewind would restore, or delete, files from them), permission mode, folder moves.
+SYSTEMS = {"win32": "Windows", "darwin": "macOS", "linux": "Linux"}
 SESSION_LINES = {"custom-title", "ai-title", "last-prompt", "summary", "tag", "cost-state", "content-replacement", "tools-used"}
 
 
@@ -22583,19 +22591,76 @@ def network_path(path: str) -> bool:
     return re.match(r"[\\/]{2}", path) is not None
 
 
-def here_path(path: str, old_home: str) -> str:
-    """The folder on this computer for a folder in the backup: the same one, or the same place in this user's home folder."""
-    local = not network_path(path) and Path(path).is_absolute()
-    with contextlib.suppress(OSError, ValueError):
-        if local and Path(path).is_dir():
-            return path
-    parts = [x for x in re.split(r"[\\/]+", path) if x not in ("", ".", "..")]
-    home = [x for x in re.split(r"[\\/]+", old_home) if x]
-    if home and [x.lower() for x in parts[:len(home)]] == [x.lower() for x in home]:
-        return str(Path.home().joinpath(*parts[len(home):]))
-    if local:
-        return path
-    return str(Path.home() / parts[-1]) if parts and ":" not in parts[-1] else str(Path.home())
+def path_parts(path: str) -> list[str]:
+    return [x for x in re.split(r"[\\/]+", path) if x not in ("", ".", "..")]
+
+
+def folder_here(base: Path, parts: list[str]) -> Path | None:
+    """The folder with these names below `base`, however this computer spells them: Windows and macOS don't mind capitals, Linux
+    does, and macOS may write an é as two characters. None when there is no such folder."""
+    def plain(name: str) -> str:
+        return unicodedata.normalize("NFC", name).casefold()
+
+    for part in parts:
+        try:
+            names = os.listdir(base)
+        except OSError:
+            names = [part]
+        found = part if part in names else next((n for n in names if plain(n) == plain(part)), None)
+        if found is None:
+            return None
+        base = base / found
+    return base if base.is_dir() else None
+
+
+def worktree_owner(path: str, projects: list[str]) -> str:
+    """The project that a worktree of claude-code-mini (--worktree: .../worktrees/<name>-<hash of its folder>/...) belongs to."""
+    if m := re.search(r"[\\/]claude-code-mini[\\/]worktrees[\\/]([^\\/]+)-([0-9a-f]{6})[\\/]", path):
+        for project in projects:
+            top, parts = project, path_parts(project)  # it may be a folder inside the repository
+            while parts:
+                if parts.pop() == m[1] and hashlib_short(top) == m[2]:
+                    return project
+                top = re.sub(r"[\\/]+[^\\/]*$", "", top)
+    return ""
+
+
+def here_paths(projects: list[str], old_home: str, system: str) -> dict[str, str]:
+    r"""{folder in the backup: the folder proposed for it here}: the same one when it is here, else the same place in this user's
+    home folder. A folder from outside the home folder (D:\work\app) that can't be in the same place here (another system, no such
+    drive) gets its own name in the home folder, with the folders above it when two projects have the same name."""
+    home, old = Path.home(), [x.lower() for x in path_parts(old_home)]
+    out: dict[str, str] = {}
+    elsewhere: dict[str, list[str]] = {}
+    for path in projects:
+        parts = path_parts(path)
+        ours = not network_path(path) and Path(path).is_absolute()
+        with contextlib.suppress(OSError, ValueError):
+            if ours and Path(path).is_dir():
+                out[path] = path
+                continue
+            ours = ours and system == sys.platform and Path(Path(path).anchor).exists()
+        if old and [x.lower() for x in parts[:len(old)]] == old:
+            below = parts[len(old):]
+            out[path] = str(folder_here(home, below) or home.joinpath(*below))
+        elif ours:
+            out[path] = path
+        else:
+            elsewhere[path] = [y for x in parts if (y := x.replace(":", "").replace("?", ""))] or ["project"]
+    for path, parts in elsewhere.items():
+        others = [p for p in elsewhere.values() if [x.lower() for x in p] != [x.lower() for x in parts]]
+        n = next((n for n in range(1, len(parts)) if all([x.lower() for x in p[-n:]] != [x.lower() for x in parts[-n:]] for p in others)
+                  and str(home.joinpath(*parts[-n:])) not in out.values()), len(parts))
+        there = next(filter(None, (folder_here(home, parts[-k:]) for k in range(len(parts), n - 1, -1))), None)
+        out[path] = str(there or home.joinpath(*parts[-n:]))
+    if system == "win32" != sys.platform:  # c:\\App and C:\\app were one folder there
+        first: dict[str, str] = {}
+        for path in projects:
+            out[path] = out[first.setdefault(path.lower(), path)]
+    for path in projects:  # a worktree isn't on the other computer: its conversations go to the project itself
+        if not Path(out[path]).is_dir() and not project_folder(path).is_dir() and (owner := worktree_owner(path, projects)):
+            out[path] = out[owner]
+    return out
 
 
 def read_backup(path: Path) -> dict[str, Any]:
@@ -22645,16 +22710,20 @@ def read_backup(path: Path) -> dict[str, Any]:
                 rows.append({"id": s["id"], "entry": name, "bytes": there[name].file_size, "crc": there[name].CRC,
                              "mtime": min(mtime, time.time()) if isinstance(mtime, int) and mtime > 0 else time.time()})
         if rows:
-            projects.append({"id": p["id"], "path": old, "target": here_path(old, home), "sessions": rows})
+            projects.append({"id": p["id"], "path": old, "sessions": rows})
+    system = str(manifest.get("system") or "?")
+    targets = here_paths([p["path"] for p in projects], home, system)
+    for p in projects:
+        p["target"] = targets[p["path"]]
     raw = saved.get("settings") if isinstance(saved.get("settings"), dict) else {}
     prompts = saved.get("prompts") if isinstance(saved.get("prompts"), dict) else {}
     settings = {k: raw[k] for k, ok in SETTING_CHECKS.items() if k in raw and ok(raw[k])}
     if lang_code(saved.get("language")):
         settings["language"] = lang_code(saved.get("language"))
     created = manifest.get("created")
-    return {"file": path, "app": clip(oneline(str(manifest.get("app") or "?")), 20), "system": clip(oneline(str(manifest.get("system") or "?")), 20),
+    return {"file": path, "app": clip(oneline(str(manifest.get("app") or "?")), 20), "system": SYSTEMS.get(system) or clip(oneline(system), 20), "moved": system != sys.platform,
             "created": created if isinstance(created, int) and 0 < created < 1e11 else 0, "home": home, "settings": settings,
-            "prompts": {name: v[:8000] for k, v in list(prompts.items())[:200]
+            "prompts": {name: v[:8000].replace("\r\n", "\n") for k, v in list(prompts.items())[:200]
                         if isinstance(v, str) and v.strip() and (name := "".join(c for c in oneline(k) if c.isprintable())[:60].strip())},
             "pinned": [x for x in saved.get("pinned") or [] if isinstance(x, str)][:200] if isinstance(saved.get("pinned"), list) else [],
             "usage": "usage.jsonl" in there, "projects": projects}
@@ -22662,8 +22731,13 @@ def read_backup(path: Path) -> dict[str, Any]:
 
 def moved_path(cwd: str, old: str, new: str) -> str:
     """cwd inside the folder `old` -> the same place inside `new`, written the way this computer writes paths."""
-    if cwd == old or cwd.startswith((old.rstrip("\\/") + "/", old.rstrip("\\/") + "\\")):
-        rest = [x for x in re.split(r"[\\/]+", cwd[len(old):]) if x not in ("", "..")]
+    top, here = old.rstrip("\\/"), cwd
+    if re.match(r"[A-Za-z]:|\\\\", old):  # Windows: capitals don't count, and / is the same as \
+        top, here = top.lower().replace("/", "\\"), cwd.lower().replace("/", "\\")
+    if len(here) != len(cwd):  # a letter that is longer in lower case (İ)
+        top, here = old.rstrip("\\/"), cwd
+    if here == top or here.startswith((top + "/", top + "\\")):
+        rest = [x for x in re.split(r"[\\/]+", cwd[len(top):]) if x not in ("", "..")]
         return str(Path(new).joinpath(*rest)) if rest else new
     return cwd
 
@@ -22683,7 +22757,8 @@ def restored_lines(z: Any, entry: str, sid: str, old: str, new: str) -> Any:
                 d["sessionId"] = sid
             if isinstance(d.get("cwd"), str):
                 cwd = moved_path(d["cwd"], old, new)
-                d["cwd"] = new if network_path(cwd) and not network_path(new) else cwd
+                # a folder outside the project: not one of another system, and never a network folder
+                d["cwd"] = cwd if network_path(new) or (Path(cwd).is_absolute() and not network_path(cwd)) else new
             yield d.get("uuid"), json.dumps(d, separators=(",", ":")).encode() + b"\n"
 
 
@@ -22767,7 +22842,7 @@ def restore_backup(b: dict[str, Any], targets: dict[str, str] | None = None, the
     import zipfile
 
     result: dict[str, Any] = {k: 0 for k in ("new", "same", "more", "copy", "open", "empty", "settings", "prompts", "usage")}
-    result.update(failed=[], kept="")
+    result.update(failed=[], kept="", waiting=[])
     prefs, plan = load_prefs(), restore_plan(b)
     change: dict[str, Any] = {}
     language = ""
@@ -22800,7 +22875,11 @@ def restore_backup(b: dict[str, Any], targets: dict[str, str] | None = None, the
                 if not new.is_absolute():
                     result["failed"].append(T(f"{target}: give the whole path of the folder", f"{target}: tulis path lengkap foldernya"))
                     continue
+                if sys.platform == "darwin" and new.is_dir():  # as the folder is really spelled: Claude Code's own name for it depends on that
+                    new = folder_here(Path(new.anchor), list(new.parts[1:])) or new
                 folders.append(str(new))
+                if not new.is_dir():
+                    result["waiting"] = list(dict.fromkeys([*result["waiting"], str(new)]))
                 for row in p["sessions"]:
                     try:
                         what, ids[row["id"]] = restore_session(z, row, p["path"], os.path.realpath(new), busy or set())
@@ -22882,10 +22961,23 @@ def restore_words(r: dict[str, Any]) -> list[str]:
     return out
 
 
-def setting_words(row: dict[str, Any]) -> str:
+def waiting_words(r: dict[str, Any]) -> str:
+    """The conversations that nobody will find yet: their project isn't on this computer, or it is somewhere else."""
+    if not r["waiting"]:
+        return ""
+    where = ", ".join(tilde(Path(x)) for x in r["waiting"][:10]) + (" …" if len(r["waiting"]) > 10 else "")
+    return T(f"Not here yet: {where}. The conversations of these projects show up once you open claude-code-mini in that folder. "
+             "Is the project somewhere else? Restore the file again and give its folder",
+             f"Belum ada di sini: {where}. Percakapan proyek ini muncul begitu claude-code-mini dibuka di folder itu. "
+             "Proyeknya ada di tempat lain? Pulihkan file ini lagi dan isi foldernya")
+
+
+def setting_words(row: dict[str, Any], b: dict[str, Any]) -> str:
     def say(v: Any) -> str:
         return {True: T("on", "nyala"), False: T("off", "mati"), None: T("not set", "belum diatur"), "": "auto"}.get(v, str(v))
 
+    if row["key"] == "statusline" and b["moved"]:
+        return f"{row['name']}: {row['value']}" + T(f" (made for {b['system']}, it may not work here)", f" (dibuat untuk {b['system']}, belum tentu jalan di sini)")
     return f"{row['name']}: {say(row['value'])}" + (T(f" (here: {say(row['here'])})", f" (di sini: {say(row['here'])})") if row["here"] is not None else "")
 
 
@@ -22962,7 +23054,7 @@ def restore_cli(file: str, pairs: list[str]) -> None:
     if plan["prompts"]:
         console.print(T(f"  {plan['prompts']} saved prompts", f"  {plan['prompts']} prompt simpanan"))
     if new := [r for r in plan["settings"] if r["here"] is None and not r["risky"]]:
-        console.print(T("  Settings that you haven't set here: ", "  Setelan yang belum kamu atur di sini: ") + rich_escape("; ".join(map(setting_words, new))))
+        console.print(T("  Settings that you haven't set here: ", "  Setelan yang belum kamu atur di sini: ") + rich_escape("; ".join(setting_words(x, b) for x in new)))
     console.print(T("[yellow]  Only restore a file you made yourself: Claude reads restored conversations when you continue them.[/]",
                     "[yellow]  Pulihkan hanya file buatanmu sendiri: Claude membaca percakapan yang dipulihkan saat kamu melanjutkannya.[/]"))
     if not yes(T("Restore it? Nothing that is here gets deleted.", "Pulihkan? Tidak ada yang dihapus di sini.")):
@@ -22971,17 +23063,19 @@ def restore_cli(file: str, pairs: list[str]) -> None:
     theirs = False
     if differ:
         for r in differ:
-            console.print(f"  · {rich_escape(setting_words(r))}")
+            console.print(f"  · {rich_escape(setting_words(r, b))}")
         theirs = yes(T("Use the backup's settings where they differ?", "Pakai setelan dari backup untuk yang berbeda?"))
     allow = set()
     for r in plan["settings"]:
         if r["risky"] and (r["here"] is None or theirs or not differ):
-            if yes(T(f"This makes Claude ask less or runs a command by itself. Take it too? {setting_words(r)}",
-                     f"Ini membuat Claude lebih jarang bertanya atau menjalankan command sendiri. Ikut dipakai? {setting_words(r)}")):
+            if yes(T(f"This makes Claude ask less or runs a command by itself. Take it too? {setting_words(r, b)}",
+                     f"Ini membuat Claude lebih jarang bertanya atau menjalankan command sendiri. Ikut dipakai? {setting_words(r, b)}")):
                 allow.add(r["key"])
     r = restore_backup(b, targets, theirs, allow)
     for line in restore_words(r):
         console.print(f"[green]✓[/] {rich_escape(line)}")
+    if r["waiting"]:
+        console.print(f"[yellow]! {rich_escape(waiting_words(r))}: --map \"{T('OLD FOLDER=NEW FOLDER', 'FOLDER LAMA=FOLDER BARU')}\"[/]", soft_wrap=True)
     for line in r["failed"][:20]:
         console.print(f"[red]✗ {rich_escape(line)}[/]")
     if not os.environ.get("ANTHROPIC_API_KEY") and not saved_key():
@@ -23030,8 +23124,8 @@ async def receive_backup(request: Any) -> dict[str, Any]:
 def backup_view(file: Path) -> dict[str, Any]:
     b = read_backup(file)
     plan = restore_plan(b)
-    return {"created": b["created"], "app": b["app"], "prompts": plan["prompts"],
-            "settings": [{"key": r["key"], "text": setting_words(r), "differs": r["here"] is not None, "risky": r["risky"]} for r in plan["settings"]],
+    return {"created": b["created"], "app": b["app"], "system": b["system"], "prompts": plan["prompts"],
+            "settings": [{"key": r["key"], "text": setting_words(r, b), "differs": r["here"] is not None, "risky": r["risky"]} for r in plan["settings"]],
             "projects": [{"id": p["id"], "path": p["path"], "target": p["target"], "there": Path(p["target"]).is_dir(), "count": len(p["sessions"])}
                          for p in b["projects"]]}
 
@@ -23057,7 +23151,7 @@ async def gui_backup_api(app: "GuiApp", body: dict[str, Any]) -> dict[str, Any]:
             r = await asyncio.to_thread(restore_backup, b, targets, bool(body.get("theirs")), allow, busy)
             with contextlib.suppress(OSError):
                 file.unlink()
-            return {"ok": True, "lines": restore_words(r), "failed": r["failed"][:20]}
+            return {"ok": True, "lines": restore_words(r), "waiting": waiting_words(r), "failed": r["failed"][:20]}
         if op == "forget" and file is not None:
             file.unlink()
             return {"ok": True}

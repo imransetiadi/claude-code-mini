@@ -118,10 +118,15 @@ def drop_venv(venv: Path) -> bool:
             import fcntl
 
             with contextlib.suppress(FileNotFoundError, PermissionError, IsADirectoryError):
-                held = open(venv / IN_USE, "ab")  # noqa: SIM115 - closed below
+                held = open(venv / IN_USE, "rb")  # noqa: SIM115 - closed below
             if held:
                 fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        os.replace(venv, gone)
+        try:
+            os.replace(venv, gone)
+        except OSError as e:
+            if WINDOWS or not disk_full(e):
+                raise
+            gone = venv  # a full disk on a Mac: a new name needs space, deleting doesn't
     except OSError:
         return False
     finally:

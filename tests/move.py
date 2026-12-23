@@ -1,17 +1,14 @@
 """Moving to another computer, with real backups: `make` runs the app on this computer and saves its backup, `restore`
 puts backups (also ones made on another system) back on this one and goes on with the conversations.
 
-    python tests/move.py make windows.zip
-    python tests/move.py restore tests/backups/*.zip        # what tests/gui.py does with the ones in the repository
+    python tests/move.py make my.zip
+    python tests/move.py restore my.zip tests/backups/*.zip
 Same needs and CCMINI_OUT as tests/e2e.py; the real Claude Code engine, a simulated API, nothing outside CCMINI_OUT is touched.
 """
-import contextlib
 import json
-import os
 import shutil
 import subprocess
 import sys
-import time
 import zipfile
 from pathlib import Path
 
@@ -73,11 +70,78 @@ def make(out):
         print(z.read("manifest.json").decode())
 
 
+def gui(home, folder):
+    return Gui(app=[*APP, str(folder)], environ=env(CCMINI_LANG="en", XDG_DATA_HOME=None, XDG_CONFIG_HOME=None, **{HOME: str(home)}), repo=False)
+
+
+def restore(file):
+    with zipfile.ZipFile(file) as z:
+        manifest = json.loads(z.read("manifest.json"))
+    came = f"{manifest['system']} -> {sys.platform}"
+    print(f"--- {file}: {came}", flush=True)
+    old = OUT / "old"
+    if old.exists():  # the old computer isn't this one
+        shutil.rmtree(OUT / "gone", ignore_errors=True)
+        old.rename(OUT / "gone")
+    home = OUT / "new" / Path(file).stem
+    shutil.rmtree(home, ignore_errors=True)
+    main = home / "Documents" / NAME
+    project(main)  # this one was copied to the new computer already, the others weren't
+    code, text = run(home, "--restore", Path(file).resolve(), say="y\n")
+    print(text, flush=True)
+    check(f"MV2 {came}: all four conversations are restored", code == 0 and "4 conversations restored" in text, text[-1500:])
+    rows = [json.loads(x) for f in (home / ".claude" / "projects").rglob("*.jsonl") for x in f.read_text(encoding="utf-8").splitlines()]
+    cwds = {r["cwd"] for r in rows if "cwd" in r}
+    here = manifest["system"] == sys.platform  # then a folder outside the home folder keeps its place
+    check(f"MV3 {came}: every line has a folder of this computer", len(cwds) == 4 and all(Path(c).is_absolute() and (here or str(home) in c) for c in cwds), repr(cwds))
+    ones = [c for c in cwds if Path(c).name == "app"]
+    check(f"MV4 {came}: two projects with the same name stay two, and the missing folders are named",
+          sorted(Path(c).parent.name for c in ones) == ["client one", "client two"] and "Not here yet" in text and "client one" in text.partition("Not here yet")[2], repr(ones))
+    for c in ones:
+        if str(OUT) in c:
+            project(Path(c))
+    g = None
+    try:
+        for c in ones:
+            if str(OUT) not in c:
+                continue
+            g = gui(home, c)
+            titles = [i["title"] for i in g.api("sessions", {}).get("items", [])]
+            name = Path(c).parent.name.replace(" ", "-")
+            check(f"MV5 {came}: once the project is there, its own conversation is listed ({name})", len(titles) == 1 and name in titles[0], repr(titles))
+            g.proc.kill()
+        g = gui(home, main)
+        items = g.api("sessions", {}).get("items", [])
+        titles = " | ".join(i["title"] for i in items)
+        check(f"MV6 {came}: the project lists its conversation and the one from its worktree", len(items) == 2 and "answer-in-worktree" in titles, titles)
+        moved = next(i for i in items if "worktree" not in i["title"])
+        n = g.mark()
+        g.api("send", {"text": "/resume " + moved["id"]})
+        g.wait(lambda e: "moved-answer" in json.dumps(e), 60, n)
+        n = g.mark()
+        g.api("send", {"text": "[[read:app.py]]"})
+        g.turn_done(n)
+        last = json.loads((OUT / "fakeapi.log.last").read_text(encoding="utf-8"))
+        said = json.dumps(last["messages"], ensure_ascii=False)
+        env_now = said.rpartition("Primary working directory: ")[2][:1500]
+        check(f"MV7 {came}: Claude goes on with it, reads the file here, and is told the new folder and system",
+              "moved-answer" in said and "print('one')" in json.dumps(last["messages"][-3:]) and env_now.startswith(json.dumps(str(main), ensure_ascii=False)[1:-1])
+              and (here or f"Platform: {sys.platform}" in env_now), env_now[:600] + " … " + said[-600:])
+    except Exception as e:
+        check(f"MV {came} (exception)", False, f"{type(e).__name__}: {e}"[-1500:])
+    finally:
+        if g is not None:
+            g.proc.kill()
+
+
 if __name__ == "__main__":
     fake = start_fake()
     try:
         if sys.argv[1] == "make":
             make(Path(sys.argv[2]).resolve())
+        else:
+            for name in sys.argv[2:]:
+                restore(name)
     finally:
         fake.kill()
     print("\nFAILS:", e2e.fails or "none")
