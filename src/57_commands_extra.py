@@ -27,10 +27,8 @@ def session_file(sid: str) -> Path | None:
 def session_texts(sid: str, directory: str | None) -> list[tuple[str, str]]:
     """[(peran, teks)] pesan yang terlihat di sebuah percakapan: ketikan user dan jawaban Claude, tanpa obrolan
     internal mesin dan tanpa isi tool."""
-    if get_session_messages is None:
-        return []
     out = []
-    for m in get_session_messages(sid, directory=directory):
+    for m in saved_messages(sid, directory):
         if m.parent_tool_use_id or m.type not in ("user", "assistant"):
             continue
         text = _message_text(m)

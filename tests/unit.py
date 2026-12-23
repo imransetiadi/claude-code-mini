@@ -1536,6 +1536,35 @@ out = capture(lambda: ng.export_conversation(ui, "hasil"))
 check("X2 /export tanpa akhiran tetap Markdown", (_repo / "hasil.md").exists() and (_repo / "hasil.md").read_text(encoding="utf-8").startswith("# "), out)
 ng.list_sessions, ng.get_session_messages = _ls, _gm
 
+# ---------- messages sent while Claude works: the SDK leaves them out (attachments "queued_command") ----------
+def _saved(rows):
+    """What saved_messages() makes of a conversation file with these lines: (id, parent, type, text or attachment)."""
+    home, sid = Path(_tf.mkdtemp()), "0f0f0f0f-1111-4222-8333-444444444444"
+    folder = home / "projects" / ng.re.sub(r"[^A-Za-z0-9]", "-", str(_repo.resolve())); folder.mkdir(parents=True)
+    ids = lambda n: f"00000000-0000-4000-8000-{n:012d}" if n else None
+    lines = []
+    for n, parent, kind, what in rows:
+        row = {"uuid": ids(n), "parentUuid": ids(parent), "type": kind, "sessionId": sid, "isSidechain": False, "cwd": str(_repo.resolve()),
+               "timestamp": f"2026-01-01T00:00:{n:02d}.000Z"}
+        row.update({"attachment": what} if kind == "attachment" else {"message": {"role": kind, "content": what}})
+        lines.append(ng.json.dumps(row) + "\n")
+    (folder / (sid + ".jsonl")).write_text("".join(lines), encoding="utf-8")
+    old = ng.os.environ.get("CLAUDE_CONFIG_DIR"); ng.os.environ["CLAUDE_CONFIG_DIR"] = str(home)
+    try:
+        return [ng._message_text(m) for m in ng.saved_messages(sid, str(_repo))]
+    finally:
+        if old is None: del ng.os.environ["CLAUDE_CONFIG_DIR"]
+        else: ng.os.environ["CLAUDE_CONFIG_DIR"] = old
+_q = lambda text, **kw: {"type": "queued_command", "prompt": text, "commandMode": "prompt", **kw}
+got = _saved([(1, None, "user", "ask"), (2, 1, "assistant", "working"), (3, 2, "attachment", {"type": "date"}), (4, 3, "attachment", _q("one\u2028more")),
+              (5, 4, "attachment", _q([{"type": "text", "text": "two"}])), (6, 5, "assistant", "done"), (7, 6, "user", "next"), (8, 7, "attachment", _q("last"))])
+check("FU1 follow-ups are at the place where Claude read them, in their order, also when Claude was stopped before it answered",
+      got == ["ask", "working", "one\u2028more", "two", "done", "next", "last"], repr(got))
+got = _saved([(1, None, "user", "ask"), (2, 1, "attachment", _q("<task-notification>x</task-notification>", commandMode="task-notification")),
+              (3, 2, "attachment", _q("from a hook", isMeta=True)), (4, 3, "attachment", _q("from a channel", origin={"kind": "channel"})),
+              (5, 4, "assistant", "done"), (6, 1, "attachment", _q("on a branch that was left")), (7, 6, "user", "old"), (8, 5, "user", "new")])
+check("FU2 not in there: notices from background tasks and hooks, and what belongs to a branch that isn't shown", got == ["ask", "done", "new"], repr(got))
+
 # ---------- fitur baru: GitLab, /issue, /pr review, /queue, /compare ----------
 import subprocess as _sp
 _calls = []

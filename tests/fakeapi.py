@@ -5,6 +5,7 @@ Mesin Claude Code yang asli diarahkan ke sini lewat ANTHROPIC_BASE_URL. Skenario
   [[say:TEKS]]       jawab TEKS (\n di TEKS = baris baru)
   [[sh:CMD]]         1x tool shell (Bash kalau ada, kalau tidak PowerShell) dengan CMD, lalu jawab "SELESAI"
   [[ps:CMD]]         sama, tapi memakai tool PowerShell kalau tersedia
+  [[bg:CMD]]         sama dengan sh, tapi CMD jalan di latar (run_in_background)
   [[sleep:N:K]]      K x tool shell "sleep N" (PowerShell: Start-Sleep -Seconds N), lalu jawab "SELESAI"
   [[read:PATH]]      tool Read PATH, lalu jawab "DIBACA"
   [[grep:PATH]]      tool Grep semua baris di PATH, lalu jawab "DICARI" (atau "TANPA GREP" kalau tool-nya tidak ada)
@@ -39,7 +40,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-MARK = re.compile(r"\[\[(say|sh|ps|sleep|read|grep|fetch|readatt|edit|plan|ask|limit|err|drop):(.*?)\]\]", re.S)
+MARK = re.compile(r"\[\[(say|sh|bg|ps|sleep|read|grep|fetch|readatt|edit|plan|ask|limit|err|drop):(.*?)\]\]", re.S)
 # [[err:KODE]] -> HTTP status, type, message, error code. The shapes are the ones Anthropic documents (checked 2026-12-22):
 # https://platform.claude.com/docs/en/api/errors and /api/rate-limits (spend, own, workspace), and
 # /manage-claude/api-and-data-retention (retention). "credit" and "grant" aren't on those pages; they are what the API answers.
@@ -195,10 +196,10 @@ def decide(body):
         return ("drop",) if DROPPED[arg] <= int(arg.split(":")[0]) else ("text", "TERSAMBUNG LAGI")
     if kind == "say":
         return ("text", arg.replace("\\n", "\n"))  # \n = baris baru (mis. untuk blok kode)
-    if kind in ("sh", "ps"):
+    if kind in ("sh", "ps", "bg"):
         tool = "PowerShell" if kind == "ps" and "PowerShell" in tools else shell
         if done == 0 and tool:
-            return ("tool", tool, {"command": arg, "description": "Perintah tes"})
+            return ("tool", tool, {"command": arg, "description": "Perintah tes", **({"run_in_background": True} if kind == "bg" else {})})
         return ("text", "SELESAI")
     if kind == "sleep":
         n, _, k = arg.partition(":")

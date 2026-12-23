@@ -501,6 +501,15 @@ class GuiApp:
             self.error = err
         self.done.set()
 
+    def quit(self) -> None:
+        """Quit (the page has already asked) or Ctrl+C: the app closes now, whatever its conversations are doing. As a
+        message to a conversation it would wait there for the command or the question that is open."""
+        for slot in self.slots.values():
+            unsent = unsent_messages(slot.ui)
+            if unsent:  # back to the message box, where the page keeps them as a draft
+                slot.hub.emit("prefill", {"text": "\n\n".join(unsent), "again": True})
+        self.finish()
+
     async def close_slot(self, slot_id: str) -> str:
         """Tutup satu percakapan (prosesnya dihentikan, percakapannya tetap tersimpan). "" kalau berhasil."""
         slot = self.slots.get(slot_id)
@@ -615,6 +624,9 @@ class GuiApp:
         if action == "close":
             err = await self.close_slot(str(body.get("id") or ""))
             return {"ok": not err, "error": err, "items": self.summary()}
+        if action == "send" and str(body.get("text") or "").strip().lower() in ("/exit", "/quit"):
+            self.quit()
+            return {"ok": True}
         slot = self.get(body.get("slot"))
         if action == "reopen":  # "Try again" on a conversation that stopped (slot_stuck)
             if getattr(slot.ui, "stuck", ""):
@@ -771,8 +783,7 @@ def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continu
                 release()
                 with contextlib.suppress(ValueError):
                     signal.signal(signal.SIGINT, signal.default_int_handler)
-                for sl in list(app.slots.values()):
-                    sl.ui.prompt.abort(EOFError())
+                app.quit()
 
             release = on_ctrl_c(asyncio.get_running_loop(), request_stop)
             await asyncio.to_thread(clean_uploads)

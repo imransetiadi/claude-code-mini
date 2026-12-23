@@ -33,7 +33,7 @@ sys.path.insert(0, str(HERE))
 import e2e  # noqa: E402
 from e2e import OUT, PORT, WIN, check, fails, start_fake  # noqa: E402
 from fakegithub import FakeGitHub  # noqa: E402
-from gui import Gui  # noqa: E402
+from gui import Gui, beat, beating  # noqa: E402
 from term import Term  # noqa: E402
 
 if WIN:
@@ -361,7 +361,6 @@ def test_gui_update():
         g.wait(lambda e: e["type"] == "assistant" and "after the restart" in e.get("text", ""), 60)
         again = g.api("slots")["items"][0]["session"]
         check("N24 the conversation goes on in the same session", again == sid, f"{sid} -> {again}")
-        g.api("send", {"slot": other, "text": "[[sleep:60:1]] interrupted"})
         site.publish("99.1.0", newer[b"99.1.0"].replace(b"\nimport ", b"\nimport sys\nif '--version' in sys.argv: sys.exit('this one is broken')\nimport ", 1))
         update("check")
         update("start")
@@ -373,9 +372,17 @@ def test_gui_update():
         update("check")
         run = update("start")["run"]
         until(lambda u: u.get("state") in ("ready", "failed"), 600)
+        g.api("send", {"slot": other, "text": f"[[sh:{beat('restart')}]] interrupted"})
+        ask, end = None, time.time() + 60
+        while ask is None and time.time() < end:
+            ask = next((e for e in g.replay(1, other) if e["type"] == "ask"), None)
+        g.api("answer", {"slot": other, "id": ask["id"], "value": "yes"})
+        while not beating("restart")[0] and time.time() < end:
+            pass
         g.api("send", {"slot": other, "text": "a message for later"})
         update("restart", now=True)
         after = until(lambda u: u.get("run") not in (None, run), 90)
+        check("N26b the command Claude was running stops with the restart", beating("restart") == [False])
         second = g.replay(4, other)
         logs = "".join(e.get("html", "") for e in second if e["type"] == "log")
         check("N26 'Restart now' while Claude works: it says that Claude was interrupted, and the unread message comes back",

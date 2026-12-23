@@ -527,8 +527,10 @@ continue them either way (`--resume`, `-c`, or the history sidebar).
 
 <img src="images/gui-themes.png" width="100%" alt="Six small screenshots of the same permission card, each in another theme: Neon space (deep navy with blue glow), Midnight (flat near-black), Synthwave (purple with pink neon), Aurora (dark teal with green neon), High contrast (black with white borders and yellow accents) and Paper (cream with brown text).">
 
-To stop, choose **⋯ → Quit**, type `/exit`, or press **Ctrl+C** in its terminal. Reloading the page or opening another
-tab does not interrupt anything: the running conversation shows up again right away.
+To stop, choose **⋯ → Quit**, type `/exit`, or press **Ctrl+C** in its terminal. The app closes at once, also while Claude
+is working: the command it is running and its background tasks stop too, and a message Claude hadn't read yet goes back to
+the message box. Reloading the page or opening another tab does not interrupt anything: the running conversation shows up
+again right away.
 
 > **Security.** By default the GUI server only accepts connections from the same computer (see section 16.2 for
 > phones), and every request must carry the random token printed in the terminal (the `?t=…` part of the address). Other web pages you open cannot send
@@ -1438,7 +1440,8 @@ repository, because the checksum comes from the same place. The installers check
 **In the GUI**, the strip at the top of the page (or **⋯ > Check for updates**) does the same with a button. You can keep
 working while it installs. Then choose **Restart now**, or **Restart when Claude is done**: the app starts again on the same
 address, the page reloads by itself, and your open conversations and unsent text come back. If you restart while Claude is
-working, that answer is interrupted; its conversation comes back with your message ready to send again. A new version that
+working, that answer and the command it is running stop; the conversation comes back, and a message Claude hadn't read yet is
+in the message box, ready to send again. A new version that
 doesn't start is not switched to. On Windows, `--update` may ask you to close the app first when library files are in use; it
 says so, and the installed version stays as it was.
 

@@ -223,9 +223,7 @@ class WebUI(UI):
                 self.replay_history(session_id)
 
     def replay_history(self, session_id: str, limit: int = 400) -> None:
-        if get_session_messages is None:
-            return
-        msgs = [m for m in get_session_messages(session_id, directory=str(self.repo))
+        msgs = [m for m in saved_messages(session_id, str(self.repo))
                 if not m.parent_tool_use_id and m.type in ("user", "assistant")]
         until = getattr(self, "view_until", None)
         if until:  # cabang /edit: tampilkan hanya sampai titik fork

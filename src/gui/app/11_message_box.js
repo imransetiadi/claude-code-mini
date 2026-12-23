@@ -1,8 +1,13 @@
 // ---------- kolom chat ----------
 // ---------- drafts: text that isn't sent yet stays with its conversation, also after a reload ----------
 // Kept in this browser only: {conversation id, or "new:<folder>:<slot>" before it has one: {t: text, at: time}}.
+// Two tabs can show the same conversation: a tab only writes what was typed in it, and only takes away what it wrote or
+// read itself. Text typed here is also kept for this tab alone, so it is back after a reload when another tab wrote its own.
 const DRAFT_DAYS = 30, DRAFT_MAX = 40;
 let draftConv = "", draftKey = "", draftTimer = null, draftMem = {};  // draftKey "" = not known yet (page is loading)
+let draftSeen = "", draftMine = false;  // the text this tab last read or wrote (null = unknown); true = it was typed in this tab
+let draftOwn = {};  // {conversation: text typed in this tab}
+try { draftOwn = JSON.parse(sessionStorage.getItem("ccmini.owndrafts") || "{}") || {}; } catch (e) { /* no storage */ }
 const draftKeyNow = () => draftConv || "new:" + (st.repo || "") + ":" + (st.slot || "");
 function draftsRead() {  // read again each time: another tab may have written its own
   try {
@@ -19,20 +24,66 @@ function draftWrite(key, text) {
   draftMem = Object.fromEntries(kept);
   try { localStorage.setItem("ccmini.drafts", JSON.stringify(draftMem)); } catch (e) { /* full or no storage */ }
 }
+const draftStored = (key) => { const d = draftsRead()[key]; return (d && d.t) || ""; };
+const draftText = () => histIdx < 0 && input.value.trim() ? input.value : "";  // a sent message called back with ↑ isn't a draft
+function keepOwn(key, text) {
+  if (text) draftOwn[key] = text; else delete draftOwn[key];
+  try { sessionStorage.setItem("ccmini.owndrafts", JSON.stringify(draftOwn)); } catch (e) { /* full or no storage */ }
+}
 function saveDraft() {
   clearTimeout(draftTimer);
-  if (draftKey) draftWrite(draftKey, histIdx >= 0 ? "" : input.value);  // a sent message called back with ↑ isn't a draft
+  if (!draftKey) return;
+  const text = draftText(), there = draftStored(draftKey);
+  if (text !== draftSeen) { draftMine = !!text; keepOwn(draftKey, text); }
+  else if (!draftMine || there) return;  // nothing new was typed here
+  if (text || there === draftSeen) draftWrite(draftKey, text);
+  draftSeen = text;
 }
 function useDraft(carry) {  // the page now shows another conversation; carry = what is in the box goes along
   const key = draftKeyNow(), old = draftKey;
   if (key === old) return;
   saveDraft();
-  draftKey = key;
-  if (input.value.trim() && (carry || !old)) { if (old) draftWrite(old, ""); saveDraft(); return; }
-  const d = draftsRead()[key];
-  input.value = (d && d.t) || ""; histIdx = -1; autosize(); keyHint();
+  const text = draftText();
+  if (text && (carry || !old)) {
+    if (old) { if (draftStored(old) === text) draftWrite(old, ""); keepOwn(old, ""); }
+    draftKey = key;
+    const mine = draftMine || !old, there = draftStored(key);  // !old: typed while the page was loading, or kept by switchSlot()
+    if (there === text || (there && !mine)) draftSeen = text; else { draftSeen = null; saveDraft(); }
+    draftMine = mine; keepOwn(key, mine ? text : ""); return;
+  }
+  draftKey = key; draftMine = !!draftOwn[key];
+  input.value = draftSeen = draftOwn[key] || draftStored(key); histIdx = -1; autosize(); keyHint();
 }
 window.addEventListener("pagehide", saveDraft);
+// Messages Claude didn't get because the app closed or restarted go back to the message box, in front of what is typed
+// there: in every tab where something is typed (the last one to write is what stays stored), otherwise in one tab. The
+// event is part of the conversation's replay, so every reload brings it again: each tab takes it once.
+let givenBack = [], giveLater = null;
+function giveBack(ev) {
+  if (!draftKey) { givenBack.push(ev); return; }  // the page is still loading: after its draft is in the box (see "ready")
+  saveDraft();
+  if (draftMine) { takeBack(ev); return; }
+  // Nothing is typed here: tabs where something is go first. Tabs see each other's storage a moment later.
+  const slot = st.slot, timer = setTimeout(() => giveLater && giveLater(), 600);
+  giveLater = () => { clearTimeout(timer); giveLater = null; if (draftKey && st.slot === slot) takeBack(ev); };
+}
+function takeBack(ev) {
+  const id = [upd.run, st.slot, ev.seq].join(":");
+  const before = (store) => {  // was it given back already? From now on it was
+    try {
+      const ids = JSON.parse(store().getItem("ccmini.givenback") || "[]");
+      if (ids.includes(id)) return true;
+      store().setItem("ccmini.givenback", JSON.stringify(ids.concat(id).slice(-20)));
+    } catch (e) { /* no storage */ }
+    return false;
+  };
+  const here = before(() => sessionStorage), anywhere = before(() => localStorage);
+  saveDraft();
+  if (here || (anywhere && !draftMine)) return;
+  const typed = draftText() || draftStored(draftKey);
+  input.value = ev.text + (typed ? "\n\n" + typed : ""); histIdx = -1; autosize(); saveDraft();
+}
+window.addEventListener("pagehide", () => { if (giveLater) giveLater(); });
 
 function autosize() {
   clearTimeout(draftTimer); draftTimer = setTimeout(saveDraft, 250);

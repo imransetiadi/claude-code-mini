@@ -102,9 +102,77 @@ def visible_user_text(text: str) -> str:
     return text.strip()
 
 
+@dataclass
+class FollowUp:
+    """A message the user sent while Claude was working. The same fields as SessionMessage of the SDK."""
+    uuid: str
+    message: dict[str, Any]
+    sent_as: str = ""  # the id it had on the page before Claude Code saved it
+    type: str = "user"
+    parent_tool_use_id: str | None = None
+
+
+def follow_up(entry: dict[str, Any]) -> FollowUp | None:
+    """A line of a conversation file -> the follow-up message in it, or None. Claude Code doesn't save a message that
+    Claude read in the middle of its work as a message, but as an attachment "queued_command" (which also carries notices
+    from background tasks and hooks)."""
+    att = entry.get("attachment")
+    if (entry.get("type") != "attachment" or not isinstance(att, dict) or att.get("type") != "queued_command"
+            or att.get("commandMode", "prompt") != "prompt" or att.get("isMeta") or not is_ours(att.get("origin"))
+            or entry.get("isSidechain") or not att.get("prompt")):
+        return None
+    return FollowUp(entry["uuid"], {"role": "user", "content": att["prompt"]}, att.get("source_uuid") or "")
+
+
+def saved_messages(session_id: str, directory: str | None) -> list[Any]:
+    """get_session_messages() of the SDK, plus the messages it leaves out: see follow_up()."""
+    if get_session_messages is None:
+        return []
+    msgs = list(get_session_messages(session_id, directory=directory))
+    file = session_file(session_id)
+    try:
+        raw = file.read_text(encoding="utf-8", errors="replace") if file is not None and msgs else ""
+    except OSError:
+        return msgs
+    if '"queued_command"' not in raw:
+        return msgs
+    entries: dict[str, dict[str, Any]] = {}
+    for line in raw.split("\n"):
+        with contextlib.suppress(ValueError):
+            e = json.loads(line)
+            if isinstance(e, dict) and isinstance(e.get("uuid"), str):
+                entries[e["uuid"]] = e
+    shown = {m.uuid for m in msgs}
+    placed: set[str] = set()
+
+    def before(uuid: str | None) -> list[FollowUp]:  # the follow-ups between this entry and the message above it
+        out = []
+        while uuid and uuid in entries and uuid not in shown and uuid not in placed:
+            placed.add(uuid)
+            m = follow_up(entries[uuid])
+            if m is not None:
+                out.append(m)
+            uuid = entries[uuid].get("parentUuid")
+        return out[::-1]
+
+    full = []
+    for m in msgs:
+        full += before(entries.get(m.uuid, {}).get("parentUuid"))
+        full.append(m)
+    # Claude was stopped before it answered: the last ones have no message below them
+    after, tail = {msgs[-1].uuid}, []
+    for uuid, e in entries.items():
+        if e.get("parentUuid") in after and uuid not in shown:
+            after.add(uuid)
+            m = follow_up(e)
+            if m is not None and uuid not in placed:
+                tail.append(m)
+    return full + tail
+
+
 def conversation_markdown(ui: UI, session_id: str) -> str:
     """Percakapan (dari file sesi Claude Code) sebagai Markdown: pesan user, jawaban Claude, dan tool yang dipakai."""
-    msgs = get_session_messages(session_id, directory=str(ui.repo)) if get_session_messages else []
+    msgs = saved_messages(session_id, str(ui.repo))
     info = find_session(ui.repo, session_id)
     title = (session_title(info) if info else "") or ui.repo.name
     out = [f"# {title}", "",
@@ -209,10 +277,8 @@ def export_conversation(ui: UI, arg: str) -> Path | None:
 
 
 def show_history(session_id: str, repo: Path, n: int = 6) -> None:
-    if get_session_messages is None:
-        return
     try:
-        msgs = get_session_messages(session_id, directory=str(repo))
+        msgs = saved_messages(session_id, str(repo))
     except Exception:
         return
     rows = []

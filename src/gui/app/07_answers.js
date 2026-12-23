@@ -118,7 +118,7 @@ function codePreview(pre, wrap) {
     paint();
   };
   b.onclick = (e) => { e.stopPropagation(); shown = !shown; show(); };
-  wrap.appendChild(b);
+  wrap.appendChild(b); wrap.classList.add("bar");
   if (shown && nearView) { shown = false; wrap._show = () => { if (!frame && !shown) { shown = true; show(); } }; nearView.observe(wrap); }
   paint();
   if (shown) show();

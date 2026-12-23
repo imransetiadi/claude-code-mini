@@ -219,14 +219,18 @@ class GuiUpdate:
         return {"ok": not err, "error": err, **self.snapshot()}
 
 
+def unsent_messages(ui: "WebUI") -> list[str]:
+    """What the user sent while Claude was working and Claude hasn't got yet."""
+    return [*(label for _, label in ui.sent_pending), *ui.prompt.queue]
+
+
 def handoff_row(slot: "GuiSlot") -> dict[str, Any]:
     """What a conversation needs to go on after the restart. Messages that Claude didn't get yet go back to the message
     box; permissions given "until claude-code-mini closes" are asked again."""
     ui = slot.ui
-    unsent = [*(label for _, label in ui.sent_pending), *ui.prompt.queue]
     return {"id": slot.id, "session": ui.session_id or "", "repo": str(ui.repo), "worktree": ui.worktree, "title": ui.slot_title,
             "model": ui.args.model, "alias": ui.args.model_alias, "mode": ui.args.mode, "effort": ui.args.effort, "cost": ui.cost_total + ui.cost_live,
-            "context": list(ui.pending_context), "dirs": list(ui.extra_dirs), "unsent": unsent, "cut": ui.working()}
+            "context": list(ui.pending_context), "dirs": list(ui.extra_dirs), "unsent": unsent_messages(ui), "cut": ui.working()}
 
 
 def restart_args(args: argparse.Namespace, state: dict[str, Any]) -> list[str]:
