@@ -1,14 +1,18 @@
-"""Moving to another computer, with real backups: `make` runs the app on this computer and saves its backup, `restore`
-puts backups (also ones made on another system) back on this one and goes on with the conversations.
+"""Moving to another computer, with real backups: the app is used on this computer and backed up, and that backup and the ones
+in tests/backups (made in the same way on real Windows, macOS and Linux) are restored as on a new computer, where the
+conversations go on.
 
-    python tests/move.py make my.zip
-    python tests/move.py restore my.zip tests/backups/*.zip
+    python tests/move.py                        # everything
+    python tests/move.py make my.zip            # only make a backup
+    python tests/move.py restore my.zip ...     # only restore these
 Same needs and CCMINI_OUT as tests/e2e.py; the real Claude Code engine, a simulated API, nothing outside CCMINI_OUT is touched.
+The files in tests/backups lack the engine's own long texts (its instructions and tools), which a restore leaves out anyway.
 """
 import json
 import shutil
 import subprocess
 import sys
+import time
 import zipfile
 from pathlib import Path
 
@@ -81,8 +85,7 @@ def restore(file):
     print(f"--- {file}: {came}", flush=True)
     old = OUT / "old"
     if old.exists():  # the old computer isn't this one
-        shutil.rmtree(OUT / "gone", ignore_errors=True)
-        old.rename(OUT / "gone")
+        old.rename(OUT / f"gone-{time.time_ns()}")
     home = OUT / "new" / Path(file).stem
     shutil.rmtree(home, ignore_errors=True)
     main = home / "Documents" / NAME
@@ -137,10 +140,16 @@ def restore(file):
 if __name__ == "__main__":
     fake = start_fake()
     try:
-        if sys.argv[1] == "make":
-            make(Path(sys.argv[2]).resolve())
+        what, *files = sys.argv[1:] or ["everything"]
+        if what == "make":
+            make(Path(files[0]).resolve())
+        elif what == "restore":
+            for name in files:
+                restore(name)
         else:
-            for name in sys.argv[2:]:
+            (OUT / "this-computer.zip").unlink(missing_ok=True)
+            make(OUT / "this-computer.zip")
+            for name in (OUT / "this-computer.zip", *sorted((HERE / "backups").glob("*.zip"))):
                 restore(name)
     finally:
         fake.kill()

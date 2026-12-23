@@ -40,7 +40,7 @@ It checks that everything is in place and publishes the release with this sectio
 ### Tests
 
 - Two new suites, on real Windows, macOS and Linux: `tests/update.py` breaks an update in every way we know and checks that the
-  command still answers, `tests/move.py` restores backups from each system on each other.
+  command still answers, `tests/move.py` restores backups made on the other systems and goes on with their conversations.
 - A new suite, `tests/flows.py`, for the parts that no test ran yet: replacing the API key, `--doctor`, `/pr`, and what the app
   does when Claude's process dies, a limit is used up, or a goal isn't reached.
 

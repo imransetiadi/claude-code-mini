@@ -76,6 +76,12 @@ jobs:
         env:
           CCMINI_OUT: ${{ github.workspace }}/test-out/gui
 
+      - name: Moving to another computer (backups from Windows, macOS and Linux)
+        if: ${{ !cancelled() }}
+        run: python tests/move.py
+        env:
+          CCMINI_OUT: ${{ github.workspace }}/test-out/move
+
       - name: Installer (install.sh / install.ps1, interactive + README one-liner)
         if: ${{ !cancelled() }}
         run: python tests/install.py --download
