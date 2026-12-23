@@ -1,6 +1,6 @@
 """Jalankan tes claude-code-mini lewat pytest (opsional; script tesnya sendiri tetap bisa dijalankan langsung).
 
-    pytest tests/                         # unit test (butuh claude-agent-sdk, rich, prompt_toolkit di Python ini)
+    pytest tests/                         # unit test + alur offline (butuh claude-agent-sdk, rich, prompt_toolkit di Python ini)
     CCMINI_PYTEST_ALL=1 pytest tests/     # + tes GUI dan end-to-end (butuh pyte + ptyprocess/pywinpty, lihat e2e.py)
 
 Tiap script dijalankan sebagai proses terpisah; kalau gagal, baris "FAIL ..." dari script-nya ikut ditampilkan."""
@@ -24,6 +24,10 @@ def run_suite(name: str, timeout: int) -> None:
 
 def test_unit() -> None:
     run_suite("unit.py", 900)
+
+
+def test_flows() -> None:
+    run_suite("flows.py", 600)
 
 
 @pytest.mark.skipif(not ALL, reason="set CCMINI_PYTEST_ALL=1 untuk tes GUI")
