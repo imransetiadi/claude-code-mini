@@ -99,7 +99,7 @@ def restore(file):
     check(f"MV3 {came}: every line has a folder of this computer", len(cwds) == 4 and all(Path(c).is_absolute() and (here or str(home) in c) for c in cwds), repr(cwds))
     ones = [c for c in cwds if Path(c).name == "app"]
     check(f"MV4 {came}: two projects with the same name stay two, and the missing folders are named",
-          sorted(Path(c).parent.name for c in ones) == ["client one", "client two"] and "Not here yet" in text and "client one" in text.partition("Not here yet")[2], repr(ones))
+          sorted(Path(c).parent.name for c in ones) == ["client one", "client two"] and "client one" in text.partition("folders that aren't here yet")[2], repr(ones))
     for c in ones:
         if str(OUT) in c:
             project(Path(c))

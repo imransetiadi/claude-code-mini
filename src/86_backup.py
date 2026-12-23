@@ -600,9 +600,9 @@ def waiting_words(r: dict[str, Any]) -> str:
     if not r["waiting"]:
         return ""
     where = ", ".join(tilde(Path(x)) for x in r["waiting"][:10]) + (" …" if len(r["waiting"]) > 10 else "")
-    return T(f"Not here yet: {where}. The conversations of these projects show up once you open claude-code-mini in that folder. "
+    return T(f"Project folders that aren't here yet: {where}. The conversations of these projects show up once you open claude-code-mini in that folder. "
              "Is the project somewhere else? Restore the file again and give its folder",
-             f"Belum ada di sini: {where}. Percakapan proyek ini muncul begitu claude-code-mini dibuka di folder itu. "
+             f"Folder proyek yang belum ada di sini: {where}. Percakapan proyek ini muncul begitu claude-code-mini dibuka di folder itu. "
              "Proyeknya ada di tempat lain? Pulihkan file ini lagi dan isi foldernya")
 
 

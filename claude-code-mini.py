@@ -19481,11 +19481,11 @@ function showBackup(r) {  // what is in the file, and where it goes
     const done = sheet(backupTitle());
     done.appendChild(items(d.lines)); done.lastChild.classList.add("ok");
     if (d.failed.length) { done.appendChild(mk("p", "bk-sub", t("Not restored:", "Tidak dipulihkan:"))); done.appendChild(items(d.failed)); }
-    if (d.waiting) done.appendChild(mk("p", "bk-note", d.waiting + "."));
+    if (d.waiting) done.appendChild(mk("p", "bk-sub", d.waiting + "."));
     done.appendChild(mk("p", "empty-u", t("Open a project to see its conversations in the list on the left. Settings count from the next conversation on.",
       "Buka proyeknya untuk melihat percakapannya di daftar kiri. Setelan berlaku mulai percakapan berikutnya.")));
     const ok = mk("button", "primary", t("Done", "Selesai")); ok.type = "button"; ok.onclick = () => $("sheet").close(); done.appendChild(ok); ok.focus();
-    announce(d.lines.join(". "));
+    announce([...d.lines, ...(d.waiting ? [d.waiting] : [])].join(". "));
   };
 }
 // ---------- command palette (Ctrl+K / ⌘K): actions, commands, conversations, prompts, files, issues, projects ----------
@@ -22992,9 +22992,9 @@ def waiting_words(r: dict[str, Any]) -> str:
     if not r["waiting"]:
         return ""
     where = ", ".join(tilde(Path(x)) for x in r["waiting"][:10]) + (" …" if len(r["waiting"]) > 10 else "")
-    return T(f"Not here yet: {where}. The conversations of these projects show up once you open claude-code-mini in that folder. "
+    return T(f"Project folders that aren't here yet: {where}. The conversations of these projects show up once you open claude-code-mini in that folder. "
              "Is the project somewhere else? Restore the file again and give its folder",
-             f"Belum ada di sini: {where}. Percakapan proyek ini muncul begitu claude-code-mini dibuka di folder itu. "
+             f"Folder proyek yang belum ada di sini: {where}. Percakapan proyek ini muncul begitu claude-code-mini dibuka di folder itu. "
              "Proyeknya ada di tempat lain? Pulihkan file ini lagi dan isi foldernya")
 
 
