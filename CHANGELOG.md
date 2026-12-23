@@ -13,6 +13,10 @@ It checks that everything is in place and publishes the release with this sectio
 
 ### Changed
 
+- **Claude makes its plan by itself.** For a task with three or more parts, the plan above the message box (in the terminal:
+  the `● Plan(…)` lines) now appears without asking for it, and its items are ticked off one by one. Until now you had to ask:
+  in a test with three such tasks, Opus 5.6 and Sonnet 5.6 never made one. Questions and small changes stay without a plan,
+  and so does `-p`. Conversations you started before this version go on as they were.
 - **Long conversations are fast in the GUI, above all on a phone.** Measured with a conversation of 150 questions on a phone
   profile (a processor four times slower): it can be read less than 2 seconds after opening instead of 14. Scrolling ran at 8
   to 15 pictures per second and an answer coming in at about 8; both are now at about 60. A key you press shows after 20 ms

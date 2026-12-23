@@ -11033,7 +11033,7 @@ def build_options(ui: UI, resume_id: str | None = None, continue_last: bool = Fa
         cwd=str(ui.repo),
         max_buffer_size=a.buffer_mb * 1024 * 1024,
         model=a.model,
-        system_prompt={"type": "preset", "preset": "claude_code"},
+        system_prompt=plan_system_prompt(a),
         setting_sources=setting_sources(a),  # CLAUDE.md & .claude/settings*.json repo (+ ~/.claude: --user-settings)
         allowed_tools=AUTO_TOOLS,
         disallowed_tools=BLOCKED_TOOLS,
@@ -13583,11 +13583,32 @@ PLAN_ENV = {"CLAUDE_CODE_ENABLE_TODO_TOOLS": "1"}
 PLAN_TOOLS = {"TodoWrite", "TaskCreate", "TaskUpdate", "TaskGet", "TaskList"}
 PLAN_STATUS = {"pending", "in_progress", "completed"}
 PLAN_LINE = re.compile(r"^#(\S+) \[(\w+)\] (.+?)(?: \[blocked by .*\])?$", re.M)
+# Having the tools isn't enough: current models hardly ever make a plan unless the user asks for one. This is added to
+# the engine's own system prompt.
+PLAN_PROMPT = """# Task list
+This app shows your task list (TaskCreate, TaskUpdate) to the user while you work, so they can see what is done and what is \
+still to come. Keep one without being asked when a request has three or more separate pieces of work, numbered or not: for \
+example several features, or a fix plus tests plus documentation. Create all items, one per piece, before you change the \
+first file. Then work through them one by one, not several in one command: set an item to in_progress when you start it and \
+to completed as soon as it is done. Send these updates along with the tool calls of the work itself, so the list takes no \
+extra time. Write the items in the user's language, a few words each.
+Don't make a list for anything smaller: a question, an explanation, running something, or one fix or change, also when it \
+touches several files or you test it afterwards.
+The list doesn't replace your answer: after the last update, end with the complete summary you would give without a list, \
+and don't mention the list in it."""
 
 
 def plan_env() -> dict[str, str]:
     """Environment for the engine: the plan tools on, unless the user's own environment says otherwise."""
     return {k: os.environ.get(k) or v for k, v in PLAN_ENV.items()}
+
+
+def plan_system_prompt(a: Any) -> dict[str, str]:
+    """The engine's own system prompt, plus when to make a plan. Not for -p, where nobody watches the plan and it would
+    only cost extra, and not when the plan tools are switched off."""
+    prompt = {"type": "preset", "preset": "claude_code"}
+    off = plan_env()["CLAUDE_CODE_ENABLE_TODO_TOOLS"].strip().lower() in ("0", "false", "no", "off")
+    return prompt if off or getattr(a, "print", None) else {**prompt, "append": PLAN_PROMPT}
 
 
 def plan_find(ui: Any, task_id: Any) -> dict[str, Any] | None:

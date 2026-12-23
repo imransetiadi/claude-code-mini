@@ -559,6 +559,7 @@ def test_flow(g):
     g.wait(is_type("assistant", html="effort dari gui"), 90, m)
     g.turn_done(m)
     efforts = [json.loads(x).get("effort") for x in log.read_text(encoding="utf-8").splitlines()[start:] if '"effort"' in x]
+    check("G21b the GUI tells Claude when to make a plan", e2e.told_to_plan("effort dari gui") == {True}, repr(e2e.told_to_plan("effort dari gui")))
     bad = g.api("effort", {"effort": "turbo"})
     check("G21 pilih effort dari GUI: status + permintaan ke API memakai effort itu, nilai asing ditolak",
           r.get("ok") and st and efforts and set(efforts) == {"high"} and not bad.get("ok"), repr([r, efforts, bad]))
