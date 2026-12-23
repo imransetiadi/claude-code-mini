@@ -1524,7 +1524,7 @@ def run_pip(venv: Path, *args: str) -> str:
     said = "".join(tail)
     if disk_full(said):
         return no_space()
-    if re.search(r"connection|timed? ?out|getaddrinfo|name resolution|proxy|ssl|incomplete|hash", said, re.I):
+    if re.search(r"connection|timed? ?out|getaddrinfo|name resolution|proxy|ssl|incomplete|hash|wheel .*is invalid|not a zip file", said, re.I):
         return T("the libraries couldn't be downloaded: no connection to pypi.org, or it was cut off",
                  "library tidak bisa diunduh: tidak tersambung ke pypi.org, atau koneksinya terputus")
     return T("pip couldn't install the libraries (its message is above)", "pip tidak bisa memasang library (pesannya di atas)")
