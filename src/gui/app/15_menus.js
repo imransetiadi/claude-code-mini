@@ -155,7 +155,7 @@ function staticLabels() {  // semua teks yang tidak datang dari server, dalam ba
 }
 function relabel() {  // bahasa berganti tanpa reload: teks statis + bagian yang digambar JS
   staticLabels();
-  const empty = chat.querySelector(".empty");
+  const empty = startPage();
   if (empty) empty.replaceWith(emptyState());
   loadSessions(); renderRunning(); renderChips(); keyHint();
   showUpdate(st.update);

@@ -85,7 +85,7 @@ def search_sessions(repo: Path, query: str, everywhere: bool = False, limit: int
         if not all(t in whole for t in terms):
             continue
         matching = [(role, t) for role, t in texts if any(x in t.lower() for x in terms)]
-        role, text = matching[0] if matching else ("title", title)
+        role, text = max(matching, key=lambda m: sum(x in m[1].lower() for x in terms), default=("title", title))  # most of the words, then the first
         hits.append({"id": s.session_id, "title": clip(title, 120), "when": ago(s.last_modified),
                      "ts": epoch_seconds(s.last_modified), "cwd": cwd, "here": Path(cwd) == repo or not everywhere,
                      "role": role, "snippet": snippet(text, terms), "count": len(matching)})

@@ -927,6 +927,10 @@ run(_fill())
 check("Z25 riwayat event GUI dibatasi menurut ukuran: yang lama dibuang, yang baru tetap, jumlah yang dipangkas tercatat",
       hub.log_bytes <= 10_000 and hub.trimmed > 0 and hub.log[-1]["html"].endswith("49") and len(hub.log) + hub.trimmed == 50,
       repr((hub.log_bytes, hub.trimmed, len(hub.log))))
+first = hub.log[0]["seq"]
+check("Z25b a page that connects again gets only what it missed; when part of that was dropped, or it can't be known: everything anew",
+      [e["seq"] for e in hub.missed(48) or []] == [49, 50] and hub.missed(50) == [] and hub.missed(first - 1) == list(hub.log)
+      and hub.missed(first - 2) is None and hub.missed(None) is None and hub.missed(51) is None, repr((first, hub.trimmed_to, hub.seq)))
 if not ng.WINDOWS:  # Stop saat proses cucu (yang lolos dari kill) masih memegang pipe output
     import threading as _th
     ui = mkui()
@@ -1463,6 +1467,10 @@ hits = ng.search_sessions(_repo, "LOGIN timeout")
 check("S1 /search menemukan percakapan dari isinya (semua kata, huruf besar/kecil diabaikan), hanya di folder ini",
       [h["id"] for h in hits] == ["aaaaaaaa-1"] and hits[0]["role"] == "user" and "Timeout" in hits[0]["snippet"]
       and hits[0]["count"] == 1, repr(hits))
+_convs["aaaaaaaa-1"][2].insert(0, _sm("user", "the login page first"))
+check("S1b the line shown is the message with most of the words, not the first one with any of them",
+      "Timeout" in ng.search_sessions(_repo, "login timeout")[0]["snippet"])
+del _convs["aaaaaaaa-1"][2][0]
 check("S2 obrolan internal mesin tidak ikut dicari; kata yang hanya ada di jawaban Claude tetap ketemu",
       ng.search_sessions(_repo, "rahasia") == [] and ng.search_sessions(_repo, "auth.py")[0]["role"] == "assistant")
 hits = ng.search_sessions(_repo, "login", everywhere=True)

@@ -5,30 +5,62 @@ let stuck = true, readerActs = -Infinity, readerScrolls = -Infinity, grew = 0, l
 const atBottom = () => main.scrollHeight - main.scrollTop - main.clientHeight < 160;
 function nearBottom() { return stuck; }
 function jump() { const sb = main.style.scrollBehavior; main.style.scrollBehavior = "auto"; main.scrollTop = main.scrollHeight; main.style.scrollBehavior = sb; }
-function toBottom(stick) { if (!stick) { $("tobottom").hidden = false; $("tobottom").classList.add("new"); } }
+function toBottom(stick) { if (!stick && !into) { $("tobottom").hidden = false; $("tobottom").classList.add("new"); } }
 if (window.ResizeObserver) {
   const ro = new ResizeObserver(() => {
     grew = performance.now();
     if (performance.now() - readerActs < 400) { stuck = atBottom(); return; }  // the reader opened something: leave the view where it is
     const field = document.activeElement;  // on a phone: what is being typed into a card stays in view when the keyboard opens
     if (touch() && chat.contains(field) && field.matches("input, textarea")) { field.scrollIntoView({ block: "center", behavior: "instant" }); return; }
-    if (stuck && !chat.querySelector(":scope > .empty")) jump();
+    if (stuck && !startPage()) jump();
   });
   ro.observe(chat); ro.observe(main);
   chat.addEventListener("click", ev => {  // answering a card is not opening something: what comes next must be followed
     if (!ev.target.closest(".ask")) readerActs = performance.now();
   }, true);
 }
-const KEEP = 40;  // the newest elements always have their real height, so "to the bottom" lands exactly
-function place(node) {  // append to the chat; elements far above are skipped by the browser until they come near (.far in the CSS)
-  chat.appendChild(node);
-  const old = chat.children[chat.children.length - KEEP - 1];
-  if (old) old.classList.add("far");
+// In a conversation of hundreds of messages a search through the whole page for each new event is what takes the time. So
+// what is at a known place is looked up there: the start page is the first element, the answer being written the last.
+const startPage = () => { const e = chat.firstElementChild; return e && e.classList.contains("empty") ? e : null; };
+const lastNode = () => {
+  if (into) return into.lastElementChild;
+  let e = chat.lastElementChild;
+  if (e && !e.children.length && e.previousElementSibling) e = e.previousElementSibling;  // a new part whose only element, a draft, is gone again
+  return e && e.classList.contains("part") ? e.lastElementChild : e;
+};
+const draftReply = () => { const e = lastNode(); return e && e.classList.contains("draft") ? e : null; };
+const asked = [];  // your messages on the page, in order (.user)
+let retries = [];  // the retry buttons and rows: they go away with the next message
+let lastDone = null;  // the newest "Done" line
+function clearChat() { waiting.forEach(p => { p._events = null; }); waiting = []; chat.textContent = ""; asked.length = 0; retries = []; lastDone = null; }
+// The messages are kept in parts of PART_SIZE elements (div.part). The browser skips a part that is far from the screen as a
+// whole (.far in the CSS), so scrolling and typing take the same time after ten messages and after a thousand. The two
+// newest parts are never skipped: they have their real height, so "to the bottom" lands exactly.
+const PART_SIZE = 30;
+// A part above the view gets another height when the browser draws it after all. Safari then doesn't keep the text you are
+// reading in its place (overflow-anchor), so the page does it there.
+const heights = window.ResizeObserver && !(window.CSS && window.CSS.supports("overflow-anchor", "auto")) ? new ResizeObserver(list => list.forEach(({ target: p }) => {
+  const was = p._height, now = p._height = p.offsetHeight;
+  if (was == null || was === now || stuck || !p.isConnected || topOf(p) + was > main.scrollTop + 1) return;
+  main.style.scrollBehavior = "auto"; main.scrollTop += now - was; main.style.scrollBehavior = ""; lastTop = main.scrollTop;
+})) : null;
+function keepView(part) { if (heights) heights.observe(part); }
+function place(node) {
+  let part = into || chat.lastElementChild;
+  if (!into && (!part || !part.matches(".part:not(.far)") || part.children.length >= PART_SIZE)) {
+    const old = part && part.previousElementSibling;
+    if (old && old.classList.contains("part")) old.classList.add("far");
+    part = mk("div", "part"); part._n = chat.children.length;
+    chat.appendChild(part); keepView(part);
+  }
+  if (replaying) node.classList.add("still");
+  node._seq = drawing;  // the event it was drawn for (readingSpot)
+  part.appendChild(node);
 }
 function add(node, isLog) {
   const stick = nearBottom();
   sealSteps();
-  const empty = chat.querySelector(".empty");
+  const empty = startPage();
   if (empty) empty.remove();
   place(node);
   lastLog = isLog ? node : null;
@@ -126,9 +158,9 @@ function startChanges(ch) {
   acts.append(see, save); box.appendChild(acts);
   return box;
 }
-function redrawStart() { const e = chat.querySelector(".empty"); if (e) e.replaceWith(emptyState()); }
+function redrawStart() { const e = startPage(); if (e) e.replaceWith(emptyState()); }
 async function loadStart() {
-  if (!chat.querySelector(".empty")) return;
+  if (!startPage()) return;
   const slot = st.slot, r = await post("start");
   if (!r.ok || slot !== st.slot) return;
   startFacts = r; redrawStart();
