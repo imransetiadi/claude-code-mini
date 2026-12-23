@@ -533,11 +533,14 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
       stop() { /* it ends by itself */ }
     };
   });
+  // Chrome usually, but not always, reports a size while the page loads: the page must not need that to notice the keyboard (B25)
+  await phone.addInitScript(() => window.visualViewport.addEventListener("resize", (e) => { if (!window.pageIsOpen) e.stopImmediatePropagation(); }));
   page = await phone.newPage();
   page.on("pageerror", (e) => errors.push("phone: " + e));
   app.port = String(line.port);
   await page.goto(app.href);
   await page.locator("#conn", { hasText: "connected" }).waitFor({ timeout: 30000 });
+  await page.evaluate(() => { window.pageIsOpen = true; });
   const inView = (field) => field.evaluate((e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; });
   const still = async () => {  // until the conversation has stopped moving
     for (let was = -1, now = 0; was !== now;) { was = now; await page.waitForTimeout(250); now = await page.evaluate(() => document.getElementById("main").scrollTop); }

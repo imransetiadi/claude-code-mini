@@ -114,6 +114,7 @@ function fitKeyboard() {
 if (window.visualViewport) {
   window.visualViewport.addEventListener("resize", fitKeyboard);
   window.visualViewport.addEventListener("scroll", fitKeyboard);
+  fitKeyboard();  // how high the page is without the keyboard: the first event may only come when it is open already
 }
 
 function guard(cmd) {
