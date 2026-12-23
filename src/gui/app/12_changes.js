@@ -139,8 +139,8 @@ H.changes = (ev) => {  // kartu "N file berubah" di bawah jawaban giliran itu
   const b = mk("button", null, t("View changes", "Lihat perubahan")); b.onclick = () => setChanges(true, "turn"); card.appendChild(b);
   const c = mk("button", null, "Commit"); c.title = t("Commit all changes (/commit)", "Commit semua perubahan (/commit)"); c.onclick = () => sendCmd("/commit"); card.appendChild(c);
   // it arrives a moment after the turn: when the next message is already there, the card still goes under its own turn
-  const done = [...chat.querySelectorAll(":scope > .donestat")].pop(), later = chat.querySelectorAll(":scope > .user");
-  if (done && later.length && done.compareDocumentPosition(later[later.length - 1]) & Node.DOCUMENT_POSITION_FOLLOWING) done.after(card);
+  const next = asked[asked.length - 1];
+  if (lastDone && next && lastDone.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING) lastDone.after(card);
   else add(card);
   if (!replaying && chgOpen()) loadChanges();
 };

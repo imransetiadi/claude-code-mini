@@ -48,6 +48,7 @@ function copyCmd(text) {  // "/copy" / "/copy N" diketik di kolom pesan: disalin
   if (!m) return false;
   let what = t("Claude's last answer", "Jawaban terakhir Claude"), val = answers[answers.length - 1];
   if (m[1]) {
+    fillAll();
     const pre = /^\d+$/.test(m[1]) ? chat.querySelector('pre[data-copy="' + m[1] + '"]') : null;
     what = t("Code block ", "Blok kode ") + m[1]; val = pre ? codeText(pre) : undefined;
   }

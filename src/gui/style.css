@@ -192,14 +192,19 @@ main { flex: 1; overflow-y: auto; position: relative; scroll-behavior: smooth; }
 #qtext:focus-visible { outline-offset: -2px; }
 #qcount { flex: none; font: 400 12px/16px var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; padding: 0 4px; }
 #qnav .iconbtn svg { width: 16px; height: 16px; } #qnav.one :is(#qcount, #qnext) { display: none; }
-.user.found { animation: found 1.2s var(--ease); }
+#chat .part > .user.found { animation: found 1.2s var(--ease); }
 @keyframes found { 30% { box-shadow: 0 0 0 3px var(--accent-line); } }
 #chat { max-width: 960px; margin: 0 auto; padding: 24px 16px 32px; display: flex; flex-direction: column; gap: 12px;
   transition: opacity var(--t-ui); }
-#chat > * { animation: rise var(--t-move) both; }
+/* "backwards", not "both": an animation that holds its last frame stays with every message for good, and in a long
+   conversation each of them costs time whenever the page moves. What is drawn again (.still) doesn't move at all. */
+#chat > .empty, .part > * { animation: rise var(--t-move) backwards; }
+.part > .still, .far > * { animation: none; }
 /* long conversations: messages far from the screen are not laid out or painted until they come near it. The last ones
    always are, so jumping to the newest message lands exactly; the clip margin leaves room for glows and tooltips. */
-#chat > .far { content-visibility: auto; contain-intrinsic-size: auto 240px; overflow-clip-margin: 40px; }
+.part { display: flex; flex-direction: column; gap: 12px; min-width: 0; contain-intrinsic-size: auto 5000px; }  /* a guess, until it has been drawn once */
+.part.far { content-visibility: auto; overflow-clip-margin: 40px; }
+.part.wait { content-visibility: hidden; }  /* not drawn yet (09_replay.js) */
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 /* pindah percakapan: lembar lama meredup, lembar baru masuk dengan halus */
 #chat.switching { opacity: .4; pointer-events: none; }
@@ -487,6 +492,7 @@ body.chg-open .chg-inner { animation: slideleft var(--t-move) both; }
 .tool.show[data-kind="think"] .what { visibility: hidden; }  /* its whole text is open right below */
 .tool .think { white-space: pre-wrap; overflow-wrap: anywhere; font: 400 14px/20px var(--sans); color: var(--muted); max-width: 72ch; max-height: 480px; overflow: auto; }
 pre.log { padding: 0 2px; color: var(--muted); }
+.outwrap { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .morerows { align-self: flex-start; font: 500 12px/16px var(--sans); padding: 4px 8px; color: var(--accent); border-color: transparent; background: none; }
 .cutrows { font: 400 12px/16px var(--sans); color: var(--faint); padding: 4px 12px; }
 /* a change, drawn the same way under a step, in a permission and in the Changes panel */

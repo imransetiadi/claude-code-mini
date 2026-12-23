@@ -20,32 +20,19 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import e2e  # noqa: E402
 from e2e import APP_HOME, OUT, REPO, check, make_repo, start_fake  # noqa: E402
-from gui import Gui  # noqa: E402
+from gui import Gui, long_turns, save_conversation  # noqa: E402
 
 CODE = "def total(prices):\n    result = sum(prices)  # no tax yet\n    return result\n"  # total.py, which the plan below changes
 OLD = 70  # more than the history shows at once (60)
+LONG = 120  # questions of the long conversation
 
 
 def old_conversations() -> list[tuple[str, str]]:
     """OLD conversations of REPO as Claude Code saves them, one hour apart: [(id, title)], newest first."""
-    folder = APP_HOME / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(REPO.resolve()))
-    folder.mkdir(parents=True, exist_ok=True)
     out = []
     for i in range(OLD):
-        sid, title, when = str(uuid.uuid4()), f"Old conversation number {i + 1:02d}", time.time() - 3600 * (i + 30)
-        stamp = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(when))
-        base = {"isSidechain": False, "userType": "external", "cwd": str(REPO.resolve()), "sessionId": sid, "version": "2.0.0"}
-        ask, answer = str(uuid.uuid4()), str(uuid.uuid4())
-        rows = [{**base, "parentUuid": None, "type": "user", "uuid": ask, "timestamp": stamp,
-                 "message": {"role": "user", "content": title}},
-                {**base, "parentUuid": ask, "type": "assistant", "uuid": answer, "timestamp": stamp,
-                 "message": {"id": f"msg_{i}", "type": "message", "role": "assistant", "model": "claude-haiku-5-5",
-                             "content": [{"type": "text", "text": f"Answer {i + 1}"}], "stop_reason": "end_turn",
-                             "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1}}}]
-        file = folder / f"{sid}.jsonl"
-        file.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
-        os.utime(file, (when, when))
-        out.append((sid, title))
+        title = f"Old conversation number {i + 1:02d}"
+        out.append((save_conversation([[("user", title), ("assistant", [{"type": "text", "text": f"Answer {i + 1}"}])]], time.time() - 3600 * (i + 30)), title))
     return out
 
 
@@ -90,6 +77,7 @@ def main() -> None:
     subprocess.run([*git, "add", "-A"], cwd=REPO, capture_output=True)
     subprocess.run([*git, "commit", "-qm", "start"], cwd=REPO, capture_output=True)
     old = old_conversations()
+    save_conversation(long_turns(LONG), time.time() - 3600 * 24 * 60)
     lib = Path.home() / ".local" / "share" / "claude-code-mini" / "lib"  # what --setup downloaded: this test needs no internet
     if lib.is_dir():
         shutil.copytree(lib, APP_HOME / ".local" / "share" / "claude-code-mini" / "lib", dirs_exist_ok=True)
@@ -99,7 +87,7 @@ def main() -> None:
         g.api("mode", {"mode": "default"})  # every change asks first
         g.api("pin", {"id": old[-2][0], "on": True})
         facts = {"old": OLD, "pinnedTitle": old[-2][1], "oldestTitle": old[-1][1], "file": str(REPO / "halo.py"),
-                 "backup": str(other_backup()), "home": str(APP_HOME)}
+                 "backup": str(other_backup()), "home": str(APP_HOME), "long": LONG}
         r = subprocess.run(["node", str(HERE / "browser.js"), f"http://127.0.0.1:{g.port}/?t={g.token}", str(OUT), json.dumps(facts)],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
         text = r.stdout.decode("utf-8", "replace")

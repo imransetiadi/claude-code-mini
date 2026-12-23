@@ -9,6 +9,26 @@ To release: bump `VERSION` in `src/00_bootstrap.py`, add a section here, run `py
 **Run workflow** at [Actions > release](https://github.com/imransetiadi/claude-code-mini/actions/workflows/release.yml).
 It checks that everything is in place and publishes the release with this section as its notes.
 
+## [Unreleased]
+
+### Changed
+
+- **Long conversations are fast in the GUI, above all on a phone.** Measured with a conversation of 150 questions on a phone
+  profile (a processor four times slower): it can be read 1.5 seconds after opening instead of 13.7, scrolling and Claude's
+  answer coming in run at about 60 pictures per second instead of 8, and a key you press shows after 20 ms instead of 60. The newest
+  messages are drawn first; the ones above follow when the page has time, or as soon as you scroll or jump there.
+- **A phone that connects again gets only what it missed.** Before, the whole conversation was downloaded and drawn again
+  every time the screen had been off (6 MB and 12 seconds in the same test). Now it takes under half a second, and the page
+  stays where you were reading. What goes to other devices is also sent compressed, about half as much.
+
+### Fixed
+
+- **A long conversation opened from the history is there in full.** The GUI left out everything but the last 400 messages
+  without saying so: of a conversation with 400 questions and their steps only 19 were shown.
+- **Alt+Up and Alt+Down stop exactly at the question** in long conversations with pictures. They could miss it by half a
+  screen, or skip one.
+- **A search in the history shows the message that has the most of your words**, not the first one that has any of them.
+
 ## [1.8.2] - 2026-12-23
 
 Fixes from using the app for real work on Windows: closing it, restarting it after an update, and coming back to a

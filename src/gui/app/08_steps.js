@@ -48,20 +48,21 @@ function stepsSentence(cards) {  // "Read 3 files, edited 2 files, ran 1 command
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 function stepsGroup() {
-  if (steps && steps.el === chat.lastElementChild) return steps;
+  if (steps && steps.el === lastNode()) return steps;
   sealSteps();
   const el = mk("div", "steps live"), head = mk("button", "steps-head"), body = mk("div", "steps-body");
   head.type = "button"; head.innerHTML = ICON_CARET; head.append(mk("span", "steps-sum"), mk("span", "steps-bad"));
   const g = steps = { el, head, body, cards: [] };
   head.onclick = () => { el.classList.toggle("open"); el.dataset.user = "1"; stepsSummary(g); };
   el.append(head, body);
-  const stick = nearBottom(), empty = chat.querySelector(".empty");
+  const stick = nearBottom(), empty = startPage();
   if (empty) empty.remove();
   place(el); lastLog = null;
   toBottom(stick);
   return g;
 }
 function stepsSummary(g) {
+  if (bulk && g === steps) return;  // more steps follow: once is enough, when the group is complete
   const live = g.el.classList.contains("live"), open = g.el.classList.contains("open"), n = g.cards.length;
   const early = live ? g.cards.slice(0, -LIVE_ROWS) : [];
   g.cards.forEach((c, i) => c.classList.toggle("early", i < early.length && !c.classList.contains("run")));
@@ -82,7 +83,7 @@ function sealSteps() {  // something else came after the group: fold it (what fa
   if (!g) return;
   steps = null;
   g.el.classList.remove("live");
-  if (!g.el.dataset.user) g.cards.forEach(c => { if (!c.dataset.user) stepShow(c, false); });
+  if (!g.el.dataset.user) g.cards.forEach(c => { if (!c.dataset.user) { stepShow(c, false); stepForget(c); } });
   stepsSummary(g);
 }
 function groupOf(card) {  // a result can come after its group was folded
@@ -95,12 +96,16 @@ function addTool(card) {
   g.body.appendChild(card); g.cards.push(card); stepsSummary(g);
   toBottom(stick);
 }
+// The details of a step (a diff, the whole output) are drawn when it is opened, not before: a long conversation has
+// thousands of steps, and nearly all of them stay closed.
 function stepShow(card, on) {
-  const line = card.querySelector(".line"), more = card.querySelector(".more");
-  if (!more.children.length) on = false;
+  const line = card.querySelector(".line"), more = card.querySelector(".more"), parts = card._more || [];
+  if (!parts.length) on = false;
+  if (on) while (more.children.length < parts.length) more.appendChild(parts[more.children.length]());
   card.classList.toggle("show", on);
-  if (more.children.length) line.setAttribute("aria-expanded", on ? "true" : "false");
+  if (parts.length) line.setAttribute("aria-expanded", on ? "true" : "false");
 }
+function stepForget(card) { card.querySelector(".more").textContent = ""; }  // a folded step: its details are drawn again when it is opened
 function stepRow(tool, what, opts) {  // -> div.tool; opts: name, nested, kind
   const card = mk("div", "tool run" + (opts.nested ? " nested" : "")), head = mk("div", "head"), line = mk("button", "line");
   const kind = opts.kind || STEP_KIND[tool] || "other";
@@ -115,8 +120,9 @@ function stepRow(tool, what, opts) {  // -> div.tool; opts: name, nested, kind
   line.onclick = () => { card.dataset.user = "1"; if (card._open) card._open(); else stepShow(card, !card.classList.contains("show")); };
   return card;
 }
-function stepMore(card, node) {  // something to open: the line becomes a button that does something
-  card.querySelector(".more").appendChild(node);
+function stepMore(card, draw) {  // something to open: the line becomes a button that does something. draw() -> one element
+  (card._more = card._more || []).push(draw);
+  if (card.classList.contains("show")) card.querySelector(".more").appendChild(draw());
   const line = card.querySelector(".line"); line.disabled = false;
   if (!line.hasAttribute("aria-expanded")) line.setAttribute("aria-expanded", "false");
 }
@@ -163,27 +169,35 @@ function toolRow(ev) {  // event "tool" -> its line
   if (ev.path) card.dataset.path = ev.path;
   if (shell) {
     card.dataset.desc = ev.desc || "";
-    if (ev.desc) stepMore(card, mk("p", "desc", ev.desc));
+    if (ev.desc) stepMore(card, () => mk("p", "desc", ev.desc));
     if (ev.copy) {
       if (ev.copy.length > 72 || ev.copy.includes("\n")) {  // a short one is already on the line itself
-        const cmd = mk("pre", "cmd"); cmd.appendChild(mk("code", "language-sh", ev.copy)); hlBlock(cmd);
-        stepMore(card, cmd);
+        stepMore(card, () => { const cmd = mk("pre", "cmd"); cmd.appendChild(mk("code", "language-sh", ev.copy)); hlBlock(cmd); return cmd; });
       }
       card.querySelector(".head").appendChild(copyBtn(t("Copy command", "Salin command"), () => ev.copy));
     }
   }
   if (ev.add || ev.del) card.querySelector(".note").replaceWith(sumEl(ev.add, ev.del));
   if (ev.diff && ev.diff.rows.length) {
-    stepMore(card, diffView(ev.path || "", ev.diff));
+    stepMore(card, () => diffView(ev.path || "", ev.diff));
     if (!replaying) stepShow(card, true);  // an edit is what you want to see as it happens; it folds with its group
   } else if (ev.detail && !shell && !ev.diff && ev.add == null) {
-    const pre = mk("pre", "detail"); pre.innerHTML = ev.detail; stepMore(card, pre);
+    stepMore(card, () => { const pre = mk("pre", "detail"); pre.innerHTML = ev.detail; return pre; });
   }
   if (tool === "Read" && ev.path) {
     const line = card.querySelector(".line"); line.disabled = false; line.title = t("Open this file", "Buka file ini");
     card._open = () => openFile(ev.path);
   }
   return card;
+}
+function outView(text, error) {
+  const lines = text.split("\n"), long = error && lines.length > 14;
+  const out = mk("pre", "out" + (error ? " err" : ""), long ? "…\n" + lines.slice(-12).join("\n") : text);
+  if (!long) return out;
+  const box = mk("div", "outwrap"), all = mk("button", "morerows", t("Show the full output", "Tampilkan output lengkap")); all.type = "button";
+  all.onclick = () => { out.textContent = text; all.remove(); };
+  box.append(all, out);
+  return box;
 }
 function toolResult(card, ev) {
   const quiet = card.dataset.kind === "read" || card.dataset.kind === "edit" || card.dataset.kind === "write";
@@ -192,15 +206,8 @@ function toolResult(card, ev) {
   stepDone(card, denied ? { error: true, note: t("not allowed", "tidak diizinkan") } : ev);
   if (denied) card.querySelector(".verb").textContent = stepVerb(card.dataset.tool, true) || card.dataset.name;  // it was never run
   else if (ev.error || (!quiet && text)) {
-    const lines = text.split("\n"), long = ev.error && lines.length > 14;
-    const out = mk("pre", "out" + (ev.error ? " err" : ""), long ? "…\n" + lines.slice(-12).join("\n") : text);
-    if (long) {
-      const all = mk("button", "morerows", t("Show the full output", "Tampilkan output lengkap")); all.type = "button";
-      all.onclick = () => { out.textContent = text; all.remove(); };
-      stepMore(card, all);
-    }
     if (ev.error) card._open = null;
-    stepMore(card, out);
+    stepMore(card, () => outView(text, ev.error));
   }
   const g = groupOf(card);
   if (ev.error && !denied && !replaying && g && g.el.classList.contains("live")) stepShow(card, true);
@@ -235,7 +242,7 @@ function askBody(ev) {  // what the permission is about: the command, or the cha
   return box;
 }
 function nowDoing() {  // for the line above the message box: the step that is running, in words
-  const row = [...tools.values()].reverse().find(c => c.classList.contains("run") && c.isConnected);
+  const row = [...tools.values()].reverse().find(c => c.classList.contains("run") && c.isConnected && !c.closest(".far"));
   if (row) return row.querySelector(".verb").textContent + " " + (row.dataset.desc || row.querySelector(".what").textContent);
-  return chat.querySelector(".reply.draft") ? t("Writing the answer", "Menulis jawaban") : t("Thinking", "Berpikir");
+  return draftReply() ? t("Writing the answer", "Menulis jawaban") : t("Thinking", "Berpikir");
 }
