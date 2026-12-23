@@ -42,6 +42,8 @@ It checks that everything is in place and publishes the release with this sectio
   without saying so: of a conversation with 400 questions and their steps only 19 were shown.
 - **Alt+Up and Alt+Down stop exactly at the question** in long conversations with pictures. They could miss it by half a
   screen, or skip one.
+- **A phone that wakes up connects again within seconds, also when the browser kept old connections.** Such a connection is dead
+  without the browser knowing, and when the page got one of those, new answers took 25 seconds or longer to appear.
 - **A search in the history shows the message that has the most of your words**, not the first one that has any of them.
 - **`/pr` works when an earlier pull request had the same title.** The branch from last time was still there, so it stopped with
   "Couldn't create branch". The new branch now gets a number (`ccm/update-readme-2`).

@@ -598,9 +598,13 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
     same(small, [], "fields with small letters");
   });
   await check("B30 phone: after the screen was off, what Claude wrote in the meantime appears, and unsent text stays", async () => {
+    // connections that the browser keeps for its next requests die too, and it doesn't know: the page may get one of them again
+    const token = new URL(url).searchParams.get("t");
+    await page.evaluate((key) => Promise.all([1, 2, 3, 4, 5].map(() => fetch("/api/slots", { method: "POST", body: "{}",
+      headers: { "Content-Type": "application/json", "X-CCMini-Token": key } }).then((x) => x.text()))), token);
     line.sleep();
     const r = await fetch("http://127.0.0.1:" + new URL(url).port + "/api/send", { method: "POST", body: JSON.stringify({ text: "[[say:written while asleep]]" }),
-      headers: { "Content-Type": "application/json", "X-CCMini-Token": new URL(url).searchParams.get("t") } });
+      headers: { "Content-Type": "application/json", "X-CCMini-Token": token } });
     same(r.status, 200, "sent from somewhere else");
     await page.waitForTimeout(1500);
     line.wake();
