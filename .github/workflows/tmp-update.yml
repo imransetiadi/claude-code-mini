@@ -3,9 +3,9 @@ name: tmp-update
 on:
   push:
     branches: ["claude/project-thread-sr3euz"]
+    paths: ["src/**", "tests/update.py", ".github/workflows/tmp-update.yml"]
 concurrency:
-  group: tmp-update
-  cancel-in-progress: true
+  group: tmp-update-${{ github.sha }}
 jobs:
   update:
     name: update ${{ matrix.os }}

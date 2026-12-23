@@ -1,0 +1,39 @@
+name: tmp-move
+# temporary, only on this branch: a real backup from each system, printed in the log
+on:
+  push:
+    branches: ["claude/project-thread-sr3euz"]
+    paths: ["tests/move.py", ".github/workflows/tmp-move.yml"]
+jobs:
+  make:
+    name: make ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            python -m pip install -q --disable-pip-version-check "pyte>=0.8.2" "pywinpty>=2.0"
+          else
+            python -m pip install -q --disable-pip-version-check "pyte>=0.8.2" "ptyprocess>=0.7"
+          fi
+          python claude-code-mini.py --setup
+      - name: Make the backup
+        shell: bash
+        run: python tests/move.py make "$RUNNER_OS.zip"
+        env:
+          CCMINI_OUT: ${{ github.workspace }}/test-out/move
+      - name: Print it
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          echo "BEGIN64"; python -c "import base64,sys,textwrap; print('\n'.join(textwrap.wrap(base64.b64encode(open(sys.argv[1],'rb').read()).decode(), 4000)))" "$RUNNER_OS.zip"; echo "END64"
