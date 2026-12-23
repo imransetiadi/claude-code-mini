@@ -445,10 +445,10 @@ Isinya sama dengan versi terminal, hanya tampilannya berbeda:
   satu, dan edit menampilkan diff-nya (warna sintaks, nomor baris, kata yang berubah ditandai). Setelah itu semuanya
   melipat jadi satu kalimat, misalnya `Membaca 3 file, mengedit 2 file`; klik untuk membukanya lagi. Klik satu baris
   untuk output atau diff-nya, dan klik baris `Membaca` untuk membuka file itu. Langkah yang gagal tetap terlihat.
-- **Rencana Claude.** Untuk pekerjaan yang terdiri dari beberapa bagian, Claude bisa membuat daftar tugas. Daftarnya
-  tampil di atas kolom pesan: `2 dari 4`, garis progres, dan bagian yang sedang dikerjakan. Klik untuk melihat semuanya.
-  Rencana yang selesai hilang saat kamu mengirim pesan berikutnya. Claude sendiri yang memutuskan perlu tidaknya rencana;
-  tulis "buat rencana dulu, lalu kerjakan" kalau kamu mau.
+- **Rencana Claude.** Untuk pekerjaan dengan tiga bagian atau lebih, Claude membuat daftar tugas sendiri dan
+  mencentangnya satu per satu. Daftarnya tampil di atas kolom pesan: `2 dari 4`, garis progres, dan bagian yang sedang
+  dikerjakan. Klik untuk melihat semuanya. Rencana yang selesai hilang saat kamu mengirim pesan berikutnya. Pertanyaan dan
+  perubahan kecil tetap tanpa rencana; tulis "buat rencana dulu, lalu kerjakan" kalau kamu tetap mau.
 - **Izin dan persetujuan rencana.** Pertanyaan izin (bagian 6) muncul tepat di bawah langkah yang memintanya, dengan
   command atau perubahannya; persetujuan rencana muncul dengan cara yang sama. Setelah dijawab, kartunya menyusut jadi satu baris. Klik
   tombolnya atau tekan 1/2/3. Pilihan "Tidak" membuka kolom untuk memberi tahu Claude harus bagaimana. Judul tab
@@ -2109,7 +2109,7 @@ Kalau `XDG_DATA_HOME` di-set, folder data pindah ke `$XDG_DATA_HOME/claude-code-
 | `CCMINI_HIBERNATE_MIN=30` | GUI: menit sampai percakapan yang menganggur tidur; `0` = tidak pernah (bagian 21) |
 | `CCMINI_LIMIT_WAIT=60` | detik menunggu setelah rate limit yang tidak menyebut jam reset (bagian 8.5) |
 | `CCMINI_CLIPBOARD=osc52` | menyalin lewat terminal, bukan clipboard sistem; `none` = hanya cetak teksnya (bagian 7.5) |
-| `CLAUDE_CODE_ENABLE_TODO_TOOLS=0` | jangan tawarkan alat rencana (daftar tugas) kepada Claude. Mesin Claude Code sendiri mematikannya untuk model terbaru; claude-code-mini menyalakannya |
+| `CLAUDE_CODE_ENABLE_TODO_TOOLS=0` | jangan tawarkan alat rencana (daftar tugas) kepada Claude. Mesin Claude Code sendiri mematikannya untuk model terbaru; claude-code-mini menyalakannya dan memberi tahu Claude kapan rencana berguna (tidak dengan `-p`) |
 | `CCMINI_NO_ARROWS=1` | pakai prompt ketik biasa, tanpa menu panah |
 | `CCMINI_NO_TURN_DIFF=1` | matikan ringkasan perubahan per giliran (bagian 20) |
 | `CCMINI_BUDGET_DAY`, `CCMINI_BUDGET_MONTH` | batas biaya harian dan bulanan dalam dolar (bagian 22) |

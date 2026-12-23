@@ -454,9 +454,10 @@ Everything works as in the terminal; only the presentation differs:
   colors, line numbers, the changed words marked). Afterwards they fold into one sentence, such as `Read 3 files, edited
   2 files`; click it to open them again. Click a line for its output or diff, and a `Read` line to open that file. A step
   that failed stays in sight.
-- **Claude's plan.** For work with several parts Claude can keep a list of tasks. It is shown above the message box:
-  `2 of 4`, a progress line, and the part being worked on. Click it to see the whole list. A finished plan goes away with
-  your next message. Claude decides whether a plan is needed; write "make a plan first, then do it" if you want one.
+- **Claude's plan.** For work with three or more parts Claude keeps a list of tasks by itself and ticks them off one by
+  one. It is shown above the message box: `2 of 4`, a progress line, and the part being worked on. Click it to see the
+  whole list. A finished plan goes away with your next message. Questions and small changes stay without a plan; write
+  "make a plan first, then do it" if you want one anyway.
 - **Permissions and plan approvals.** A permission question (section 6) appears right under the step that needs it, with
   its command or change; a plan approval works the same way. Once answered, the card shrinks to one line. Click
   a button or press 1/2/3. Choosing "No" opens a field to tell Claude what to do instead. The tab title turns into
@@ -2127,7 +2128,7 @@ If `XDG_DATA_HOME` is set, the data folder moves to `$XDG_DATA_HOME/claude-code-
 | `CCMINI_HIBERNATE_MIN=30` | GUI: minutes until an idle conversation sleeps; `0` = never (section 21) |
 | `CCMINI_LIMIT_WAIT=60` | seconds to wait after a rate limit that doesn't say when it resets (section 8.5) |
 | `CCMINI_CLIPBOARD=osc52` | copy through the terminal instead of the system clipboard; `none` = only print the text (section 7.5) |
-| `CLAUDE_CODE_ENABLE_TODO_TOOLS=0` | don't offer Claude the tools for its plan (the list of tasks). The Claude Code engine itself switches them off for current models; claude-code-mini switches them on |
+| `CLAUDE_CODE_ENABLE_TODO_TOOLS=0` | don't offer Claude the tools for its plan (the list of tasks). The Claude Code engine itself switches them off for current models; claude-code-mini switches them on and tells Claude when a plan is useful (not with `-p`) |
 | `CCMINI_NO_ARROWS=1` | use the plain typed prompt instead of arrow-key menus |
 | `CCMINI_NO_TURN_DIFF=1` | turn off the per-turn change summary (section 20) |
 | `CCMINI_BUDGET_DAY`, `CCMINI_BUDGET_MONTH` | daily and monthly spending limits in dollars (section 22) |

@@ -327,6 +327,7 @@ class Handler(BaseHTTPRequestHandler):
             "tools": [t.get("name") for t in body.get("tools") or [] if isinstance(t, dict)][:60],
             "n_messages": len(body.get("messages") or []), "max_tokens": body.get("max_tokens"),
             "system_head": (json.dumps(body.get("system"))[:300] if body.get("system") else None),
+            "plan_prompt": "This app shows your task list" in json.dumps(body.get("system")),  # 59_plan.py: when to make a plan
             "last_user": json.dumps(last_user.get("content"), ensure_ascii=False)[-600:],
             "tail": [(m.get("role"), json.dumps(m.get("content"), ensure_ascii=False)[-260:])
                      for m in (body.get("messages") or [])[-4:]],

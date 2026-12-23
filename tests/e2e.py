@@ -102,6 +102,12 @@ def run_p(prompt, *args, extra_env=None, timeout=180):
     return r.returncode, out
 
 
+def told_to_plan(marker):
+    """Whether the requests that answered a message with this text carried the app's advice on plans (59_plan.py)."""
+    rows = [json.loads(x) for x in (OUT / "fakeapi.log").read_text(encoding="utf-8").splitlines() if marker in x]
+    return {r["plan_prompt"] for r in rows if marker in r.get("last_user", "") and r.get("tools")}
+
+
 def make_repo():
     REPO.mkdir(parents=True, exist_ok=True)
     (REPO / "halo.py").write_text('def halo():\n    return "halo"\n', encoding="utf-8")
@@ -215,6 +221,7 @@ def test_print_mode():
     rc, out = run_p("tes [[sh:echo halo-p]]", "--yolo")
     (OUT / "p1.txt").write_text(out, encoding="utf-8")
     check("P1 -p tool shell + jawaban, exit 0", rc == 0 and "halo-p" in out and "SELESAI" in out, f"rc={rc} {out[-400:]}")
+    check("P1b -p: no advice on plans, nobody would see one", told_to_plan("halo-p") == {False}, repr(told_to_plan("halo-p")))
     rc, out = run_p(f'[[sh:{PY} -c "print(5)"]]')
     (OUT / "p2.txt").write_text(out, encoding="utf-8")
     check("P2 -p izin tanpa terminal -> exit 1", rc == 1 and "tidak ada terminal" in out, f"rc={rc} {out[-400:]}")
@@ -477,6 +484,8 @@ def test_questions():
                    if '"effort"' in x]
         check("Q5 /effort high: permintaan berikutnya ke API memakai effort high", efforts and set(efforts) == {"high"},
               repr(efforts))
+
+        check("Q7 in a conversation Claude is told when to make a plan", told_to_plan("effort-tinggi") == {True}, repr(told_to_plan("effort-tinggi")))
 
         # /export: percakapan ke file Markdown di folder proyek
         out_md = REPO / "ekspor-tes.md"
