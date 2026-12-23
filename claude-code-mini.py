@@ -17304,7 +17304,7 @@ function handle(ev) {
     helloSlot = ev.slot || "";
     if (ev.slot) st.slot = ev.slot;
     try { sessionStorage.setItem("ccmini.slot", RUN + st.slot); } catch (e) { /* no storage */ }
-    st.repo = ev.repo || ""; draftConv = "";
+    st.repo = ev.repo || ""; draftConv = ""; givenBack = [];
     LANG = ev.lang === "id" ? "id" : "en";  // before anything is drawn
     st.langs = ev.langs || st.langs;
     switching(false);
@@ -17575,18 +17575,34 @@ function useDraft(carry) {  // the page now shows another conversation; carry = 
 }
 window.addEventListener("pagehide", saveDraft);
 // Messages Claude didn't get because the app closed or restarted go back to the message box, in front of what is typed
-// there. In one tab, and once: the event is part of the conversation's replay, so every reload brings it again.
-let givenBack = [];
+// there: in every tab where something is typed (the last one to write is what stays stored), otherwise in one tab. The
+// event is part of the conversation's replay, so every reload brings it again: each tab takes it once.
+let givenBack = [], giveLater = null;
 function giveBack(ev) {
   if (!draftKey) { givenBack.push(ev); return; }  // the page is still loading: after its draft is in the box (see "ready")
+  saveDraft();
+  if (draftMine) { takeBack(ev); return; }
+  // Nothing is typed here: tabs where something is go first. Tabs see each other's storage a moment later.
+  const slot = st.slot, timer = setTimeout(() => giveLater && giveLater(), 600);
+  giveLater = () => { clearTimeout(timer); giveLater = null; if (draftKey && st.slot === slot) takeBack(ev); };
+}
+function takeBack(ev) {
   const id = [upd.run, st.slot, ev.seq].join(":");
-  let done = [];
-  try { done = JSON.parse(localStorage.getItem("ccmini.givenback") || "[]"); } catch (e) { /* no storage */ }
-  if (done.includes(id) || input.value.includes(ev.text)) return;
-  try { localStorage.setItem("ccmini.givenback", JSON.stringify(done.concat(id).slice(-20))); } catch (e) { /* no storage */ }
-  const typed = draftText() || draftStored(draftKey);  // perhaps typed in another tab
+  const before = (store) => {  // was it given back already? From now on it was
+    try {
+      const ids = JSON.parse(store().getItem("ccmini.givenback") || "[]");
+      if (ids.includes(id)) return true;
+      store().setItem("ccmini.givenback", JSON.stringify(ids.concat(id).slice(-20)));
+    } catch (e) { /* no storage */ }
+    return false;
+  };
+  const here = before(() => sessionStorage), anywhere = before(() => localStorage);
+  saveDraft();
+  if (here || (anywhere && !draftMine)) return;
+  const typed = draftText() || draftStored(draftKey);
   input.value = ev.text + (typed ? "\n\n" + typed : ""); histIdx = -1; autosize(); saveDraft();
 }
+window.addEventListener("pagehide", () => { if (giveLater) giveLater(); });
 
 function autosize() {
   clearTimeout(draftTimer); draftTimer = setTimeout(saveDraft, 250);

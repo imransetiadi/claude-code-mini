@@ -303,7 +303,7 @@ function handle(ev) {
     helloSlot = ev.slot || "";
     if (ev.slot) st.slot = ev.slot;
     try { sessionStorage.setItem("ccmini.slot", RUN + st.slot); } catch (e) { /* no storage */ }
-    st.repo = ev.repo || ""; draftConv = "";
+    st.repo = ev.repo || ""; draftConv = ""; givenBack = [];
     LANG = ev.lang === "id" ? "id" : "en";  // before anything is drawn
     st.langs = ev.langs || st.langs;
     switching(false);

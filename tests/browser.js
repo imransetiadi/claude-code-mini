@@ -377,28 +377,34 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
   await check("B48 two tabs with the same conversation don't take each other's unsent text", async () => {
     const first = page, second = await context.newPage();
     second.on("dialog", (d) => d.accept());
-    const other = async () => { page = second; await reload(); const v = await box().inputValue(); page = first; return v; };
+    // "connected" comes before the unsent text is in the box; an empty box is only sure after a while
+    const has = async (text, what) => {
+      if (text) await page.waitForFunction((v) => document.getElementById("input").value === v, text, { timeout: 5000 }).catch(() => 0);
+      else await page.waitForTimeout(1000);
+      same(await box().inputValue(), text, what);
+    };
+    const other = async (text, what) => { page = second; await reload(); await has(text, what); page = first; };
     try {
       page = second; await openPage(); page = first;
       await box().fill("typed in the first tab");
       await page.waitForTimeout(500);
       await second.evaluate(() => window.dispatchEvent(new Event("pagehide")));  // nothing was typed there: nothing to save, nothing to delete
       await reload();
-      same(await box().inputValue(), "typed in the first tab", "first tab");
-      same(await other(), "typed in the first tab", "second tab after a reload");
+      await has("typed in the first tab", "first tab");
+      await other("typed in the first tab", "second tab after a reload");
       page = second; await box().fill("typed in the second tab"); await page.waitForTimeout(500); page = first;
       await reload();
-      same(await box().inputValue(), "typed in the first tab", "first tab, after typing in both");
-      same(await other(), "typed in the second tab", "second tab, after typing in both");
+      await has("typed in the first tab", "first tab, after typing in both");
+      await other("typed in the second tab", "second tab, after typing in both");
       page = second; await say("[[say:sent from the second tab]]"); await answered("sent from the second tab"); page = first;
       await reload();
-      same(await box().inputValue(), "typed in the first tab", "first tab, after sending from the second");
-      same(await other(), "typed in the first tab", "second tab, after sending: what is still unsent");
+      await has("typed in the first tab", "first tab, after sending from the second");
+      await other("typed in the first tab", "second tab, after sending: what is still unsent");
     } finally { page = first; await second.close(); }
     await box().fill("");
     await page.waitForTimeout(500);
     await reload();
-    same(await box().inputValue(), "", "message box after clearing it");
+    await has("", "message box after clearing it");
   });
 
   // ---- formulas and diagrams come from the app: the browser asks no other site for anything
