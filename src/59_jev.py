@@ -87,16 +87,28 @@ _JEV_SECRETS = [
 ]
 
 
-def jev_text(text: str, repo: Path | None) -> str:
+def _jev_without(text: str, folder: PurePath, into: str) -> str:
+    """The folder's name replaced, in every way a command writes it: C:\\shop is also C:/shop, /c/shop (Git Bash) and C:\\\\shop (code)."""
+    if not folder.is_absolute() or folder == folder.parent:  # "rm -rf /" stays what it is
+        return text
+    spellings = {str(folder), folder.as_posix(), str(folder).replace("\\", "\\\\")}
+    if re.match(r"[A-Za-z]:/", folder.as_posix()):
+        spellings.add(f"/{folder.as_posix()[0]}{folder.as_posix()[2:]}")
+    for spelling in sorted(spellings, key=len, reverse=True):
+        text = re.sub(re.escape(spelling) + r"(?![\w.-])", into, text, flags=re.IGNORECASE if folder.drive else 0)
+    return text
+
+
+def jev_text(text: str, repo: PurePath | None) -> str:
     """The text as Jev gets it: no keys or passwords, no folder names of this computer, and not endlessly long."""
     text = without_secrets(text.encode("utf-8", "replace"), known_secrets())[0].decode("utf-8", "replace")
     text = text.replace(BACKUP_GONE.decode(), "[secret]")
     for pattern, into in _JEV_SECRETS:
         text = pattern.sub(into, text)
-    if repo is not None and repo.is_absolute():
-        for spelling in {str(repo), repo.as_posix()}:
-            text = re.sub(re.escape(spelling) + r"(?![\w.-])", "./project", text, flags=re.IGNORECASE if WINDOWS else 0)
-    text = redact(text)  # the home folder
+    if repo is not None:
+        text = _jev_without(text, repo, "./project")
+    with contextlib.suppress(RuntimeError):  # no home folder
+        text = redact(_jev_without(text, Path.home(), "~"))
     half = JEV_TEXT_MAX // 2
     return text if len(text) <= JEV_TEXT_MAX else f"{text[:half]}\n[… {len(text) - 2 * half} characters left out …]\n{text[-half:]}"
 

@@ -104,7 +104,7 @@ import warnings
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any, NamedTuple
 
 # Prompt utama memakai prompt_toolkit (riwayat, Tab completion, Shift+Tab, paste, status live).

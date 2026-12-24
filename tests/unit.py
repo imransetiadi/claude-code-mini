@@ -3310,7 +3310,7 @@ _jset(); _url, os.environ["TYPESAFE_BASE_URL"] = os.environ["TYPESAFE_BASE_URL"]
 _out = capture(lambda: _jrun(_u, "npm publish")); _p1 = ng._Jev.pause; ng._Jev.paused_until = 0.0; _out2 = capture(lambda: _jrun(_u, "npm publish")); os.environ["TYPESAFE_BASE_URL"] = _url
 check("JV9 unreachable: the pause grows while it keeps failing, and the command goes its usual way", not _u.whys and "1m" in _out and "2m" in _out2 and _p1 == 120, _out + _out2)
 
-_t = lambda c: ng.jev_text(ng.jev_command_text(c), Path("/srv/shop"))
+_t = lambda c, repo="/srv/shop": ng.jev_text(ng.jev_command_text(c), _PP(repo))
 _sent = _t("PGPASSWORD=hunter2x psql -h db; mysql -uroot -pS3cretPw shop; curl -u admin:hunter2x -H 'Authorization: Bearer abcdefgh12345' https://u:hunter2x@h/x; export API_KEY=hunter2x; gh auth login --token hunter2x")
 check("JV10 passwords and tokens don't go along", "hunter2x" not in _sent and "S3cretPw" not in _sent and "abcdefgh" not in _sent and "psql -h db" in _sent and "$TOKEN" in _t('curl -H "Authorization: Bearer $TOKEN" x'), _sent)
 _ak, os.environ["ANTHROPIC_API_KEY"] = os.environ.get("ANTHROPIC_API_KEY"), "own-key-in-a-strange-format"
@@ -3318,6 +3318,14 @@ _sent = _t(f"cd /srv/shop/app && cp {Path.home()}/x . && echo own-key-in-a-stran
 os.environ.pop("ANTHROPIC_API_KEY"); os.environ.update({"ANTHROPIC_API_KEY": _ak} if _ak else {})
 check("JV11 nor the app's own keys, the project's folder and the home folder", "strange" not in _sent and "0001" not in _sent and "sk-ant" not in _sent and str(Path.home()) not in _sent
       and "cd ./project/app" in _sent and "/srv/shopping" in _sent, _sent)
+check("JV11b a project at the root of the disk doesn't hide what a command deletes", _t("rm -rf / && rm -rf /srv", "/") == "rm -rf / && rm -rf /srv", _t("rm -rf / && rm -rf /srv", "/"))
+from pathlib import PureWindowsPath as _WP  # Windows paths, on every system
+from unittest import mock as _mock
+with _mock.patch.object(ng.Path, "home", staticmethod(lambda: _WP(r"C:\Users\Budi Q"))):
+    _sent = [ng.jev_text(c, _WP(r"D:\work\shop")) for c in (r"del D:\work\shop\a.txt", "rm d:/work/shop/a.txt", "cd /d/work/shop && ls", r"""python -c "open('D:\\work\\shop\\a')" """, "rm D:/work/shopping",
+                                                             r"del 'C:\Users\Budi Q\x'", "rm '/c/Users/Budi Q/x'", "rm 'c:/users/budi q/x'", r"""python -c "open('C:\\Users\\Budi Q\\x')" """)]
+check("JV11c Windows: the folders are recognized in every spelling, also Git Bash's /c/Users/…", _sent[:5] == [r"del ./project\a.txt", "rm ./project/a.txt", "cd ./project && ls", r"""python -c "open('./project\\a')" """, "rm D:/work/shopping"]
+      and not any("budi" in s.lower() for s in _sent[5:]) and all("~" in s for s in _sent[5:]), repr(_sent))
 _sent = _t("cat > a.md <<'EOF'\nprivate text\nEOF\npython3 - <<'EOF'\nimport shutil\nEOF"); _long = _t("x" * 20000)
 check("JV12 text that is only written to a file stays here, code that runs is sent, and nothing endless", "private text" not in _sent and "[1 line of text]" in _sent and "import shutil" in _sent and len(_long) < 6100, _sent)
 _reads = ["ls -la", "cat a | grep b | head -5", "git status && git log --oneline", "echo '> x'", "cat a 2>/dev/null", "ls 2>&1 | wc -l"]
