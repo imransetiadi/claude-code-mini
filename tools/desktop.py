@@ -90,7 +90,8 @@ def package(arch: str) -> None:
         sys.exit("npm not found: install Node.js first")
     subprocess.run([npm, "ci", "--no-audit", "--no-fund"], cwd=DESKTOP, check=True)
     shutil.rmtree(DIST, ignore_errors=True)
-    env = {**os.environ, "CSC_IDENTITY_AUTO_DISCOVERY": "false"}
+    # the Mac app is signed without a certificate (electron-builder.config.js), so in a pull request too: there is no secret in that
+    env = {**os.environ, "CSC_IDENTITY_AUTO_DISCOVERY": "false", "CSC_FOR_PULL_REQUEST": "true"}
     subprocess.run([npx, "electron-builder", f"--{arch}", "--publish", "never", "--config", "electron-builder.config.js",
                     f"-c.extraMetadata.version={app_version()}"], cwd=DESKTOP, check=True, env=env)
     made = [f for f in sorted(DIST.iterdir()) if f.name in INSTALLERS.values()]

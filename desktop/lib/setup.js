@@ -8,7 +8,7 @@
 const { spawn, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
-const { WINDOWS, appInfo, compareVersions, isDir, isFile, readJson, sha256, writeFile } = require("./files");
+const { WINDOWS, appInfo, compareVersions, isDir, isFile, killTree, readJson, sha256, writeFile } = require("./files");
 const { t, getLang } = require("./text");
 
 const pythonIn = (folder) => path.join(folder, ...(WINDOWS ? ["python.exe"] : ["bin", "python3"]));
@@ -85,6 +85,10 @@ function dropOldPythons(p, keep) {
   }
 }
 
+let running = null;
+// Closing the window during the setup. --setup may be cut off at any moment: the next start does it again.
+const stopSetup = () => killTree(running);
+
 // onLine(text) for every line that --setup prints, onProgress(done, total) in bytes while a library is downloaded.
 // Returns "" or why it didn't work.
 async function runSetup(p, bundle, env, why, onLine, onProgress) {
@@ -95,7 +99,7 @@ async function runSetup(p, bundle, env, why, onLine, onProgress) {
   for (const k of ["PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV", "PIP_REQUIRE_VIRTUALENV", "PIP_USER", "PIP_TARGET"]) delete own[k];
   let last = "", error = "";
   const code = await new Promise((done) => {
-    const child = spawn(pythonIn(python), [app, "--setup"], { cwd: p.home, env: own, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    const child = running = spawn(pythonIn(python), [app, "--setup"], { cwd: p.home, env: own, windowsHide: true, detached: !WINDOWS, stdio: ["ignore", "pipe", "pipe"] });
     let rest = "";
     const read = (d) => {
       const lines = (rest + d).split(/\r?\n/);
@@ -147,4 +151,4 @@ function saveKey(p, env, key) {
 // The version --rollback goes back to ("" = none is kept)
 const previousVersion = (p) => (isDir(path.join(p.data, "previous")) ? String(readJson(path.join(p.data, "previous", "versions.json")).version || "") : "");
 
-module.exports = { setupNeeded, runSetup, hasKey, saveKey, previousVersion };
+module.exports = { setupNeeded, runSetup, stopSetup, hasKey, saveKey, previousVersion };

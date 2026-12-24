@@ -2,7 +2,7 @@
 // claude-code-mini itself: the installed command with --gui, in the background. The window shows the page it serves.
 const { spawn } = require("node:child_process");
 const { EventEmitter } = require("node:events");
-const { WINDOWS } = require("./files");
+const { WINDOWS, killTree } = require("./files");
 
 // Its own port, so that what the page remembers (theme, unsent text) is always there: a browser keeps that per address
 const PORT = 18765;
@@ -15,7 +15,7 @@ class Backend extends EventEmitter {
     super();
     Object.assign(this, { url: "", origin: "", token: "", lines: [], alive: true, stopping: false });
     const argv = [folder, "--gui", "--no-browser", "--port", String(PORT), ...args];
-    // its own process group: Ctrl+C in a terminal that started the window doesn't reach it, and kill() gets all of it
+    // its own process group: Ctrl+C in a terminal that started the window doesn't reach it, and killTree() gets all of it
     this.child = spawn(command, argv, {
       cwd: folder, env: { ...env, CCMINI_WINDOW_PID: String(process.pid) }, windowsHide: true, detached: !WINDOWS, stdio: ["ignore", "pipe", "pipe"],
     });
@@ -71,15 +71,9 @@ class Backend extends EventEmitter {
     const late = (ms) => new Promise((done) => { setTimeout(() => done("late"), ms); });
     if (this.token) await this.api("send", { text: "/exit" }).catch(() => { /* it is closing, or hangs */ });
     if (!this.token || await Promise.race([ended, late(wait)]) === "late") {
-      this.kill();
+      killTree(this.child);
       await Promise.race([ended, late(3000)]);
     }
-  }
-
-  kill() {
-    if (!this.alive || !this.child.pid) return;
-    if (WINDOWS) spawn("taskkill.exe", ["/pid", String(this.child.pid), "/t", "/f"], { windowsHide: true, stdio: "ignore" }).on("error", () => { /* gone */ });
-    else try { process.kill(-this.child.pid, "SIGKILL"); } catch { /* gone */ }
   }
 }
 

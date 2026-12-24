@@ -1,5 +1,6 @@
 "use strict";
 // Where claude-code-mini keeps its files (the same places as src/00_bootstrap.py), and what is installed there.
+const { spawn } = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -57,6 +58,13 @@ function compareVersions(a, b) {
 const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
 const isFile = (p) => { try { return fs.statSync(p).isFile(); } catch { return false; } };
 
+// A program with everything it started. Started with detached: !WINDOWS, so that it has a process group of its own.
+function killTree(child) {
+  if (!child || !child.pid || child.exitCode !== null || child.signalCode !== null) return;
+  if (WINDOWS) spawn("taskkill.exe", ["/pid", String(child.pid), "/t", "/f"], { windowsHide: true, stdio: "ignore" }).on("error", () => { /* gone */ });
+  else try { process.kill(-child.pid, "SIGKILL"); } catch { /* gone */ }
+}
+
 // The folders that were opened last, newest first, in the terminal or here (prefs.json, src/83_gui_extra.py)
 function recentFolders(p) {
   const prefs = readJson(path.join(p.config, "prefs.json")), config = readJson(path.join(p.config, "config.json"));
@@ -64,4 +72,4 @@ function recentFolders(p) {
   return [...new Set(all.filter((x) => typeof x === "string" && x))].filter(isDir);
 }
 
-module.exports = { WINDOWS, MAC, APP_FILE, places, readJson, writeFile, sha256, appInfo, compareVersions, isDir, isFile, recentFolders };
+module.exports = { WINDOWS, MAC, APP_FILE, places, readJson, writeFile, sha256, appInfo, compareVersions, isDir, isFile, killTree, recentFolders };

@@ -8,7 +8,7 @@ const { pathToFileURL } = require("node:url");
 const { WINDOWS, MAC, appInfo, isDir, places, readJson, recentFolders, writeFile } = require("./lib/files");
 const { t, setLang, getLang } = require("./lib/text");
 const { userEnv } = require("./lib/userenv");
-const { setupNeeded, runSetup, hasKey, saveKey, previousVersion } = require("./lib/setup");
+const { setupNeeded, runSetup, stopSetup, hasKey, saveKey, previousVersion } = require("./lib/setup");
 const { Backend } = require("./lib/backend");
 const { newerWindow, download } = require("./lib/newer");
 const { oneIcon } = require("./lib/icons");
@@ -201,6 +201,7 @@ async function quit() {
     quitting = true;
     if (win) win.hide();
     if (about && !about.isDestroyed()) about.destroy();
+    stopSetup();
     if (backend) await backend.stop();
     app.quit();
   } finally { asking = false; }

@@ -90,15 +90,14 @@ async function thisApp() {
 
 async function firstStart() {
   let seen = [];
-  await check("W0 the first start without internet: it says so, in the user's language, and can be tried again", async () => {
+  await check("W0 the first start without internet: it says so, in the user's language, and can be tried again; closing it stops that", async () => {
     await start([], { ANTHROPIC_API_KEY: null, CCMINI_LANG: "id", PIP_INDEX_URL: "http://127.0.0.1:9/simple/", PIP_RETRIES: "1" });
     await page.locator("#view h1", { hasText: "Penyiapan tidak berhasil" }).waitFor({ timeout: 180000 });
     await page.locator("summary").click(); await shot("no-internet");
     const why = await page.locator("#view p").first().textContent();
     if (!/tidak bisa diunduh|internet/i.test(why)) throw new Error(why);
     await page.getByRole("button", { name: "Coba lagi" }).click();
-    await page.locator("#view h1", { hasText: "Menyiapkan" }).waitFor();
-    await page.locator("#view h1", { hasText: "Penyiapan tidak berhasil" }).waitFor({ timeout: 180000 });
+    await page.locator("#line", { hasText: "Memasang" }).waitFor({ timeout: 60000 });
     await close(); await nobodyLeft();
   });
   await check("W1 the first start sets everything up by itself, and says what it is doing", async () => {
