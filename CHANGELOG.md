@@ -9,6 +9,14 @@ To release: bump `VERSION` in `src/00_bootstrap.py`, add a section here, run `py
 **Run workflow** at [Actions > release](https://github.com/imransetiadi/claude-code-mini/actions/workflows/release.yml).
 It checks that everything is in place and publishes the release with this section as its notes.
 
+## [Unreleased]
+
+### Fixed
+
+- **Windows: the guard recognizes your project when Git Bash writes it as `/d/work/shop`.** `rm -rf D:/work/shop` was asked about, but
+  the same folder written that way was not, nor was a home folder outside `C:\Users`. A whole drive without a slash at the end
+  (`rm -rf /d`) was missed too.
+
 ## [1.9.0] - 2026-12-23
 
 Updates that can't leave you without a working app, backups that move between Windows, Mac and Linux, long conversations that
