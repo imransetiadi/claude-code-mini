@@ -10,7 +10,7 @@ To release: bump `VERSION` in `src/00_bootstrap.py`, add a section here, run `py
 **Run workflow** at [Actions > release](https://github.com/imransetiadi/claude-code-mini/actions/workflows/release.yml).
 It checks that everything is in place and publishes the release with this section as its notes.
 
-## [Unreleased]
+## [2.0.0] - 2026-12-24
 
 claude-code-mini is now called **CodeBoy**, and it can be an app with its own window.
 
@@ -31,7 +31,7 @@ claude-code-mini is now called **CodeBoy**, and it can be an app with its own wi
   asks for your API key and a project folder, and shows the GUI; after that it opens your last project right away. It works on
   the installation you may already have, with your settings, key and conversations, and brings the `codeboy` command along.
   Updating and going back to the version before work from the window too. The installers aren't signed with a certificate yet, so
-  Windows and macOS warn about an unknown publisher; the [guide](docs/TUTORIAL.en.md#38-the-app-with-its-own-window) says what to
+  Windows and macOS warn about an unknown publisher; the [guide](https://github.com/imransetiadi/claude-code-mini/blob/main/docs/TUTORIAL.en.md#38-the-app-with-its-own-window) says what to
   click.
 
 ### Fixed
