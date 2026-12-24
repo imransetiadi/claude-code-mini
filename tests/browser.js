@@ -378,6 +378,49 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
   });
 
   // ---- the update bar (the update itself runs in tests/install.py; here the server's answers are made up)
+  await check("B56 find in the conversation: every place once, on to the next and back, nothing that can't be seen", async () => {
+    await say("[[say:pebble one\\n\\n- **peb**ble two\\n\\n```python\\npebble = 3\\n```\\n]]");
+    await answered("pebble one");
+    await page.locator("#morebtn").click();
+    await page.locator("#moremenu button", { hasText: "Find in this conversation" }).click();
+    await page.locator("#findtext").fill("Pebble");
+    const count = async (want) => { await page.waitForFunction((w) => document.getElementById("findcount").textContent === w, want, { timeout: 5000 }); };
+    await page.waitForFunction(() => /^\d+\/\d+$/.test(document.getElementById("findcount").textContent));
+    const [at, all] = (await page.locator("#findcount").textContent()).split("/").map(Number);
+    same(all, 5, "places");  // two in the question, three in the answer, one of those half bold
+    await page.locator("#findtext").press("Enter"); await count(at % all + 1 + "/" + all);
+    await page.locator("#findprev").click(); await count(at + "/" + all);
+    await page.locator("#findtext").fill("[[say:");  // everywhere in this long page: only what is on it
+    await page.waitForFunction(() => / not found|\d+\/\d+/.test(" " + document.getElementById("findcount").textContent));
+    const unseen = await page.evaluate(() => [...(window.CSS.highlights.get("found") || [])].filter((r) => !r.startContainer.parentElement.checkVisibility()).length);
+    same(unseen, 0, "found where nothing can be seen");
+    await page.locator("#findtext").press("Escape");
+    same(await page.locator("#find").isVisible(), false, "bar after Esc");
+    same(await page.evaluate(() => window.CSS.highlights.size), 0, "marks after Esc");
+  });
+  await check("B57 the help window: /help opens it, a word narrows it down, a click puts the command in the message box", async () => {
+    await say("/help");
+    const help = page.locator("#sheet"), rows = help.locator("dl > div:visible");
+    await help.locator(".cmdname", { hasText: "/diff" }).first().waitFor();
+    const all = await rows.count();
+    if (all < 60) throw new Error("only " + all + " rows");
+    await help.locator("input").fill("worktree");
+    const some = await rows.count();
+    if (!some || some > 12) throw new Error(some + " rows for worktree");
+    await help.locator("input").fill("nothing has this");
+    same(await help.getByText("Nothing matches.").isVisible(), true, "says that nothing matches");
+    await help.locator("input").fill("/diff");
+    await help.locator(".cmdname", { hasText: "/diff" }).first().click();
+    same([await help.isVisible(), await box().inputValue()], [false, "/diff "], "after the click");
+    await box().fill("");
+  });
+  await check("B58 /status: a name and a value on every row", async () => {
+    await say("/status");
+    const facts = page.locator("#chat dl.facts").last();
+    await facts.waitFor();
+    const names = await facts.locator("dt").allTextContents(), values = await facts.locator("dd").allTextContents();
+    same(names.length === values.length && names.includes("Model") && values.every((v) => v.trim()), true, names.join() + " " + values.join());
+  });
   await check("B18 the update bar: from the menu to the restart, then the page comes back with the draft", async () => {
     const answers = { check: { state: "available", url: "https://github.com/x/y/releases/tag/v99.0.0" }, start: { state: "ready" }, restart: { state: "restarting" }, status: { state: "" } };
     const asked = [];
@@ -441,7 +484,7 @@ const row = (title) => page.locator("#sessions .sess .open", { hasText: title })
     same(await risky.locator("input").evaluateAll((l) => l.map((x) => x.checked)), [false, false], "ticked by themselves");
     await risky.filter({ hasText: "/guard" }).locator("input").check();
     await page.locator("#sheet button.primary", { hasText: "Restore" }).click();
-    await page.locator("#sheet .bk-out.ok", { hasText: "1 conversations restored" }).waitFor();
+    await page.locator("#sheet .bk-out.ok", { hasText: "1 conversation restored" }).waitFor();
     same(await page.locator("#sheet img").count(), 0, "pictures from a name");
     await page.locator("#sheet button.primary", { hasText: "Done" }).click();
   });

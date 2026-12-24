@@ -325,7 +325,7 @@ async def wait_background(ui: UI) -> None:
         console.print(T("[yellow]⏹ Stopped waiting for background tasks.[/]",
                         "[yellow]⏹ Berhenti menunggu tugas background.[/]"))
     elif getattr(ui, "bg_timed_out", False):
-        console.print(T(f"[yellow]⏹ {len(ui.running_bg())} background task(s) still running after "
+        console.print(T(f"[yellow]⏹ {many(len(ui.running_bg()), 'background task')} still running after "
                         f"{fmt_dur(limit)}: stopped waiting.[/] [dim](set the limit with CCMINI_BG_TIMEOUT, "
                         "in seconds; 0 = no limit)[/]",
                         f"[yellow]⏹ {len(ui.running_bg())} tugas background masih berjalan setelah "
@@ -340,10 +340,10 @@ def confirm_drop_tasks(ui: UI, action: str) -> bool:
         return True
     n = len(ui.running_bg())
     if ui.busy() or ui.auto_running():
-        lead = T("Claude is still working" + (f" and {n} background task(s) are running" if n else ""),
+        lead = T("Claude is still working" + (f" and {many(n, 'background task')} {'is' if n == 1 else 'are'} running" if n else ""),
                  "Claude masih bekerja" + (f" dan {n} tugas background berjalan" if n else ""))
     elif n:
-        lead = T(f"{n} background task(s) still running", f"Masih ada {n} tugas background berjalan")
+        lead = T(f"{many(n, 'background task')} still running", f"Masih ada {n} tugas background berjalan")
     else:
         return True
     if not is_terminal(sys.stdin):  # stdin sudah habis (pipe): tidak ada yang bisa menjawab -> lanjut, jangan berputar
@@ -590,7 +590,7 @@ def show_cost_history() -> None:
     if not h["turns"]:
         return
     console.print(T(f"[dim]On this computer:[/] today [bold]${h['today']:.2f}[/] · 7 days [bold]${h['week']:.2f}[/] · "
-                    f"30 days [bold]${h['month']:.2f}[/] [dim]({h['turns']} turns)[/]",
+                    f"30 days [bold]${h['month']:.2f}[/] [dim]({many(h['turns'], 'turn')})[/]",
                     f"[dim]Di komputer ini:[/] hari ini [bold]${h['today']:.2f}[/] · 7 hari [bold]${h['week']:.2f}[/] · "
                     f"30 hari [bold]${h['month']:.2f}[/] [dim]({h['turns']} giliran)[/]"))
     top = sorted(h["models"].items(), key=lambda kv: -kv[1])[:4]

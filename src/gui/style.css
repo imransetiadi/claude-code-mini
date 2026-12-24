@@ -114,6 +114,7 @@
 }
 /* High contrast: black and white with a yellow accent and solid borders, for low vision or a washed-out screen */
 :root[data-theme="contrast"] {
+  --found: #0B57D0;  /* the word you search: the one you are at is yellow, like the accent here */
   color-scheme: dark;
   --bg:#000000; --panel:#000000; --raised:#0D0D0D; --hover:#262626; --active:#333333; --code:#000000;
   --glass:#000000;
@@ -193,6 +194,15 @@ main { flex: 1; overflow-y: auto; position: relative; scroll-behavior: smooth; }
 #qtext:focus-visible { outline-offset: -2px; }
 #qcount { flex: none; font: 400 12px/16px var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; padding: 0 4px; }
 #qnav .iconbtn svg { width: 16px; height: 16px; } #qnav.one :is(#qcount, #qnext) { display: none; }
+/* a row of its own above the conversation, so that it never covers what was found */
+#find { flex: none; display: flex; align-items: center; gap: 4px; padding: 6px 16px; border-bottom: 1px solid var(--border); background: var(--panel); }
+#find[hidden] { display: none; }
+#findtext { flex: 1; min-width: 0; max-width: 480px; margin-left: auto; }
+#findcount { flex: none; min-width: 56px; text-align: center; font: 400 12px/16px var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; }
+#findcount.none { color: var(--err); }
+#find .iconbtn svg { width: 16px; height: 16px; }
+::highlight(found) { background-color: var(--found, var(--accent-line)); color: var(--text); }
+::highlight(found-here) { background-color: #FFD33D; color: #1A1200; }
 #chat .part > .user.found { animation: found 1.2s var(--ease); }
 @keyframes found { 30% { box-shadow: 0 0 0 3px var(--accent-line); } }
 #chat { max-width: 960px; margin: 0 auto; padding: 24px 16px 32px; display: flex; flex-direction: column; gap: 12px;
@@ -339,9 +349,10 @@ body.side-open .side-inner { animation: slidein var(--t-move) both; }
 .sess .acts .del:hover:not(:disabled) { color: var(--err); }
 .sess .rename { flex: 1; min-width: 0; margin: 4px 8px; font: 400 14px/20px var(--sans); padding: 4px 8px; border-radius: 4px;
   border: 1px solid var(--accent); background: var(--bg); color: var(--text); }
-#sesssearch { margin: 0 12px 8px; padding: 8px 12px; border: 1px solid var(--border2); border-radius: 8px;
+#sesssearch { margin: 0 12px 8px; }
+#sesssearch, #findtext, #sheet .field { padding: 8px 12px; border: 1px solid var(--border2); border-radius: 8px;
   background: var(--bg); color: var(--text); font: 400 14px/20px var(--sans); transition: border-color var(--t-ui); }
-#sesssearch:focus { outline: none; border-color: var(--accent-line); }
+#sesssearch:focus, #findtext:focus, #sheet .field:focus { outline: none; border-color: var(--accent-line); }
 @media (hover: none) and (pointer: coarse) {  /* no hover: "…" brings the buttons */
   .sess .dots { display: inline-flex; width: 40px; height: 40px; }
   .sess .acts { right: 40px; } .sess:not(.acting) .acts { opacity: 0; pointer-events: none; }
@@ -493,6 +504,8 @@ body.chg-open .chg-inner { animation: slideleft var(--t-move) both; }
 .tool.show[data-kind="think"] .what { visibility: hidden; }  /* its whole text is open right below */
 .tool .think { white-space: pre-wrap; overflow-wrap: anywhere; font: 400 14px/20px var(--sans); color: var(--muted); max-width: 72ch; max-height: 480px; overflow: auto; }
 pre.log { padding: 0 2px; color: var(--muted); }
+.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 24px; margin: 0; padding: 12px 16px; border: 1px solid var(--border); border-radius: 12px; font: 400 14px/20px var(--sans); }
+.facts dt { color: var(--muted); } .facts dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 .outwrap { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .morerows { align-self: flex-start; font: 500 12px/16px var(--sans); padding: 4px 8px; color: var(--accent); border-color: transparent; background: none; }
 .cutrows { font: 400 12px/16px var(--sans); color: var(--faint); padding: 4px 12px; }
@@ -1031,6 +1044,14 @@ code.fileref:hover, code.fileref:focus-visible { color: var(--accent); text-deco
 .bk-to input { flex: 1; min-width: 0; font: 400 12px/16px var(--mono); padding: 8px 12px; border: 1px solid var(--border2); border-radius: 8px; background: var(--bg); color: var(--text); }
 .bk-to input:focus { outline: none; border-color: var(--accent-line); } .bk-to input:disabled { opacity: .5; }
 .bk-note { display: block; margin: 8px 0 0 28px; }
+#sheet .field { width: 100%; }
+#sheet .help dl { margin: 0; } #sheet .help dl > div { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 4px 16px; padding: 6px 0; border-top: 1px solid var(--border); font: 400 14px/20px var(--sans); }
+#sheet .help dl > [hidden], #sheet .help[hidden] { display: none; }
+@media (max-width: 640px) { #sheet .help.keys dl > div { grid-template-columns: 112px minmax(0, 1fr); } #sheet .help.cmds dl > div { grid-template-columns: minmax(0, 1fr); gap: 0; } }
+#sheet .help dt { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px; } #sheet .help dd { margin: 0; overflow-wrap: anywhere; }
+#sheet .help kbd { font: 400 12px/18px var(--mono); padding: 0 6px; border-radius: 4px; border: 1px solid var(--border2); background: var(--raised); color: var(--text); }
+#sheet .help dd code { display: block; font: 400 12px/18px var(--mono); color: var(--muted); } #sheet .help small { font-size: 12px; color: var(--muted); }
+#sheet .help .cmdname { border: 0; background: none; padding: 0; min-height: 0; font: 400 13px/20px var(--mono); color: var(--link); text-align: left; } #sheet .help .cmdname:hover { text-decoration: underline; text-underline-offset: 3px; }
 #sheet h3.first { margin-top: 0; } #sheet .bk-sub { margin: 16px 0 4px; font: 400 14px/20px var(--sans); }
 .bk-out { margin: 0 0 16px; padding-left: 20px; color: var(--muted); font: 400 14px/20px var(--sans); overflow-wrap: anywhere; }
 .bk-out.ok { color: var(--text); } .bk-out li + li { margin-top: 4px; }

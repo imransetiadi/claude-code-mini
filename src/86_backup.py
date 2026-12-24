@@ -29,6 +29,7 @@ def _is_amount(v: Any) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v < 1e9
 
 
+LANGUAGE_KEYS = ("language", "terminal_language")  # in config.json, not in prefs.json
 SETTING_CHECKS: dict[str, Any] = {
     "model": lambda v: isinstance(v, str) and re.fullmatch(r"[\w.:/\[\]-]{1,100}", v) is not None,
     "mode": lambda v: v in REMEMBERED_MODES, "effort": lambda v: v == "" or v in EFFORTS, "on_limit": lambda v: v in LIMIT_MODES,
@@ -42,7 +43,7 @@ SETTING_CHECKS: dict[str, Any] = {
 def _texts_backup() -> None:
     global SETTING_NAMES
     SETTING_NAMES = {
-        "language": T("language", "bahasa"), "model": "model", "mode": T("permission mode", "mode izin"), "effort": "effort",
+        "language": T("language of the GUI", "bahasa GUI"), "terminal_language": T("language of the terminal", "bahasa terminal"), "model": "model", "mode": T("permission mode", "mode izin"), "effort": "effort",
         "on_limit": T("at an API limit", "saat kena limit API"), "vim": T("vim keys", "tombol vim"), "poke": "/poke", "autoreview": "/autoreview",
         "speak": "/speak", "guard": T("ask before dangerous commands (/guard)", "tanya sebelum command berbahaya (/guard)"),
         "budget_day": T("daily limit ($)", "batas harian ($)"), "budget_month": T("monthly limit ($)", "batas bulanan ($)"),
@@ -187,7 +188,7 @@ def make_backup(out: Path, folders: set[str] | None = None) -> dict[str, Any]:
                 listed.append({"id": f"p{i}", "path": p["path"], "sessions": rows})
             with contextlib.suppress(OSError):
                 z.writestr("usage.jsonl", COST_LOG.read_text(encoding="utf-8", errors="replace"))
-            z.writestr("settings.json", text({"settings": settings, "language": read_config().get("language"), "prompts": prompts,
+            z.writestr("settings.json", text({"settings": settings, **{k: read_config().get(k) for k in LANGUAGE_KEYS}, "prompts": prompts,
                                               "pinned": pinned_sessions(), "recent": [p["path"] for p in recent_projects()]}))
             z.writestr("manifest.json", json.dumps({
                 "format": BACKUP_FORMAT, "app": VERSION, "created": int(time.time()), "home": str(Path.home()), "system": sys.platform,
@@ -352,8 +353,7 @@ def read_backup(path: Path) -> dict[str, Any]:
     raw = saved.get("settings") if isinstance(saved.get("settings"), dict) else {}
     prompts = saved.get("prompts") if isinstance(saved.get("prompts"), dict) else {}
     settings = {k: raw[k] for k, ok in SETTING_CHECKS.items() if k in raw and ok(raw[k])}
-    if lang_code(saved.get("language")):
-        settings["language"] = lang_code(saved.get("language"))
+    settings.update({k: lang_code(saved.get(k)) for k in LANGUAGE_KEYS if lang_code(saved.get(k))})
     created = manifest.get("created")
     return {"file": path, "app": clip(oneline(str(manifest.get("app") or "?")), 20), "system": SYSTEMS.get(system) or clip(oneline(system), 20), "moved": system != sys.platform,
             "created": created if isinstance(created, int) and 0 < created < 1e11 else 0, "home": home, "settings": settings,
@@ -462,7 +462,8 @@ def restore_session(z: Any, row: dict[str, Any], old: str, new: str, busy: set[s
 
 def restore_plan(b: dict[str, Any]) -> dict[str, Any]:
     """The parts that need an answer: settings that are different here, and the ones that make Claude ask less."""
-    prefs = {**load_prefs(), "language": lang_code(read_config().get("language"))}
+    config = read_config()
+    prefs = {**load_prefs(), **{k: lang_code(config.get(k)) for k in LANGUAGE_KEYS}}
     changes = [{"key": k, "name": SETTING_NAMES[k], "value": v, "here": prefs.get(k), "risky": risky_setting(k, v)}
                for k, v in b["settings"].items() if prefs.get(k) != v]
     mine = prefs.get("prompts") if isinstance(prefs.get("prompts"), dict) else {}
@@ -479,13 +480,13 @@ def restore_backup(b: dict[str, Any], targets: dict[str, str] | None = None, the
     result.update(failed=[], kept="", waiting=[])
     prefs, plan = load_prefs(), restore_plan(b)
     change: dict[str, Any] = {}
-    language = ""
+    languages: dict[str, str] = {}
     for row in plan["settings"]:
         if (row["here"] is not None and not theirs) or (row["risky"] and row["key"] not in (allow or set())):
             continue
         result["settings"] += 1
-        if row["key"] == "language":
-            language = row["value"]
+        if row["key"] in LANGUAGE_KEYS:
+            languages[row["key"]] = row["value"]
         else:
             change[row["key"]] = row["value"]
     prompts = dict(prefs["prompts"]) if isinstance(prefs.get("prompts"), dict) else {}
@@ -540,8 +541,8 @@ def restore_backup(b: dict[str, Any], targets: dict[str, str] | None = None, the
             result["kept"] = tilde(kept)
         if change:
             write_settings(PREFS_FILE, change)
-        if language:
-            write_config(language=language)
+        if languages:
+            write_config(**languages)
     except OSError as e:
         result["failed"].append(T(f"the settings couldn't be saved: {e}", f"setelan tidak bisa disimpan: {e}"))
     LOG.info("backup dipulihkan: %s", {k: v for k, v in result.items() if isinstance(v, int) and v})
@@ -575,7 +576,7 @@ def restore_usage(z: Any) -> int:
 def restore_words(r: dict[str, Any]) -> list[str]:
     """What restore_backup did, one line each."""
     n = r["new"] + r["copy"] + r["more"]
-    out = [T(f"{n} conversations restored", f"{n} percakapan dipulihkan")]
+    out = [T(f"{many(n, 'conversation')} restored", f"{n} percakapan dipulihkan")]
     if r["more"]:
         out.append(T(f"{r['more']} of them were here already and got the messages that were missing",
                      f"{r['more']} di antaranya sudah ada di sini dan dilengkapi pesan yang belum ada"))
@@ -583,13 +584,13 @@ def restore_words(r: dict[str, Any]) -> list[str]:
         out.append(T(f"{r['copy']} of them went on differently here, so the backup's is a second conversation beside yours",
                      f"{r['copy']} di antaranya sudah berlanjut lain di sini, jadi versi backup menjadi percakapan kedua di samping punyamu"))
     if r["same"]:
-        out.append(T(f"{r['same']} conversations were here already", f"{r['same']} percakapan memang sudah ada di sini"))
+        out.append(T(f"{many(r['same'], 'conversation')} {'was' if r['same'] == 1 else 'were'} here already", f"{r['same']} percakapan memang sudah ada di sini"))
     if r["open"]:
         out.append(T(f"{r['open']} are open right now and were left alone: close them and restore again",
                      f"{r['open']} sedang terbuka dan tidak disentuh: tutup dulu lalu pulihkan lagi"))
-    for key, en, idn in (("settings", "settings", "setelan"), ("prompts", "saved prompts", "prompt simpanan"), ("usage", "rows of the cost log", "baris catatan biaya")):
+    for key, en, idn in (("settings", "settings", "setelan"), ("prompts", "saved prompts", "prompt simpanan"), ("usage", "", "baris catatan biaya")):
         if r[key]:
-            out.append(T(f"{r[key]} {en} restored", f"{r[key]} {idn} dipulihkan"))
+            out.append(T(f"{f'{r[key]} {en}' if en else many(r[key], 'row') + ' of the cost log'} restored", f"{r[key]} {idn} dipulihkan"))
     if r["kept"]:
         out.append(T(f"your settings from before are kept in {r['kept']}", f"setelanmu yang tadi disimpan di {r['kept']}"))
     return out
@@ -631,7 +632,7 @@ def backup_cli(arg: str) -> None:
         sys.exit(f"✗ {e}")
     console.print(T(f"[green]✓ Backup saved:[/] {rich_escape(r['path'])} [dim]({fmt_size(r['bytes'])})[/]",
                     f"[green]✓ Backup disimpan:[/] {rich_escape(r['path'])} [dim]({fmt_size(r['bytes'])})[/]"), soft_wrap=True)
-    console.print(T(f"  {r['conversations']} conversations from {r['projects']} projects, {r['prompts']} saved prompts, and your settings.",
+    console.print(T(f"  {many(r['conversations'], 'conversation')} from {many(r['projects'], 'project')}, {many(r['prompts'], 'saved prompt')}, and your settings.",
                     f"  {r['conversations']} percakapan dari {r['projects']} proyek, {r['prompts']} prompt simpanan, dan setelanmu."))
     console.print(T("  Not in it:", "  Tidak ada di dalamnya:"))
     for x in left_out():

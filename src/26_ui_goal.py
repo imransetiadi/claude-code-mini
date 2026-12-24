@@ -73,7 +73,7 @@ class UIGoalMixin:
                         T(f"last check: {last}", f"cek terakhir: {last}"),
                         T(f"cost since set ${spent:.4f}", f"biaya sejak diset ${spent:.4f}")]
                 if turns is not None and turns != g.checks:
-                    bits.append(T(f"(Claude Code: {turns} turns evaluated)", f"(Claude Code: {turns} giliran dinilai)"))
+                    bits.append(T(f"(Claude Code: {many(turns, 'turn')} evaluated)", f"(Claude Code: {turns} giliran dinilai)"))
                 if g.paused:
                     bits.append(T(f"⏸ paused ({g.pause_cause})", f"⏸ dijeda ({g.pause_cause})"))
                 if fresh:

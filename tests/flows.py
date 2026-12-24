@@ -348,6 +348,10 @@ check("D12 CCMINI_NO_UPDATE_CHECK: GitHub isn't asked", code == 0 and not asked,
 code, out, _ = doctor(facts={"sdk": "", "engine": ""})
 check("D13 a library and the engine are missing: two problems, each with what to run", code == 1 and "--setup" in row(out, "Libraries")
       and "--setup" in row(out, "Engine") and "2 problems to fix." in out, out)
+with patched(ng, DEPS_CHECK="import rich_that_is_not_there"):
+    code, out, _ = doctor()
+check("D13b the libraries are there but can't be loaded: the error, and what to run", code == 1 and "No module named 'rich_that_is_not_there'" in row(out, "Libraries")
+      and "--setup" in row(out, "Libraries"), out)
 code, out, _ = doctor(facts={"engine": ""}, programs=("git", "claude"))
 check("D14 no bundled engine, but claude is installed", code == 0 and "Claude Code from PATH" in row(out, "Engine"), out)
 code, out, _ = doctor(programs=(), lacking=["katex"])
@@ -783,7 +787,7 @@ check("S6 /edit to a point that Claude refuses: says so, and the conversation go
       and t.engines[2].options.resume == SID and not t.engines[2].options.fork_session and "Couldn't take the conversation back" in t.out and t.sent[-1] == "hello" and t.code == 0, t.out)
 
 t = Talk("?", "/nonsense", "", "hello")
-check("S7 ? shows the help, an unknown command is named, and neither goes to Claude", t.sent == ["hello"] and "Commands:" in t.out and "Unknown command: /nonsense" in t.out, t.out)
+check("S7 ? shows the help, an unknown command is named, and neither goes to Claude", t.sent == ["hello"] and "/help keys" in t.out and "Unknown command: /nonsense" in t.out, t.out)
 t = Talk("#use tabs", "## not a note", f'!"{sys.executable}" -c "print(6*7)"' if not ng.WINDOWS else "!echo 42", "go on")
 memory = (t.repo / "CLAUDE.md").read_text(encoding="utf-8")
 check("S8 #note goes to CLAUDE.md and !command runs here; Claude hears of both with the next message, once", memory.endswith("- use tabs\n") and len(t.sent) == 2

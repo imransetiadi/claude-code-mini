@@ -209,7 +209,7 @@ async def cmd_wrapped(client: Any, ui: UI, arg: str) -> Any:
     words = arg.lower().split()
     days = next((WRAPPED_PERIODS[w] for w in words if w in WRAPPED_PERIODS), 30)
     since = time.time() - days * 86400 if days else 0.0
-    label = (T(f"last {days} days", f"{days} hari terakhir") if days else T("all time", "sepanjang waktu"))
+    label = (T(f"last {many(days, 'day')}", f"{days} hari terakhir") if days else T("all time", "sepanjang waktu"))
     stats = await asyncio.to_thread(lambda: wrapped_stats(usage_rows(since)))
     rows = wrapped_text(stats, label)
     if not rows:

@@ -84,12 +84,12 @@ class UIViewMixin:
     def write_view(content: str, max_lines: int = 6) -> Text:
         lines = content.splitlines()
         width = len(str(min(len(lines), max_lines))) if lines else 1
-        t = Text(T(f"Writing {len(lines)} lines\n", f"Menulis {len(lines)} baris\n"), style="dim")
+        t = Text(T(f"Writing {many(len(lines), 'line')}\n", f"Menulis {len(lines)} baris\n"), style="dim")
         for i, line in enumerate(lines[:max_lines], 1):
             t.append(f"{i:>{width}}  ", style="dim")
             t.append(clip(line, 150) + "\n")
         if len(lines) > max_lines:
-            t.append(T(f"… +{len(lines) - max_lines} lines\n", f"… +{len(lines) - max_lines} baris\n"), style="dim")
+            t.append(T(f"… +{many(len(lines) - max_lines, 'line')}\n", f"… +{len(lines) - max_lines} baris\n"), style="dim")
         t.rstrip()
         return t
 
@@ -223,7 +223,7 @@ class UIViewMixin:
 
     def show_thinking(self, text: str) -> None:
         lines = text.splitlines()
-        body = "\n".join(lines[:6]) + (T(f"\n… +{len(lines) - 6} lines", f"\n… +{len(lines) - 6} baris") if len(lines) > 6 else "")
+        body = "\n".join(lines[:6]) + (T(f"\n… +{many(len(lines) - 6, 'line')}", f"\n… +{len(lines) - 6} baris") if len(lines) > 6 else "")
         console.print(Text(T("✻ Thinking…", "✻ Berpikir…"), style="dim italic"))
         console.print(Padding(Text(body, style="dim italic"), (0, 0, 0, 2)))
 
@@ -260,9 +260,10 @@ class UIViewMixin:
         return "\n".join(parts)
 
     def print_tool_result(self, block: ToolResultBlock, nested: bool) -> None:
-        msg = self.result_summary(block)
+        no = block.tool_use_id in self.refused  # the engine's text is an instruction for Claude
+        msg = T("Not run", "Tidak dijalankan") if no else self.result_summary(block)
         if msg is not None:
-            console.print(Padding(Text(f"⎿  {msg}", style="red" if block.is_error else "dim"), (0, 0, 0, 6 if nested else 2)))
+            console.print(Padding(Text(f"⎿  {msg}", style="red" if block.is_error and not no else "dim"), (0, 0, 0, 6 if nested else 2)))
 
     def result_summary(self, block: ToolResultBlock) -> str | None:
         """Ringkasan hasil tool (baris "⎿ …"); None = tidak perlu ditampilkan."""
@@ -276,7 +277,7 @@ class UIViewMixin:
             return None
         task = self.task_by_tool.get(block.tool_use_id)
         if name == "Read":
-            msg = T(f"Read {len(text.splitlines())} lines", f"Membaca {len(text.splitlines())} baris")
+            msg = T(f"Read {many(len(text.splitlines()), 'line')}", f"Membaca {len(text.splitlines())} baris")
         elif name in ("Edit", "MultiEdit", "Write", "NotebookEdit"):
             msg = T("Saved", "Tersimpan")
         elif name in ("Task", "Agent"):
@@ -291,7 +292,7 @@ class UIViewMixin:
             lines = text.splitlines() or [T("(no output)", "(tidak ada output)")]
             shown = [clip(x, 180) for x in lines[:4]]
             if len(lines) > 4:
-                shown.append(T(f"… +{len(lines) - 4} lines", f"… +{len(lines) - 4} baris"))
+                shown.append(T(f"… +{many(len(lines) - 4, 'line')}", f"… +{len(lines) - 4} baris"))
             msg = "\n   ".join(shown)
         return msg
 
@@ -313,9 +314,9 @@ class UIViewMixin:
         report = re.split(r"\nagentId: ", report)[0]
         report = re.sub(r"<(tools-used-before-summary|usage)>.*?</\1>", "", report, flags=re.S)
         lines = [ln.strip() for ln in report.strip().splitlines() if ln.strip()]
-        head = T(f"Done ({tools} tool uses · {fmt_tokens(tokens)} tokens · {fmt_dur(dur)})",
+        head = T(f"Done ({many(tools, 'tool use')} · {fmt_tokens(tokens)} tokens · {fmt_dur(dur)})",
                  f"Selesai ({tools} tool · {fmt_tokens(tokens)} token · {fmt_dur(dur)})")
-        shown = [clip(x, 180) for x in lines[:3]] + ([T(f"… +{len(lines) - 3} lines", f"… +{len(lines) - 3} baris")] if len(lines) > 3 else [])
+        shown = [clip(x, 180) for x in lines[:3]] + ([T(f"… +{many(len(lines) - 3, 'line')}", f"… +{len(lines) - 3} baris")] if len(lines) > 3 else [])
         return "\n   ".join([head, *shown])
 
     # ---------- event tugas background ----------

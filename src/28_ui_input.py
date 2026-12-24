@@ -50,7 +50,7 @@ class UIInputMixin:
         lines = combined.splitlines() or [T("(no output)", "(tidak ada output)")]
         shown = "\n    ".join(clip(x, 200) for x in lines[:30])
         if len(lines) > 30:
-            shown += T(f"\n    … +{len(lines) - 30} lines", f"\n    … +{len(lines) - 30} baris")
+            shown += T(f"\n    … +{many(len(lines) - 30, 'line')}", f"\n    … +{len(lines) - 30} baris")
         console.print(Text(f"  ⎿ {shown}", style="red" if code else "dim"))
         if code:
             console.print(f"[dim]  exit code {code}[/]")
@@ -207,13 +207,13 @@ class UIInputMixin:
                     text = data[:MAX_MENTION_BYTES].decode("utf-8", "replace")
                     cut = T("\n…(truncated)…", "\n…(dipotong)…") if len(data) > MAX_MENTION_BYTES else ""
                     blocks.append(f'<file path="{raw}">\n{text}{cut}\n</file>')
-                    console.print(T(f"[dim]  ⎿ Attaching @{shown} ({len(text.splitlines())} lines)[/]",
+                    console.print(T(f"[dim]  ⎿ Attaching @{shown} ({many(len(text.splitlines()), 'line')})[/]",
                                     f"[dim]  ⎿ Melampirkan @{shown} ({len(text.splitlines())} baris)[/]"))
                 elif p.is_dir():
                     names = sorted(x.name + ("/" if x.is_dir() else "") for x in p.iterdir()
                                    if x.name not in (".git", "node_modules", "__pycache__"))
                     blocks.append(f'<directory path="{raw}">\n' + "\n".join(names[:300]) + "\n</directory>")
-                    console.print(T(f"[dim]  ⎿ Attaching the listing of @{shown} ({len(names)} items)[/]",
+                    console.print(T(f"[dim]  ⎿ Attaching the listing of @{shown} ({many(len(names), 'item')})[/]",
                                     f"[dim]  ⎿ Melampirkan isi folder @{shown} ({len(names)} item)[/]"))
             except OSError:
                 continue

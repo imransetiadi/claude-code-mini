@@ -170,11 +170,12 @@ function speak(text, btn) {
 function paintSpeak(b, on) {
   b.innerHTML = icon(on ? "stop" : "speaker-high"); b.appendChild(document.createTextNode(on ? t("Stop", "Berhenti") : t("Listen", "Dengar")));
   b.setAttribute("aria-pressed", on ? "true" : "false");
+  b.setAttribute("aria-label", b.textContent + ": " + b.dataset.tip);  // begins with what is written on it, for voice control
 }
 function speakBtn(text) {
   const b = mk("button", "cpy wide"); b.type = "button";
   const tip = t("Read this answer aloud (again to stop) · /speak on reads every answer", "Bacakan jawaban ini (klik lagi untuk berhenti) · /speak on membacakan semua jawaban");
-  b.dataset.tip = tip; b.setAttribute("aria-label", tip);
+  b.dataset.tip = tip;
   paintSpeak(b, false);
   b.onclick = (e) => { e.stopPropagation(); if (speaking && speaking.btn === b) stopSpeaking(); else speak(text, b); };
   return b;

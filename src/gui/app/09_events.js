@@ -121,6 +121,11 @@ const H = {
     toolResult(row, ev); doing();
     toBottom(stick);
   },
+  facts(ev) {  // /status: names and values, which on a phone go below each other
+    const list = mk("dl", "facts");
+    ev.rows.forEach(([name, html]) => { const v = mk("dd"); v.innerHTML = html; list.append(mk("dt", null, name), v); });
+    add(list, true);
+  },
   log(ev) {
     // akhir giliran: "✓ Selesai" lalu "  ·  4 langkah · … · biaya: $x · total sesi: $y" (bisa datang sebagai dua event);
     // server text in either language (English: "✓ Done" / "✓ Auto-response done", "12.3s", "cost: $x")

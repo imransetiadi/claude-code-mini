@@ -203,7 +203,7 @@
     }
 
     # Installer dijalankan dengan CCMINI_LANG=id: ingat pilihan bahasa itu untuk aplikasinya juga, dengan menggabungkan
-    # {"language": "id"} ke config.json (key lain dipertahankan). Gagal = dilewati diam-diam; bahasa Inggris tidak ditulis.
+    # "id" ke config.json, untuk GUI dan untuk terminal (key lain dipertahankan). Gagal = dilewati diam-diam; bahasa Inggris tidak ditulis.
     function Save-Lang($py) {
         if (-not $LangId) { return }
         try {
@@ -211,7 +211,7 @@
             New-Item -ItemType Directory -Force -Path $confDir -ErrorAction Stop | Out-Null
             $conf = Join-Path $confDir 'config.json'
             # tanpa tanda kutip ganda: Windows PowerShell 5.1 membuangnya dari argumen untuk program lain
-            & $py -c 'import json, os, sys; p = sys.argv[1]; d = json.load(open(p, encoding=''utf-8'')) if os.path.exists(p) else {}; assert isinstance(d, dict); d[''language''] = ''id''; f = open(p + ''.new'', ''w'', encoding=''utf-8''); f.write(json.dumps(d, indent=2) + chr(10)); f.close(); os.replace(p + ''.new'', p)' $conf 2>$null | Out-Null
+            & $py -c 'import json, os, sys; p = sys.argv[1]; d = json.load(open(p, encoding=''utf-8'')) if os.path.exists(p) else {}; assert isinstance(d, dict); d[''language''] = d[''terminal_language''] = ''id''; f = open(p + ''.new'', ''w'', encoding=''utf-8''); f.write(json.dumps(d, indent=2) + chr(10)); f.close(); os.replace(p + ''.new'', p)' $conf 2>$null | Out-Null
             Remove-Item -LiteralPath "$conf.new" -Force -ErrorAction SilentlyContinue
         } catch { }
     }

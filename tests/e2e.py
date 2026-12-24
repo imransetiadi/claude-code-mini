@@ -307,7 +307,7 @@ def test_interactive():
         t.wait(r"Claude minta izin", after=nperm, timeout=90)
         time.sleep(0.8)
         t.key("C-c")
-        t.wait(r"dibatalkan \(Ctrl\+C\)", timeout=30)
+        t.wait(r"Izin Bash dibatalkan", timeout=30)
         t.wait(r"Dihentikan oleh user", timeout=60)
         time.sleep(1.0)
         n = t.count(r"✓ Selesai")
@@ -577,11 +577,31 @@ def test_paste_and_tools():
         t.wait(r"Belum ada server MCP", timeout=30)
         t.type("/model")
         t.key("Enter")
-        t.wait(r"Ganti dengan /model", timeout=30)
+        t.wait(r"Esc = biarkan", timeout=30)
         time.sleep(0.5)
+        screen = t.screen_text()
+        t.key("Escape")
+        t.wait(r"Tidak ada yang diubah", timeout=30)
         hist = t.history()
         check("V5 /cost merangkum hari ini/7 hari/30 hari, /mcp tanpa server, /model berisi daftar + harga dari mesin",
-              "hari ini $" in hist and "30 hari $" in hist and "per Mtok" in hist and "claude-sonnet" in hist, hist[-900:])
+              "hari ini $" in hist and "30 hari $" in hist and "per Mtok" in screen and "Sonnet 5.6" in screen, hist[-900:])
+        t.type("/mode")
+        t.key("Enter")
+        t.wait(r"Mode izin", timeout=30)
+        time.sleep(0.5)
+        t.key("Down")
+        t.key("Enter")
+        t.wait(r"Mode izin diganti ke plan", timeout=30)
+        check("V5b /mode without a name: the arrow keys and Enter choose, starting at the mode in use", True)
+        t.type("/skills")  # a menu is open, but nothing in it starts with this
+        time.sleep(0.8)
+        t.key("Enter")
+        t.wait(r"Perintah tidak dikenal: /skills", timeout=15)
+        t.type("/co")  # several commands start with it
+        time.sleep(0.8)
+        t.key("Enter")
+        t.wait_screen(r"› /co\w{2,}", 15)
+        check("V5c Enter always does something: an unknown command is named, the start of several picks the first", "Maksudmu" in t.history(), t.screen_text()[-600:])
     finally:
         t.kill()
 
@@ -664,7 +684,7 @@ def test_arrow_keys():
         hist = t.history()
         check("AR1 panel izin dengan panah: ↓↓↑ menyorot pilihan 2, Enter memilihnya (izin disimpan), command jalan",
               re.search(r"❯ 2 Ya, dan jangan tanya lagi", screen) is not None and "› 2" in hist
-              and ("Aturan ditambahkan" in hist or "tanpa tanya sampai keluar" in hist) and hist.count("24680") >= 2,
+              and ("Tidak ditanya lagi" in hist or "tanpa tanya sampai keluar" in hist) and hist.count("24680") >= 2,
               screen[-700:])
         n = t.count(r"✓ Selesai")
         t.type("[[ask:Pakai database apa?|Postgres|SQLite]]")
@@ -726,7 +746,7 @@ def test_english():
             t.kill()
     saved = ""
     with contextlib.suppress(OSError, ValueError):
-        saved = json.loads(cfg.read_text(encoding="utf-8")).get("language", "")
+        saved = json.loads(cfg.read_text(encoding="utf-8")).get("terminal_language", "")
     rc, out_id = run_p("[[say:x]]", extra_env={"CCMINI_LANG": None, "ANTHROPIC_API_KEY": None})
     rc2, out_en = run_p("[[say:x]]", "--lang", "en", extra_env={"CCMINI_LANG": None, "ANTHROPIC_API_KEY": None})
     check("EN4 pilihan bahasa disimpan di config.json; --lang en menang atas pilihan tersimpan",

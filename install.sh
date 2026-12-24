@@ -300,7 +300,7 @@ run_setup() {
 }
 
 # Installer dijalankan dengan CCMINI_LANG=id: ingat pilihan bahasa itu untuk aplikasinya juga, dengan menggabungkan
-# {"language": "id"} ke config.json (key lain dipertahankan). Gagal = dilewati diam-diam; bahasa Inggris tidak ditulis.
+# "id" ke config.json, untuk GUI dan untuk terminal (key lain dipertahankan). Gagal = dilewati diam-diam; bahasa Inggris tidak ditulis.
 save_lang() {
     [ "${LANG_ID:-0}" = 1 ] || return 0
     { mkdir -p "$CONF_DIR" && chmod 700 "$CONF_DIR"; } 2>/dev/null || return 0
@@ -310,7 +310,7 @@ p = sys.argv[1]
 d = json.load(open(p, encoding="utf-8")) if os.path.exists(p) else {}
 if not isinstance(d, dict):
     sys.exit(1)
-d["language"] = "id"
+d["language"] = d["terminal_language"] = "id"
 with open(p + ".new", "w", encoding="utf-8") as f:
     f.write(json.dumps(d, indent=2) + "\n")
 os.replace(p + ".new", p)' "$CONF_DIR/config.json" >/dev/null 2>&1 || rm -f "$CONF_DIR/config.json.new" 2>/dev/null

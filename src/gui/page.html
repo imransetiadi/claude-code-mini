@@ -61,6 +61,13 @@
   </div>
 </aside>
 <div id="pane">
+<div id="find" role="search" aria-label="Find in this conversation" hidden data-i18n="aria-label">
+  <input id="findtext" type="text" spellcheck="false" autocomplete="off" placeholder="Find in this conversation" aria-label="Find in this conversation" data-i18n="placeholder aria-label">
+  <span id="findcount" role="status"></span>
+  <button id="findprev" class="iconbtn" type="button" title="Previous match (Shift+Enter)" aria-label="Previous match" data-i18n="title aria-label"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M213.66,165.66a8,8,0,0,1-11.32,0L128,91.31,53.66,165.66a8,8,0,0,1-11.32-11.32l80-80a8,8,0,0,1,11.32,0l80,80A8,8,0,0,1,213.66,165.66Z"/></svg></button>
+  <button id="findnext" class="iconbtn" type="button" title="Next match (Enter)" aria-label="Next match" data-i18n="title aria-label"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M213.66,101.66l-80,80a8,8,0,0,1-11.32,0l-80-80A8,8,0,0,1,53.66,90.34L128,164.69l74.34-74.35a8,8,0,0,1,11.32,11.32Z"/></svg></button>
+  <button id="findclose" class="iconbtn" type="button" title="Close (Esc)" aria-label="Close" data-i18n="title aria-label"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"/></svg></button>
+</div>
 <main id="main"><div id="qnavwrap"><div id="qnav" role="navigation" aria-label="Your questions" hidden data-i18n="aria-label">
   <button id="qtext" type="button"></button><span id="qcount"></span>
   <button id="qprev" class="iconbtn" type="button" title="Question above (Alt+↑)" aria-label="Question above" data-i18n="title aria-label"><svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M213.66,165.66a8,8,0,0,1-11.32,0L128,91.31,53.66,165.66a8,8,0,0,1-11.32-11.32l80-80a8,8,0,0,1,11.32,0l80,80A8,8,0,0,1,213.66,165.66Z"/></svg></button>

@@ -102,7 +102,7 @@ async def show_permissions(ui: UI, arg: str) -> None:
     word, _, rest = arg.partition(" ")
     if word.lower() in ("hapus", "remove", "rm", "delete", "cabut"):
         if not rest.strip().isdigit() or not 1 <= int(rest) <= len(items):
-            console.print(T(f"[yellow]Give the number, e.g. /permissions remove 1[/] [dim]({len(items)} rules)[/]",
+            console.print(T(f"[yellow]Give the number, e.g. /permissions remove 1[/] [dim]({many(len(items), 'rule')})[/]",
                             f"[yellow]Tulis nomornya, mis. /permissions hapus 1[/] [dim](ada {len(items)} aturan)[/]"))
             return
         item = items[int(rest) - 1]
@@ -237,8 +237,7 @@ async def handle_command(cmd: str, client: ClaudeSDKClient, ui: UI) -> Any:
         return "forward"  # /compact, /init, /review, perintah custom dari .claude/commands, skill, dll
     if "/" in name[1:] or "\\" in name[1:]:
         return "prompt"  # path absolut (mis. file yang diseret ke terminal) di awal pesan: kirim sebagai pesan biasa
-    console.print(T(f"[red]Unknown command: {rich_escape(name)}[/]. Type /help",
-                    f"[red]Perintah tidak dikenal: {rich_escape(name)}[/]. Ketik /help"))
+    unknown_command(ui, name)
     return None
 
 
@@ -266,24 +265,109 @@ async def cmd_stop(client: Any, ui: UI, arg: str) -> Any:
     await stop_tasks(client, ui, arg)
 
 
+def also_called(name: str) -> str:
+    aliases = ", ".join(command_aliases(name))
+    return T(f" [dim](also {aliases})[/]", f" [dim](juga {aliases})[/]") if aliases else ""
+
+
+def help_table(rows: list[tuple[str, str]]) -> Table:
+    """Two columns: the names line up, long explanations wrap below themselves."""
+    table = Table.grid(padding=(0, 2, 0, 0))
+    table.add_column(no_wrap=True, min_width=14)
+    table.add_column()
+    for name, text in rows:
+        table.add_row(Text("  " + name, style="cyan"), text)
+    return table
+
+
+def help_one(ui: UI, name: str) -> None:
+    """/help <command>: what it does and how to write it."""
+    text, usage = split_usage(ui.prompt.commands.get(name) or "")
+    text = text or T("a command of this project or a skill, passed on to Claude", "perintah proyek ini atau skill, diteruskan ke Claude")
+    console.print(f"[bold cyan]{rich_escape(name)}[/]{also_called(name)}  {rich_escape(text)}")
+    for how in usage.split(" · ") if usage else []:
+        console.print(f"  [dim]{rich_escape(how.strip())}[/]")
+
+
+def help_data(ui: UI) -> dict[str, Any]:
+    """What the Help window of the page shows."""
+    def row(name: str) -> dict[str, str]:
+        text, usage = split_usage(ui.prompt.commands.get(name) or "")
+        return {"name": name, "text": text, "usage": usage, "also": ", ".join(command_aliases(name))}
+
+    return {"ok": True, "keys": [{"title": title, "rows": [list(r) for r in rows]} for title, rows in GUI_HELP],
+            "commands": [{"title": title, "rows": [row(c) for c in names]} for title, names in menu_groups(ui.prompt.commands)]}
+
+
+def unknown_command(ui: UI, name: str) -> None:
+    """ "Unknown command: /skils", with the names that come close to it."""
+    known, word = [*ui.prompt.commands, *COMMAND_ALIASES], name[1:].lower()
+    parts = {part: c for c in reversed(known) for part in (*c[1:].split("-"), c[1:])}
+    near = [c for c in known if len(word) > 2 and word in c] or [parts[p] for p in difflib.get_close_matches(word, parts, 3, 0.74)]
+    near = list(dict.fromkeys(near))[:3]
+    hint = T(f"Did you mean {', '.join(near)}?", f"Maksudmu {', '.join(near)}?") if near else T("Type /help", "Ketik /help")
+    console.print(T(f"[red]Unknown command: {rich_escape(name)}[/]. {hint}", f"[red]Perintah tidak dikenal: {rich_escape(name)}[/]. {hint}"))
+
+
+def pick_value(ui: UI, title: str, rows: list[tuple[str, str, str]], current: str) -> str | None:
+    """The choices of a setting in the terminal, to pick with the arrow keys: rows = [(value, name, explanation)].
+    None = nothing chosen; "" = can't ask here (GUI, no terminal, Claude is working): show the list as text."""
+    if getattr(ui, "gui", False) or not arrow_menu_ok() or ui.prompt.active():
+        return ""
+    wide = max(cell_len(name) for _, name, _ in rows)
+    lines = [f"[bold]{i:>2}[/] {rich_escape(name)}{' ' * (wide - cell_len(name))}  [dim]{rich_escape(text)}[/]"
+             for i, (_, name, text) in enumerate(rows, 1)]
+    here = next((i for i, row in enumerate(rows) if row[0] == current), 0)
+    console.print(f"[bold]{title}[/]")
+    ans = choose_menu(lines, T("Choose [dim](Esc = leave it)[/] › ", "Pilih [dim](Esc = biarkan)[/] › "), default=here, brief=True).strip()
+    if ans in ("", CANCEL):
+        return None
+    if ans.isdecimal():
+        return rows[int(ans) - 1][0] if 1 <= int(ans) <= len(rows) else None
+    return ans
+
+
 @command("/help")
 async def cmd_help(client: Any, ui: UI, arg: str) -> Any:
-    console.print(T("[bold]Commands:[/]", "[bold]Perintah:[/]"))
+    """/help: every command in one line each · /help <command>: everything about one · /help keys: all the shortcuts."""
+    gui, word = getattr(ui, "gui", False), arg.lower().lstrip("/")
+    if word in ("keys", "tombol", "shortcuts", "pintasan"):
+        if gui:
+            ui.hub.emit("open_help", {})
+            return
+        for title, rows in SHORTCUTS:
+            console.print(f"[bold]{title}[/]")
+            console.print(help_table(rows))
+        return
+    if word:
+        name = COMMAND_ALIASES.get("/" + word, "/" + word)
+        if name in ui.prompt.commands:
+            help_one(ui, name)
+        else:
+            unknown_command(ui, "/" + word)
+        return
+    if gui:  # a window of its own, with a search box
+        ui.hub.emit("open_help", {})
+        console.print(T("[dim]The help is open in a window. One command: /help diff[/]", "[dim]Bantuannya terbuka di jendela. Satu perintah: /help diff[/]"))
+        return
     forwarded = []
     for title, names in menu_groups(ui.prompt.commands):
         own = [c for c in names if c in LOCAL_COMMANDS]
         forwarded += [c for c in names if c not in LOCAL_COMMANDS]
         if own:
-            console.print(f"  [bold dim]{title}[/]")
-        for c in own:
-            aliases = command_aliases(c)
-            also = T(f" [dim](also {', '.join(aliases)})[/]", f" [dim](juga {', '.join(aliases)})[/]") if aliases else ""
-            console.print(f"  [cyan]{c:<12}[/] {LOCAL_COMMANDS[c]}{also}")
+            console.print(f"[bold]{title}[/]")
+            console.print(help_table([(c, split_usage(LOCAL_COMMANDS[c])[0] + also_called(c)) for c in own]))
     if forwarded:
-        console.print(T("[bold]Claude Code / project commands[/] [dim](passed on to Claude)[/]:",
-                        "[bold]Perintah Claude Code / proyek[/] [dim](diteruskan ke Claude)[/]:"))
-        console.print("  " + "  ".join(f"[cyan]{c}[/]" for c in sorted(forwarded)))
-    console.print(GUI_SHORTCUTS_TEXT if getattr(ui, "gui", False) else SHORTCUTS_TEXT)
+        console.print(T("[bold]Claude Code and project commands[/] [dim](passed on to Claude)[/]",
+                        "[bold]Perintah Claude Code dan proyek[/] [dim](diteruskan ke Claude)[/]"))
+        console.print(Padding(Text("  ".join(sorted(forwarded)), style="cyan"), (0, 0, 0, 2)))
+    title, rows = SHORTCUTS[0]
+    console.print(f"[bold]{title}[/]")
+    console.print(help_table(rows))
+    console.print(T("[dim]More:[/] [cyan]/help diff[/] [dim]= the options of one command ·[/] [cyan]/help keys[/] "
+                    "[dim]= all shortcuts, goals, background tasks, git[/]",
+                    "[dim]Lainnya:[/] [cyan]/help diff[/] [dim]= opsi satu perintah ·[/] [cyan]/help keys[/] "
+                    "[dim]= semua pintasan, goal, tugas background, git[/]"))
 
 
 @command("/status")
@@ -311,8 +395,16 @@ async def cmd_status(client: Any, ui: UI, arg: str) -> Any:
         ("📋", T("Settings", "Setelan"), settings),
         ("💰", T("Cost", "Biaya"), f"${ui.cost_total:.4f}" + (f" / budget ${args.budget}" if args.budget else "")),
     ]
-    icons = not getattr(ui, "gui", False)
-    console.print("\n".join("  " + (f"{icon} " if icons else "") + f"{label:<13}{value}" for icon, label, value in rows))
+    if getattr(ui, "gui", False):
+        ui.hub.emit("facts", {"rows": [[label, rich_html(Text.from_markup(value))] for _, label, value in rows]})
+        return
+    table = Table.grid(padding=(0, 1, 0, 0))
+    table.add_column(no_wrap=True)
+    table.add_column(no_wrap=True, min_width=12)
+    table.add_column()  # a long value goes on below itself
+    for icon, label, value in rows:
+        table.add_row(f"  {icon}", label, value)
+    console.print(table)
 
 
 @command("/copy")
@@ -343,6 +435,17 @@ async def cmd_context(client: Any, ui: UI, arg: str) -> Any:
 @command("/model")
 async def cmd_model(client: Any, ui: UI, arg: str) -> Any:
     args = ui.args
+    if not arg:
+        def about(model: str) -> str:
+            old = T("previous version", "versi sebelumnya") if older_model(model) else ""
+            return " · ".join(x for x in (model_label(model), old) if x) or model
+
+        rows = [(k, k, about(v)) for k, v in model_choices()]
+        now = next((k for k, v in model_choices() if v == args.model), "")
+        picked = pick_value(ui, T(f"Model (now {rich_escape(args.model)})", f"Model (sekarang {rich_escape(args.model)})"), rows, now)
+        if picked is None or (picked and picked == now):
+            return
+        arg = picked
     if not arg:
         console.print(T(f"Current model: [bold]{args.model}[/]", f"Model sekarang: [bold]{args.model}[/]"))
         choices = model_choices()
@@ -376,6 +479,12 @@ async def cmd_mcp(client: Any, ui: UI, arg: str) -> Any:
 async def cmd_effort(client: Any, ui: UI, arg: str) -> Any:
     level = arg.lower()
     if not level:
+        rows = [(e, e, EFFORT_LABEL.get(e, "").partition(" · ")[2]) for e in EFFORTS] + [("auto", "auto", T("the model's own default", "bawaan model"))]
+        picked = pick_value(ui, T("Effort: how hard Claude thinks", "Effort: seberapa keras Claude berpikir"), rows, ui.args.effort or "auto")
+        if picked is None or (picked and picked == (ui.args.effort or "auto")):
+            return
+        level = picked.lower()
+    if not level:
         console.print(T(f"Current effort: [bold]{ui.args.effort or 'model default'}[/]",
                         f"Effort sekarang: [bold]{ui.args.effort or 'bawaan model'}[/]"))
         console.print(T(f"[dim]Options: {', '.join(EFFORTS)}, or auto (model default)[/]",
@@ -389,6 +498,18 @@ async def cmd_effort(client: Any, ui: UI, arg: str) -> Any:
 
 @command("/mode")
 async def cmd_mode(client: Any, ui: UI, arg: str) -> Any:
+    if not arg:
+        about = {"default": T("ask before edits and commands", "tanya dulu sebelum edit dan command"),
+                 "acceptEdits": T("edits files without asking, still asks for commands", "edit file tanpa tanya, command tetap ditanya"),
+                 "plan": T("only reads, and shows you a plan first", "hanya membaca, dan menunjukkan rencana dulu"),
+                 "auto": T("Claude Code judges what is safe enough to run", "Claude Code menilai apa yang cukup aman dijalankan"),
+                 "bypassPermissions": T("no permission questions at all: only in a sandbox", "tanpa pertanyaan izin sama sekali: hanya di sandbox"),
+                 "dontAsk": T("refuses what isn't allowed yet instead of asking", "menolak yang belum diizinkan, tanpa bertanya")}
+        rows = [(m, m, about.get(m, "")) for m in MODES]
+        picked = pick_value(ui, T("Permission mode", "Mode izin"), rows, ui.args.mode)
+        if picked is None or (picked and picked == ui.args.mode):
+            return
+        arg = picked
     if arg not in MODES:
         console.print(T(f"Current mode: [bold]{ui.args.mode}[/]. Options: {', '.join(MODES)}",
                         f"Mode sekarang: [bold]{ui.args.mode}[/]. Pilihan: {', '.join(MODES)}"))

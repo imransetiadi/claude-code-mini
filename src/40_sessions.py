@@ -271,7 +271,7 @@ def export_conversation(ui: UI, arg: str) -> Path | None:
                         f"[red]✗ Gagal mengekspor: {rich_escape(str(e) or type(e).__name__)}[/]"))
         return None
     shown = os.path.relpath(path, ui.repo) if path.is_relative_to(ui.repo) else str(path)
-    console.print(T(f"[green]✓ Conversation saved to {rich_escape(shown)}[/] [dim]({len(text.splitlines())} lines)[/]",
+    console.print(T(f"[green]✓ Conversation saved to {rich_escape(shown)}[/] [dim]({many(len(text.splitlines()), 'line')})[/]",
                     f"[green]✓ Percakapan disimpan ke {rich_escape(shown)}[/] [dim]({len(text.splitlines())} baris)[/]"))
     return path
 

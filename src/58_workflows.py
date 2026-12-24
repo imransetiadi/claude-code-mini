@@ -170,8 +170,12 @@ async def issue_command(ui: UI, arg: str) -> Any:
     if not num:
         items = await asyncio.to_thread(issue_list, repo)
         if items is None:
-            console.print(T("[yellow]Couldn't read the issues (is the CLI logged in, and does the repo have a remote?).[/]",
-                            "[yellow]Issue tidak bisa dibaca (CLI-nya sudah login, dan repo ini punya remote?).[/]"))
+            remote = (await asyncio.to_thread(git_out, repo, "remote") or "").strip()
+            console.print(T("[yellow]Couldn't read the issues.[/] ", "[yellow]Issue tidak bisa dibaca.[/] ")
+                          + (T("[dim]Usually that means the command line tool isn't logged in: gh auth login (GitHub) or glab auth login (GitLab)[/]",
+                               "[dim]Biasanya karena alat command line-nya belum login: gh auth login (GitHub) atau glab auth login (GitLab)[/]") if remote
+                             else T("[dim]This repo has no remote yet; connect it first: git remote add origin <url>[/]",
+                                    "[dim]Repo ini belum punya remote; hubungkan dulu: git remote add origin <url>[/]")))
         elif not items:
             console.print(T("[dim]No open issues.[/]", "[dim]Tidak ada issue terbuka.[/]"))
         else:
@@ -206,7 +210,7 @@ async def issue_command(ui: UI, arg: str) -> Any:
                             f"[yellow]⚠ Tidak bisa pindah ke branch {rich_escape(new)}; tetap di {rich_escape(branch)}.[/] "
                             f"[dim]{rich_escape(clip(r.stderr.strip(), 200))}[/]"))
         else:
-            console.print(T(f"[green]✓ Branch {rich_escape(new)}[/]" + (f" [dim]({info['dirty']} uncommitted file(s) came along)[/]" if info.get("dirty") else ""),
+            console.print(T(f"[green]✓ Branch {rich_escape(new)}[/]" + (f" [dim]({many(info['dirty'], 'uncommitted file')} came along)[/]" if info.get("dirty") else ""),
                             f"[green]✓ Branch {rich_escape(new)}[/]" + (f" [dim]({info['dirty']} file yang belum di-commit ikut terbawa)[/]" if info.get("dirty") else "")))
         ui.git_badge(force=True)
     else:
@@ -353,7 +357,9 @@ async def queue_runner(ui: UI, worktree: bool) -> None:
                 item["state"] = "skipped"
                 continue
             item["state"] = "running"
-            run = await start_parallel(ui, item["task"], worktree, wt_name=f"queue-{time.strftime('%H%M%S')}-{q.index(item) + 1}" if worktree else None)
+            name = f"queue-{time.strftime('%H%M%S')}-{q.index(item) + 1}" if worktree else None
+            # above the prompt, which is active by now: printed over it, the message lost its end
+            run = await ui.prompt.above(partial(start_parallel, ui, item["task"], worktree, wt_name=name))
             if run is None:
                 item["state"] = "failed"
                 continue
@@ -423,7 +429,7 @@ async def queue_command(ui: UI, arg: str) -> None:
                             "[yellow]Tidak ada tugas. Berikan file teks berisi satu tugas per baris.[/]"))
             return
         q.extend({"task": t, "state": "waiting"} for t in tasks[:100])
-        console.print(T(f"[green]✓ {min(len(tasks), 100)} task(s) queued.[/] [dim]Start with /queue run[/]",
+        console.print(T(f"[green]✓ {many(min(len(tasks), 100), 'task')} queued.[/] [dim]Start with /queue run[/]",
                         f"[green]✓ {min(len(tasks), 100)} tugas masuk antrean.[/] [dim]Mulai dengan /queue run[/]"))
         return
     if low in ("run", "start", "jalan", "mulai"):
@@ -440,7 +446,7 @@ async def queue_command(ui: UI, arg: str) -> None:
             return
         ui.queue_task = asyncio.ensure_future(queue_runner(ui, wt))  # type: ignore[attr-defined]
         n = sum(1 for i in q if i["state"] == "waiting")
-        console.print(T(f"[cyan]⧉ Queue started: {n} task(s), one after another[/]" + (" [dim](each in its own worktree)[/]" if wt else ""),
+        console.print(T(f"[cyan]⧉ Queue started: {many(n, 'task')}, one after another[/]" + (" [dim](each in its own worktree)[/]" if wt else ""),
                         f"[cyan]⧉ Antrean dimulai: {n} tugas, satu per satu[/]" + (" [dim](masing-masing di worktree sendiri)[/]" if wt else "")))
         return
     if low in ("stop", "berhenti"):
@@ -561,7 +567,7 @@ async def compare_command(ui: UI, arg: str) -> None:
                     (T("[green]done[/]", "[green]selesai[/]") if r["code"] == 0 else f"[red]exit {r['code']}[/]")
                 cost = f"${r['cost']:.2f}" if r["cost"] is not None else "–"
                 console.print(f"  [bold]{i}[/] [cyan]{rich_escape(r['model']):<22}[/] {state} · {fmt_dur(r['secs'])} · {cost} · "
-                              + T(f"{r['files']} file(s) [green]+{r['add']}[/] [red]−{r['del']}[/]", f"{r['files']} file [green]+{r['add']}[/] [red]−{r['del']}[/]")
+                              + T(f"{many(r['files'], 'file')} [green]+{r['add']}[/] [red]−{r['del']}[/]", f"{r['files']} file [green]+{r['add']}[/] [red]−{r['del']}[/]")
                               + f" [dim]· /paralel {r['num']}[/]")
             console.print(T("[dim]/compare diff <n> shows one side's changes · /compare pick <n> applies them to this folder "
                             "(uncommitted) · the worktrees stay until /worktree remove <name>[/]",

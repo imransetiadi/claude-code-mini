@@ -51,7 +51,7 @@ and CI. The examples come from real sessions on macOS and Ubuntu 26.04. Windows 
   engine turns out to be using another login (for example a Claude Pro/Max subscription), CodeBoy stops
   immediately so the usage is never billed to a subscription.
 - **The interface speaks two languages.** English by default; switch to Bahasa Indonesia with `/language id`
-  (once; it is remembered). See [section 3.6](#36-language).
+  (once; it is remembered, for the terminal and the GUI separately). See [section 3.6](#36-language).
 - **It is a single Python file.** Its libraries go into a private virtualenv, with no sudo and no global pip.
 
 > **You knew it as claude-code-mini?** That was its name up to version 1.9.0. An update brings the new name and changes nothing
@@ -321,19 +321,24 @@ Indonesia:
 
 | How | Example | Applies |
 |---|---|---|
-| In a session | `/language id` (back: `/language en`); aliases `/bahasa` and `/lang` | immediately, and remembered |
-| GUI | the **Language / Bahasa** menu in the footer settings panel (the chip at the bottom that opens Mode / Model / Effort) | every open conversation tab at once, remembered |
+| In a session | `/language id` (back: `/language en`); aliases `/bahasa` and `/lang` | immediately, and remembered for where you typed it: the terminal or the GUI |
+| GUI | the **Language / Bahasa** menu in the footer settings panel (the chip at the bottom that opens Mode / Model / Effort) | every open conversation tab at once, remembered for the GUI |
 | Command-line option | `codeboy --lang id` (or `--lang en`) | this run only |
 | Environment variable | `export CCMINI_LANG=id` | while the variable is set |
-| Installer | `CCMINI_LANG=id` with the installer command (below) | installer messages, and saved as your choice |
+| Installer | `CCMINI_LANG=id` with the installer command (below) | installer messages, and saved as your choice for the terminal and the GUI |
 
-`/language` on its own shows the current language. Accepted names: `en`, `english`, `inggris`, `id`, `indonesia`,
-`indonesian`, `bahasa`. The choice is saved in `~/.config/claude-code-mini/config.json` as `{"language": "id"}`
+**The terminal and the GUI each remember their own language**, so the terminal can stay in English while the GUI is in
+Indonesian. Up to version 2.0.0 they shared one choice; after that update a choice you made before goes on in the GUI, and the terminal
+starts in English until you type `/language id` there once.
+
+`/language` on its own shows both languages to pick from. Accepted names: `en`, `english`, `inggris`, `id`, `indonesia`,
+`indonesian`, `bahasa`. The choice is saved in `~/.config/claude-code-mini/config.json`: `{"language": "id"}` for the GUI,
+`{"terminal_language": "id"}` for the terminal
 (Windows: `%USERPROFILE%\.config\claude-code-mini\config.json`). When several are set, the first one wins:
 `--lang`, then `CCMINI_LANG`, then `config.json`, then English.
 
 The installers speak English by default. Run them with `CCMINI_LANG=id` for Indonesian messages; that also saves
-Indonesian as the app's language. On macOS and Linux:
+Indonesian as the language of the terminal and the GUI. On macOS and Linux:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/imransetiadi/claude-code-mini/main/install.sh | CCMINI_LANG=id bash
@@ -396,6 +401,10 @@ To check a download yourself, compare its SHA-256 with `SHA256SUMS` in the
 **The first start** takes a few minutes: it downloads Claude's engine and the other libraries (about 160 MB) from the Python
 Package Index, because the engine is Anthropic's and its license doesn't let others pass it on. It needs about 1 GB of disk space. Then it asks for
 your API key, which it checks with Anthropic, and for a project folder. After that it opens your last project right away.
+
+**In the window** a right click copies and pastes, copies a picture, and opens or copies a link. Ctrl+F (⌘F on a Mac) finds words in the
+conversation, and Ctrl with + or - makes everything larger or smaller. If the page stops responding, the app offers to load it
+again; Claude goes on working meanwhile.
 
 **It is the same CodeBoy.** The app installs the `codeboy` command too, in the same place as the installer. Do you
 have it already? Then the app goes on with your settings, API key and conversations, and the clickable icon of section 3.7 makes
@@ -557,7 +566,12 @@ Everything works as in the terminal; only the presentation differs:
   cost, goal, and background tasks.
 - **Top bar.** The sidebar button (show or hide the history), the project folder, the git branch
   (`main · 3 changed`), the theme button, and the **⋯** menu with **New conversation** (`/clear`), **Rewind**,
-  **Help** and **Quit**.
+  **Find in this conversation**, **Help** and **Quit**.
+- **Find in this conversation.** **⋯ > Find in this conversation** marks every place where your words occur and jumps from one
+  to the next with Enter (Shift+Enter goes back). In the app with its own window Ctrl+F opens it too; in a browser Ctrl+F is
+  the browser's own search.
+- **Help.** **⋯ > Help** or `/help` opens a window with every key and command and a search box. Click a command to put it in the
+  message box.
 - **`!command`.** A command started with `!` shows as running above the message box and can be stopped with
   **■ Stop** or Esc.
 
@@ -731,7 +745,7 @@ When the request comes from a sub-agent or a background agent, the panel title n
 How to switch modes:
 
 - **Shift+Tab** at the prompt cycles `default → acceptEdits → plan → default`. Whatever you are typing is kept.
-- `/mode <name>`, for example `/mode plan`. `/mode` on its own shows the current mode.
+- `/mode <name>`, for example `/mode plan`. `/mode` on its own lists the modes to pick from (↑/↓ and Enter).
 - At startup: `--mode plan`, or `--yolo` (same as `--mode bypassPermissions`).
 
 The next start uses the mode you last chose with Shift+Tab, `/mode` or the GUI, but only `default`, `acceptEdits` and
@@ -1160,11 +1174,11 @@ retention](https://platform.claude.com/data-controls/retention) on for a workspa
 one (Sonnet 5.5 used `high`): raise it with `/effort high` for difficult work.
 
 - At startup: `codeboy --model sonnet` (or the full ID of any other model).
-- During a session: `/model` shows the current model with the list of models and their prices, `/model haiku`
+- During a session: `/model` lists the models with their prices to pick from (↑/↓ and Enter), `/model haiku`
   switches. In the GUI: the **Model** menu in the bottom bar, with the price per million tokens.
 - `--effort low|medium|high|xhigh|max` sets how hard Claude thinks (`auto`: the model's own setting). Higher is
   more thorough, but slower and more expensive.
-- Mid-session: `/effort` shows the current effort, `/effort high` changes it from the next request on (no restart),
+- Mid-session: `/effort` lists the levels to pick from, `/effort high` changes it from the next request on (no restart),
   and `/effort auto` goes back to the model's default. In the GUI: the **Effort** menu in the bottom bar.
 - The model and effort you choose with `/model`, `/effort` or the GUI menus are also used the next time you start.
   `--model` and `--effort` win for that one run, and `-p` and `--queue` always use the defaults.
@@ -2063,19 +2077,19 @@ usage: codeboy [-h] [--model MODEL]
 
 | Command | What it does |
 |---|---|
-| `/help` (or `?`) | help |
+| `/help [command\|keys]` (or `?`) | every command and key; `/help diff` explains one command, `/help keys` only the keys |
 | `/status` | session info: model, mode, folder, session ID, auth, Claude Code version, background tasks, goal, cost |
 | `/cost` | the session's total cost, plus today / 7 days / 30 days |
 | `/context` | context window usage |
-| `/model [alias or ID]` | show the models and prices, or switch the model |
-| `/effort [level]` | show or change the effort: low, medium, high, xhigh, max, auto (section 10) |
+| `/model [alias or ID]` | pick a model from the list with prices, or switch right away |
+| `/effort [level]` | pick or change the effort: low, medium, high, xhigh, max, auto (section 10) |
 | `/export [file]` | save the conversation as a Markdown file, or as a web page when the name ends in `.html` (sections 9 and 22) |
-| `/mode [name]` | show or switch the permission mode |
+| `/mode [name]` | pick or switch the permission mode |
 | `/allow` / `/allow reset` | show permissions / clear this session's permissions |
 | `/permissions` / `/permissions remove N` | saved permission rules, numbered / revoke rule N (section 6.6) |
 | `/add-dir [folder]` | let Claude work in another folder too, until the session closes (section 6.6) |
 | `/rename [title]` | show or change this conversation's name |
-| `/language [en\|id]` (alias `/bahasa`, `/lang`) | show or switch the interface language; remembered (section 3.6) |
+| `/language [en\|id]` (alias `/bahasa`, `/lang`) | pick or switch the interface language; remembered for the terminal and the GUI separately (section 3.6) |
 | `/memory` / `/memory edit [N]` / `/memory add <note>` | the memory files Claude reads / open one in your editor / add a note (section 7.3) |
 | `/statusline [command\|off]` | your own status line under the prompt (section 5.3) |
 | `/vim [on\|off]` | vim mode in the message field (section 5.3) |
@@ -2146,7 +2160,7 @@ usage: codeboy [-h] [--model MODEL]
 | `~/.local/share/claude-code-mini/previous/` | the version before the last update, for `--rollback` (section 17) |
 | `~/.local/share/claude-code-mini/usage.jsonl` | cost per turn for `/cost` (time, cost, tokens, model, folder) |
 | `~/.local/share/claude-code-mini/logs/` | event log (no message content; API keys masked) for tracking down problems (section 18) |
-| `~/.config/claude-code-mini/config.json` | your interface language (section 3.6) |
+| `~/.config/claude-code-mini/config.json` | your interface languages, for the terminal and the GUI (section 3.6) |
 | `~/.config/claude-code-mini/prefs.json` | remembered choices: model, effort, mode, `/limit`, `/budget`, `/notify`, `/prompts`, `/guard`, `/statusline`, pinned conversations, … (readable only by your account) |
 | `~/.local/share/claude-code-mini/worktrees/` | worktrees from `--worktree` and parallel conversations (section 20) |
 | `<project>/.codeboy.json` | the project's actions, prompts and guard list (section 15) |

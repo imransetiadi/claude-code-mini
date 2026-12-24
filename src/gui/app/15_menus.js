@@ -101,7 +101,8 @@ const ICON_WINDOW = '<svg class="ic" viewBox="0 0 256 256" fill="currentColor" a
 const MORE = () => [
   ["/clear", ICON_PLUS, t("New conversation", "Percakapan baru"), t("Old context is dropped (it stays in the history)", "Konteks lama dibuang (tetap ada di riwayat)")],
   ["/rewind", ICON_REWIND, "Rewind", t("Restore files to before a given prompt", "Kembalikan file ke sebelum prompt tertentu")],
-  [() => openPalette(), icon("magnifying-glass"), t("Command palette", "Palet perintah"), t("Find any action, command, or conversation", "Cari aksi, perintah, atau percakapan apa pun") + " (" + PAL_KEY + ")"],
+  [() => openPalette(), icon("magnifying-glass"), t("Command palette", "Palet perintah"), t("Find any action, command, or conversation", "Cari aksi, perintah, atau percakapan apa pun") + (touch() ? "" : " (" + PAL_KEY + ")")],
+  [openFind, icon("magnifying-glass"), t("Find in this conversation", "Cari di percakapan ini"), t("Search its messages and steps", "Cari di pesan dan langkahnya") + (touch() ? "" : /Mac|iP/.test(navigator.platform) ? " (⌘F)" : " (Ctrl+F)")],
   [() => openPalette("project"), icon("folder-simple"), t("Switch project", "Ganti proyek"), t("A new conversation in another folder", "Percakapan baru di folder lain")],
   [() => openPalette("file"), icon("file-text"), t("Open a file", "Buka file"), t("View a project file with line numbers", "Lihat file proyek dengan nomor baris")],
   [openMcp, ICON_PLUG, t("MCP servers", "Server MCP"), t("See, add, switch off, or remove", "Lihat, tambah, matikan, atau hapus")],
@@ -109,7 +110,7 @@ const MORE = () => [
   [openBackup, icon("archive"), t("Back up and restore", "Backup dan pulihkan"), t("Everything in one file, also for another computer", "Semuanya dalam satu file, juga untuk komputer lain")],
   [checkUpdate, icon("download-simple"), t("Check for updates", "Cek versi baru"), t("Install a new version from here", "Pasang versi baru dari sini")],
   ...(DESKTOP ? [[() => DESKTOP.about(), ICON_WINDOW, t("This app", "Aplikasi ini"), t("API key, previous version, log", "API key, versi sebelumnya, log")]] : []),
-  ["/help", icon("question"), t("Help", "Bantuan"), t("Commands and shortcuts", "Perintah dan pintasan")],
+  [openHelp, icon("question"), t("Help", "Bantuan"), t("Commands and shortcuts", "Perintah dan pintasan")],
   null,
   ["/exit", ICON_EXIT, t("Quit", "Keluar"), t("Close CodeBoy; conversations stay saved", "Tutup CodeBoy; percakapan tetap tersimpan")],
 ];
@@ -151,6 +152,7 @@ $("lang").onchange = (e) => {
 };
 function staticLabels() {  // semua teks yang tidak datang dari server, dalam bahasa aktif
   applyLang();
+  if (DESKTOP && DESKTOP.language) DESKTOP.language(LANG);  // the window's own menu and dialogs
   buildThemes(); applyTheme(); notifyUI(); sideTips(); buildMore(); langSelect(); connLabel(); micUI(); commitLabel();
   ["mode", "model", "effort"].forEach(id => { $(id).dataset.sig = ""; });  // label opsi bisa berganti walau isinya sama
   selects();

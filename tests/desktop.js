@@ -165,7 +165,7 @@ async function using() {
   });
   await check("W8 the page gets nothing more than it needs: no Node, no start page functions", async () => {
     same(await page.evaluate(() => [typeof require, typeof process, typeof window.ccmStart, Object.keys(window.ccmDesktop).sort()]),
-      ["undefined", "undefined", "undefined", ["about", "focus", "onOpenFolder", "pickFolder", "platform", "theme"]]);
+      ["undefined", "undefined", "undefined", ["about", "focus", "language", "onFind", "onOpenFolder", "pickFolder", "platform", "theme"]]);
   });
   await check("W8b the title bar follows the page's theme", async () => {
     const source = () => app.evaluate(({ nativeTheme }) => nativeTheme.themeSource);
@@ -176,6 +176,42 @@ async function using() {
     await page.locator("#thememenu [data-theme-id=dark]").click();
     await until("the dark title bar", async () => await source() === "dark");
     await page.keyboard.press("Escape");
+  });
+  await check("W8c the right mouse button has a menu: cut, copy and paste in the message box, copy on chosen text, a link's address", async () => {
+    await app.evaluate(({ Menu }) => { global.menus = []; Menu.prototype.popup = function () { global.menus.push(this.items.filter((i) => i.type !== "separator").map((i) => i.label + (i.enabled ? "" : " (off)")).join()); }; });
+    const menuOf = async (what) => {
+      const n = await app.evaluate(() => global.menus.length);
+      await what.click({ button: "right" });
+      return until("the menu", () => app.evaluate(({}, i) => global.menus[i], n), 8000);
+    };
+    await app.evaluate(({ clipboard }) => clipboard.writeText("from another program"));
+    await page.locator("#input").fill("some words"); await page.locator("#input").selectText();
+    same(await menuOf(page.locator("#input")), "Cut,Copy,Paste,Select all", "message box");
+    await page.locator("#input").fill("");
+    await ask("[[say:see [the site](https://example.com/c) please]]", "please");
+    await page.locator("#chat .reply .md", { hasText: "please" }).last().locator("p").selectText();
+    const link = await menuOf(page.locator("#chat .reply a", { hasText: "the site" }).last());
+    if (!link.startsWith("Open link in the browser,Copy link")) throw new Error(link);
+  });
+  await check("W8d Ctrl+F finds words in the conversation, from one to the next, and Escape closes it", async () => {
+    await page.locator("#input").press("Control+f");
+    await page.locator("#findtext").fill("hello from the DESKTOP");
+    await page.locator("#findcount", { hasText: /^\d+\/[2-9]$/ }).waitFor(); await shot("find");
+    const first = await page.locator("#findcount").textContent();
+    await page.locator("#findtext").press("Enter");
+    await until("the next one", async () => await page.locator("#findcount").textContent() !== first);
+    await page.locator("#findtext").press("Escape");
+    same(await page.locator("#find").isVisible(), false, "still open");
+    same(await page.evaluate(() => document.activeElement.id), "input", "focus");
+    await app.evaluate(({ BrowserWindow, Menu }) => { Menu.getApplicationMenu().items.find((i) => i.label === "Edit").submenu.items.find((i) => /^Find/.test(i.label)).click(null, BrowserWindow.getAllWindows()[0]); });
+    await page.locator("#find").waitFor(); await page.locator("#findclose").click();
+  });
+  await check("W8e the window's own menu follows the language of the page", async () => {
+    const labels = () => app.evaluate(({ Menu }) => Menu.getApplicationMenu().items.map((i) => i.label).join());
+    const choose = async (code) => { await page.locator("#setbtn").click(); await page.locator("#lang").selectOption(code); await page.keyboard.press("Escape"); };
+    const before = await labels();
+    await choose("id"); await until("Indonesian", async () => /Tampilan,Bantuan/.test(await labels()));
+    await choose("en"); await until("English again", async () => await labels() === before);
   });
   await check("W9 started a second time with a folder: the window that is there opens it", async () => {
     execFileSync(facts.program, [...facts.args, facts.second], { env: facts.env, timeout: 60000, stdio: "ignore" });
@@ -206,6 +242,13 @@ async function secondStart() {
     await page.locator("body", { hasText: "[[sleep:60:1]]" }).waitFor();
     if (!(await page.locator("body").innerText()).includes(path.basename(facts.second))) throw new Error("another folder");
     await shot("again");
+  });
+  await check("W11b the page crashes: it is loaded again, and CodeBoy goes on", async () => {
+    const before = backends(), text = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.executeJavaScript("document.body.innerText")).catch(() => "");
+    await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].webContents.forcefullyCrashRenderer(); });
+    await wait(500);
+    await until("the conversation", async () => (await text()).includes("[[sleep:60:1]]"), 30000);
+    same(backends(), before, "processes");
   });
   await check("W12 the window disappears without a word (killed): CodeBoy ends too", async () => {
     process.kill(await app.evaluate(() => process.pid), "SIGKILL");  // `program` is a cmd.exe around it on Windows
