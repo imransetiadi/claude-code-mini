@@ -58,7 +58,7 @@ button.link:hover { background: none; }
 
 details { margin-top: 24px; font-size: 14px; color: var(--muted); }
 summary { cursor: pointer; width: max-content; }
-pre { max-height: 200px; overflow: auto; margin: 8px 0 0; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text); font-size: 12px; line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+pre { max-height: 200px; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--border2) transparent; margin: 8px 0 0; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text); font-size: 12px; line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 
 .small main { justify-content: flex-start; padding: 32px; }
 .small .logo { width: 32px; height: 32px; margin-bottom: 16px; }

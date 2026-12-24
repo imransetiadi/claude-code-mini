@@ -1,6 +1,8 @@
 ; The uninstaller also offers to remove what the app has put in the user's folder: Python, the libraries and the engine
 ; (about 700 MB). Settings, the API key and the conversations always stay.
-Var alsoLibraries
+!ifdef BUILD_UNINSTALLER  ; electron-builder compiles this file twice
+  Var alsoLibraries
+!endif
 
 !macro customUnInit
   StrCpy $alsoLibraries "0"

@@ -113,7 +113,7 @@ async function runSetup(p, bundle, env, why, onLine, onProgress) {
     child.on("error", (e) => { last = String(e.message || e); done(1); });
     child.on("close", (c) => { read("\n"); done(c); });
   });
-  if (code !== 0) return (error || last || "?").replace(/^✗\s*/, "");
+  if (code !== 0) return (error || last || "?").replace(/^✗\s*/, "").replace(/\((its message is above|pesannya di atas)\)/, t("(see Details)", "(lihat Rincian)"));
   writeFile(p.window, JSON.stringify({ ...readJson(p.window), setUp: bundle.app.sha, python: bundle.python.id }, null, 1) + "\n");
   dropOldPythons(p, bundle.python.id);
   return "";
