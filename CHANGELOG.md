@@ -1,9 +1,10 @@
 # Changelog
 
-All notable changes to claude-code-mini. Versions follow [Semantic Versioning](https://semver.org/); each version is a
-[GitHub release](https://github.com/imransetiadi/claude-code-mini/releases) with `claude-code-mini.py` and both
-installers attached. `claude-code-mini --update` installs the newest release (up to version 1.6.2 it took the newest
-`main`); `claude-code-mini --version` shows the release number and the exact file (`1.0.0 (abc1234)`).
+All notable changes to CodeBoy, which was called claude-code-mini up to version 1.9.0. Versions follow
+[Semantic Versioning](https://semver.org/); each version is a
+[GitHub release](https://github.com/imransetiadi/claude-code-mini/releases) with `claude-code-mini.py` and the
+installers attached. `codeboy --update` installs the newest release (up to version 1.6.2 it took the newest
+`main`); `codeboy --version` shows the release number and the exact file (`1.0.0 (abc1234)`).
 
 To release: bump `VERSION` in `src/00_bootstrap.py`, add a section here, run `python tools/build.py`, merge, then press
 **Run workflow** at [Actions > release](https://github.com/imransetiadi/claude-code-mini/actions/workflows/release.yml).
@@ -11,12 +12,24 @@ It checks that everything is in place and publishes the release with this sectio
 
 ## [Unreleased]
 
+claude-code-mini is now called **CodeBoy**, and it can be an app with its own window.
+
+### Changed
+
+- **A new name, CodeBoy, and a new logo**: a kid with a cap, whose eyes are a terminal prompt, `>_`. The command is `codeboy`. When you
+  update, your conversations, API key and settings stay where they are, in folders that keep the old name, and the
+  `claude-code-mini` command goes on working next to the new one. The icons with the old name are replaced by new ones; one that you
+  pinned to the taskbar or the Dock yourself has to be pinned again.
+- **The file with a project's actions and prompts is now `.codeboy.json`.** `.claude-code-mini.json` is still read when a project
+  doesn't have the new one.
+- The icon is sharper on Windows: small sizes have a drawing of their own.
+
 ### Added
 
 - **An app with its own window**, for Windows (`.exe`), Mac (`.dmg`, for Apple silicon and Intel), Ubuntu and Debian (`.deb`) and
   other Linux (`.AppImage`). Download one file and open it: no terminal, no Python. The first start downloads Claude's engine,
   asks for your API key and a project folder, and shows the GUI; after that it opens your last project right away. It works on
-  the installation you may already have, with your settings, key and conversations, and brings the `claude-code-mini` command along.
+  the installation you may already have, with your settings, key and conversations, and brings the `codeboy` command along.
   Updating and going back to the version before work from the window too. The installers aren't signed with a certificate yet, so
   Windows and macOS warn about an unknown publisher; the [guide](docs/TUTORIAL.en.md#38-the-app-with-its-own-window) says what to
   click.

@@ -1,4 +1,4 @@
-"""Tes GUI claude-code-mini (--gui): server web lokalnya diuji lewat HTTP + Server-Sent Events, dengan mesin Claude
+"""Tes GUI CodeBoy (--gui): server web lokalnya diuji lewat HTTP + Server-Sent Events, dengan mesin Claude
 Code asli dan API tiruan (fakeapi.py). Tanpa browser dan tanpa API key; tampilannya sendiri dicek manual.
 
     python tests/gui.py      (jalankan setelah `claude-code-mini.py --setup`; butuh pyte + ptyprocess/pywinpty)
@@ -66,7 +66,7 @@ def long_turns(questions):
 
 
 class Gui:
-    """claude-code-mini --gui sebagai proses anak + klien SSE yang mencatat semua event."""
+    """codeboy --gui sebagai proses anak + klien SSE yang mencatat semua event."""
 
     def __init__(self, *args, app=None, environ=None, repo=True, **extra_env):  # app, environ: another installation (tests/install.py)
         self.proc = subprocess.Popen((app or APP) + ([str(REPO)] if repo else []) + ["--model", "haiku", "--gui", "--no-browser", "--port", "0", *args],
@@ -174,7 +174,7 @@ def test_security(g):
     status, _ = g.request("GET", "/")
     check("G1a halaman tanpa token -> 403", status == 403, str(status))
     status, body = g.request("GET", "/?t=" + g.token)
-    check("G1b halaman dengan token -> 200", status == 200 and "claude-code-mini" in body, str(status))
+    check("G1b halaman dengan token -> 200", status == 200 and "CodeBoy" in body, str(status))
     status, _ = g.request("GET", "/?t=" + g.token, headers={"Host": "evil.example:%d" % g.port})
     check("G1c Host bukan loopback (DNS rebinding) -> 403", status == 403, str(status))
     status, _ = g.request("POST", "/api/send", json.dumps({"text": "x"}), {"Content-Type": "application/json"})
@@ -267,14 +267,14 @@ def test_flow(g):
         chg = g.wait(lambda e: e["type"] == "changes" and e["seq"] > tool["seq"], 20, m)
         data = g.api("changes", {"view": "turn"})
         status = g.wait(lambda e: e["type"] == "status" and e.get("is_git"), 20)
-        (REPO / ".claude-code-mini.json").write_text(json.dumps({"scripts": [{"name": "Tes", "command": "echo ok"}]}),
+        (REPO / ".codeboy.json").write_text(json.dumps({"scripts": [{"name": "Tes", "command": "echo ok"}]}),
                                                      encoding="utf-8")
         acts = g.api("actions", {})
         check("G25 giliran yang mengubah file: kartu 'file berubah', diff giliran di panel, lencana git, menu Aksi",
               chg and [f["path"] for f in chg["files"]] == ["kalkulator.py"] and data.get("ok")
               and "+    return a / b" in data.get("diff", "") and status and acts.get("items", [{}])[0].get("name") == "Tes",
               json.dumps([chg, data, acts])[:600])
-        (REPO / ".claude-code-mini.json").unlink()
+        (REPO / ".codeboy.json").unlink()
 
     # huruf Geist disajikan server GUI sendiri (offline), halaman mengizinkannya lewat CSP font-src 'self'
     conn = http.client.HTTPConnection("127.0.0.1", g.port, timeout=30)
@@ -326,10 +326,9 @@ def test_flow(g):
           and 'aria-autocomplete="list" aria-controls="sugg"' in page_html and 'id="sugg" role="listbox"' in page_html
           and 'id="errtoast" class="toast on" role="alert"' in page_html and "e.isComposing || e.keyCode === 229" in page_html
           and "--faint:#8399C2" in page_html and "--faint:#6B6B73" in page_html, "atribut aksesibilitas hilang")
-    check("G29 logo kurung sudut + inti: favicon SVG (ubin, 1 path kurung, 1 inti), tanda di bar atas dan layar kosong",
-          icon and icon.group(1).count("%3Cpath") == 1 and icon.group(1).count("%3Ccircle") == 1
-          and "%3Cellipse" not in icon.group(1) and "%3Cmask" not in icon.group(1)
-          and page_html.count('<path class="lo" d="M') >= 2 and page_html.count('<circle class="la" cx="128" cy="128"') >= 2
+    check("G29 logo anak bertopi: favicon SVG (ubin, wajah, >_, kancing, topi, lidah topi), tanda di bar atas dan layar kosong",
+          icon and icon.group(1).count("%3Cpath") == 5 and icon.group(1).count("%3Crect") == 1
+          and page_html.count('<path class="lf" d="M') >= 2
           and '<div class="brand"><svg class="logo"' in page_html and "const LOGO = '<svg class=\"logo\"" in page_html
           and 'class="star"' not in page_html, (icon.group(1)[:200] if icon else "tanpa favicon"))
 
@@ -812,14 +811,14 @@ def test_extras():
         check("GX3 sematan percakapan: pasang, lepas; id aneh ditolak", on.get("ok") and fake_id in on.get("pinned", [])
               and off.get("ok") and fake_id not in off.get("pinned", [fake_id]) and not bad.get("ok"), json.dumps([on, off, bad])[:300])
 
-        cfg = REPO / ".claude-code-mini.json"
+        cfg = REPO / ".codeboy.json"
         before = cfg.read_text(encoding="utf-8") if cfg.exists() else None
         data = json.loads(before) if before else {}
         data["prompts"] = [{"name": "Rilis", "prompt": "Siapkan rilis.", "description": "cek changelog"}]
         data["scripts"] = [{"name": "siapkan", "command": PY + " -c \"open('siap.txt','w').write('x')\"", "runOnWorktreeCreate": True}]
         cfg.write_text(json.dumps(data), encoding="utf-8")
         pr = g.api("prompts")
-        check("GX4 prompt siap pakai dari .claude-code-mini.json tampil untuk layar awal dan palet",
+        check("GX4 prompt siap pakai dari .codeboy.json tampil untuk layar awal dan palet",
               pr.get("ok") and any(x["name"] == "Rilis" and x["prompt"] == "Siapkan rilis." for x in pr.get("items", [])), json.dumps(pr)[:300])
 
         sh, se, iss = g.api("share"), g.api("search", {"q": "kata-yang-tidak-ada-zz"}), g.api("issues")
@@ -895,8 +894,8 @@ def test_extras():
                   and not none.get("ok"), shown[-300:] + left[-200:])
             subprocess.run(["git", "checkout", "--", "tolak.txt"], cwd=REPO, capture_output=True)
 
-            subprocess.run(["git", "add", ".claude-code-mini.json"], cwd=REPO, capture_output=True)
-            subprocess.run(git + ["commit", "-qm", "aksi setup", "--", ".claude-code-mini.json"], cwd=REPO, capture_output=True)
+            subprocess.run(["git", "add", ".codeboy.json"], cwd=REPO, capture_output=True)
+            subprocess.run(git + ["commit", "-qm", "aksi setup", "--", ".codeboy.json"], cwd=REPO, capture_output=True)
             n_before = len(g.api("slots").get("items", []))
             ask = g.api("spawn", {"worktree": True, "name": "tes-setup"})
             n_mid = len(g.api("slots").get("items", []))

@@ -34,7 +34,7 @@ def fetch(url: str, timeout: float, limit: int = APP_MAX, api: bool = False) -> 
     """(content, the address it finally came from)"""
     import urllib.request
 
-    headers = {"User-Agent": "claude-code-mini", **({"Accept": "application/vnd.github+json"} if api else {})}
+    headers = {"User-Agent": "codeboy", **({"Accept": "application/vnd.github+json"} if api else {})}
     with http_open(urllib.request.Request(url, headers=headers), timeout) as r:
         data = r.read(limit + 1)
         if len(data) > limit:
@@ -99,8 +99,8 @@ def download_release(info: dict[str, str]) -> bytes:
                              "hasil unduhannya bukan file yang dirilis (SHA-256-nya berbeda). File itu rusak atau diubah di jalan; "
                              "coba lagi, atau pakai jaringan lain"))
     if app_version(data) != info["version"] or b"def bootstrap" not in data:
-        raise ReleaseError(T(f"the file in release {info['version']} isn't that version of claude-code-mini",
-                             f"file di rilis {info['version']} bukan claude-code-mini versi itu"))
+        raise ReleaseError(T(f"the file in release {info['version']} isn't that version of CodeBoy",
+                             f"file di rilis {info['version']} bukan CodeBoy versi itu"))
     return data
 
 
@@ -221,9 +221,9 @@ def _update_self() -> int:
                     f"Sudah versi terbaru ({version}). Library tetap diperiksa dan diperbarui."), "green")
     elif older:
         _say("✓", T(f"The installed version ({mine}) is newer than the newest release ({version}), so it stays. Libraries are still "
-                    f"checked and updated. To get the release instead: claude-code-mini --rollback {version}",
+                    f"checked and updated. To get the release instead: codeboy --rollback {version}",
                     f"Versi yang terpasang ({mine}) lebih baru dari rilis terbaru ({version}), jadi dibiarkan. Library tetap diperiksa "
-                    f"dan diperbarui. Untuk memakai versi rilis: claude-code-mini --rollback {version}"), "green")
+                    f"dan diperbarui. Untuk memakai versi rilis: codeboy --rollback {version}"), "green")
     if not ref:
         remember_latest(version)
     env = {**os.environ, "CCMINI_LANG": LANG, "CCMINI_UPDATING": "1"}
@@ -240,15 +240,15 @@ def _update_self() -> int:
         with contextlib.suppress(OSError):
             new.unlink()
     if code == 0:
-        _say("✓", T(f"claude-code-mini updated to version {version}" + (f" (from {mine})." if have else "."),
-                    f"claude-code-mini diperbarui ke versi {version}" + (f" (dari {mine})." if have else ".")), "green")
+        _say("✓", T(f"CodeBoy updated to version {version}" + (f" (from {mine})." if have else "."),
+                    f"CodeBoy diperbarui ke versi {version}" + (f" (dari {mine})." if have else ".")), "green")
     return code
 
 
 def not_installed(version: str, installed: str, why: str) -> None:
     """The last line when --setup or --update stops: what went wrong, and what the user has now."""
     if not installed:
-        _say("✗", T(f"claude-code-mini wasn't installed: {why}.", f"claude-code-mini belum terpasang: {why}."), "red")
+        _say("✗", T(f"CodeBoy wasn't installed: {why}.", f"CodeBoy belum terpasang: {why}."), "red")
     elif installed == version:
         _say("✗", T(f"The libraries weren't updated: {why}. Nothing was changed: version {installed} starts with the ones it had.",
                     f"Library tidak diperbarui: {why}. Tidak ada yang diubah: versi {installed} tetap jalan dengan library yang tadi."), "red")
@@ -389,9 +389,9 @@ def undo_half_update() -> None:
         drop_unused_venvs()
         sys.stdout.flush()
         print(T(f"! The update to version {VERSION} was cut off before it was done, so version {info['version']} is back. To try again: "
-                "claude-code-mini --update",
+                "codeboy --update",
                 f"! Update ke versi {VERSION} terputus sebelum selesai, jadi versi {info['version']} dipakai lagi. Untuk mencoba lagi: "
-                "claude-code-mini --update"), file=sys.stderr, flush=True)
+                "codeboy --update"), file=sys.stderr, flush=True)
         argv = [sys.executable, str(DATA_DIR / APP_FILE), *sys.argv[1:]]
         if WINDOWS:  # as in _reexec_in_venv
             signal.signal(signal.SIGINT, lambda *_: None)
@@ -424,7 +424,7 @@ def change_version(app: bytes, venv: Path, before: bytes, info: dict[str, str]) 
 
 
 def setup() -> None:
-    """--setup: install or update the libraries, try this version with them, and make it the claude-code-mini command. Until
+    """--setup: install or update the libraries, try this version with them, and make it the codeboy command. Until
     all of that has worked, what is installed stays as it is. Only Python's own library: this runs before rich and
     claude-agent-sdk are there."""
     setup_windows_console()
@@ -482,20 +482,20 @@ def _setup(alone: bool, updating: bool) -> int:
         try:
             make_command(VENV_DIR)
         except OSError as e:
-            if not LAUNCHER.exists() or not before:
-                _say("✗", T(f"Couldn't create the claude-code-mini command: {e}",
-                            f"Gagal membuat perintah claude-code-mini: {e}"), "red")
+            if not (LAUNCHER.exists() or OLD_LAUNCHER.exists()) or not before:
+                _say("✗", T(f"Couldn't create the codeboy command: {e}",
+                            f"Gagal membuat perintah codeboy: {e}"), "red")
                 print(T(f"  You can still run it with: {quote_arg(str(VENV_PY))} {quote_arg(str(dst))} <repo-folder>",
                         f"  Tetap bisa dijalankan dengan: {quote_arg(str(VENV_PY))} {quote_arg(str(dst))} <folder-repo>"))
                 return 1
-            _say("!", T(f"The claude-code-mini command couldn't be renewed ({e}). It still works; run claude-code-mini --setup again later.",
-                        f"Perintah claude-code-mini tidak bisa diperbarui ({e}). Perintahnya tetap jalan; ulangi claude-code-mini --setup nanti."), "yellow")
+            _say("!", T(f"The codeboy command couldn't be renewed ({e}). It still works; run codeboy --setup again later.",
+                        f"Perintah codeboy tidak bisa diperbarui ({e}). Perintahnya tetap jalan; ulangi codeboy --setup nanti."), "yellow")
         else:
-            _say("✓", T(f"Created the claude-code-mini command ({LAUNCHER} → {dst})",
-                        f"Perintah claude-code-mini dibuat ({LAUNCHER} → {dst})"), "green")
+            _say("✓", T(f"Created the codeboy command ({LAUNCHER} → {dst})",
+                        f"Perintah codeboy dibuat ({LAUNCHER} → {dst})"), "green")
     if kept:
-        _say("✓", T(f"The version you had is kept ({kept}). Go back to it with: claude-code-mini --rollback",
-                    f"Versi yang tadi terpasang disimpan ({kept}). Kembali ke sana dengan: claude-code-mini --rollback"), "green")
+        _say("✓", T(f"The version you had is kept ({kept}). Go back to it with: codeboy --rollback",
+                    f"Versi yang tadi terpasang disimpan ({kept}). Kembali ke sana dengan: codeboy --rollback"), "green")
         print(T("  Windows that are still open keep using the old version: close and reopen them.",
                 "  Jendela yang masih terbuka tetap memakai versi lama: tutup lalu buka lagi."))
     drop_unused_venvs()
@@ -531,14 +531,14 @@ def setup_hints(src: Path, first: bool) -> None:
         print(f"    {key_hint()}")
     example = T(r"C:\path\to\repo", r"C:\path\ke\repo") if WINDOWS else T("/path/to/repo", "/path/ke/repo")
     if first:
-        print(T(f"\nTry: claude-code-mini {example}\n"
+        print(T(f"\nTry: codeboy {example}\n"
                 f"Install a new version (after git pull / editing {src.name}) with: "
                 f"{PY_CMD} {quote_arg(str(src))} --setup",
-                f"\nCoba: claude-code-mini {example}\n"
+                f"\nCoba: codeboy {example}\n"
                 f"Versi baru (setelah git pull / edit {src.name}) dipasang dengan: {PY_CMD} {quote_arg(str(src))} --setup"))
     else:
-        print(T(f"\nTry: claude-code-mini {example}  ·  libraries updated",
-                f"\nCoba: claude-code-mini {example}  ·  library sudah diperbarui"))
+        print(T(f"\nTry: codeboy {example}  ·  libraries updated",
+                f"\nCoba: codeboy {example}  ·  library sudah diperbarui"))
 
 def venv_for_rollback(app: bytes, info: dict[str, str]) -> tuple[Path | None, str]:
     """(a virtualenv for the version to go back to, "") or (None, why there isn't one). The one it had when that is still there:
@@ -581,8 +581,8 @@ def rollback(version: str = "") -> None:
 def _rollback(version: str) -> int:
     now, now_info = installed_state()
     if not now:
-        _say("✗", T("claude-code-mini isn't installed yet (--setup), so there is no version to go back to.",
-                    "claude-code-mini belum terpasang (--setup), jadi belum ada versi untuk kembali."), "red")
+        _say("✗", T("CodeBoy isn't installed yet (--setup), so there is no version to go back to.",
+                    "CodeBoy belum terpasang (--setup), jadi belum ada versi untuk kembali."), "red")
         return 1
     if version:
         print(T(f"→ Downloading version {version} …", f"→ Mengunduh versi {version} …"), flush=True)
@@ -601,10 +601,10 @@ def _rollback(version: str) -> int:
         data, info = kept_state(now_info)
         if not data:
             _say("!", T(f"No version other than the installed one ({now_info['version']}) is kept, so nothing was changed: an "
-                        "earlier version is kept at the next update. To get one release: claude-code-mini --rollback 1.5.0",
+                        "earlier version is kept at the next update. To get one release: codeboy --rollback 1.5.0",
                         f"Tidak ada versi lain yang tersimpan selain yang terpasang ({now_info['version']}), jadi tidak ada yang "
                         "diubah: versi lama baru disimpan saat update berikutnya. Untuk mengambil satu rilis: "
-                        "claude-code-mini --rollback 1.5.0"), "yellow")
+                        "codeboy --rollback 1.5.0"), "yellow")
             return 1
     new, there = DATA_DIR / f".{APP_FILE}.new", set(DATA_DIR.glob("venv*"))
     venv, why = venv_for_rollback(data, info)
@@ -631,14 +631,14 @@ def _rollback(version: str) -> int:
     try:
         make_command(venv)  # type: ignore[arg-type]
     except OSError as e:
-        LOG.warning("perintah claude-code-mini tidak bisa diperbarui: %s", e)  # the one there finds the right virtualenv too
+        LOG.warning("perintah codeboy tidak bisa diperbarui: %s", e)  # the one there finds the right virtualenv too
     with contextlib.suppress(OSError):
         write_state(ROLLED_BACK, *installed_state())  # so the next update can be undone, whichever version runs it
     drop_unused_venvs()
     sdk = library_versions(VENV_DIR)["sdk"]
-    _say("✓", T(f"claude-code-mini is back at version {info['version']} (claude-agent-sdk {sdk}). Close and reopen windows that "
+    _say("✓", T(f"CodeBoy is back at version {info['version']} (claude-agent-sdk {sdk}). Close and reopen windows that "
                 "are still running.",
-                f"claude-code-mini kembali ke versi {info['version']} (claude-agent-sdk {sdk}). Tutup lalu buka lagi jendela "
+                f"CodeBoy kembali ke versi {info['version']} (claude-agent-sdk {sdk}). Tutup lalu buka lagi jendela "
                 "yang masih jalan."), "green")
-    print(T("  To the latest version again: claude-code-mini --update", "  Ke versi terbaru lagi: claude-code-mini --update"))
+    print(T("  To the latest version again: codeboy --update", "  Ke versi terbaru lagi: codeboy --update"))
     return 0

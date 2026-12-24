@@ -207,7 +207,7 @@ async function secondStart() {
     if (!(await page.locator("body").innerText()).includes(path.basename(facts.second))) throw new Error("another folder");
     await shot("again");
   });
-  await check("W12 the window disappears without a word (killed): claude-code-mini ends too", async () => {
+  await check("W12 the window disappears without a word (killed): CodeBoy ends too", async () => {
     process.kill(await app.evaluate(() => process.pid), "SIGKILL");  // `program` is a cmd.exe around it on Windows
     await nobodyLeft();
   });
@@ -257,6 +257,8 @@ async function existing() {
     await page.locator("body", { hasText: "from the terminal" }).waitFor();
     await shot("existing");
     same(installed(), facts.version, "installed version");
+    const commands = ["codeboy", "claude-code-mini"].filter((n) => fs.existsSync(path.join(facts.home, ".local", "bin", n + (process.platform === "win32" ? ".exe" : ""))));
+    same(commands.join(), "codeboy,claude-code-mini", "commands (the new name, and the one from before)");
     same(JSON.parse(fs.readFileSync(path.join(facts.home, ".config", "claude-code-mini", "config.json"), "utf8")).theme, JSON.parse(config).theme, "theme");
     await ask("[[say:works after all]]", "works after all");
   });

@@ -2,7 +2,7 @@ STDIN_MAX = 1_000_000  # batas isi pipe yang ikut dikirim ke Claude di mode -p (
 
 
 def read_piped_stdin() -> str:
-    """Isi stdin kalau berupa pipe atau file (`git diff | claude-code-mini -p …`, `… -p "…" < log.txt`).
+    """Isi stdin kalau berupa pipe atau file (`git diff | codeboy -p …`, `… -p "…" < log.txt`).
     Terminal dan /dev/null (NUL) dilewati, jadi -p biasa tidak pernah menunggu ketikan."""
     import stat
 
@@ -46,8 +46,8 @@ def print_json_result(out: Any, ui: Any, code: int, error: str | None, started: 
 def json_error_reason(ui: Any, code: int) -> str:
     """Alasan singkat untuk "error" di output JSON (detailnya tetap di stderr)."""
     if ui is None:
-        return T("claude-code-mini stopped before Claude started working (e.g. API key not set); see stderr",
-                 "claude-code-mini berhenti sebelum Claude mulai bekerja (mis. API key belum di-set); lihat stderr")
+        return T("CodeBoy stopped before Claude started working (e.g. API key not set); see stderr",
+                 "CodeBoy berhenti sebelum Claude mulai bekerja (mis. API key belum di-set); lihat stderr")
     if code == 3:
         return T("goal not finished, rejected, or cancelled", "goal belum selesai, ditolak, atau dibatalkan")
     if code == 130:
@@ -103,10 +103,10 @@ def main() -> None:
     if "--setup" in sys.argv[1:]:  # biasanya sudah ditangani bootstrap(); ini cadangan kalau main() dipanggil langsung
         setup()
         return
-    p = argparse.ArgumentParser(prog="claude-code-mini",
-                                description=T("claude-code-mini: a mini Claude Code that runs on an API key "
+    p = argparse.ArgumentParser(prog="codeboy",
+                                description=T("CodeBoy: a coding assistant powered by Claude, on your own API key "
                                               "(Claude Agent SDK)",
-                                              "claude-code-mini: Claude Code versi mini via API key (Claude Agent SDK)"))
+                                              "CodeBoy: asisten koding bertenaga Claude, dengan API key-mu sendiri (Claude Agent SDK)"))
     p.add_argument("repo", nargs="?", default=".", help=T("repo folder to work in (default: current folder)",
                                                           "folder repo yang dikerjakan (default: folder sekarang)"))
     p.add_argument("--model",
@@ -157,8 +157,8 @@ def main() -> None:
                    help=T(f"max tool output size in MB (default: {DEFAULT_BUFFER_MB})",
                           f"batas ukuran output tool dalam MB (default: {DEFAULT_BUFFER_MB})"))
     p.add_argument("--setup", action="store_true",
-                   help=T("install/update the libraries & the `claude-code-mini` command",
-                          "pasang/update library & perintah `claude-code-mini`"))
+                   help=T("install/update the libraries & the `codeboy` command",
+                          "pasang/update library & perintah `codeboy`"))
     p.add_argument("--update", action="store_true",
                    help=T("update to the latest version from GitHub (script + libraries)",
                           "update ke versi terbaru dari GitHub (script + library)"))
@@ -192,8 +192,8 @@ def main() -> None:
                           "muat juga setelan user dari ~/.claude (skill, agent, perintah, hook, MCP, CLAUDE.md user); "
                           "bawaan: hanya setelan proyek. Sama dengan CCMINI_USER_SETTINGS=1"))
     p.add_argument("--version", action="store_true",
-                   help=T("show the versions of claude-code-mini, the SDK, and Claude Code",
-                          "tampilkan versi claude-code-mini, SDK, dan Claude Code"))
+                   help=T("show the versions of CodeBoy, the SDK, and Claude Code",
+                          "tampilkan versi CodeBoy, SDK, dan Claude Code"))
     p.add_argument("--app", action="store_true",
                    help=T("started from the app icon: pick a folder in a window if none is given, keep the window "
                           "open on errors",
@@ -241,7 +241,7 @@ def main() -> None:
     args.stdin_text = ""
     if args.print is not None:
         piped = read_piped_stdin()
-        if args.print.strip() in ("", "-"):  # `… | claude-code-mini -p -`: seluruh prompt dari pipe
+        if args.print.strip() in ("", "-"):  # `… | codeboy -p -`: seluruh prompt dari pipe
             args.print, piped = piped.strip(), ""
         args.stdin_text = piped if piped.strip() else ""
     if args.print is not None and not args.print.strip():
@@ -341,7 +341,7 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
     if not args.print and not args.gui:
         console.print(
             Panel.fit(
-                f"[bold]⚛ claude-code-mini[/] [dim](Claude Code via API key)[/]\n"
+                "[bold]>_ CodeBoy[/] [dim]" + T("(Claude on your own API key)", "(Claude dengan API key-mu sendiri)") + "[/]\n"
                 f"📂 {rich_escape(str(repo))}\n"
                 f"🤖 {args.model} · mode: {args.mode}"
                 + (f" · effort: {args.effort}" if args.effort else "")
@@ -358,10 +358,10 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
             console.print(T(
                 "[yellow]Note: Claude Code refuses YOLO mode when run as root/sudo.[/]\n"
                 "[dim]Run as a regular user, or if this really is a throwaway container/VM: "
-                "IS_SANDBOX=1 claude-code-mini … --yolo[/]",
+                "IS_SANDBOX=1 codeboy … --yolo[/]",
                 "[yellow]Catatan: Claude Code menolak mode YOLO kalau dijalankan sebagai root/sudo.[/]\n"
                 "[dim]Jalankan sebagai user biasa, atau kalau ini memang container/VM sekali pakai: "
-                "IS_SANDBOX=1 claude-code-mini … --yolo[/]"
+                "IS_SANDBOX=1 codeboy … --yolo[/]"
             ))
 
     args.update_note = ""  # for the GUI's bar
@@ -370,7 +370,7 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
         if args.gui:
             args.update_note = cut
         elif cut:
-            console.print(f"[yellow]⚠ {cut}[/] " + T("To try again:", "Untuk mencoba lagi:") + "  claude-code-mini --update")
+            console.print(f"[yellow]⚠ {cut}[/] " + T("To try again:", "Untuk mencoba lagi:") + "  codeboy --update")
         elif note:
             console.print(f"[yellow]⬆ {note}[/]")
         threading.Thread(target=check_for_update, daemon=True).start()  # hasilnya dipakai saat start berikutnya / GUI

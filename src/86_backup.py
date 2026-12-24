@@ -133,8 +133,8 @@ def without_secrets(line: bytes, exact: list[bytes]) -> tuple[bytes, int]:
 def left_out() -> list[str]:
     """What a backup never holds, for the user to set up again on the other computer."""
     prefs = load_prefs()
-    return [T("your API key: enter it on the other computer with claude-code-mini --set-key",
-              "API key-mu: masukkan di komputer lain dengan claude-code-mini --set-key"),
+    return [T("your API key: enter it on the other computer with codeboy --set-key",
+              "API key-mu: masukkan di komputer lain dengan codeboy --set-key"),
             *([T("the phone notification address (/notify): it works like a password", "alamat notifikasi ponsel (/notify): alamat itu seperti kata sandi")]
               if prefs.get("notify_url") else []),
             T("MCP servers (.mcp.json in each project): they often hold tokens", "server MCP (.mcp.json di tiap proyek): sering berisi token"),
@@ -142,7 +142,7 @@ def left_out() -> list[str]:
 
 
 def backup_name() -> str:
-    return f"claude-code-mini-backup-{time.strftime('%Y-%m-%d-%H%M')}.zip"
+    return f"codeboy-backup-{time.strftime('%Y-%m-%d-%H%M')}.zip"
 
 
 def make_backup(out: Path, folders: set[str] | None = None) -> dict[str, Any]:
@@ -193,11 +193,11 @@ def make_backup(out: Path, folders: set[str] | None = None) -> dict[str, Any]:
                 "format": BACKUP_FORMAT, "app": VERSION, "created": int(time.time()), "home": str(Path.home()), "system": sys.platform,
                 "projects": listed}, indent=1))
             z.writestr("README.txt", T(
-                "A backup of claude-code-mini: settings, saved prompts and conversations.\n"
-                "Restore it: claude-code-mini --restore FILE, or in the GUI: menu > Back up and restore.\n\n"
+                "A backup of CodeBoy: settings, saved prompts and conversations.\n"
+                "Restore it: codeboy --restore FILE, or in the GUI: menu > Back up and restore.\n\n"
                 "Keep this file to yourself: conversations hold what you and Claude wrote, and parts of your files.\n"
-                "Not in it: ", "Backup claude-code-mini: setelan, prompt simpanan, dan percakapan.\n"
-                "Mengembalikannya: claude-code-mini --restore FILE, atau di GUI: menu > Backup dan pulihkan.\n\n"
+                "Not in it: ", "Backup CodeBoy: setelan, prompt simpanan, dan percakapan.\n"
+                "Mengembalikannya: codeboy --restore FILE, atau di GUI: menu > Backup dan pulihkan.\n\n"
                 "Simpan file ini untuk dirimu sendiri: percakapan memuat tulisanmu, jawaban Claude, dan potongan file-mu.\n"
                 "Tidak ada di dalamnya: ") + "; ".join(left_out()) + ".\n")
         try:
@@ -248,7 +248,7 @@ def folder_here(base: Path, parts: list[str]) -> Path | None:
 
 
 def worktree_owner(path: str, projects: list[str]) -> str:
-    """The project that a worktree of claude-code-mini (--worktree: .../worktrees/<name>-<hash of its folder>/...) belongs to."""
+    """The project that a worktree of CodeBoy (--worktree: .../worktrees/<name>-<hash of its folder>/...) belongs to."""
     if m := re.search(r"[\\/]claude-code-mini[\\/]worktrees[\\/]([^\\/]+)-([0-9a-f]{6})[\\/]", path):
         for project in projects:
             top, parts = project, path_parts(project)  # it may be a folder inside the repository
@@ -316,7 +316,7 @@ def read_backup(path: Path) -> dict[str, Any]:
             infos = z.infolist()
             names = [i.filename for i in infos]
             if "manifest.json" not in names or "settings.json" not in names:
-                raise bad("it isn't a backup made by claude-code-mini", "ini bukan backup buatan claude-code-mini")
+                raise bad("it isn't a backup made by CodeBoy", "ini bukan backup buatan CodeBoy")
             if len(infos) > RESTORE_MAX_FILES or sum(i.file_size for i in infos) > RESTORE_MAX_BYTES:
                 raise bad("it is too large", "isinya terlalu besar")
             if len(set(names)) != len(names) or any(i.flag_bits & 1 or i.compress_type not in (0, 8) for i in infos):
@@ -325,8 +325,8 @@ def read_backup(path: Path) -> dict[str, Any]:
             if not isinstance(manifest, dict) or not isinstance(saved, dict) or not isinstance(manifest.get("format"), int):
                 raise bad("its contents are damaged", "isinya rusak")
             if manifest["format"] > BACKUP_FORMAT:
-                raise bad("it was made by a newer version; update claude-code-mini first (--update)",
-                          "dibuat oleh versi yang lebih baru; perbarui claude-code-mini dulu (--update)")
+                raise bad("it was made by a newer version; update CodeBoy first (--update)",
+                          "dibuat oleh versi yang lebih baru; perbarui CodeBoy dulu (--update)")
     except (OSError, ValueError, KeyError, RecursionError, NotImplementedError, RuntimeError, zipfile.BadZipFile) as e:
         raise bad(f"it is damaged or not a backup ({clip(str(e), 120)})", f"rusak atau bukan backup ({clip(str(e), 120)})") from e
     there = {i.filename: i for i in infos}
@@ -600,9 +600,9 @@ def waiting_words(r: dict[str, Any]) -> str:
     if not r["waiting"]:
         return ""
     where = ", ".join(tilde(Path(x)) for x in r["waiting"][:10]) + (" …" if len(r["waiting"]) > 10 else "")
-    return T(f"Project folders that aren't here yet: {where}. The conversations of these projects show up once you open claude-code-mini in that folder. "
+    return T(f"Project folders that aren't here yet: {where}. The conversations of these projects show up once you open CodeBoy in that folder. "
              "Is the project somewhere else? Restore the file again and give its folder",
-             f"Folder proyek yang belum ada di sini: {where}. Percakapan proyek ini muncul begitu claude-code-mini dibuka di folder itu. "
+             f"Folder proyek yang belum ada di sini: {where}. Percakapan proyek ini muncul begitu CodeBoy dibuka di folder itu. "
              "Proyeknya ada di tempat lain? Pulihkan file ini lagi dan isi foldernya")
 
 
@@ -640,9 +640,9 @@ def backup_cli(arg: str) -> None:
         console.print(T(f"[yellow]  {r['secrets']} keys or tokens inside conversations were removed too.[/]",
                         f"[yellow]  {r['secrets']} key atau token di dalam percakapan juga dihapus.[/]"))
     console.print(T("[dim]  Keep the file to yourself: conversations can still hold private things you typed or that Claude read.\n"
-                    "  On the other computer: claude-code-mini --restore FILE[/]",
+                    "  On the other computer: codeboy --restore FILE[/]",
                     "[dim]  Simpan file ini untuk dirimu sendiri: percakapan masih bisa memuat hal pribadi yang kamu ketik atau dibaca Claude.\n"
-                    "  Di komputer lain: claude-code-mini --restore FILE[/]"))
+                    "  Di komputer lain: codeboy --restore FILE[/]"))
 
 
 def map_targets(b: dict[str, Any], pairs: list[str]) -> dict[str, str]:
@@ -673,17 +673,17 @@ def restore_cli(file: str, pairs: list[str]) -> None:
         sys.exit(f"✗ {e}")
     plan, targets = restore_plan(b), map_targets(b, pairs)
     when = f"{datetime.fromtimestamp(b['created']):%Y-%m-%d %H:%M}" if b["created"] else "?"
-    console.print(T(f"[bold]Backup from {when}[/] [dim](claude-code-mini {rich_escape(b['app'])}, {rich_escape(b['system'])})[/]",
-                    f"[bold]Backup dari {when}[/] [dim](claude-code-mini {rich_escape(b['app'])}, {rich_escape(b['system'])})[/]"))
+    console.print(T(f"[bold]Backup from {when}[/] [dim](CodeBoy {rich_escape(b['app'])}, {rich_escape(b['system'])})[/]",
+                    f"[bold]Backup dari {when}[/] [dim](CodeBoy {rich_escape(b['app'])}, {rich_escape(b['system'])})[/]"))
     for p in b["projects"]:
         to = targets.get(p["id"], p["target"])
         note = T(" [dim](left out)[/]", " [dim](tidak ikut)[/]") if not to else "" if Path(to).is_dir() else T(
             " [yellow](this folder isn't here yet)[/]", " [yellow](folder ini belum ada di sini)[/]")
         console.print(f"  {len(p['sessions'])} × [cyan]{rich_escape(p['path'])}[/]" + (f" → {rich_escape(to)}" if to and to != p["path"] else "") + note, soft_wrap=True)
     if any((to := targets.get(p["id"], p["target"])) and not Path(to).is_dir() for p in b["projects"]):
-        console.print(T("[dim]  Conversations show up when you open claude-code-mini in their folder. Is a project somewhere else here? "
+        console.print(T("[dim]  Conversations show up when you open CodeBoy in their folder. Is a project somewhere else here? "
                         "Add --map \"OLD FOLDER=NEW FOLDER\".[/]",
-                        "[dim]  Percakapan muncul saat claude-code-mini dibuka di foldernya. Proyeknya ada di tempat lain di sini? "
+                        "[dim]  Percakapan muncul saat CodeBoy dibuka di foldernya. Proyeknya ada di tempat lain di sini? "
                         "Tambahkan --map \"FOLDER LAMA=FOLDER BARU\".[/]"))
     if plan["prompts"]:
         console.print(T(f"  {plan['prompts']} saved prompts", f"  {plan['prompts']} prompt simpanan"))
@@ -713,7 +713,7 @@ def restore_cli(file: str, pairs: list[str]) -> None:
     for line in r["failed"][:20]:
         console.print(f"[red]✗ {rich_escape(line)}[/]")
     if not os.environ.get("ANTHROPIC_API_KEY") and not saved_key():
-        console.print(T("Next: save your API key with [bold]claude-code-mini --set-key[/]", "Berikutnya: simpan API key dengan [bold]claude-code-mini --set-key[/]"))
+        console.print(T("Next: save your API key with [bold]codeboy --set-key[/]", "Berikutnya: simpan API key dengan [bold]codeboy --set-key[/]"))
     sys.exit(1 if r["failed"] else 0)
 
 

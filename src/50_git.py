@@ -17,7 +17,7 @@ def _diff_views_texts() -> None:
 DIFF_VIEW_WORDS = {"turn": "turn", "giliran": "turn", "last": "turn", "terakhir": "turn",
                    "uncommitted": "uncommitted", "kerja": "uncommitted", "wip": "uncommitted",
                    "branch": "branch", "cabang": "branch", "pr": "branch"}
-ACTION_FILES = (".claude-code-mini.json", "t3.json")  # t3.json: format "scripts" T3 Code juga dibaca
+ACTION_FILES = (".codeboy.json", ".claude-code-mini.json", "t3.json")  # t3.json: format "scripts" T3 Code juga dibaca
 WORKTREE_DIR = DATA_DIR / "worktrees"
 COMMIT_SYSTEM = ("You write git commit messages. Reply with ONLY the commit message, no code fences and no commentary: "
                  "a subject line of at most 72 characters in the imperative mood, then (only if useful) a blank line "
@@ -692,7 +692,7 @@ async def pr_watch_loop(ui: UI, target: str) -> None:
         ui.ci_status = ""  # type: ignore[attr-defined]
 
 
-# --- /paralel: tugas lain jalan bersamaan sebagai proses claude-code-mini -p di latar (TUI maupun GUI) ---
+# --- /paralel: tugas lain jalan bersamaan sebagai proses codeboy -p di latar (TUI maupun GUI) ---
 PARALLEL_DIR = DATA_DIR / "paralel"
 
 
@@ -785,7 +785,7 @@ async def parallel_command(ui: UI, arg: str) -> None:
 
 async def start_parallel(ui: UI, task: str, worktree: bool = False, model: str | None = None,
                          wt_name: str | None = None) -> ParallelRun | None:
-    """Mulai satu tugas sebagai proses `claude-code-mini -p` di latar (dipakai /paralel, /queue dan /compare).
+    """Mulai satu tugas sebagai proses `codeboy -p` di latar (dipakai /paralel, /queue dan /compare).
     model: model lain dari sesi ini; wt_name: nama worktree (bawaan paralel-<jam>). None kalau tidak jadi dimulai."""
     repo, wt_label = ui.repo, ""
     left = ui.args.budget - ui.cost_total if ui.args.budget else None
@@ -826,7 +826,7 @@ async def start_parallel(ui: UI, task: str, worktree: bool = False, model: str |
                                    else {"start_new_session": True}))
     run = ParallelRun(num, task, proc, log, sid_file, repo, time.monotonic(), wt_name, model or ui.args.model)
     if not PARALLEL_RUNS:
-        atexit.register(stop_parallel_runs)  # keluar dari claude-code-mini: tugas paralel ikut dihentikan
+        atexit.register(stop_parallel_runs)  # keluar dari CodeBoy: tugas paralel ikut dihentikan
     PARALLEL_RUNS.append(run)
     asyncio.ensure_future(watch_parallel(ui, run))
     console.print(T(f"[cyan]⧉ Parallel task #{num} started[/] [dim](mode {mode}"
@@ -971,7 +971,7 @@ def setup_worktree(repo: Path, name: str) -> tuple[Path, dict[str, str]]:
 
 
 def worktree_list(repo: Path) -> list[dict[str, str]]:
-    """Semua worktree repo ini (dari repo utama maupun dari dalam worktree): path, branch, utama?, dibuat claude-code-mini?"""
+    """Semua worktree repo ini (dari repo utama maupun dari dalam worktree): path, branch, utama?, dibuat CodeBoy?"""
     out = git_out(repo, "worktree", "list", "--porcelain") or ""
     items, cur = [], {}
     for line in out.splitlines() + [""]:
@@ -1027,9 +1027,9 @@ async def worktree_command(ui: UI, arg: str) -> None:
         items = await asyncio.to_thread(worktree_list, top)
         wt = next((it for it in items if it.get("ours") and it["name"] == name), None)
         if wt is None:
-            console.print(T(f"[yellow]Worktree {rich_escape(name)} doesn't exist (only worktrees created by claude-code-mini can be "
+            console.print(T(f"[yellow]Worktree {rich_escape(name)} doesn't exist (only worktrees created by CodeBoy can be "
                             "removed from here).[/] [dim]See the list: /worktree[/]",
-                            f"[yellow]Worktree {rich_escape(name)} tidak ada (hanya worktree buatan claude-code-mini yang bisa "
+                            f"[yellow]Worktree {rich_escape(name)} tidak ada (hanya worktree buatan CodeBoy yang bisa "
                             "dihapus dari sini).[/] [dim]Lihat daftarnya: /worktree[/]"))
             return
         wpath = Path(wt["path"])
@@ -1090,7 +1090,7 @@ async def worktree_command(ui: UI, arg: str) -> None:
                       "Worktree terpisah · hapus: /worktree remove <nama> · bersihkan catatan: /worktree prune[/]"), soft_wrap=True)
 
 
-# --- aksi proyek: script setup/dev/test dari .claude-code-mini.json (atau t3.json milik T3 Code) ---
+# --- aksi proyek: script setup/dev/test dari .codeboy.json (atau t3.json milik T3 Code) ---
 def load_actions(repo: Path) -> tuple[list[dict[str, Any]], str]:
     """Daftar aksi proyek dan nama file asalnya. Format sama dengan "scripts" di t3.json:
     [{"name": "Test", "command": "pytest -q", "runOnWorktreeCreate": false}]"""
@@ -1128,8 +1128,8 @@ def find_action(acts: list[dict[str, Any]], arg: str) -> dict[str, Any] | None:
 async def run_action_command(ui: UI, arg: str) -> None:
     acts, src = await asyncio.to_thread(load_actions, ui.repo)
     if not acts:
-        console.print(T("[dim]No project actions yet. Create a .claude-code-mini.json file in the repo root, e.g.:[/]",
-                        "[dim]Belum ada aksi proyek. Buat file .claude-code-mini.json di root repo, mis.:[/]"))
+        console.print(T("[dim]No project actions yet. Create a .codeboy.json file in the repo root, e.g.:[/]",
+                        "[dim]Belum ada aksi proyek. Buat file .codeboy.json di root repo, mis.:[/]"))
         console.print('[dim]  {"scripts": [{"name": "Test", "command": "pytest -q"},\n'
                       '               {"name": "Setup", "command": "pip install -r requirements.txt", '
                       '"runOnWorktreeCreate": true}]}[/]\n'

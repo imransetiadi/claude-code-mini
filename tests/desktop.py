@@ -1,6 +1,6 @@
 """The desktop app (desktop/) from its first start to an update and back, in a HOME of its own, with the API and GitHub stand-ins.
 
-    python tests/desktop.py --program PATH      # an installed app: "Claude Code Mini.exe", "Claude Code Mini.app/Contents/MacOS/…"
+    python tests/desktop.py --program PATH      # an installed app: "CodeBoy.exe", "CodeBoy.app/Contents/MacOS/…"
     python tests/desktop.py                     # from the source: after tools/desktop.py --prepare and npm ci in desktop/
     ... [--before FILE]                         # the claude-code-mini.py of an older release for the second part (default: v1.9.0)
     ... [--only first|existing]
@@ -75,7 +75,7 @@ def use_old_release(place: Place, before: str) -> None:
     first = place.home / "first.py"
     first.write_bytes(Path(before).read_bytes() if before else urllib.request.urlopen(OLD, timeout=60).read())
     env = {**place.env, "ANTHROPIC_API_KEY": "sk-ant-fake-desktop-0123456789abcdef", "PYTHONIOENCODING": "utf-8", "CCMINI_NO_APP": "1"}
-    command = place.home / ".local" / "bin" / ("claude-code-mini.exe" if WIN else "claude-code-mini")
+    command = place.home / ".local" / "bin" / ("claude-code-mini.exe" if WIN else "claude-code-mini")  # what it was called up to 1.9.0
     for argv in ([sys.executable, str(first), "--setup"], [str(command), str(place.project), "--model", "haiku", "-p", "[[say:from the terminal]]"]):
         r = subprocess.run(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900)
         if r.returncode:

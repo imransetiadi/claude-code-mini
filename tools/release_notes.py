@@ -47,7 +47,7 @@ Windows 11 (PowerShell):
 irm https://raw.githubusercontent.com/{REPO}/main/install.ps1 | iex
 ```
 
-Already installed? `claude-code-mini --update`. Step by step, screenshots and every option:
+Already installed? `codeboy --update`. Step by step, screenshots and every option:
 [README](https://github.com/{REPO}#readme).
 
 <details><summary>Install exactly this version ({tag})</summary>

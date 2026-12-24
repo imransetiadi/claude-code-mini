@@ -60,7 +60,7 @@ function closeSlot(x) {
   });
 }
 async function loadSlots() {
-  if (closed) return;  // claude-code-mini sudah berhenti: tidak ada lagi yang ditanya
+  if (closed) return;  // CodeBoy sudah berhenti: tidak ada lagi yang ditanya
   const r = await post("slots", {});
   if (!r || !Array.isArray(r.items)) return;
   r.items.forEach(x => {  // percakapan lain selesai / butuh izin: kabari (yang sedang dilihat ditangani status biasa)

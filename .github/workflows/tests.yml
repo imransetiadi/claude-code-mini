@@ -153,7 +153,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - name: Install claude-code-mini, test tools and Chromium
+      - name: Install CodeBoy, test tools and Chromium
         run: |
           python -m pip install --disable-pip-version-check "pyte>=0.8.2" "ptyprocess>=0.7"
           python claude-code-mini.py --setup

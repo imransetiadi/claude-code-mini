@@ -109,7 +109,7 @@ def publish(repo: str, tag: str, sha: str, tagged: bool, files: list[Path]) -> s
         sums = Path(tmp) / "SHA256SUMS"
         sums.write_text(checksums(files), encoding="utf-8", newline="\n")
         return gh("release", "create", tag, *map(str, files), str(sums), "--repo", repo, *where, "--latest",
-                  "--title", f"claude-code-mini {tag}", "--notes-file", "-", stdin=release_notes.notes(tag)).strip()
+                  "--title", f"CodeBoy {tag}", "--notes-file", "-", stdin=release_notes.notes(tag)).strip()
 
 
 def release(installers: Path | None = None) -> str:

@@ -1,4 +1,4 @@
-Claude Code Mini is licensed under the Apache License 2.0 (LICENSE.txt). The app also has these programs in it:
+CodeBoy is licensed under the Apache License 2.0 (LICENSE.txt). The app also has these programs in it:
 
 Electron and Chromium   LICENSE.electron.txt and LICENSES.chromium.html, beside the program
 Python                  Python Software Foundation License; built by python-build-standalone (MPL-2.0) with OpenSSL, SQLite, zlib,

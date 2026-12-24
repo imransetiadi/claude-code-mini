@@ -41,7 +41,7 @@ os.environ.update(HOME=str(HOME), USERPROFILE=str(HOME), CCMINI_LANG="en", SHELL
                   GIT_CONFIG_GLOBAL=str(TMP / "gitconfig"), CCMINI_NO_CAFFEINATE="1")
 (TMP / "gitconfig").write_text("[user]\n\tname = Test\n\temail = test@example.invalid\n[init]\n\tdefaultBranch = main\n"
                                "[core]\n\tautocrlf = false\n", encoding="utf-8")
-sys.argv = ["claude-code-mini"]
+sys.argv = ["codeboy"]
 APP = Path(os.environ.get("CCMINI_SCRIPT") or Path(__file__).resolve().parents[1] / "claude-code-mini.py")
 _spec = importlib.util.spec_from_file_location("ccm", APP)
 ng = importlib.util.module_from_spec(_spec)
@@ -200,7 +200,7 @@ for how, encoding in (("Notepad (with a byte order mark)", "utf-8-sig"), ("echo 
 
 
 def next_start(env):
-    """The key that claude-code-mini uses in a terminal which has `env` in its environment."""
+    """The key that CodeBoy uses in a terminal which has `env` in its environment."""
     with environ(ANTHROPIC_API_KEY=env):
         ng.resolve_api_key()
         return os.environ.get("ANTHROPIC_API_KEY")
@@ -287,7 +287,7 @@ def doctor(*argv, key=NEW, env=None, facts=None, release=RELEASED, lacking=(), o
     os.chdir(cwd)
     try:
         with (environ(ANTHROPIC_API_KEY=env, ANTHROPIC_BASE_URL=base, PATH=path, **more), contextlib.redirect_stdout(out),
-              patched(sys, argv=["claude-code-mini", "--doctor", *argv]),
+              patched(sys, argv=["codeboy", "--doctor", *argv]),
               patched(ng, install_facts=lambda: {**FACTS, **(facts or {})}, release_info=newest, missing_libs=lambda: list(lacking),
                       desktop_app_paths=lambda: [icon], saved_key=lambda: key),
               patched(ng.shutil, which=lambda name, *a, **k: f"/bin/{name}" if name in programs else None)):
@@ -356,9 +356,9 @@ check("D15 no git and no formulas yet: usable, with two warnings", code == 0 and
 code, out, _ = doctor(on_path=False)
 check("D16 the command isn't on PATH: a warning with a command", code == 0 and "isn't on PATH" in row(out, "Command") and ng.path_hint() in out, out)
 if not ng.WINDOWS and _which("bash"):
-    r = subprocess.run(["bash", "--norc", "-c", ng.path_hint() + "; claude-code-mini"], capture_output=True, text=True, timeout=30,
+    r = subprocess.run(["bash", "--norc", "-c", ng.path_hint() + "; codeboy"], capture_output=True, text=True, timeout=30,
                        env={"HOME": str(HOME), "PATH": "/usr/bin:/bin"})
-    check("D17 that command really works: afterwards claude-code-mini is found", r.stdout == "started\n", r.stdout + r.stderr)
+    check("D17 that command really works: afterwards codeboy is found", r.stdout == "started\n", r.stdout + r.stderr)
     (HOME / Path(ng.shell_rc()).name).unlink()
 prefs = ng.CONFIG_DIR / "prefs.json"
 prefs.write_text('{"vim": true', encoding="utf-8")
@@ -710,7 +710,7 @@ class Engine:
 
 
 class Talk:
-    """Starts the app as `claude-code-mini <folder> <argv>`, types `typed` one after another and closes the input (Ctrl+D)."""
+    """Starts the app as `codeboy <folder> <argv>`, types `typed` one after another and closes the input (Ctrl+D)."""
 
     def __init__(self, *typed, argv=(), reply=lambda text, engine: None, start_errors=(), auth="ANTHROPIC_API_KEY", piped=None, ui=None, home_setup=None):
         self.typed, self.reply, self.start_errors, self.auth = list(typed), reply, list(start_errors), auth
@@ -740,7 +740,7 @@ class Talk:
         with (open(source if piped is not None else os.devnull, encoding="utf-8") as stdin,
               patched(ng, console=ng.Console(file=out, force_terminal=False, width=200, highlight=False), UI=SeenUI,
                       ClaudeSDKClient=lambda options: Engine(talk, options)),
-              patched(ng.PromptInput, read=read), patched(sys, stdin=stdin, argv=["claude-code-mini", str(self.repo), *argv])):
+              patched(ng.PromptInput, read=read), patched(sys, stdin=stdin, argv=["codeboy", str(self.repo), *argv])):
             try:
                 ng.main()
                 self.code = 0

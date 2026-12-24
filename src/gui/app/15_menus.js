@@ -111,7 +111,7 @@ const MORE = () => [
   ...(DESKTOP ? [[() => DESKTOP.about(), ICON_WINDOW, t("This app", "Aplikasi ini"), t("API key, previous version, log", "API key, versi sebelumnya, log")]] : []),
   ["/help", icon("question"), t("Help", "Bantuan"), t("Commands and shortcuts", "Perintah dan pintasan")],
   null,
-  ["/exit", ICON_EXIT, t("Quit", "Keluar"), t("Close claude-code-mini; conversations stay saved", "Tutup claude-code-mini; percakapan tetap tersimpan")],
+  ["/exit", ICON_EXIT, t("Quit", "Keluar"), t("Close CodeBoy; conversations stay saved", "Tutup CodeBoy; percakapan tetap tersimpan")],
 ];
 const moreMenu = popup($("moremenu"), $("morebtn"), true);
 function buildMore() {  // isi menu ⋯ (dibangun ulang saat bahasa berganti)

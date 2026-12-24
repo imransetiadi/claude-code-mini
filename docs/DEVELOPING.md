@@ -1,4 +1,4 @@
-# Developing claude-code-mini
+# Developing CodeBoy
 
 How it is built, tested and released. To use it, see the [guide](TUTORIAL.en.md).
 
@@ -12,11 +12,11 @@ How it is built, tested and released. To use it, see the [guide](TUTORIAL.en.md)
 
 ## How it works
 
-claude-code-mini is a user interface and control layer on top of the Python
+CodeBoy is a user interface and control layer on top of the Python
 [`claude-agent-sdk`](https://pypi.org/project/claude-agent-sdk/), which bundles the Claude Code engine:
 
 ```text
-you ─▶ claude-code-mini ─▶ Claude Agent SDK ─▶ Claude Code engine ─▶ Anthropic API
+you ─▶ CodeBoy ─▶ Claude Agent SDK ─▶ Claude Code engine ─▶ Anthropic API
        (UI, permissions,   (Python library)    (bundled with the SDK)
         status, cost)
 ```
@@ -83,7 +83,7 @@ exactly what `install.sh` and `install.ps1` install: the same folders, `--update
 |---|---|
 | `main.js`, `preload.js` | the window, its menu and dialogs; the few things a page may ask for |
 | `lib/setup.js` | whether `--setup` has to run (first start, a newer version, a newer Python), unpacking Python, the API key |
-| `lib/backend.js` | runs `claude-code-mini FOLDER --gui --no-browser` on port 18765 and stops it, with everything it started |
+| `lib/backend.js` | runs `codeboy FOLDER --gui --no-browser` on port 18765 and stops it, with everything it started |
 | `lib/newer.js` | a newer window: `desktop.json` in the newest release has a number that goes up with every commit in `desktop/` |
 | `lib/files.js`, `userenv.js`, `icons.js`, `text.js` | where things are; the `PATH` of the user's shell (macOS, Linux); one icon instead of two; English and Indonesian |
 | `start/` | the page before the GUI is there: setting up, the API key, a folder, what went wrong |
@@ -188,7 +188,7 @@ to do. Pushing a tag `vX.Y.Z` still works as well; that way doesn't wait for the
 A release has `claude-code-mini.py`, both installers, the desktop app's installers with `desktop.json`, and `SHA256SUMS`. `--update` and the installers take the newest release
 and compare the file with the checksum (GitHub's own digest of the asset, or `SHA256SUMS`).
 
-- Keep each release's tag and its files: `claude-code-mini --rollback X.Y.Z` downloads `claude-code-mini.py` from it.
+- Keep each release's tag and its files: `codeboy --rollback X.Y.Z` downloads `claude-code-mini.py` from it.
 - Version 1.6.2 and older update from `main`, so what is on `main` has to work. Merge only what could be released.
 
 ## Design rules
@@ -203,5 +203,10 @@ and compare the file with the checksum (GitHub's own digest of the asset, or `SH
   390 px.
 - The page loads nothing from other sites. KaTeX and Mermaid are pinned versions that `--setup` downloads (npm, or jsDelivr
   when that can't be reached), checked against their hashes; the local server hands them out when an answer needs them.
-- The logo is one solid nucleus held between two bold angle brackets. [`tools/logo.py`](../tools/logo.py) draws every
-  copy.
+- The logo is a kid with a cap; its eyes are a terminal prompt, `>_`. The cap is steel blue with a red brim, and the
+  drawing is flat, without light effects or thin lines. [`tools/logo.py`](../tools/logo.py) draws every copy, with a
+  simpler drawing up to 32 px; [`tools/app_icon.py`](../tools/app_icon.py) makes the icon files from it.
+- **The name.** Up to 1.9.0 the app was called claude-code-mini. What people see says CodeBoy; what installed copies, backups and
+  updates rely on keeps the old name: the folders, `claude-code-mini.py`, the `CCMINI_` variables, the marks around the
+  installer's block, and this repository. The old command goes on working where it was installed, and the project file
+  `.claude-code-mini.json` is still read when there is no `.codeboy.json`.

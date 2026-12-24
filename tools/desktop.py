@@ -29,8 +29,8 @@ PYTHON = json.loads((DESKTOP / "python.json").read_text(encoding="utf-8"))
 SYSTEMS = {("win32", "x64"): "x86_64-pc-windows-msvc", ("darwin", "arm64"): "aarch64-apple-darwin", ("darwin", "x64"): "x86_64-apple-darwin",
            ("linux", "x64"): "x86_64-unknown-linux-gnu"}
 # the names in a release: README links to them, and desktop/lib/newer.js looks for its own kind
-INSTALLERS = {"windows": "claude-code-mini-windows.exe", "mac-arm64": "claude-code-mini-mac-arm64.dmg", "mac-x64": "claude-code-mini-mac-x64.dmg",
-              "linux-deb": "claude-code-mini-ubuntu.deb", "linux-appimage": "claude-code-mini-linux.AppImage"}
+INSTALLERS = {"windows": "codeboy-windows.exe", "mac-arm64": "codeboy-mac-arm64.dmg", "mac-x64": "codeboy-mac-x64.dmg",
+              "linux-deb": "codeboy-ubuntu.deb", "linux-appimage": "codeboy-linux.AppImage"}
 
 
 class Incomplete(Exception):
@@ -76,7 +76,7 @@ def fonts() -> None:
 def prepare(system: str) -> None:
     subprocess.run([sys.executable, str(ROOT / "tools" / "build.py"), "--check"], check=True)
     BUILD.mkdir(exist_ok=True)
-    for src, name in (("claude-code-mini.py", "claude-code-mini.py"), ("src/app/icon-512.png", "icon.png"), ("LICENSE", "LICENSE.txt"),
+    for src, name in (("claude-code-mini.py", "claude-code-mini.py"), ("src/app/icon-512.png", "icon.png"), ("src/app/icon.ico", "icon.ico"), ("LICENSE", "LICENSE.txt"),
                       ("desktop/THIRD-PARTY.txt", "THIRD-PARTY.txt")):
         shutil.copyfile(ROOT / src, BUILD / name)
     (BUILD / "window.json").write_text(json.dumps({"window": window_number()}), encoding="utf-8")

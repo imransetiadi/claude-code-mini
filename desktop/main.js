@@ -1,6 +1,6 @@
 "use strict";
-// The window of claude-code-mini. It sets the app up at the first start (lib/setup.js), asks for the API key and a folder, runs
-// the installed claude-code-mini in the background (lib/backend.js) and shows its page.
+// The window of CodeBoy. It sets the app up at the first start (lib/setup.js), asks for the API key and a folder, runs
+// the installed CodeBoy in the background (lib/backend.js) and shows its page.
 const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, screen, session, shell } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -13,7 +13,7 @@ const { Backend } = require("./lib/backend");
 const { newerWindow, download } = require("./lib/newer");
 const { oneIcon } = require("./lib/icons");
 
-const NAME = "Claude Code Mini", ID = "io.github.imransetiadi.claude-code-mini";
+const NAME = "CodeBoy", ID = "io.github.imransetiadi.codeboy";
 const REPO = "https://github.com/imransetiadi/claude-code-mini";
 const LINKS = { keys: "https://platform.claude.com/settings/keys", guide: `${REPO}#readme`, releases: `${REPO}/releases`, git: "https://git-scm.com/downloads/win" };
 const START_URL = pathToFileURL(path.join(__dirname, "start", "index.html")).href;
@@ -79,7 +79,7 @@ async function boot() {
     await problem(t("It can't start", "Tidak bisa dimulai"), String(e.message || e), [], {});
     return;
   }
-  try { oneIcon(p, env, path.join(RESOURCES, "icon.png")); } catch { /* two icons are no reason to stop */ }
+  try { oneIcon(p, env, path.join(RESOURCES, "icon.png"), app.getPath("desktop")); } catch { /* two icons are no reason to stop */ }
   const why = setupNeeded(p, bundle);
   if (why && !await install(why)) return;
   await go();
@@ -130,7 +130,7 @@ async function open(folder) {
     if (started && code === 0) { quitting = true; app.quit(); return; }  // "Quit" in the page
     const text = mine.lines.join("\n");
     if (!started && !hasKey(p, env)) { await showStart({ view: "key", error: "" }); return; }
-    await problem(started ? t("claude-code-mini stopped", "claude-code-mini berhenti") : t("claude-code-mini doesn't start", "claude-code-mini tidak bisa dimulai"),
+    await problem(started ? t("CodeBoy stopped", "CodeBoy berhenti") : t("CodeBoy doesn't start", "CodeBoy tidak bisa dimulai"),
       started ? t("Your conversations are saved. Start it again to go on.", "Percakapanmu tersimpan. Mulai lagi untuk melanjutkan.") : (text.split("\n").reverse().find((l) => /[✗]|Error/.test(l)) || "").replace(/^✗\s*/, ""),
       mine.lines, { repair: true, rollback: previousVersion(p) });
   });

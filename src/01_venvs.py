@@ -139,7 +139,7 @@ def drop_venv(venv: Path) -> bool:
 
 def drop_unused_venvs() -> None:
     """What an interrupted update left, and versions from before the last one. Kept: the installed version's, the one for
-    --rollback, and what the claude-code-mini command starts."""
+    --rollback, and what the command starts."""
     for gone in DATA_DIR.glob("venv*.gone*"):
         shutil.rmtree(gone, ignore_errors=True)
     keep = {VENV_DIR.name}
@@ -151,12 +151,13 @@ def drop_unused_venvs() -> None:
             keep.add(info.get("venv") or venv_of(app).name)
     if REPLACED_FILE.exists():
         keep.add("venv")
-    command = b""
-    with contextlib.suppress(OSError):
-        command = LAUNCHER.read_bytes()
+    commands = b""
+    for command in (LAUNCHER, OLD_LAUNCHER):
+        with contextlib.suppress(OSError):
+            commands += command.read_bytes()
     for venv in DATA_DIR.glob("venv*"):
         if (VENV_NAME.fullmatch(venv.name) and venv.name not in keep and not venv.is_symlink() and venv.is_dir()
-                and not running_from(venv) and str(venv_python(venv)).encode() not in command):
+                and not running_from(venv) and str(venv_python(venv)).encode() not in commands):
             drop_venv(venv)
 
 
@@ -331,16 +332,16 @@ def install_deps() -> tuple[Path | None, str]:
                                 "--only-binary=:all:", *OPTIONAL_REQUIREMENTS], capture_output=True, text=True)
             if r.returncode != 0:
                 print(T(f"  ({', '.join(OPTIONAL_REQUIREMENTS)} skipped: no prebuilt package for Python "
-                        f"{sys.version_info.major}.{sys.version_info.minor} yet. No problem, claude-code-mini "
+                        f"{sys.version_info.major}.{sys.version_info.minor} yet. No problem, CodeBoy "
                         "works normally without it.)",
                         f"  ({', '.join(OPTIONAL_REQUIREMENTS)} dilewati: belum ada paket siap pakai untuk Python "
-                        f"{sys.version_info.major}.{sys.version_info.minor} ini. Tidak masalah, claude-code-mini tetap "
+                        f"{sys.version_info.major}.{sys.version_info.minor} ini. Tidak masalah, CodeBoy tetap "
                         "jalan normal.)"), flush=True)
         if not why and WINDOWS:
             try:
                 build_windows_launcher(venv)
             except OSError as e:
-                why = no_space() if disk_full(e) else T(f"the claude-code-mini command couldn't be made: {e}", f"perintah claude-code-mini gagal dibuat: {e}")
+                why = no_space() if disk_full(e) else T(f"the codeboy command couldn't be made: {e}", f"perintah codeboy gagal dibuat: {e}")
     except KeyboardInterrupt:
         drop_venv(venv)
         raise
@@ -380,7 +381,7 @@ def settle(venv: Path) -> None:
 
 
 def switch_to(app: bytes, venv: Path) -> None:
-    """The last step of --setup, --update and --rollback: from here on, claude-code-mini is this app file with these libraries.
+    """The last step of --setup, --update and --rollback: from here on, CodeBoy is this app file with these libraries.
     Until os.replace has put the app file in place, the old version starts, with its own libraries."""
     settle(venv)
     dst = DATA_DIR / APP_FILE
@@ -398,18 +399,22 @@ def switch_to(app: bytes, venv: Path) -> None:
 
 
 def make_command(venv: Path) -> None:
-    """~/.local/bin/claude-code-mini(.exe), which starts the app with this virtualenv. OSError when it can't be written."""
+    """~/.local/bin/codeboy(.exe), which starts the app with this virtualenv. OSError when it can't be written. The command from
+    before the new name (up to 1.9.0) does the same, where it is there: in someone's fingers, scripts and shortcuts."""
     BIN_DIR.mkdir(parents=True, exist_ok=True)
+    commands = [LAUNCHER, *([OLD_LAUNCHER] if OLD_LAUNCHER.exists() else [])]
     app, py = DATA_DIR / APP_FILE, venv_python(venv)
     if WINDOWS:
         if not launcher_ready(venv):
             build_windows_launcher(venv)
-        install_windows_launcher(venv / "Scripts" / "claude-code-mini.exe", LAUNCHER)
+        for command in commands:
+            install_windows_launcher(venv / "Scripts" / "codeboy.exe", command)
         return
-    broken = T(f'claude-code-mini: its virtualenv is broken or missing. '
+    broken = T(f'codeboy: its virtualenv is broken or missing. '
                f'Run the installer again or: python3 \\"{app}\\" --setup',
-               f'claude-code-mini: virtualenv-nya rusak atau hilang. '
+               f'codeboy: virtualenv-nya rusak atau hilang. '
                f'Jalankan lagi installer atau: python3 \\"{app}\\" --setup')
-    write_file(LAUNCHER, (f'#!/bin/sh\nexport CCMINI_LAUNCHER=1\n'
-                          f'[ -x "{py}" ] || {{ echo "{broken}" >&2; exit 1; }}\n'
-                          f'exec "{py}" "{app}" "$@"\n').encode(), 0o755)
+    for command in commands:
+        write_file(command, (f'#!/bin/sh\nexport CCMINI_LAUNCHER=1\n'
+                             f'[ -x "{py}" ] || {{ echo "{broken}" >&2; exit 1; }}\n'
+                             f'exec "{py}" "{app}" "$@"\n').encode(), 0o755)

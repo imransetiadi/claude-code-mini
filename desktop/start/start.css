@@ -20,7 +20,8 @@ html, body { height: 100%; margin: 0; }
 body { background: var(--bg); color: var(--text); font: 400 16px/24px "Geist", ui-sans-serif, system-ui, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
 main { min-height: 100%; display: flex; flex-direction: column; justify-content: center; width: 100%; max-width: 520px; margin: 0 auto; padding: 48px 32px; }
 .logo { width: 48px; height: 48px; margin-bottom: 24px; }
-.dot { fill: var(--accent); }
+.logo .lf { fill: #F1F7FF; }
+@media (prefers-color-scheme: light) { .logo .lf { fill: #C6DBF4; } }
 h1 { font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -.01em; margin: 0 0 8px; text-wrap: balance; }
 h1:focus { outline: none; }
 h2 { font-size: 16px; line-height: 24px; font-weight: 600; margin: 24px 0 4px; }

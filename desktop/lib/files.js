@@ -1,5 +1,5 @@
 "use strict";
-// Where claude-code-mini keeps its files (the same places as src/00_bootstrap.py), and what is installed there.
+// Where CodeBoy keeps its files (the same places as src/00_bootstrap.py, with the app's first name), and what is installed there.
 const { spawn } = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -13,10 +13,12 @@ function places(env) {
   const home = os.homedir();
   const data = path.join(env.XDG_DATA_HOME || path.join(home, ".local", "share"), "claude-code-mini");
   const config = path.join(home, ".config", "claude-code-mini");
+  const bin = (name) => path.join(home, ".local", "bin", WINDOWS ? `${name}.exe` : name);
   return {
     home, data, config,
     app: path.join(data, APP_FILE),
-    command: path.join(home, ".local", "bin", WINDOWS ? "claude-code-mini.exe" : "claude-code-mini"),
+    // 1.9.0 and older only have the command with the old name, until --setup of a newer version has run
+    get command() { return !isFile(bin("codeboy")) && isFile(bin("claude-code-mini")) ? bin("claude-code-mini") : bin("codeboy"); },
     pythons: path.join(data, "python"),
     window: path.join(data, "window.json"),  // read by src/05_desktop_app.py too
     key: path.join(config, "api_key"),

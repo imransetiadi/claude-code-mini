@@ -1,6 +1,6 @@
 # The uninstaller of the desktop app on Windows, in CI only: it works on the real profile folder.
-#   desktop_uninstall.ps1 -Program "…\Claude Code Mini.exe" -Answer yes|no|silent
-# Puts files where claude-code-mini keeps them, answers its question, and looks at what is left.
+#   desktop_uninstall.ps1 -Program "…\CodeBoy.exe" -Answer yes|no|silent
+# Puts files where CodeBoy keeps them, answers its question, and looks at what is left.
 param([string]$Program, [ValidateSet('yes', 'no', 'silent')][string]$Answer)
 $ErrorActionPreference = 'Stop'
 if (-not $env:CI) { throw 'only in CI' }
@@ -15,7 +15,7 @@ public static class Box {
 '@
 $data = "$env:USERPROFILE\.local\share\claude-code-mini"
 $theirs = "$data\venv\Lib\x.txt", "$data\venv-2\x.txt", "$data\python\3\python.exe", "$data\lib\x.js", "$data\previous\versions.json", "$data\claude-code-mini.py", "$data\venvs.json",
-  "$env:USERPROFILE\.local\bin\claude-code-mini.exe"
+  "$env:USERPROFILE\.local\bin\codeboy.exe", "$env:USERPROFILE\.local\bin\claude-code-mini.exe"
 $mine = "$data\usage.jsonl", "$data\worktrees\project\code.txt", "$env:USERPROFILE\.config\claude-code-mini\config.json", "$env:USERPROFILE\.claude\projects\p\c.jsonl", "$env:USERPROFILE\.local\bin\another.exe"
 foreach ($f in $theirs + $mine) { New-Item -ItemType Directory -Force (Split-Path $f) | Out-Null; Set-Content $f 'x' }
 
@@ -40,7 +40,7 @@ else {
 for ($i = 0; $i -lt 60 -and (Test-Path $Program); $i++) { Start-Sleep 1 }
 Start-Sleep 5
 if (Test-Path $Program) { throw 'still installed' }
-if (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Claude Code Mini.lnk") { throw 'the shortcut is still there' }
+if (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\CodeBoy.lnk") { throw 'the shortcut is still there' }
 $left = $theirs | Where-Object { Test-Path $_ }
 $lost = $mine | Where-Object { -not (Test-Path $_) }
 if ($lost) { throw "it deleted what is the user's: $lost" }

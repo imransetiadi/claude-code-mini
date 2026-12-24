@@ -392,12 +392,12 @@ def notify_send(raw: str, title: str, text: str, event: str = "event") -> str:
     elif p["kind"] == "discord":
         body = {"content": f"**{title}**\n{text}"[:1900]}
     else:
-        body = {"source": "claude-code-mini", "event": event, "title": title, "text": text, "message": text}
+        body = {"source": "codeboy", "event": event, "title": title, "text": text, "message": text}
     import urllib.error
     import urllib.request
 
     req = urllib.request.Request(p["url"], data=json.dumps(body).encode("utf-8"), method="POST",
-                                 headers={"Content-Type": "application/json", "User-Agent": "claude-code-mini"})
+                                 headers={"Content-Type": "application/json", "User-Agent": "codeboy"})
     try:
         with urllib.request.urlopen(req, timeout=NOTIFY_TIMEOUT) as resp:
             return "" if 200 <= resp.status < 300 else f"HTTP {resp.status}"
@@ -421,7 +421,7 @@ def smtp_settings() -> dict[str, Any] | None:
     if u.scheme not in ("smtp", "smtps") or not u.hostname:
         return None
     user = urllib.parse.unquote(u.username or "")
-    sender = os.environ.get("CCMINI_SMTP_FROM", "").strip() or (user if "@" in user else f"claude-code-mini@{u.hostname}")
+    sender = os.environ.get("CCMINI_SMTP_FROM", "").strip() or (user if "@" in user else f"codeboy@{u.hostname}")
     return {"ssl": u.scheme == "smtps", "host": u.hostname, "port": port or (465 if u.scheme == "smtps" else 587),
             "user": user, "password": urllib.parse.unquote(u.password or ""), "from": sender}
 
@@ -438,7 +438,7 @@ def email_send(to: str, title: str, text: str) -> str:
 
     msg = EmailMessage()
     msg["Subject"], msg["From"], msg["To"] = title, s["from"], to
-    msg.set_content(text + "\n\n— claude-code-mini")
+    msg.set_content(text + "\n\n— CodeBoy")
     try:
         ctx = ssl.create_default_context()
         if s["ssl"]:
@@ -473,7 +473,7 @@ def phone_notify(ui: Any, event: str, text: str) -> None:
     name = ""
     with contextlib.suppress(Exception):
         name = ui.repo.name
-    title = "claude-code-mini" + (f" · {name}" if name else "")
+    title = "CodeBoy" + (f" · {name}" if name else "")
 
     def work() -> None:
         err = notify_send(raw, title, text, event)
@@ -520,7 +520,7 @@ def notify_command(ui: Any, arg: str) -> None:
             console.print(T("[yellow]Set an address first, e.g. /notify ntfy:my-secret-topic[/]",
                             "[yellow]Pasang alamatnya dulu, mis. /notify ntfy:topik-rahasia-saya[/]"))
             return
-        err = notify_send(cur, f"claude-code-mini · {ui.repo.name}", T("Test: notifications work.", "Tes: notifikasi berfungsi."), "event")
+        err = notify_send(cur, f"CodeBoy · {ui.repo.name}", T("Test: notifications work.", "Tes: notifikasi berfungsi."), "event")
         console.print(T(f"[red]✗ Couldn't send it: {rich_escape(err)}[/]", f"[red]✗ Tidak terkirim: {rich_escape(err)}[/]") if err
                       else T(f"[green]✓ Sent to {rich_escape(notify_label(cur))}.[/] Check your phone.",
                              f"[green]✓ Terkirim ke {rich_escape(notify_label(cur))}.[/] Cek ponselmu."))

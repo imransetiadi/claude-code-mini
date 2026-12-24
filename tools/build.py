@@ -23,7 +23,7 @@ PARTS = [
     "01_venvs.py",  # the libraries: a virtualenv beside the one in use, tried before anything is switched over
     "02_update.py",  # releases with their checksum: --setup, --update, --rollback
     "03_page_libs.py",  # KaTeX and Mermaid, downloaded once by --setup
-    "ICONS",  # APP_ICON_256 / APP_ICON_512: PNG dari src/app/ sebagai base64 (dibuat ulang: python tools/app_icon.py)
+    "ICONS",  # APP_ICONS: {ukuran: PNG} dari src/app/ sebagai base64 (dibuat ulang: python tools/app_icon.py)
     "05_desktop_app.py",  # ikon aplikasi (--setup) + --app; di akhirnya bootstrap() dipanggil
     "10_core.py",
     "20_input.py",
@@ -93,11 +93,11 @@ def icons() -> str:
     import base64
     import textwrap
 
-    out = ["\n# ---------- ikon aplikasi (src/app/icon-*.png, dirakit tools/build.py; jangan diedit di sini) ----------\n"]
-    for size in (256, 512):
+    out = ["\n# ---------- ikon aplikasi (src/app/icon-*.png, dirakit tools/build.py; jangan diedit di sini) ----------\nAPP_ICONS = {\n"]
+    for size in (16, 20, 24, 32, 48, 256, 512):
         data = base64.b64encode((SRC / "app" / f"icon-{size}.png").read_bytes()).decode()
-        out.append(f'APP_ICON_{size} = """\n' + "\n".join(textwrap.wrap(data, 116)) + '\n"""\n')
-    return "".join(out) + "\n"
+        out.append(f'{size}: """\n' + "\n".join(textwrap.wrap(data, 116)) + '\n""",\n')
+    return "".join(out) + "}\n\n"
 
 
 def build() -> str:

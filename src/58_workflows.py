@@ -398,10 +398,10 @@ async def queue_command(ui: UI, arg: str) -> None:
                 console.print(f"  [{color}]{mark}[/] [bold]{i}[/] {rich_escape(clip(oneline(item['task']), 90))}{more}")
         console.print(T("[dim]/queue add <task> · /queue load tasks.txt (one per line) · /queue run (add --worktree for a branch "
                         "per task) · /queue stop · /queue clear. Nobody can answer permission prompts in the background, so "
-                        "tasks run like /paralel. For a queue that outlives this session: claude-code-mini --queue tasks.txt[/]",
+                        "tasks run like /paralel. For a queue that outlives this session: codeboy --queue tasks.txt[/]",
                         "[dim]/queue add <tugas> · /queue load tugas.txt (satu per baris) · /queue run (tambah --worktree untuk "
                         "branch per tugas) · /queue stop · /queue clear. Tidak ada yang bisa menjawab izin di latar, jadi tugas "
-                        "berjalan seperti /paralel. Untuk antrean yang tetap jalan setelah sesi ini: claude-code-mini --queue tugas.txt[/]"))
+                        "berjalan seperti /paralel. Untuk antrean yang tetap jalan setelah sesi ini: codeboy --queue tugas.txt[/]"))
         return
     if low in ("add", "tambah"):
         if not rest:
@@ -471,7 +471,7 @@ async def cmd_queue(client: Any, ui: UI, arg: str) -> Any:
 
 
 def run_queue_file(args: argparse.Namespace, repo: Path) -> int:
-    """--queue FILE: tiap baris file itu dijalankan sebagai `claude-code-mini -p`, satu per satu, sampai habis.
+    """--queue FILE: tiap baris file itu dijalankan sebagai `codeboy -p`, satu per satu, sampai habis.
     Exit code 0 kalau semuanya berhasil, 1 kalau ada yang gagal."""
     try:
         tasks = parse_task_lines(Path(args.queue).expanduser().read_text(encoding="utf-8-sig"))
@@ -535,7 +535,7 @@ def run_queue_file(args: argparse.Namespace, repo: Path) -> int:
     text = T(f"Queue finished: {ok} of {len(tasks)} done · ${spent:.2f}", f"Antrean selesai: {ok} dari {len(tasks)} beres · ${spent:.2f}")
     raw = notify_target()
     if raw and not os.environ.get("CCMINI_NO_NOTIFY"):
-        notify_send(raw, f"claude-code-mini · {repo.name}", text, "event")
+        notify_send(raw, f"CodeBoy · {repo.name}", text, "event")
     return 0 if ok == len(tasks) else 1
 
 

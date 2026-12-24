@@ -125,7 +125,7 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
             else:
                 to_send = compose(ui, raw)
                 piped = getattr(ui.args, "stdin_text", "")
-                if piped:  # `git diff | claude-code-mini -p "review"`: isi pipe ikut dikirim di belakang prompt
+                if piped:  # `git diff | codeboy -p "review"`: isi pipe ikut dikirim di belakang prompt
                     cut = len(piped) > STDIN_MAX
                     piped = piped[:STDIN_MAX] + (T("\n…(truncated)…", "\n…(dipotong)…") if cut else "")
                     console.print(T(f"[dim]  ⎿ Piped input attached ({len(piped.splitlines())} lines"
@@ -318,7 +318,7 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
 
 
 def keep_awake() -> None:
-    """Cegah komputer tidur (sleep) selama claude-code-mini jalan, berhenti otomatis saat keluar.
+    """Cegah komputer tidur (sleep) selama CodeBoy jalan, berhenti otomatis saat keluar.
     macOS: `caffeinate -i`. Windows: SetThreadExecutionState (layar tetap boleh mati)."""
     if os.environ.get("CCMINI_NO_CAFFEINATE"):
         return
@@ -340,7 +340,7 @@ def keep_awake() -> None:
 def self_command() -> str:
     """Cara menjalankan script ini lagi (untuk petunjuk --resume)."""
     if os.environ.get("CCMINI_LAUNCHER"):
-        return "claude-code-mini"
+        return "codeboy"
     return f"{PY_CMD} {quote_arg(sys.argv[0])}"
 
 

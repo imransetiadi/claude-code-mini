@@ -1,5 +1,5 @@
 "use strict";
-// claude-code-mini itself: the installed command with --gui, in the background. The window shows the page it serves.
+// CodeBoy itself: the installed command with --gui, in the background. The window shows the page it serves.
 const { spawn } = require("node:child_process");
 const { EventEmitter } = require("node:events");
 const { WINDOWS, killTree } = require("./files");

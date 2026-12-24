@@ -1,6 +1,6 @@
 "use strict";
 // What the pages can ask the window for. main.js checks for every call which page it comes from: the start page (start/) may set
-// things up, the page of claude-code-mini may only open the folder dialog and "This app".
+// things up, the page of CodeBoy may only open the folder dialog and "This app".
 const { contextBridge, ipcRenderer } = require("electron");
 
 const call = (name) => (...args) => ipcRenderer.invoke(name, ...args);

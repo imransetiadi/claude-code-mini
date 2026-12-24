@@ -464,8 +464,8 @@ class GuiApp:
         except BaseException as e:
             if not isinstance(e, KeyboardInterrupt):
                 text = explain_error(e, ui.args.buffer_mb) if isinstance(e, Exception) else str(e)
-                hub.emit("fatal", {"text": T(f"claude-code-mini stopped because of an error: {text}",
-                                            f"claude-code-mini berhenti karena error: {text}")})
+                hub.emit("fatal", {"text": T(f"CodeBoy stopped because of an error: {text}",
+                                            f"CodeBoy berhenti karena error: {text}")})
             self.finish(e)
         finally:
             ticker.cancel()
@@ -800,7 +800,7 @@ def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continu
             if again:
                 term.print(T(f"[green]✓ Restarted with version {VERSION}[/] [dim](was {rich_escape(str(again.get('from')))})[/]",
                              f"[green]✓ Dimulai ulang dengan versi {VERSION}[/] [dim](tadinya {rich_escape(str(again.get('from')))})[/]"))
-            term.print(f"[bold cyan]⚛ claude-code-mini GUI[/] · 📂 {rich_escape(str(repo))}")
+            term.print(f"[bold cyan]>_ CodeBoy GUI[/] · 📂 {rich_escape(str(repo))}")
             term.print(f"  {url}", soft_wrap=True, highlight=False)
             term.print("[dim]  " + (T("The browser is open. ", "Browser sudah dibuka. ") if opened or again
                                     else T("Open the URL above in a browser. ", "Buka URL di atas di browser. "))

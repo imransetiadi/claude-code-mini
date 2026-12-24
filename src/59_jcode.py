@@ -127,12 +127,12 @@ async def cmd_guard(client: Any, ui: UI, arg: str) -> Any:
                       + " · ".join(f"[cyan]{rich_escape(c)}[/]" for c, _ in own))
     else:
         console.print(T('[dim]Commands of your own to ask about, for everyone in this project: "guard": ["./deploy.sh prod"] in '
-                        ".claude-code-mini.json (* = anything).[/]",
+                        ".codeboy.json (* = anything).[/]",
                         '[dim]Command milikmu sendiri yang harus ditanya dulu, untuk semua orang di proyek ini: "guard": '
-                        '["./deploy.sh prod"] di .claude-code-mini.json (* = apa saja).[/]'))
+                        '["./deploy.sh prod"] di .codeboy.json (* = apa saja).[/]'))
     if HookMatcher is None:
-        console.print(T("[yellow]The installed SDK has no hooks; run claude-code-mini --update.[/]",
-                        "[yellow]SDK yang terpasang belum punya hook; jalankan claude-code-mini --update.[/]"))
+        console.print(T("[yellow]The installed SDK has no hooks; run codeboy --update.[/]",
+                        "[yellow]SDK yang terpasang belum punya hook; jalankan codeboy --update.[/]"))
 
 
 # ---------- 3. nudge when todos are left unfinished ----------

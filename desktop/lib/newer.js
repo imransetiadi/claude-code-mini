@@ -1,5 +1,5 @@
 "use strict";
-// A newer window. claude-code-mini itself is updated by the button in the page; this is about the program around it (Electron,
+// A newer window. CodeBoy itself is updated by the button in the page; this is about the program around it (Electron,
 // Python, and the code in desktop/), which changes less often. Each release has desktop.json: a number that goes up when
 // something in desktop/ changed, and the installers with their SHA-256.
 const fs = require("node:fs");

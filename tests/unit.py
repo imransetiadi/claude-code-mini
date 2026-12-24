@@ -1,11 +1,11 @@
-"""Unit test offline claude-code-mini (tanpa mesin Claude dan tanpa jaringan): /goal (status, umpan balik pemeriksa,
+"""Unit test offline CodeBoy (tanpa mesin Claude dan tanpa jaringan): /goal (status, umpan balik pemeriksa,
 batas cek), giliran otomatis, toolbar, dan kolom chat saat Claude bekerja (pesan susulan, antrean, Esc).
-Jalankan dengan Python dari venv claude-code-mini (butuh claude-agent-sdk, rich, prompt_toolkit):
+Jalankan dengan Python dari venv CodeBoy (butuh claude-agent-sdk, rich, prompt_toolkit):
     ~/.local/share/claude-code-mini/venv/bin/python tests/unit.py
 (Windows: %USERPROFILE%\\.local\\share\\claude-code-mini\\venv\\Scripts\\python.exe tests\\unit.py)"""
 import argparse, contextlib, io, sys, time
 from pathlib import Path
-sys.argv = ["claude-code-mini"]
+sys.argv = ["codeboy"]
 import importlib.util
 import os
 os.environ["CCMINI_LANG"] = "id"  # tes ini memeriksa teks Indonesia (dipilih saat import); bagian bahasa Inggris ganti sendiri
@@ -820,13 +820,18 @@ if _sh.which("git"):
     check("Z8 /commit dibatalkan (n): tidak ada commit", "dibatalkan" in out and "c.txt" in g("status", "--porcelain"), out)
     out = capture(lambda: run(ng.handle_command("/commit tulis c manual", ui.client, ui)))
     check("Z9 /commit <pesan>: langsung commit dengan pesan itu", g("log", "-1", "--format=%s").strip() == "tulis c manual", out)
-    (gd / ".claude-code-mini.json").write_text(_json.dumps({"scripts": [
+    (gd / ".codeboy.json").write_text(_json.dumps({"scripts": [
         {"name": "Halo", "command": "echo halo-dari-aksi"},
         {"name": "Setup", "command": "echo siap > siap.txt", "runOnWorktreeCreate": True}, {"name": "", "command": "x"}]}))
     acts, src = ng.load_actions(gd)
-    check("Z10 aksi proyek: dibaca dari .claude-code-mini.json, entri tanpa nama dilewati",
-          src == ".claude-code-mini.json" and [a["name"] for a in acts] == ["Halo", "Setup"]
+    check("Z10 aksi proyek: dibaca dari .codeboy.json, entri tanpa nama dilewati",
+          src == ".codeboy.json" and [a["name"] for a in acts] == ["Halo", "Setup"]
           and ng.find_action(acts, "halo")["name"] == "Halo" and ng.find_action(acts, "2")["name"] == "Setup" and ng.find_action(acts, "zzz") is None)
+    _oldname = Path(_tf.mkdtemp()); (_oldname / ".claude-code-mini.json").write_text('{"scripts": [{"name": "Lama", "command": "true"}]}')
+    _was = ng.load_actions(_oldname)[0]
+    (_oldname / ".codeboy.json").write_text('{"scripts": [{"name": "Baru", "command": "true"}]}')
+    check("Z10b file dengan nama lama (.claude-code-mini.json) tetap dibaca, .codeboy.json didahulukan",
+          [a["name"] for a in _was] == ["Lama"] and [a["name"] for a in ng.load_actions(_oldname)[0]] == ["Baru"], repr(_was))
     out = capture(lambda: run(ng.handle_command("/run", ui.client, ui)))
     check("Z11 /run: daftar aksi", "Halo" in out and "echo siap" in out, out)
     ui.pending_context.clear()
@@ -873,7 +878,7 @@ check("Z16 tempelan teks >= 32 KB jadi lampiran .txt; yang kecil tetap teks",
 if _sh.which("git"):  # /worktree list / remove (lanjutan dari repo Z13)
     ui = ng.UI(gd, argparse.Namespace(mode="acceptEdits", model="claude-haiku-5-5", budget=None, effort=None, print=None, buffer_mb=64, cont=False, resume=None))
     items = ng.worktree_list(gd)
-    check("Z17 worktree_list: repo utama + worktree buatan claude-code-mini (nama, branch)",
+    check("Z17 worktree_list: repo utama + worktree buatan CodeBoy (nama, branch)",
           items[0].get("main") and any(it.get("ours") and it["name"] == "fitur-baru" and it["branch"] == "ccm/fitur-baru" for it in items), repr(items))
     out = capture(lambda: run(ng.handle_command("/worktree", FakeClient(), ui)))
     check("Z18 /worktree: daftar dengan status", "fitur-baru" in out and "utama" in out and "/worktree remove" in out, out)
@@ -1164,14 +1169,19 @@ try:
     check("A1 ikon PNG 256/512 tertanam dan valid",
           png256[:8] == b"\x89PNG\r\n\x1a\n" and _struct.unpack(">II", png256[16:24]) == (256, 256)
           and _struct.unpack(">II", png512[16:24]) == (512, 512))
-    check("A2 .ico: header benar, satu gambar PNG di offset 22",
-          ico[:6] == b"\0\0\1\0\1\0" and _struct.unpack("<II", ico[14:22]) == (len(png256), 22) and ico[22:] == png256)
+    _pics = {}
+    for _i in range(_struct.unpack("<H", ico[4:6])[0]):
+        _w, _h, _, _, _, _bits, _len, _at = _struct.unpack("<BBBBHHII", ico[6 + 16 * _i:22 + 16 * _i])
+        _png = ico[_at:_at + _len]
+        _pics[_w or 256] = _w == _h and _bits == 32 and _png[:8] == b"\x89PNG\r\n\x1a\n" and _struct.unpack(">II", _png[16:24]) == (_w or 256, _h or 256)
+    check("A2 .ico: header benar, gambar PNG sendiri untuk ukuran 16 sampai 256, semuanya utuh",
+          ico[:4] == b"\0\0\1\0" and _pics == dict.fromkeys((16, 20, 24, 32, 48, 256), True) and ico.endswith(png256) and _at + _len == len(ico), repr(_pics))
     wdir = appdir / "winicons"; wdir.mkdir()
-    (wdir / "claude-code-mini.ico").write_bytes(b"old"); (wdir / "claude-code-mini-deadbeef.ico").write_bytes(b"old")
+    (wdir / "codeboy.ico").write_bytes(b"old"); (wdir / "codeboy-deadbeef.ico").write_bytes(b"old")
     wico = ng.win_icon_file(wdir)
     check("A2b Windows: nama .ico ikut isi ikon (cache ikon Windows per path), file .ico lama ikut ditimpa",
-          wico.name.startswith("claude-code-mini-") and len(wico.stem) == len("claude-code-mini-") + 8 and wico.read_bytes() == ico
-          and (wdir / "claude-code-mini.ico").read_bytes() == ico and (wdir / "claude-code-mini-deadbeef.ico").read_bytes() == ico
+          wico.name.startswith("codeboy-") and len(wico.stem) == len("codeboy-") + 8 and wico.read_bytes() == ico
+          and (wdir / "codeboy.ico").read_bytes() == ico and (wdir / "codeboy-deadbeef.ico").read_bytes() == ico
           and ng.win_icon_file(wdir) == wico, wico.name)
     icns = ng.icns_bytes()
     check("A3 .icns: magic + panjang total + ic08/ic09", icns[:4] == b"icns"
@@ -1179,21 +1189,48 @@ try:
     check("A4 Exec= .desktop: path dengan spasi/$ dikutip dan di-escape",
           ng.desktop_exec_arg("/usr/bin/x") == "/usr/bin/x" and ng.desktop_exec_arg("/home/a b/x") == '"/home/a b/x"'
           and ng.desktop_exec_arg('/h/a$b"c') == '"/h/a\\$b\\"c"' and ng.desktop_exec_arg("/h/50%") == '"/h/50%%"')
-    entry = appdir / "apps" / "claude-code-mini.desktop"
-    made = ng.install_linux_app(_PP("/home/a b/.local/bin/claude-code-mini"), entry, appdir / "icons")
+    entry = appdir / "apps" / "codeboy.desktop"
+    made = ng.install_linux_app(_PP("/home/a b/.local/bin/codeboy"), entry, appdir / "icons")
     txt = entry.read_text(encoding="utf-8")
     check("A5 Linux: file .desktop (Terminal=true, --app %f, aksi GUI) + ikon PNG",
-          made == [entry] and 'Exec="/home/a b/.local/bin/claude-code-mini" --app %f' in txt and "Terminal=true" in txt
-          and "--app --gui" in txt and f"Icon={appdir / 'icons' / 'claude-code-mini.png'}" in txt
-          and (appdir / "icons" / "claude-code-mini.png").read_bytes() == png512, txt)
-    script = ng.mac_applescript(_PP('/Users/a "b"/.local/bin/claude-code-mini'))
+          made == [entry] and 'Exec="/home/a b/.local/bin/codeboy" --app %f' in txt and "Terminal=true" in txt
+          and "--app --gui" in txt and f"Icon={appdir / 'icons' / 'codeboy.png'}" in txt
+          and (appdir / "icons" / "codeboy.png").read_bytes() == png512, txt)
+    script = ng.mac_applescript(_PP('/Users/a "b"/.local/bin/codeboy'))
     check("A6 macOS: skrip applet memanggil launcher --app (path di-escape), ada pilihan GUI dan seret-folder",
-          '"\'/Users/a \\"b\\"/.local/bin/claude-code-mini\'"' in script and '" --app "' in script
+          '"\'/Users/a \\"b\\"/.local/bin/codeboy\'"' in script and '" --app "' in script
           and "on open dropped" in script and '" --gui"' in script, script[:400])
+    _keep = {k: getattr(ng, k) for k in ("LAUNCHER", "OLD_LAUNCHER", "MAC_APP", "LINUX_DESKTOP", "APP_ICON_DIR", "win_start_menu", "win_desktop") if hasattr(ng, k)}
+    try:
+        _suffix = ".exe" if ng.WINDOWS else ""
+        ng.LAUNCHER, ng.OLD_LAUNCHER = appdir / "bin" / f"codeboy{_suffix}", appdir / "bin" / f"claude-code-mini{_suffix}"
+        ng.LAUNCHER.parent.mkdir()
+        ng.make_command(Path(sys.prefix)) if not ng.WINDOWS else None
+        _fresh = ng.OLD_LAUNCHER.exists()
+        ng.OLD_LAUNCHER.write_bytes(b"old")
+        ng.make_command(Path(sys.prefix)) if not ng.WINDOWS else None
+        check("A12 the command from before the new name goes on working where it is, and is not made on a new computer",
+              ng.WINDOWS or not _fresh and ng.OLD_LAUNCHER.read_bytes() == ng.LAUNCHER.read_bytes() != b"old" and os.access(ng.OLD_LAUNCHER, os.X_OK))
+        ng.MAC_APP, ng.LINUX_DESKTOP, ng.APP_ICON_DIR = appdir / "Apps" / "CodeBoy.app", appdir / "apps2" / "codeboy.desktop", appdir / "icons2"
+        _theirs = [appdir / "apps2" / "codeboy.desktop", appdir / "icons2" / "codeboy.png"]
+        _old = [appdir / "apps2" / "claude-code-mini.desktop", appdir / "icons2" / "claude-code-mini.png"]
+        if sys.platform == "darwin":
+            _old, _theirs = [appdir / "Apps" / "Claude Code Mini.app" / "Contents" / "Info.plist"], [appdir / "Apps" / "CodeBoy.app" / "Contents" / "Info.plist"]
+        elif ng.WINDOWS:
+            ng.win_start_menu = lambda: appdir / "menu"
+            _old, _theirs = [appdir / "menu" / f"Claude Code Mini{x}.lnk" for x in ("", " (GUI)")], [appdir / "menu" / f"CodeBoy{x}.lnk" for x in ("", " (GUI)")]
+        for f in (*_old, *_theirs):
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(__import__("plistlib").dumps({"CFBundleIdentifier": ng.OLD_ID if f in _old else ng.APP_ID}))
+        ng.remove_old_icons()
+        check("A13 the icons with the old name go, the new ones stay", not any(f.exists() for f in _old) and all(f.exists() for f in _theirs),
+              repr([str(f) for f in (*_old, *_theirs) if f.exists()]))
+    finally:
+        for k, v in _keep.items(): setattr(ng, k, v)
     if sys.platform == "darwin":
-        app = appdir / "Applications" / "Claude Code Mini.app"
-        made = ng.install_mac_app(Path("/x/claude-code-mini"), app)
-        again = ng.install_mac_app(Path("/x/claude-code-mini"), app)  # --setup berikutnya: diganti, bukan gagal
+        app = appdir / "Applications" / "CodeBoy.app"
+        made = ng.install_mac_app(Path("/x/codeboy"), app)
+        again = ng.install_mac_app(Path("/x/codeboy"), app)  # --setup berikutnya: diganti, bukan gagal
         res = app / "Contents" / "Resources"
         check("A7 macOS: .app dibuat osacompile, ikon diganti, bundle id kita, bisa dibuat ulang",
               made == again == [app] and ng._ours_mac(app) and not (res / "Assets.car").exists()
@@ -1235,16 +1272,16 @@ saved_cfg, saved_argv, saved_env = ng.CONFIG_FILE, sys.argv[:], os.environ.get("
 cfgdir = Path(_tf.mkdtemp())
 ng.CONFIG_FILE = cfgdir / "config.json"
 try:
-    os.environ.pop("CCMINI_LANG", None); sys.argv = ["claude-code-mini"]
+    os.environ.pop("CCMINI_LANG", None); sys.argv = ["codeboy"]
     check("L1 tanpa pengaturan apa pun bahasanya Inggris", ng.detect_lang() == "en", ng.detect_lang())
     ng.CONFIG_FILE.write_text('{"language": "id", "other": 1}', encoding="utf-8")
     a = ng.detect_lang()
     os.environ["CCMINI_LANG"] = "english"; b = ng.detect_lang()
-    sys.argv = ["claude-code-mini", "--lang", "indonesia"]; c = ng.detect_lang()
-    sys.argv = ["claude-code-mini", "--lang=en"]; d = ng.detect_lang()
+    sys.argv = ["codeboy", "--lang", "indonesia"]; c = ng.detect_lang()
+    sys.argv = ["codeboy", "--lang=en"]; d = ng.detect_lang()
     check("L2 urutan: --lang > CCMINI_LANG > config.json > Inggris; nama bahasa (english/indonesia) dikenali",
           (a, b, c, d) == ("id", "en", "id", "en"), repr((a, b, c, d)))
-    sys.argv = ["claude-code-mini"]
+    sys.argv = ["codeboy"]
     ng.set_lang("en")
     en_mode, en_cmd, en_t = ng.MODE_LABEL.get("plan"), dict(ng.LOCAL_COMMANDS).get("/language"), ng.T("Done", "Selesai")
     cfg = json.loads(ng.CONFIG_FILE.read_text(encoding="utf-8"))
@@ -1412,9 +1449,9 @@ class _Hook(_hs.BaseHTTPRequestHandler):
 _srv = _hs.ThreadingHTTPServer(("127.0.0.1", 0), _Hook)
 _th.Thread(target=_srv.serve_forever, daemon=True).start()
 _base = f"http://127.0.0.1:{_srv.server_address[1]}"
-err = ng.notify_send(_base + "/hook", "claude-code-mini · proyek", "Claude selesai ✓", "done")
+err = ng.notify_send(_base + "/hook", "CodeBoy · proyek", "Claude selesai ✓", "done")
 check("F17 webhook biasa menerima JSON berisi judul, teks, dan jenis kejadian (teks non-ASCII utuh)",
-      err == "" and got and got[0][0] == "/hook" and got[0][1]["title"] == "claude-code-mini · proyek"
+      err == "" and got and got[0][0] == "/hook" and got[0][1]["title"] == "CodeBoy · proyek"
       and got[0][1]["text"] == "Claude selesai ✓" and got[0][1]["event"] == "done", err + repr(got))
 check("F18 kegagalan kirim dilaporkan singkat tanpa alamat lengkap",
       ng.notify_send(_base + "/gagal", "t", "x") == "HTTP 500" and ng.notify_send("http://127.0.0.1:9/x", "t", "x") != ""
@@ -1492,12 +1529,12 @@ check("S5 hasil /search: cuplikan, /resume untuk folder ini, perintah --resume l
 check("S6 potongan teks berpusat di kata yang cocok dan diberi elipsis", ng.snippet("a " * 200 + "JARUM " + "b " * 200, ["jarum"]).startswith("…")
       and "JARUM" in ng.snippet("a " * 200 + "JARUM " + "b " * 200, ["jarum"]))
 
-(_repo / ".claude-code-mini.json").write_text(ng.json.dumps({"scripts": [{"name": "Test", "command": "true"}], "prompts": [
+(_repo / ".codeboy.json").write_text(ng.json.dumps({"scripts": [{"name": "Test", "command": "true"}], "prompts": [
     {"name": "Checklist rilis", "prompt": "Jalankan checklist rilis.", "description": "sebelum tag"}, {"name": "", "prompt": "x"}, "rusak"]}), encoding="utf-8")
 ng.save_pref("prompts", None)
 items = ng.load_prompts(_repo)
-check("P1 prompt proyek dibaca dari .claude-code-mini.json (entri rusak dilewati), aksi proyek tetap terbaca",
-      [(p["name"], p["source"]) for p in items] == [("Checklist rilis", ".claude-code-mini.json")] and ng.load_actions(_repo)[0][0]["name"] == "Test", repr(items))
+check("P1 prompt proyek dibaca dari .codeboy.json (entri rusak dilewati), aksi proyek tetap terbaca",
+      [(p["name"], p["source"]) for p in items] == [("Checklist rilis", ".codeboy.json")] and ng.load_actions(_repo)[0][0]["name"] == "Test", repr(items))
 out = capture(lambda: ng.prompts_command(ui, "save Tinjau: tinjau perubahan terakhir: fokus ke keamanan"))
 items = ng.load_prompts(_repo)
 check("P2 /prompts save <nama>: <teks> menyimpan prompt sendiri (titik dua di dalam teks tetap utuh)",
@@ -1988,11 +2025,11 @@ _srv = _ss.ThreadingTCPServer(("127.0.0.1", 0), _Smtp); _srv.daemon_threads = Tr
 _th.Thread(target=_srv.serve_forever, daemon=True).start()
 os.environ["CCMINI_SMTP_URL"] = f"smtp://127.0.0.1:{_srv.server_address[1]}"
 os.environ["CCMINI_SMTP_FROM"] = "bot@contoh.com"
-_err = ng.notify_send("email:budi@contoh.com", "claude-code-mini · proyek", "Claude selesai")
+_err = ng.notify_send("email:budi@contoh.com", "CodeBoy · proyek", "Claude selesai")
 _srv.shutdown()
 os.environ.pop("CCMINI_SMTP_URL"); os.environ.pop("CCMINI_SMTP_FROM")
 check("JB8 e-mail terkirim lewat SMTP: subjek, pengirim, penerima dan isinya benar",
-      _err == "" and any(l.startswith("Subject:") and str(__import__("email.header").header.make_header(__import__("email.header").header.decode_header(l[8:].strip()))) == "claude-code-mini · proyek" for l in _got) and "To: budi@contoh.com" in _got
+      _err == "" and any(l.startswith("Subject:") and str(__import__("email.header").header.make_header(__import__("email.header").header.decode_header(l[8:].strip()))) == "CodeBoy · proyek" for l in _got) and "To: budi@contoh.com" in _got
       and "From: bot@contoh.com" in _got and "Claude selesai" in _got, repr((_err, _got[:8])))
 _t0 = ng.datetime(2026, 12, 1, 9, 30).timestamp()
 _rows = [{"t": _t0, "cost": 1.0, "model": "claude-opus-5-5", "repo": "a", "in": 100, "cr": 900, "out": 50},
@@ -2457,7 +2494,7 @@ _ok = ["terraform plan -destroy", "terraform apply", "kubectl delete pod web-1",
        "yarn remove lodash", "poetry remove z", "kubectl logs delete"]
 check("GC1 guard: cloud, cluster and database commands that destroy something are asked about", all(_dr(c) for c in _bad), [c for c in _bad if not _dr(c)])
 check("GC2 guard: everyday cloud commands, dry runs and texts that mention them are not", not any(_dr(c) for c in _ok), [(c, _dr(c)) for c in _ok if _dr(c)])
-_gp = Path(_tf.mkdtemp()); _gj = _gp / ".claude-code-mini.json"
+_gp = Path(_tf.mkdtemp()); _gj = _gp / ".codeboy.json"
 _gj.write_text(ng.json.dumps({"guard": ["./deploy.sh prod", {"command": "npm run release*", "why": "publishes to everyone"}]}), encoding="utf-8")
 _own, _prob = ng.guard_rules(_gp)
 _or = lambda c: ng.danger_reason(c, _gp, _own)
@@ -2655,9 +2692,9 @@ _c, _calls, _t, _ = _release(installers=_inst)
 _names, _index = [Path(x).name for x in _calls[0][0][3:13]], _js.loads((_inst / "desktop.json").read_text())
 check("RL9 with the desktop app: its installers and desktop.json are in the release, and all of them in SHA256SUMS", _c == 0 and len(set(_names)) == 10
       and set(_names) == {*rel.FILES, *rel.desktop.INSTALLERS.values(), "desktop.json", "SHA256SUMS"} and _index["window"] == 7 and f"v{_index['version']}" == _RELV
-      and _index["files"]["windows"]["sha256"] == rel.hashlib.sha256(b"claude-code-mini-windows.exe").hexdigest()
+      and _index["files"]["windows"]["sha256"] == rel.hashlib.sha256(b"codeboy-windows.exe").hexdigest()
       and sorted(ln.split("  ")[1] for ln in _calls[0][2].splitlines()) == sorted(set(_names) - {"SHA256SUMS"}), repr((_c, _names, _index, _calls[0][2])))
-(_inst / "claude-code-mini-mac-x64.dmg").unlink()
+(_inst / "codeboy-mac-x64.dmg").unlink()
 _c, _calls, _t, _ = _release(installers=_inst)
 check("RL10 an installer is missing: nothing is released", _c == 1 and _calls == [] and "no installer for mac-x64" in _t, _t)
 
@@ -2668,7 +2705,7 @@ _ver_old = lambda v: f'VERSION = "{v}"\ndef bootstrap(): pass\n'.encode()
 _ud = Path(_tf.mkdtemp()); _uapp = _ud / "claude-code-mini.py"
 _fake = {**{n: _ud / p for n, p in (("DATA_DIR", "."), ("PREVIOUS_DIR", "previous"), ("PREVIOUS_NEXT", "previous-next"), ("REPLACED_FILE", ".claude-code-mini.py.old"),
          ("ROLLED_BACK", "rolled-back"), ("UPDATE_FILE", "update-check.json"), ("UNFINISHED", "update-unfinished.json"), ("VENVS_FILE", "venvs.json"),
-         ("BIN_DIR", "bin"), ("LAUNCHER", "bin/claude-code-mini"), ("VENV_DIR", "venv"), ("VENV_PY", "venv/python"), ("__file__", "claude-code-mini.py"))},
+         ("BIN_DIR", "bin"), ("LAUNCHER", "bin/codeboy"), ("VENV_DIR", "venv"), ("VENV_PY", "venv/python"), ("__file__", "claude-code-mini.py"))},
          **{n: (lambda *a, **k: None) for n in ("setup_desktop_app", "setup_libs", "setup_hints", "windows_engine_notes", "settle", "build_windows_launcher")},
          "launcher_ready": lambda v: True, "OPTIONAL_REQUIREMENTS": []}
 _keep = {k: getattr(ng, k) for k in (*_fake, "venv_works", "libraries_newest", "create_venv", "run_pip", "app_problem", "make_command", "http_open", "write_file")}
@@ -2901,7 +2938,7 @@ for k, v in _keep.items(): setattr(ng, k, v)
 def _args_rollback(*argv):
     keep, back, got = sys.argv, ng.rollback, []
     def _stop(v=""): got.append(v); raise SystemExit(0)
-    sys.argv, ng.rollback = ["claude-code-mini", *argv], _stop
+    sys.argv, ng.rollback = ["codeboy", *argv], _stop
     try: ng.bootstrap()
     except SystemExit as e: return got[0] if got else e.code
     finally: sys.argv, ng.rollback = keep, back
@@ -3242,7 +3279,7 @@ try: _out = capture(lambda: _no(ng.restore_cli, str(_file), []))
 finally: _bi.input = _inp
 check("BK25 --restore shows what is in the file, asks, and says what it did", "b.zip" not in _out and _app in _out and "percakapan dipulihkan" in _out and "tombol vim: nyala (di sini: mati)" in _out and ng.load_prefs()["vim"] is False, _out)
 _out = capture(lambda: ng.backup_cli(str(_bk)))
-check("BK26 --backup FOLDER picks a name, and says what isn't in the file", len(list(_bk.glob("claude-code-mini-backup-*.zip"))) == 1 and "API key" in _out and ".mcp.json" in _out, _out)
+check("BK26 --backup FOLDER picks a name, and says what isn't in the file", len(list(_bk.glob("codeboy-backup-*.zip"))) == 1 and "API key" in _out and ".mcp.json" in _out, _out)
 ng.USER_CLAUDE_DIR, ng.PREFS_FILE, ng.CONFIG_FILE, ng.DATA_DIR, ng.COST_LOG, ng.BACKUP_TMP = _keep[:6]
 for _k, _v in (("HOME", _keep[6]), ("USERPROFILE", _keep[7]), ("ANTHROPIC_API_KEY", _akey)):
     os.environ.pop(_k, None)
@@ -3292,7 +3329,7 @@ print("\nFAILS (offline libraries):", fails[nfails:] or "none")
 
 # ================================================================ the desktop app (desktop/), the part that is in Python
 nfails = len(fails)
-_wd = Path(_tf.mkdtemp()); _wk = {k: getattr(ng, k) for k in ("WINDOW_FILE", "PYTHONS", "site_packages")}; _wa = _wd / "Claude Code Mini"; _wa.write_text("")
+_wd = Path(_tf.mkdtemp()); _wk = {k: getattr(ng, k) for k in ("WINDOW_FILE", "PYTHONS", "site_packages")}; _wa = _wd / "codeboy-app"; _wa.write_text("")
 ng.WINDOW_FILE = _wd / "window.json"
 _none = ng.window_app(); ng.WINDOW_FILE.write_text(_js.dumps({"app": str(_wa)})); _there = (ng.window_app(), ng.install_desktop_app(), ng.desktop_app_paths())
 _io_out, _code = io.StringIO(), 0
@@ -3325,7 +3362,7 @@ class _Window:
 async def _gone():
     w = _Window(); t = asyncio.ensure_future(ng.quit_with_window(w, _p.pid)); await asyncio.sleep(0.2); before = w.quits
     _p.communicate(b"\n"); await asyncio.wait_for(t, 10); return before, w.quits
-check("DA4 claude-code-mini notices that its window is gone, and quits", _alive and asyncio.run(_gone()) == (0, 1) and not ng.process_runs(_p.pid))
+check("DA4 CodeBoy notices that its window is gone, and quits", _alive and asyncio.run(_gone()) == (0, 1) and not ng.process_runs(_p.pid))
 for k, v in _wk.items(): setattr(ng, k, v)
 print("\nFAILS (desktop app):", fails[nfails:] or "none")
 

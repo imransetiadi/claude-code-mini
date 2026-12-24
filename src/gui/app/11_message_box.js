@@ -151,7 +151,7 @@ function send() {
   post("send", { text }, 15).then(r => {  // a phone that just lost its network would keep the message for minutes, unseen
     const why = refusal(r);
     if (!why) return;
-    // tidak sampai ke claude-code-mini, atau ditolak (mis. --budget habis): kembalikan ketikan dan lampirannya, jangan hilang diam-diam
+    // tidak sampai ke CodeBoy, atau ditolak (mis. --budget habis): kembalikan ketikan dan lampirannya, jangan hilang diam-diam
     if (!input.value) { input.value = typed; autosize(); }
     if (files.length && !pending.length) { files.forEach(a => pending.push(a)); renderChips(); }
     keyHint();
@@ -166,10 +166,10 @@ function send() {
 function runCmd(cmd) {
   if (cmd === "/exit") {
     const busy = st.busy || st.asking || st.tasks.length;
-    if (!confirm(busy ? t("Claude is still working. Close claude-code-mini and stop its work?\n\nThe conversation stays saved and can be resumed later.",
-                          "Claude masih bekerja. Tutup claude-code-mini dan hentikan pekerjaannya?\n\nPercakapan tetap tersimpan dan bisa dilanjutkan nanti.")
-                      : t("Close claude-code-mini? The conversation stays saved and can be resumed later.",
-                          "Tutup claude-code-mini? Percakapan tetap tersimpan dan bisa dilanjutkan nanti."))) return;
+    if (!confirm(busy ? t("Claude is still working. Close CodeBoy and stop its work?\n\nThe conversation stays saved and can be resumed later.",
+                          "Claude masih bekerja. Tutup CodeBoy dan hentikan pekerjaannya?\n\nPercakapan tetap tersimpan dan bisa dilanjutkan nanti.")
+                      : t("Close CodeBoy? The conversation stays saved and can be resumed later.",
+                          "Tutup CodeBoy? Percakapan tetap tersimpan dan bisa dilanjutkan nanti."))) return;
     sendCmd(cmd); return;
   }
   if (cmd === "/clear") { goConversation(cmd); return; }

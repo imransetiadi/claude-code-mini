@@ -1,4 +1,4 @@
-# claude-code-mini: The Complete Tutorial
+# CodeBoy: The Complete Tutorial
 
 **English** · [Bahasa Indonesia](TUTORIAL.md)
 
@@ -44,15 +44,19 @@ and CI. The examples come from real sessions on macOS and Ubuntu 26.04. Windows 
 
 ## 1. Getting to know it
 
-**claude-code-mini** is a terminal coding assistant that runs the Claude Code engine (through the
+**CodeBoy** is a coding assistant for your terminal, your browser or its own window. It runs the Claude Code engine (through the
 [Claude Agent SDK](https://pypi.org/project/claude-agent-sdk/)), with a few differences:
 
 - **It always uses an API key** (`ANTHROPIC_API_KEY`), so you pay per use through the Claude Console. If the Claude
-  engine turns out to be using another login (for example a Claude Pro/Max subscription), claude-code-mini stops
+  engine turns out to be using another login (for example a Claude Pro/Max subscription), CodeBoy stops
   immediately so the usage is never billed to a subscription.
 - **The interface speaks two languages.** English by default; switch to Bahasa Indonesia with `/language id`
   (once; it is remembered). See [section 3.6](#36-language).
 - **It is a single Python file.** Its libraries go into a private virtualenv, with no sudo and no global pip.
+
+> **You knew it as claude-code-mini?** That was its name up to version 1.9.0. An update brings the new name and changes nothing
+> else: your conversations, API key and settings stay where they are, in folders that keep the old name, and the
+> `claude-code-mini` command goes on working next to `codeboy`.
 
 Inside it, Claude can do what it does in Claude Code: read and edit files (with line-numbered diffs), run commands,
 keep a todo list, use sub-agents, run agents and commands in the background, plan mode, `/goal`, `/rewind`, and
@@ -61,7 +65,7 @@ continue old conversations. Tokens, cost, and context usage are always visible.
 How the pieces fit:
 
 ```text
-you ─▶ claude-code-mini ─▶ Claude Agent SDK ─▶ Claude Code engine ─▶ Anthropic API
+you ─▶ CodeBoy ─▶ Claude Agent SDK ─▶ Claude Code engine ─▶ Anthropic API
        (UI, permissions,   (Python library)    (bundled with the SDK)
         status, cost)
 ```
@@ -152,17 +156,17 @@ irm https://raw.githubusercontent.com/imransetiadi/claude-code-mini/main/install
 
 > **On Windows, PowerShell only.** `irm` and `iex` are PowerShell commands; in a bash terminal on Windows (the local
 > terminal of MobaXterm, Git Bash, Cygwin) this line fails with `irm: command not found`. Afterwards, run
-> claude-code-mini in Windows Terminal (PowerShell, or Git Bash inside Windows Terminal), not in MobaXterm's local
+> codeboy in Windows Terminal (PowerShell, or Git Bash inside Windows Terminal), not in MobaXterm's local
 > terminal or the separate Git Bash window. In WSL, use the macOS/Linux line: it installs the Linux version inside
 > WSL.
 
 When `Paste your API key` appears, paste your key and press Enter. The key is not shown on screen. The installer
 checks it with Anthropic through a free request; a rejected key (`Key rejected by Anthropic (401)`) is asked for
-again, up to three times, and an empty Enter skips this step. Once `claude-code-mini is ready.` appears, open a new
-terminal (on Windows, the same window is fine), go to a project folder, and run `claude-code-mini`. Continue with
+again, up to three times, and an empty Enter skips this step. Once `codeboy is ready.` appears, open a new
+terminal (on Windows, the same window is fine), go to a project folder, and run `codeboy`. Continue with
 [section 4](#4-your-first-session).
 
-The installer speaks English. For Indonesian installer messages (and an Indonesian claude-code-mini afterwards), see
+The installer speaks English. For Indonesian installer messages (and an Indonesian CodeBoy afterwards), see
 [section 3.6](#36-language).
 
 What the installer does:
@@ -177,8 +181,8 @@ What the installer does:
 4. It saves the API key in `~/.config/claude-code-mini/api_key`, which only your account can read and which that
    block loads. On Windows, it is saved as the user environment variable `ANTHROPIC_API_KEY`.
 
-To update to the latest version, run `claude-code-mini --update`, or the same command again; a saved key is not
-asked for again. To replace the key: `claude-code-mini --set-key` (section 17.1). Without a terminal (CI, Docker),
+To update to the latest version, run `codeboy --update`, or the same command again; a saved key is not
+asked for again. To replace the key: `codeboy --set-key` (section 17.1). Without a terminal (CI, Docker),
 the installer asks nothing and skips the API key.
 
 Want to read the script first? Download it with `curl -fsSLO https://raw.githubusercontent.com/imransetiadi/claude-code-mini/main/install.sh`,
@@ -200,7 +204,7 @@ python3 claude-code-mini.py --setup
 2. Installs `claude-agent-sdk` (which bundles the Claude Code engine), `rich`, and `prompt_toolkit` (plus
    `gnureadline` on macOS when a ready-made package exists for your Python; it is optional).
 3. Copies the script to `~/.local/share/claude-code-mini/claude-code-mini.py`.
-4. Creates the `~/.local/bin/claude-code-mini` command.
+4. Creates the `~/.local/bin/codeboy` command.
 5. Checks your PATH and API key. If something is still missing, it prints the command that fixes it.
 
 Example output on a clean Ubuntu 26.04 machine:
@@ -209,13 +213,13 @@ Example output on a clean Ubuntu 26.04 machine:
 → Creating a virtualenv at /home/dev/.local/share/claude-code-mini/venv …
 → Installing claude-agent-sdk>=0.2.178,<0.3, rich>=13,<16, prompt_toolkit>=3.0.40,<4 …
 ✓ Libraries installed (/home/dev/.local/share/claude-code-mini/venv)
-✓ Created the claude-code-mini command (/home/dev/.local/bin/claude-code-mini → /home/dev/.local/share/claude-code-mini/claude-code-mini.py)
+✓ Created the codeboy command (/home/dev/.local/bin/codeboy → /home/dev/.local/share/claude-code-mini/claude-code-mini.py)
 ! ~/.local/bin isn't on your PATH yet. Run this (just once):
     echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && source ~/.bashrc
 ! ANTHROPIC_API_KEY isn't set. Save it once with (the key stays hidden):
-    /home/dev/.local/bin/claude-code-mini --set-key
+    /home/dev/.local/bin/codeboy --set-key
 
-Try: claude-code-mini /path/to/repo
+Try: codeboy /path/to/repo
 Install a new version (after git pull / editing claude-code-mini.py) with: python3 /home/dev/claude-code-mini/claude-code-mini.py --setup
 ```
 
@@ -238,33 +242,33 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && source ~/.bashrc
 ### 3.3 Store your API key (once)
 
 ```bash
-claude-code-mini --set-key
+codeboy --set-key
 ```
 
 Paste your key when it asks `Paste the new API key` and press Enter. The key is not shown on
-screen and doesn't end up in your shell history. claude-code-mini checks it with Anthropic first (free), then saves
-it in `~/.config/claude-code-mini/api_key`, which only your account can read. claude-code-mini reads that file by
+screen and doesn't end up in your shell history. CodeBoy checks it with Anthropic first (free), then saves
+it in `~/.config/claude-code-mini/api_key`, which only your account can read. CodeBoy reads that file by
 itself whenever `ANTHROPIC_API_KEY` isn't set, so there is nothing to add to `~/.zshrc` or `~/.bashrc`. To replace
 the key later, see section 17.1.
 
 ### 3.4 Check the installation
 
 ```bash
-claude-code-mini --help
+codeboy --help
 ```
 
-If you see `usage: claude-code-mini …`, the installation is done. To test the key as well, send one request with
+If you see `usage: CodeBoy …`, the installation is done. To test the key as well, send one request with
 the cheapest model:
 
 ```bash
-claude-code-mini -p "Reply with one word: hello" --model haiku
+codeboy -p "Reply with one word: hello" --model haiku
 ```
 
 > **Without `--setup`?** You can also run `python3 claude-code-mini.py` directly. If the libraries are missing, it
 > offers to install them (`Install automatically to …? [Y/n]`). Only `--setup` creates
-> the `claude-code-mini` command, though.
+> the `codeboy` command, though.
 
-> The `claude-code-mini` command runs a **copy** of the script in `~/.local/share/claude-code-mini/`. After a
+> The `codeboy` command runs a **copy** of the script in `~/.local/share/claude-code-mini/`. After a
 > `git pull` or after editing the file in your clone, run `python3 claude-code-mini.py --setup` again (section 17).
 
 ### 3.5 Windows 11
@@ -278,7 +282,7 @@ py claude-code-mini.py --setup
 ```
 
 `--setup` does the same as in section 3.1, in Windows locations: the libraries and the copy of the script go to
-`%USERPROFILE%\.local\share\claude-code-mini`, and the `claude-code-mini.exe` command to `%USERPROFILE%\.local\bin`.
+`%USERPROFILE%\.local\share\claude-code-mini`, and the `codeboy.exe` command to `%USERPROFILE%\.local\bin`.
 Setup also checks the Claude Code engine and Git Bash, and prints the commands for what is still missing. Run them, once.
 The first adds `.local\bin` to your user PATH:
 
@@ -290,13 +294,13 @@ The second stores your API key as a user environment variable. The key is not sh
 Anthropic first:
 
 ```powershell
-claude-code-mini --set-key
+codeboy --set-key
 ```
 
 Both take effect in that window and in every terminal you open afterwards. Check the install:
 
 ```powershell
-claude-code-mini --help
+codeboy --help
 ```
 
 Everything else works as on macOS and Linux. What is different on Windows:
@@ -307,8 +311,8 @@ Everything else works as on macOS and Linux. What is different on Windows:
 | Commands Claude runs | Through Git Bash when Git for Windows is installed. Without Git, through PowerShell: the activity lines read `● PowerShell(…)`, and permission rules are saved as `PowerShell(…)`. At startup a note says `Commands run through PowerShell`. |
 | `!command` | Runs in PowerShell (`pwsh` if installed, otherwise the built-in Windows PowerShell). |
 | New line | Windows Terminal uses Alt+Enter for full screen. End the line with `\` and press Enter. |
-| Project folder | `claude-code-mini C:\projects\app`, or `claude-code-mini .` from inside the folder. |
-| Sleep | While claude-code-mini runs, Windows is kept from going to sleep (the screen may still turn off), as on macOS (section 8.3). |
+| Project folder | `codeboy C:\projects\app`, or `codeboy .` from inside the folder. |
+| Sleep | While CodeBoy runs, Windows is kept from going to sleep (the screen may still turn off), as on macOS (section 8.3). |
 
 ### 3.6 Language
 
@@ -319,7 +323,7 @@ Indonesia:
 |---|---|---|
 | In a session | `/language id` (back: `/language en`); aliases `/bahasa` and `/lang` | immediately, and remembered |
 | GUI | the **Language / Bahasa** menu in the footer settings panel (the chip at the bottom that opens Mode / Model / Effort) | every open conversation tab at once, remembered |
-| Command-line option | `claude-code-mini --lang id` (or `--lang en`) | this run only |
+| Command-line option | `codeboy --lang id` (or `--lang en`) | this run only |
 | Environment variable | `export CCMINI_LANG=id` | while the variable is set |
 | Installer | `CCMINI_LANG=id` with the installer command (below) | installer messages, and saved as your choice |
 
@@ -345,24 +349,24 @@ The interface language doesn't change Claude's language: Claude answers in whate
 
 ### 3.7 The desktop app: a clickable icon
 
-The installer (and every `--setup`) also adds a **Claude Code Mini** app icon, so you can start claude-code-mini
+The installer (and every `--setup`) also adds a **CodeBoy** app icon, so you can start CodeBoy
 without typing a command:
 
 | System | Where the icon is | Clicking it |
 |---|---|---|
-| macOS | `~/Applications/Claude Code Mini.app`: Launchpad, Spotlight, and you can keep it in the Dock | Pick a project folder, then **Terminal** or **GUI (browser)**; Terminal opens with claude-code-mini running. You can also drop a folder on the icon |
-| Linux (GNOME, KDE, …) | The app menu (`~/.local/share/applications/claude-code-mini.desktop`) | A folder picker (zenity / kdialog), then claude-code-mini in your terminal. Right-click the icon for **Open in the browser (GUI)** |
-| Windows | Start menu (**Claude Code Mini** and **Claude Code Mini (GUI)**) and the desktop | A folder picker, then claude-code-mini in a terminal window |
+| macOS | `~/Applications/CodeBoy.app`: Launchpad, Spotlight, and you can keep it in the Dock | Pick a project folder, then **Terminal** or **GUI (browser)**; Terminal opens with CodeBoy running. You can also drop a folder on the icon |
+| Linux (GNOME, KDE, …) | The app menu (`~/.local/share/applications/codeboy.desktop`) | A folder picker (zenity / kdialog), then CodeBoy in your terminal. Right-click the icon for **Open in the browser (GUI)** |
+| Windows | Start menu (**CodeBoy** and **CodeBoy (GUI)**) and the desktop | A folder picker, then CodeBoy in a terminal window |
 
 The last folder is remembered for next time. If no API key is saved yet, the app asks for it (hidden, as with
 `--set-key`) and carries on. If something goes wrong, the window stays open until you press Enter.
 
-The icon runs `claude-code-mini --app`, which you can type yourself too: `--app` without a folder opens the folder
+The icon runs `codeboy --app`, which you can type yourself too: `--app` without a folder opens the folder
 picker, `--app ~/projects/my-app` starts right there. On Linux the icon is only added on a desktop, not on a server
-over SSH. Skip it with `CCMINI_NO_APP=1`, remove it with `claude-code-mini --remove-app` (the command stays).
-`claude-code-mini --doctor` shows whether it's installed.
+over SSH. Skip it with `CCMINI_NO_APP=1`, remove it with `codeboy --remove-app` (the command stays).
+`codeboy --doctor` shows whether it's installed.
 
-The first time on macOS, the system asks whether **Claude Code Mini** may control **Terminal**: click **OK**, since
+The first time on macOS, the system asks whether **CodeBoy** may control **Terminal**: click **OK**, since
 that is how the app opens Terminal.
 
 ### 3.8 The app with its own window
@@ -372,11 +376,11 @@ If you'd rather not use a terminal at all, download the app instead of running t
 
 | Your computer | File | Installing it |
 |---|---|---|
-| Windows 10 or 11 (64-bit) | [claude-code-mini-windows.exe](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/claude-code-mini-windows.exe) | Double-click. It installs for your account only, without admin rights, and opens by itself |
-| Mac with Apple silicon (M1 or newer) | [claude-code-mini-mac-arm64.dmg](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/claude-code-mini-mac-arm64.dmg) | Open the file, drag **Claude Code Mini** to **Applications**, and open it there |
-| Mac with Intel | [claude-code-mini-mac-x64.dmg](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/claude-code-mini-mac-x64.dmg) | The same |
-| Ubuntu, Debian (64-bit) | [claude-code-mini-ubuntu.deb](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/claude-code-mini-ubuntu.deb) | `sudo apt install ./claude-code-mini-ubuntu.deb`, then open it from the app menu |
-| Other Linux (64-bit) | [claude-code-mini-linux.AppImage](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/claude-code-mini-linux.AppImage) | `chmod +x claude-code-mini-linux.AppImage`, then double-click it. It adds itself to the app menu |
+| Windows 10 or 11 (64-bit) | [codeboy-windows.exe](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/codeboy-windows.exe) | Double-click. It installs for your account only, without admin rights, and opens by itself |
+| Mac with Apple silicon (M1 or newer) | [codeboy-mac-arm64.dmg](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/codeboy-mac-arm64.dmg) | Open the file, drag **CodeBoy** to **Applications**, and open it there |
+| Mac with Intel | [codeboy-mac-x64.dmg](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/codeboy-mac-x64.dmg) | The same |
+| Ubuntu, Debian (64-bit) | [codeboy-ubuntu.deb](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/codeboy-ubuntu.deb) | `sudo apt install ./codeboy-ubuntu.deb`, then open it from the app menu |
+| Other Linux (64-bit) | [codeboy-linux.AppImage](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/codeboy-linux.AppImage) | `chmod +x codeboy-linux.AppImage`, then double-click it. It adds itself to the app menu |
 
 **Your system warns about it.** The app isn't signed with a paid certificate, so the system doesn't know who made it:
 
@@ -393,7 +397,7 @@ To check a download yourself, compare its SHA-256 with `SHA256SUMS` in the
 Package Index, because the engine is Anthropic's and its license doesn't let others pass it on. It needs about 1 GB of disk space. Then it asks for
 your API key, which it checks with Anthropic, and for a project folder. After that it opens your last project right away.
 
-**It is the same claude-code-mini.** The app installs the `claude-code-mini` command too, in the same place as the installer. Do you
+**It is the same CodeBoy.** The app installs the `codeboy` command too, in the same place as the installer. Do you
 have it already? Then the app goes on with your settings, API key and conversations, and the clickable icon of section 3.7 makes
 way for this one. You can use the terminal and the app side by side.
 
@@ -410,7 +414,7 @@ around it (the window, and the Python that comes with it) changes less often; wh
 installer, checks its SHA-256, and opens it.
 
 **Uninstalling.** Windows: **Settings > Apps**. It asks whether the engine and libraries (about 700 MB) should go too. Mac: put the
-app in the Trash. Ubuntu: `sudo apt remove claude-code-mini`. AppImage: delete the file. On a Mac and on Linux the engine and
+app in the Trash. Ubuntu: `sudo apt remove codeboy`. AppImage: delete the file. On a Mac and on Linux the engine and
 libraries stay in `~/.local/share/claude-code-mini`; section 17 says how to delete those. Your settings, API key and
 conversations are never deleted by uninstalling.
 
@@ -420,10 +424,10 @@ Go to a project folder and start it:
 
 ```bash
 cd ~/projects/calculator
-claude-code-mini
+CodeBoy
 ```
 
-You can also run `claude-code-mini ~/projects/calculator` from anywhere. That folder becomes Claude's workspace:
+You can also run `codeboy ~/projects/calculator` from anywhere. That folder becomes Claude's workspace:
 Claude may read anything inside it, and it asks before reading or changing anything outside it. Without `--model`, the
 model is Opus; the pictures below use `--model sonnet`, which is cheaper.
 
@@ -431,7 +435,7 @@ They come from a real session in a tiny Python project with a bug: `calculator.p
 multiplies, and `test_calculator.py` tests it. Type what you want in plain words, in any language; Claude answers in the
 language you write in.
 
-<img src="images/terminal-permission.svg" width="100%" alt="claude-code-mini in a terminal: the startup banner, the message 'run the tests with python3 -m unittest -v, then fix anything that fails', the Connected line, and the permission panel 'Claude needs your permission' for a Bash command with the choices 1, 2 and 3.">
+<img src="images/terminal-permission.svg" width="100%" alt="CodeBoy in a terminal: the startup banner, the message 'run the tests with python3 -m unittest -v, then fix anything that fails', the Connected line, and the permission panel 'Claude needs your permission' for a Bash command with the choices 1, 2 and 3.">
 
 1. **The banner** shows the project folder (📂), the model and permission mode (🤖), and the shortcuts.
 2. **`›` is your message**, and `✓ Connected` confirms the model, the mode, and that your API key is being used.
@@ -448,12 +452,12 @@ language you write in.
 7. **`✓ Done`** sums up the turn: steps, duration, tokens, the cost of this turn and of the session. The `📝` line under
    it lists the files the turn changed (section 20).
 
-To quit, press **Ctrl+D**, type `/exit`, or press **Ctrl+C twice**. claude-code-mini then shows the total cost and
+To quit, press **Ctrl+D**, type `/exit`, or press **Ctrl+C twice**. CodeBoy then shows the total cost and
 the command to continue this conversation later:
 
 ```text
 Total cost: $0.0410 · Continue later with:
-  claude-code-mini /home/dev/projects/calculator --resume a1530349-b521-4b7a-995a-1e2efcdec637
+  codeboy /home/dev/projects/calculator --resume a1530349-b521-4b7a-995a-1e2efcdec637
 ```
 
 ### 4.1 Or use the GUI in your browser
@@ -461,15 +465,15 @@ Total cost: $0.0410 · Continue later with:
 If you prefer a window to a terminal, start it with `--gui`:
 
 ```bash
-claude-code-mini ~/projects/calculator --gui
+codeboy ~/projects/calculator --gui
 ```
 
-claude-code-mini starts a small server on your own computer (`127.0.0.1`) and opens the interface in your browser.
+CodeBoy starts a small server on your own computer (`127.0.0.1`) and opens the interface in your browser.
 If Edge or Chrome is installed, it opens as an app window without an address bar; otherwise in your default
 browser. The terminal stays open and shows the address:
 
 ```text
-⚛ claude-code-mini GUI · 📂 /home/dev/projects/calculator
+>_ CodeBoy GUI · 📂 /home/dev/projects/calculator
   http://127.0.0.1:8765/?t=…
   The browser is open. Keep this terminal open; Ctrl+C (or /exit in the GUI) to stop.
 ```
@@ -704,7 +708,7 @@ Move the `❯` marker with ↑/↓ and press Enter, or type the number.
 | Answer | Effect |
 |---|---|
 | `1` or Enter | allow this once |
-| `2` | allow, and save the rule suggested by Claude Code to the project's `.claude/settings.local.json` (it keeps applying in that project). If there is no suggested rule, the tool stays allowed until you close claude-code-mini. |
+| `2` | allow, and save the rule suggested by Claude Code to the project's `.claude/settings.local.json` (it keeps applying in that project). If there is no suggested rule, the tool stays allowed until you close CodeBoy. |
 | `3` | deny, then (optionally) type an instruction for Claude, e.g. "just use pytest -q" |
 | Ctrl+C | cancel: the request is denied and the turn stops |
 
@@ -751,7 +755,7 @@ Approve the plan? [1/2/3, Enter=1] ›
 `1` runs the plan in `acceptEdits` mode, `2` in `default` mode. `3` asks what should change, and Claude revises the
 plan.
 
-Example: `claude-code-mini ~/project --mode plan`, then type something like "design a feature that exports the
+Example: `codeboy ~/project --mode plan`, then type something like "design a feature that exports the
 report to CSV".
 
 ### 6.5 YOLO mode
@@ -761,7 +765,7 @@ catches still wait for your yes (section 6.8). Use it only in a disposable conta
 to reset.
 
 Claude Code refuses YOLO mode when run as root/sudo. Run it as a normal user. For disposable containers/VMs only,
-there is a shortcut: `IS_SANDBOX=1 claude-code-mini . --yolo`.
+there is a shortcut: `IS_SANDBOX=1 codeboy . --yolo`.
 
 ### 6.6 Viewing and revoking permissions
 
@@ -779,7 +783,7 @@ Permission rules saved in this project:
 Remove a rule: /permissions remove <number>
 ```
 
-- `/add-dir ../shared-lib` lets Claude work in another folder too, until claude-code-mini is closed. In
+- `/add-dir ../shared-lib` lets Claude work in another folder too, until CodeBoy is closed. In
   `acceptEdits` mode, edits there are applied right away, as in the project folder.
 
 ### 6.7 When Claude asks you (multiple choice)
@@ -809,7 +813,7 @@ In the GUI the question appears as a card with buttons (section 4.1).
 
 ### 6.8 The guard for dangerous commands
 
-Some commands destroy work and can't be undone. claude-code-mini shows them on a red card and waits for your yes, in
+Some commands destroy work and can't be undone. CodeBoy shows them on a red card and waits for your yes, in
 every permission mode, `auto` and `--yolo` included, and also when a saved rule would allow them:
 
 - **On this computer:** `rm -rf ~`, `mkfs`, `curl … | sh`, and the like.
@@ -821,7 +825,7 @@ every permission mode, `auto` and `--yolo` included, and also when a saved rule 
 Without anyone to ask (`-p` in a script) such a command is blocked, and Claude is told why. The guard is a list, not a
 sandbox: it doesn't know every way to do damage.
 
-**Your project's own list.** Add commands that your team wants to be asked about to `.claude-code-mini.json` in the
+**Your project's own list.** Add commands that your team wants to be asked about to `.codeboy.json` in the
 project folder. `*` stands for anything, and `why` finishes the sentence "This command …":
 
 ```json
@@ -1021,7 +1025,7 @@ Choose (↑↓ then Enter, or a number · Esc to cancel) › 1
 
 ### 8.2 Automatic recovery
 
-If the Claude engine crashes or the connection drops, claude-code-mini reconnects by itself (up to 3 times in a row)
+If the Claude engine crashes or the connection drops, CodeBoy reconnects by itself (up to 3 times in a row)
 and continues the same conversation:
 
 ```text
@@ -1031,11 +1035,11 @@ The last task was interrupted. Type 'continue' to carry on, or give other instru
 
 ### 8.3 Keeping the computer awake
 
-On macOS and Windows, the computer is kept from sleeping while claude-code-mini runs (on macOS like
+On macOS and Windows, the computer is kept from sleeping while CodeBoy runs (on macOS like
 `caffeinate -i`; on Windows the screen may still turn off), so long jobs are not cut off. This stops automatically
 when you quit. To turn it off, set the environment variable `CCMINI_NO_CAFFEINATE=1`, for example
-`CCMINI_NO_CAFFEINATE=1 claude-code-mini` (in PowerShell: `$env:CCMINI_NO_CAFFEINATE = 1`, then
-`claude-code-mini`).
+`CCMINI_NO_CAFFEINATE=1 codeboy` (in PowerShell: `$env:CCMINI_NO_CAFFEINATE = 1`, then
+`codeboy`).
 
 ### 8.4 A bell when Claude needs you
 
@@ -1046,7 +1050,7 @@ When a turn has run for at least 30 seconds, the terminal beeps once when Claude
 ### 8.5 Hitting an API limit: continue automatically or yourself
 
 When a turn stops on an API limit, such as a rate limit (429), the monthly usage limit set in the Console ("You will
-regain access on …"), or an overloaded server (529), claude-code-mini works out when the limit resets and asks:
+regain access on …"), or an overloaded server (529), CodeBoy works out when the limit resets and asks:
 
 ```text
 ✗ Stopped (hit a usage limit)
@@ -1057,7 +1061,7 @@ How should we continue?
   3 I'll continue myself later (notify me at reset)
 ```
 
-- **Automatic**: the toolbar counts down (`⏸ limit · auto-continue in 52s`). At reset, claude-code-mini sends
+- **Automatic**: the toolbar counts down (`⏸ limit · auto-continue in 52s`). At reset, CodeBoy sends
   `continue` itself and Claude carries on. Sending any other message before then cancels it. After 5
   automatic continues in a row that still hit the limit, the next one is left to you so it does not loop forever.
 - **Manual**: you are told when the limit resets (terminal bell, or a notification in the GUI); type `continue`.
@@ -1105,9 +1109,9 @@ Claude Code saves every conversation automatically, per folder, in `~/.claude/pr
 
 | How | What it does |
 |---|---|
-| `claude-code-mini -c` | continue the last conversation in this folder |
-| `claude-code-mini -r` | pick from a list of older conversations |
-| `claude-code-mini --resume <ID>` | continue a specific conversation (the ID is shown when you quit) |
+| `codeboy -c` | continue the last conversation in this folder |
+| `codeboy -r` | pick from a list of older conversations |
+| `codeboy --resume <ID>` | continue a specific conversation (the ID is shown when you quit) |
 | `/resume` | switch to an older conversation without quitting |
 | `/clear` (or `/new`) | start a new conversation (the old context is dropped) |
 | `/fork` | carry on in a copy of this conversation and try another direction; the original stays in the history |
@@ -1147,7 +1151,7 @@ branch of it).
 | `sonnet-5.5` | `claude-sonnet-5-5` (previous version) |
 
 This list is refreshed from the Claude Code engine every time it connects, so an alias always points to the newest
-model known to the engine or to claude-code-mini. Any other version can be typed as you say it: `/model opus 5.5`,
+model known to the engine or to CodeBoy. Any other version can be typed as you say it: `/model opus 5.5`,
 `--model sonnet-5.5`.
 
 **Opus 5.6 needs 30-day data retention.** If your organization has zero data retention, Anthropic refuses it with an
@@ -1155,7 +1159,7 @@ error; use `opus-5.5`, which costs the same, or let an admin switch [data
 retention](https://platform.claude.com/data-controls/retention) on for a workspace. Opus 5.6 and Sonnet 5.6 also use `medium` effort when you don't choose
 one (Sonnet 5.5 used `high`): raise it with `/effort high` for difficult work.
 
-- At startup: `claude-code-mini --model sonnet` (or the full ID of any other model).
+- At startup: `codeboy --model sonnet` (or the full ID of any other model).
 - During a session: `/model` shows the current model with the list of models and their prices, `/model haiku`
   switches. In the GUI: the **Model** menu in the bottom bar, with the price per million tokens.
 - `--effort low|medium|high|xhigh|max` sets how hard Claude thinks (`auto`: the model's own setting). Higher is
@@ -1176,7 +1180,7 @@ one (Sonnet 5.5 used `high`): raise it with `/effort high` for difficult work.
 
 **When the cache went cold.** Anthropic keeps the context of a conversation in a cache for about 5 minutes, which makes the
 next message much cheaper. When you come back later than that, the whole context is read at full price again;
-claude-code-mini then says so, with the number of tokens and the extra cost. `CCMINI_NO_CACHE_NOTICE=1` hides the notice.
+CodeBoy then says so, with the number of tokens and the extra cost. `CCMINI_NO_CACHE_NOTICE=1` hides the notice.
 
 Saving money:
 
@@ -1209,7 +1213,7 @@ While tasks run, the toolbar looks roughly like this:
 - Progress is shown live under the prompt and refreshes every second, even while you type. For a command you see its
   last output line; for an agent, its latest activity.
 - The agents' activity log is printed above the prompt. `/tasks log` turns it off or on.
-- When a task finishes, claude-code-mini announces it and Claude **automatically follows up on the result**
+- When a task finishes, CodeBoy announces it and Claude **automatically follows up on the result**
   (`✓ Auto-response done`). Esc stops that automatic response.
 - Permission requests from background agents appear above the prompt, with the agent's name.
 
@@ -1221,8 +1225,8 @@ While tasks run, the toolbar looks roughly like this:
 | `/stop 2` | stop task #2 (`/kill 2` works too) |
 | `/stop all` | stop every background task |
 
-Background tasks stop when the Claude process is closed (`/exit`, `/clear`, `/resume`); claude-code-mini asks you
-first. In `-p` mode, claude-code-mini waits for all background tasks (and Claude's follow-up on their results) to
+Background tasks stop when the Claude process is closed (`/exit`, `/clear`, `/resume`); CodeBoy asks you
+first. In `-p` mode, CodeBoy waits for all background tasks (and Claude's follow-up on their results) to
 finish before it exits.
 
 ## 12. /goal: keep working until it's done
@@ -1266,7 +1270,7 @@ Good to know:
 - `🎯 Goal ended` is deliberately neutral: Claude Code does not say whether the condition was **met** or the
   evaluator judged it **impossible**. Read Claude's last answer to be sure.
 - Continuing a conversation (`--resume`, `-c`) also restores an unfinished goal; `/clear` cancels it.
-- In `plan` mode Claude cannot edit files, so a goal that needs file changes can never be met (claude-code-mini warns
+- In `plan` mode Claude cannot edit files, so a goal that needs file changes can never be met (CodeBoy warns
   you). In `default`/`acceptEdits` mode, commands that are not allowed yet are still asked; answer `2` (don't ask
   again), or use `--yolo` in a sandbox if you want to leave it running unattended.
 - Each check is one small API call: cheap, but counted. The number of checks appears in the turn statistics
@@ -1286,21 +1290,21 @@ does not run anything itself; (2) set a turn limit, because there is none by def
 ## 13. One-shot mode (-p) for scripts and CI
 
 ```bash
-claude-code-mini ~/project -p "explain this repo's architecture in 10 points" > summary.txt
-claude-code-mini . --model haiku -p "find forgotten TODOs and list them"
-claude-code-mini . --budget 3 -p "/goal all tests pass (pytest -q exits 0), at most 20 turns"
+codeboy ~/project -p "explain this repo's architecture in 10 points" > summary.txt
+codeboy . --model haiku -p "find forgotten TODOs and list them"
+codeboy . --budget 3 -p "/goal all tests pass (pytest -q exits 0), at most 20 turns"
 ```
 
 - The banner is not shown; Claude's activity and answer are printed as plain text.
 - Prompts that start with `/` are sent as they are, e.g. `-p "/compact"` or `-p "/goal …"`.
 - **Piped input** is sent after the prompt (up to 1 million characters), e.g.
-  `git diff | claude-code-mini . -p "review these changes"` or `claude-code-mini . -p "why did it fail?" < build.log`.
-  Use `-p -` when the whole prompt comes from the pipe: `cat task.txt | claude-code-mini . -p -`.
+  `git diff | codeboy . -p "review these changes"` or `codeboy . -p "why did it fail?" < build.log`.
+  Use `-p -` when the whole prompt comes from the pipe: `cat task.txt | codeboy . -p -`.
 - **`--output-format json`** prints one JSON object on stdout, while Claude's activity still shows on stderr. Handy
   for scripts and CI:
 
   ```bash
-  claude-code-mini . -p "summarize the README" --output-format json > result.json
+  codeboy . -p "summarize the README" --output-format json > result.json
   ```
 
   ```json
@@ -1311,10 +1315,10 @@ claude-code-mini . --budget 3 -p "/goal all tests pass (pytest -q exits 0), at m
 
   On failure, `is_error` is `true`, `exit_code` matches the process exit code, and `error` says why (for example a
   permission question that cannot be asked without a terminal). Get the answer with `jq -r .result result.json`.
-- claude-code-mini waits for background tasks to finish before it exits, for at most 30 minutes (change it with
+- CodeBoy waits for background tasks to finish before it exits, for at most 30 minutes (change it with
   `CCMINI_BG_TIMEOUT`, in seconds; `0` = no limit). If the wait runs out, the exit code is 1.
-- If a goal is unfinished, it prints the command to continue: `claude-code-mini <folder> --resume <ID>`. Continue
-  interactively, or keep it unattended with `claude-code-mini <folder> --resume <ID> -p "continue"`.
+- If a goal is unfinished, it prints the command to continue: `codeboy <folder> --resume <ID>`. Continue
+  interactively, or keep it unattended with `codeboy <folder> --resume <ID> -p "continue"`.
 
 Exit codes:
 
@@ -1328,7 +1332,7 @@ Exit codes:
 In a script:
 
 ```bash
-if claude-code-mini . --budget 2 -p "/goal pytest -q exits 0, at most 15 turns"; then
+if codeboy . --budget 2 -p "/goal pytest -q exits 0, at most 15 turns"; then
   echo "done"
 else
   echo "not done (exit $?)"
@@ -1342,7 +1346,7 @@ container with `--yolo`.
 
 ## 14. Claude Code built-in and custom commands
 
-The commands handled by claude-code-mini itself are listed in appendix B. Any other command Claude Code knows is
+The commands handled by CodeBoy itself are listed in appendix B. Any other command Claude Code knows is
 passed through as is, for example:
 
 - `/compact [instructions]` to summarize the conversation.
@@ -1365,11 +1369,11 @@ Prepare release $ARGUMENTS:
 EOF
 ```
 
-Then type `/release 1.4.0` in claude-code-mini. `$ARGUMENTS` is replaced with the text after the command name.
+Then type `/release 1.4.0` in CodeBoy. `$ARGUMENTS` is replaced with the text after the command name.
 
 ## 15. Per-project configuration
 
-By default claude-code-mini reads **project-level** settings only:
+By default CodeBoy reads **project-level** settings only:
 
 | File | Purpose |
 |---|---|
@@ -1377,13 +1381,13 @@ By default claude-code-mini reads **project-level** settings only:
 | `.claude/settings.json` | shared permission rules (fine to commit) |
 | `.claude/settings.local.json` | personal permission rules; answers of "2 (don't ask again)" are saved here. Best added to `.gitignore`. |
 | `.claude/commands/*.md` | custom commands (section 14) |
-| `.claude-code-mini.json` | project actions for `/run` (section 20), ready-made prompts (section 22), and commands the guard asks about (section 6.8) |
+| `.codeboy.json` | project actions for `/run` (section 20), ready-made prompts (section 22), and commands the guard asks about (section 6.8). A project that only has `.claude-code-mini.json`, the name up to version 1.9.0, works too |
 
 User-level settings (`~/.claude/settings.json`, `~/.claude/CLAUDE.md`, and the skills, agents, commands and
 plugins in `~/.claude/`) are not used, so hooks or plugins from a regular Claude Code installation don't run (and
 spend API money) by accident. To use them, start with `--user-settings` (or set `CCMINI_USER_SETTINGS=1`). `/status`
 shows which settings are loaded. The API-key safeguard still applies: if user settings make Claude use another
-login, claude-code-mini stops (section 18).
+login, CodeBoy stops (section 18).
 
 Example `.claude/settings.json`:
 
@@ -1411,8 +1415,8 @@ Use **tmux** so your work survives a dropped SSH connection:
 
 ```bash
 tmux new -s ccm              # open a tmux session named ccm
-claude-code-mini ~/project   # work as usual
-# detach: press Ctrl+B, then D (claude-code-mini keeps running on the server)
+codeboy ~/project   # work as usual
+# detach: press Ctrl+B, then D (CodeBoy keeps running on the server)
 tmux attach -t ccm           # reattach later
 ```
 
@@ -1420,18 +1424,18 @@ Tips:
 
 - Don't run it as root. Claude Code refuses YOLO mode for root (except with `IS_SANDBOX=1` in a disposable
   container/VM).
-- Want to run it straight from your laptop without opening a shell, like `ssh server 'claude-code-mini … -p …'`?
+- Want to run it straight from your laptop without opening a shell, like `ssh server 'CodeBoy … -p …'`?
   Ubuntu's default `~/.bashrc` returns early for non-interactive shells, so a PATH line near the bottom is never
-  read. Use the full path: `ssh server '~/.local/bin/claude-code-mini … -p …'`. A key saved with `--set-key` (or
-  the installer) is still found, because claude-code-mini reads it from `~/.config/claude-code-mini/api_key` by
+  read. Use the full path: `ssh server '~/.local/bin/codeboy … -p …'`. A key saved with `--set-key` (or
+  the installer) is still found, because CodeBoy reads it from `~/.config/claude-code-mini/api_key` by
   itself.
 
 ### 16.1 The GUI on a server through an SSH tunnel
 
-The GUI also works for claude-code-mini running on a server. On the server (preferably inside tmux):
+The GUI also works for CodeBoy running on a server. On the server (preferably inside tmux):
 
 ```bash
-claude-code-mini ~/project --gui --no-browser
+codeboy ~/project --gui --no-browser
 ```
 
 Then, on your laptop, forward the port over SSH and open the address printed on the server (including `?t=…`) in
@@ -1477,15 +1481,15 @@ What is different on a phone:
 Updating to the newest version takes one command:
 
 ```bash
-claude-code-mini --update
+codeboy --update
 ```
 
 It downloads `claude-code-mini.py` from the newest [release](https://github.com/imransetiadi/claude-code-mini/releases) on
 GitHub and installs it with its libraries (including the Claude Code engine) next to the version you have. Windows of
-claude-code-mini that are open can stay open, but they keep using the old version until you close and reopen them.
+CodeBoy that are open can stay open, but they keep using the old version until you close and reopen them.
 
 **If something goes wrong halfway**, you keep the version you had. The new version is first installed beside it, then really
-started once, and only then does the `claude-code-mini` command switch to it, in a single step. So when the connection drops,
+started once, and only then does the `codeboy` command switch to it, in a single step. So when the connection drops,
 the disk is full, a library can't be installed, the new version doesn't run on your computer, or the computer is switched off
 in the middle, the command still starts the old version. `--update` ends with what happened, for example:
 
@@ -1493,7 +1497,7 @@ in the middle, the command still starts the old version. `--update` ends with wh
 ✗ Version 1.9.1 wasn't installed: the disk is full (212 MB free; it needs about 1 GB for a moment). Nothing was changed: you still have version 1.9.0.
 ```
 
-When the update was cut off without a chance to say so (the terminal was closed, the power went out), claude-code-mini tells
+When the update was cut off without a chance to say so (the terminal was closed, the power went out), CodeBoy tells
 you the next time you start it. What the unfinished update left is cleaned up by itself; just run `--update` again.
 
 For a moment an update needs about 1 GB of free disk space. Afterwards the version before it stays, for `--rollback`; files
@@ -1514,16 +1518,16 @@ doesn't start is not switched to. When an update fails, the strip says why, and 
 internet. If the new one gives you trouble:
 
 ```bash
-claude-code-mini --rollback          # the version you had before the update
-claude-code-mini --rollback 1.5.0    # or one specific release
+codeboy --rollback          # the version you had before the update
+codeboy --rollback 1.5.0    # or one specific release
 ```
 
 Running `--rollback` again returns to the newer version. Your conversations, settings and API key are not touched.
-`claude-code-mini --doctor` shows which version is kept. When no other version is kept, `--rollback` says so and changes
+`codeboy --doctor` shows which version is kept. When no other version is kept, `--rollback` says so and changes
 nothing; name the version you want, as in the second line.
 
-You don't have to check by hand: about twice a day claude-code-mini looks at GitHub in the background. When a newer
-version is out, it prints `⬆ A new version of claude-code-mini is available. Update with:  claude-code-mini --update`
+You don't have to check by hand: about twice a day CodeBoy looks at GitHub in the background. When a newer
+version is out, it prints `⬆ A new version of CodeBoy is available. Update with:  codeboy --update`
 when it starts, and the GUI shows the strip at the top of the page. Turn the check off with `CCMINI_NO_UPDATE_CHECK=1`.
 
 Running the installer command again ([section 3.0](#30-the-fastest-way-the-one-command-installer)) works too.
@@ -1540,15 +1544,15 @@ python3 claude-code-mini.py --setup
 To update only the libraries (e.g. `claude-agent-sdk`, which brings a newer Claude Code engine):
 
 ```bash
-claude-code-mini --setup
+codeboy --setup
 ```
 
 To uninstall the app with its own window, see [section 3.8](#38-the-app-with-its-own-window). For the rest, remove the app icon
 first (section 3.7), then the files:
 
 ```bash
-claude-code-mini --remove-app
-rm -f ~/.local/bin/claude-code-mini ~/.claude-code-mini_history
+codeboy --remove-app
+rm -f ~/.local/bin/codeboy ~/.local/bin/claude-code-mini ~/.claude-code-mini_history
 rm -rf ~/.local/share/claude-code-mini ~/.config/claude-code-mini
 ```
 
@@ -1561,14 +1565,14 @@ On Windows (PowerShell), to update:
 
 ```powershell
 cd ~\claude-code-mini; git pull; py claude-code-mini.py --setup
-claude-code-mini --setup    # libraries only
+codeboy --setup    # libraries only
 ```
 
-Other claude-code-mini windows can stay open while you update. To uninstall, close them first:
+Other CodeBoy windows can stay open while you update. To uninstall, close them first:
 
 ```powershell
-claude-code-mini --remove-app
-Remove-Item "$HOME\.local\bin\claude-code-mini.exe*", "$HOME\.claude-code-mini_history" -ErrorAction SilentlyContinue
+codeboy --remove-app
+Remove-Item "$HOME\.local\bin\codeboy.exe*", "$HOME\.local\bin\claude-code-mini.exe*", "$HOME\.claude-code-mini_history" -ErrorAction SilentlyContinue
 Remove-Item -Recurse -Force "$HOME\.local\share\claude-code-mini"
 [Environment]::SetEnvironmentVariable("ANTHROPIC_API_KEY", $null, "User")    # if you no longer need the key
 ```
@@ -1579,7 +1583,7 @@ Want to replace your API key, for example to rotate it regularly or because the 
 the [API keys](https://platform.claude.com/settings/keys) page, then run:
 
 ```bash
-claude-code-mini --set-key
+codeboy --set-key
 ```
 
 ```text
@@ -1589,8 +1593,8 @@ Paste the new API key (hidden; empty Enter = cancel):
 → Checking the key with Anthropic …
 ✓ Key accepted by Anthropic
 ✓ New API key saved: sk-ant-…c3d4 (~/.config/claude-code-mini/api_key)
-  claude-code-mini uses the new key right away, also in terminals that are already open.
-  A claude-code-mini (or GUI) that is already running keeps the old key until you close and reopen it.
+  CodeBoy uses the new key right away, also in terminals that are already open.
+  A CodeBoy (or GUI) that is already running keeps the old key until you close and reopen it.
   Tried it and it works? Delete the old key (sk-ant-…a1b2) at https://platform.claude.com/settings/keys
 ```
 
@@ -1600,43 +1604,43 @@ Keys are only ever shown masked: the `sk-ant-` prefix and the last 4 characters.
    old one stays in use. An empty Enter cancels.
 2. The new key replaces the old one in the same place: `~/.config/claude-code-mini/api_key` on macOS and Linux, the
    user environment variable `ANTHROPIC_API_KEY` on Windows.
-3. Terminals that are already open still carry the old key in their environment. claude-code-mini recognizes it as
+3. Terminals that are already open still carry the old key in their environment. CodeBoy recognizes it as
    a replaced key (it only remembers its SHA-256 fingerprint, never the key) and uses the new one, so you don't have
-   to open new terminals. A claude-code-mini that is running, the GUI included, keeps the old key until restarted.
+   to open new terminals. A CodeBoy that is running, the GUI included, keeps the old key until restarted.
 4. If `~/.zshrc` or `~/.bashrc` still has a hand-written `export ANTHROPIC_API_KEY=…` line (from the older manual
    install), it offers to replace that line with one that loads the saved key, so other programs get the new key
    too.
 
 Once the new key works, delete the old one on the [API keys](https://platform.claude.com/settings/keys) page. For
 scripts: without a terminal, `--set-key` reads the key from its input, for example
-`claude-code-mini --set-key < new-key.txt`.
+`codeboy --set-key < new-key.txt`.
 
 ### 17.2 Back up, or move to another computer
 
 ```bash
-claude-code-mini --backup                 # a file in your home folder
-claude-code-mini --backup ~/usb/          # or in this folder, or under this name
+codeboy --backup                 # a file in your home folder
+codeboy --backup ~/usb/          # or in this folder, or under this name
 ```
 
 This saves your settings, saved prompts, cost record and conversations in one file,
-`claude-code-mini-backup-DATE.zip`. In the GUI it is under **⋯ > Back up and restore**, where you can also choose which
+`codeboy-backup-DATE.zip`. In the GUI it is under **⋯ > Back up and restore**, where you can also choose which
 projects' conversations go in.
 
 **What isn't in it**, because the file would then work like a password:
 
-- your API key. On the other computer, save it with `claude-code-mini --set-key` (section 17.1);
+- your API key. On the other computer, save it with `codeboy --set-key` (section 17.1);
 - the phone notification address (`/notify`);
 - MCP servers: they are in each project's `.mcp.json`, often with a token.
 
 Keys and tokens inside conversations are taken out as well when they have a known form (Anthropic, OpenAI, GitHub, GitLab,
-Slack, AWS, Google, npm, Telegram, private keys), and claude-code-mini says how many. It can't recognize every secret, and
+Slack, AWS, Google, npm, Telegram, private keys), and CodeBoy says how many. It can't recognize every secret, and
 conversations hold what you typed and parts of your files, so keep the backup to yourself. Your project files, attachments
 and the file versions for `/rewind` are not in it either.
 
-On the other computer, install claude-code-mini and restore the file:
+On the other computer, install CodeBoy and restore the file:
 
 ```bash
-claude-code-mini --restore ~/Downloads/claude-code-mini-backup-2026-12-22-1800.zip
+codeboy --restore ~/Downloads/codeboy-backup-2026-12-22-1800.zip
 ```
 
 It first shows what is in the file and asks. **Nothing that is there already is deleted or replaced:**
@@ -1661,7 +1665,7 @@ go to the project itself. Is a project somewhere else? The GUI has a box for eac
 often as needed:
 
 ```bash
-claude-code-mini --restore backup.zip --map "C:\Users\dana\code=/home/dana/projects"
+codeboy --restore backup.zip --map "C:\Users\dana\code=/home/dana/projects"
 ```
 
 A folder above the projects is enough, and an empty new folder (`--map "/old/app="`) leaves that project out.
@@ -1676,18 +1680,18 @@ Start with the self-check. It verifies the version, the libraries, the Claude Co
 PATH, the API key (with one free request to Anthropic) and Git, and prints the fix next to anything that is wrong:
 
 ```bash
-claude-code-mini --doctor
+codeboy --doctor
 ```
 
 ```text
-⚛ claude-code-mini --doctor
+>_ codeboy --doctor
 ✓ Version    1.6.0 (5d6dbc3, ~/.local/share/claude-code-mini/claude-code-mini.py) · same as GitHub
 ✓ System     Darwin 25.6.0 · arm64 · Python 3.13.5 (…/venv/bin/python)
 ✓ Libraries  claude-agent-sdk 0.2.201 · rich 15.0.0 · prompt_toolkit 3.0.53
-✓ Previous   1.5.0, claude-agent-sdk 0.2.189 is kept (claude-code-mini --rollback goes back to it)
+✓ Previous   1.5.0, claude-agent-sdk 0.2.189 is kept (codeboy --rollback goes back to it)
 ✓ Engine     Claude Code 2.1.354 (bundled with claude-agent-sdk)
-✓ Command    ~/.local/bin/claude-code-mini (on PATH)
-✓ App icon   ~/Applications/Claude Code Mini.app
+✓ Command    ~/.local/bin/codeboy (on PATH)
+✓ App icon   ~/Applications/CodeBoy.app
 ✓ API key    sk-ant-…a1b2 (saved) · accepted by Anthropic
 ✓ Git        installed
 ✓ Log        ~/.local/share/claude-code-mini/logs/claude-code-mini.log · 12 KB
@@ -1697,40 +1701,40 @@ claude-code-mini --doctor
 
 `✓` is fine, `!` is a warning, `✗` needs fixing; the
 line after `→` is the command to run. When you ask someone for help, send them this output (the key is masked).
-`claude-code-mini --version` prints the versions on one line.
+`codeboy --version` prints the versions on one line.
 
-**Logs and a bundle for bug reports.** claude-code-mini records the important events (start, connecting to the
+**Logs and a bundle for bug reports.** CodeBoy records the important events (start, connecting to the
 engine, errors, the result of every turn, limits) in `~/.local/share/claude-code-mini/logs/claude-code-mini.log` (up
 to 1 MB, plus 3 older files). Your messages are not logged, API keys are masked and your home folder is written as
-`~`. `claude-code-mini --doctor --bundle` runs the check above and saves its output, the logs and `prefs.json` to one
+`~`. `codeboy --doctor --bundle` runs the check above and saves its output, the logs and `prefs.json` to one
 zip file in the current folder, ready to attach to a bug report. Turn logging off with `CCMINI_NO_LOG=1`.
 
 | Symptom | Cause and fix |
 |---|---|
-| `ANTHROPIC_API_KEY is not set.` | No key is saved yet. Save one with `claude-code-mini --set-key` (section 3.3). |
-| `✗ Stopped: Claude is using auth '…', not ANTHROPIC_API_KEY.` | The Claude engine is using another login, so claude-code-mini stops on purpose to avoid drawing on a subscription. Make sure `ANTHROPIC_API_KEY` is exported in the same terminal. |
+| `ANTHROPIC_API_KEY is not set.` | No key is saved yet. Save one with `codeboy --set-key` (section 3.3). |
+| `✗ Stopped: Claude is using auth '…', not ANTHROPIC_API_KEY.` | The Claude engine is using another login, so CodeBoy stops on purpose to avoid drawing on a subscription. Make sure `ANTHROPIC_API_KEY` is exported in the same terminal. |
 | `✗ Requires Python 3.10 or newer` | Install a newer Python (sections 2.1–2.3), then run `--setup` with it. |
 | `✗ Couldn't create the virtualenv`, or an error about `ensurepip` | Ubuntu/Debian: `sudo apt install -y python3-venv`, then repeat `--setup`. |
 | `✗ pip install failed` | Check your internet/proxy access to PyPI, then repeat `--setup`. |
-| `claude-code-mini: command not found` | `~/.local/bin` is not on your PATH (section 3.2), or open a new terminal. |
+| `codeboy: command not found` | `~/.local/bin` is not on your PATH (section 3.2), or open a new terminal. |
 | Installer: `Key rejected by Anthropic (401)` | The key is mistyped, was deleted, or belongs to another workspace. Create a new one (section 2.4) and paste it again. |
-| An invalid or deleted API key | Create a new key (section 2.4) and save it with `claude-code-mini --set-key` (section 17.1). |
+| An invalid or deleted API key | Create a new key (section 2.4) and save it with `codeboy --set-key` (section 17.1). |
 | Installer: `Could not check the key` | The installer couldn't reach `api.anthropic.com`. The key is saved anyway; check your internet, proxy or firewall. |
 | Windows: `running scripts is disabled on this system` | You ran the downloaded `install.ps1` file directly. Use the `irm … \| iex` line, or `powershell -ExecutionPolicy Bypass -File install.ps1`. |
 | `Claude Code binary not found.` | The library install is incomplete. Run `python3 claude-code-mini.py --setup`. |
 | `✗ The Claude Code engine failed to start` | Check internet/proxy access to `api.anthropic.com` and that the API key is valid, then update with `--setup`. Details from the engine appear above this message. |
 | `Tool output is too large for the buffer (64 MB)` | Start with `--buffer-mb 128`, or ask Claude to read files in parts. |
-| `✗ Stopped (API error)` | The line after `→` says what to do: save a working key, [add credit or check your payment](https://platform.claude.com/settings/billing), pick another model with `/model`, or check your connection with `claude-code-mini --doctor`. The line that starts with `⚠ API error:` has the API's own words. |
+| `✗ Stopped (API error)` | The line after `→` says what to do: save a working key, [add credit or check your payment](https://platform.claude.com/settings/billing), pick another model with `/model`, or check your connection with `codeboy --doctor`. The line that starts with `⚠ API error:` has the API's own words. |
 | `⚠ Rate limit: …`, or `API limit reached. How should we continue?` | Your account's API limit was reached. Continue automatically when it resets, or later yourself (section 8.5), and check your limits in the Claude Console. |
 | GUI: `This conversation stopped: …` | Only this conversation stopped. Fix what the message says (for example, put the project folder back) and press **Try again**. |
 | `⚠ … was damaged` when it starts | A settings file (`prefs.json` or `config.json`) couldn't be read, for example after a power cut. It is kept next to the new one as `….damaged-….json`: copy what you still need from it, then delete it. |
-| Something broke after an update | `claude-code-mini --rollback` goes back to the version you had (section 17). |
+| Something broke after an update | `codeboy --rollback` goes back to the version you had (section 17). |
 | `Claude Code refuses YOLO mode when run as root/sudo` | Run as a normal user. In disposable containers/VMs only: `IS_SANDBOX=1`. |
 | Alt+Enter doesn't add a new line (macOS) | Enable "Use Option as Meta key" in Terminal, or end the line with `\`. |
 | Alt+Enter switches to full screen (Windows Terminal) | That is a Windows Terminal key. End the line with `\` and press Enter. |
 | `python` opens the Microsoft Store (Windows) | Python is not installed, or use `py`. Install it with `winget install -e --id Python.Python.3.13`. |
-| `The term 'claude-code-mini' is not recognized…` (Windows) | `%USERPROFILE%\.local\bin` is not on your PATH (section 3.5), or open a new terminal. |
-| `✗ pip install failed` with `Access is denied` / WinError 5 or 32 (Windows) | Another claude-code-mini window is still using the library files. Close it, then repeat `--setup`. |
+| `The term 'codeboy' is not recognized…` (Windows) | `%USERPROFILE%\.local\bin` is not on your PATH (section 3.5), or open a new terminal. |
+| `✗ pip install failed` with `Access is denied` / WinError 5 or 32 (Windows) | Another CodeBoy window is still using the library files. Close it, then repeat `--setup`. |
 | Odd codes like `←[32m` appear, or the prompt looks broken (Windows) | Run it in Windows Terminal, not in the mintty Git Bash window or MobaXterm's local terminal. |
 | Windows: `irm: command not found` and `iex: command not found` | The Windows installer line was typed into a bash terminal (MobaXterm, Git Bash, Cygwin). Open PowerShell (Windows key, type `PowerShell`) and run it there. |
 | Activity lines show `PowerShell(…)` instead of `Bash(…)` (Windows) | Git for Windows is not installed: `winget install -e --id Git.Git`, then open a new terminal. If Git lives somewhere unusual, set `CLAUDE_CODE_GIT_BASH_PATH` to its `bash.exe`. |
@@ -1744,13 +1748,13 @@ total are always visible (in the toolbar, on the `✓ Done` line, and via `/cost
 (Sonnet, 5 steps) cost about $0.03. Cap it with `--budget`.
 
 **Does it use my Claude Pro/Max subscription quota?**
-No. claude-code-mini only runs with `ANTHROPIC_API_KEY`; if it detects any other login source, it stops.
+No. CodeBoy only runs with `ANTHROPIC_API_KEY`; if it detects any other login source, it stops.
 
 **Is there a GUI?**
-Yes: `claude-code-mini --gui` opens the interface in your browser, with the same features as the terminal version (section 4.1).
+Yes: `codeboy --gui` opens the interface in your browser, with the same features as the terminal version (section 4.1).
 
 **How is it different from the official Claude Code?**
-The engine is the same. claude-code-mini adds an English or Indonesian interface, live cost and token info,
+The engine is the same. CodeBoy adds an English or Indonesian interface, live cost and token info,
 background-task monitoring in the toolbar, and the API key safeguard. On the other hand, a few things are not
 available: IDE integration and subscription login. Your user-level settings are only loaded with `--user-settings`
 (section 15).
@@ -1764,7 +1768,7 @@ In `~/.claude/projects/`, in Claude Code's format. Your typing history is in `~/
 
 ## 20. Git: changes, commits, pull requests, worktrees
 
-claude-code-mini records what each turn changed (with git, without touching your staging area or history; files in
+CodeBoy records what each turn changed (with git, without touching your staging area or history; files in
 `.gitignore` are skipped). When files changed, the turn ends with a line like:
 
 ```text
@@ -1797,20 +1801,20 @@ check fails, Claude gets the failure log and is asked to fix it and push to the 
 commit). When everything is green you get a notification. The CI state shows in the toolbar; `/pr watch stop` stops
 watching.
 
-**Worktrees.** `claude-code-mini --worktree login-fix` creates a separate working copy under
+**Worktrees.** `codeboy --worktree login-fix` creates a separate working copy under
 `~/.local/share/claude-code-mini/worktrees/` on branch `ccm/login-fix` and starts the session there; your main checkout
 is not touched. Running the same command again continues that worktree.
 
 | Command | What it does |
 |---|---|
-| `/worktree` | list this repo's worktrees: main and the ones claude-code-mini made (name, branch, clean or ±files) |
+| `/worktree` | list this repo's worktrees: main and the ones CodeBoy made (name, branch, clean or ±files) |
 | `/worktree remove <name>` | remove a worktree; if it has uncommitted changes you are asked first. Its branch is kept |
 | `/worktree remove <name> --force` | remove without asking |
 | `/worktree prune` | clean up records of worktrees whose folder is gone |
 
 A session can't remove the worktree it is running in.
 
-**Project actions.** Keep the commands you run often in `.claude-code-mini.json` (T3 Code's `t3.json` format is read
+**Project actions.** Keep the commands you run often in `.codeboy.json` (T3 Code's `t3.json` format is read
 too):
 
 ```json
@@ -1839,7 +1843,7 @@ the number on the sidebar button counts them. ✕ closes one (its process stops,
 history). Up to 8 at once.
 
 **In the terminal:** `/paralel <task>` (alias `/parallel`) runs another task at the same time as a background
-`claude-code-mini -p` run (add `--worktree` for its own folder and branch). The toolbar shows `⧉ 1 parallel` while it
+`codeboy -p` run (add `--worktree` for its own folder and branch). The toolbar shows `⧉ 1 parallel` while it
 runs and tells you when it is done; `/paralel` lists the runs, `/paralel 2` shows a result and the `--resume` command
 to continue that conversation interactively, and `/paralel stop 2` stops one. Nobody can answer permission prompts in
 the background, so it runs in `acceptEdits` (file edits allowed; commands only if your rules allow them). Its cost
@@ -1894,7 +1898,7 @@ Claude's answers. The address is a secret (anyone who knows an ntfy topic can re
 only you can read and is masked in `--doctor --bundle`. `CCMINI_NOTIFY_URL` sets it from the environment and
 `CCMINI_NO_NOTIFY=1` turns it off.
 
-E-mail needs a mail server, given in the environment so the password stays out of claude-code-mini's files:
+E-mail needs a mail server, given in the environment so the password stays out of codeboy's files:
 `CCMINI_SMTP_URL=smtps://you%40gmail.com:app-password@smtp.gmail.com:465` (or `smtp://…:587`, which must offer STARTTLS
 before the password is sent). `CCMINI_SMTP_FROM` sets the sender; by default it is the user name.
 
@@ -1905,7 +1909,7 @@ under **In messages**.
 
 **Saved prompts.** `/prompts` lists ready-made prompts, `/prompts 2` (or its name) sends one, and
 `/prompts save review: Review the last change for bugs and edge cases` keeps your own (`/prompts remove review`
-deletes it). A project can ship its own in `.claude-code-mini.json`:
+deletes it). A project can ship its own in `.codeboy.json`:
 
 ```json
 { "prompts": [ { "name": "Release notes", "prompt": "Write release notes from the commits since the last tag.",
@@ -1941,7 +1945,7 @@ process, while you keep working:
 /queue stop · /queue clear
 ```
 
-Without a session at all: `claude-code-mini --queue tasks.txt` runs every line as a `-p` run and exits with code 0
+Without a session at all: `codeboy --queue tasks.txt` runs every line as a `-p` run and exits with code 0
 when all of them succeeded. Queued tasks can't ask you anything, so they run in `acceptEdits` mode unless you pass
 another `--mode`; daily and monthly limits still apply.
 
@@ -2004,7 +2008,7 @@ the prompt cache and roughly what that saved.
 ### A. Command-line options
 
 ```text
-usage: claude-code-mini [-h] [--model MODEL]
+usage: codeboy [-h] [--model MODEL]
                         [--mode {default,acceptEdits,plan,auto,bypassPermissions,dontAsk}]
                         [--effort {low,medium,high,xhigh,max,auto}] [--budget BUDGET]
                         [--on-limit {auto,manual,ask}] [--lang {en,id}] [--yolo]
@@ -2034,7 +2038,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `-p`, `--print PROMPT` | one-shot, then exit (exit codes in section 13); `-p -` = prompt from the pipe |
 | `--output-format json` | `-p` mode: the result as one JSON object on stdout (section 13) |
 | `--buffer-mb MB` | the tool-output size limit (default: 64) |
-| `--setup` | install/update the libraries and the `claude-code-mini` command |
+| `--setup` | install/update the libraries and the `codeboy` command |
 | `--update` | install the newest release from GitHub, then update the libraries (section 17) |
 | `--rollback [VERSION]` | go back to the version from before the last update, or to one release (section 17) |
 | `--backup [FILE]` | save settings, saved prompts and conversations in one file, without the API key (section 17.2) |
@@ -2044,7 +2048,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `--doctor` | check the installation end to end and show how to fix what is wrong (section 18) |
 | `--doctor --bundle` | the same, then save its output and the logs to a zip file for a bug report (section 18) |
 | `--user-settings` | also load your user settings from `~/.claude` (skills, agents, commands, hooks, MCP, `CLAUDE.md`; section 15) |
-| `--version` | the versions of claude-code-mini, the SDK and Claude Code |
+| `--version` | the versions of CodeBoy, the SDK and Claude Code |
 | `--gui` | open the GUI in your browser (section 4.1) |
 | `--app` | pick the folder in a window first; what the app icon runs (section 3.7) |
 | `--remove-app` | remove the app icon (section 3.7) |
@@ -2130,7 +2134,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 
 | Location | Contents |
 |---|---|
-| `~/.local/bin/claude-code-mini` | the launcher command |
+| `~/.local/bin/codeboy` | the launcher command |
 | `~/.local/share/claude-code-mini/claude-code-mini.py` | the copy of the script that actually runs |
 | `~/.local/share/claude-code-mini/venv/`, `venv-2/`, … | libraries: claude-agent-sdk (with the Claude Code engine), rich, prompt_toolkit. One folder for the installed version, one for the version before it |
 | `~/.local/share/claude-code-mini/venvs.json` | which of those folders belongs to which version |
@@ -2145,15 +2149,15 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `~/.config/claude-code-mini/config.json` | your interface language (section 3.6) |
 | `~/.config/claude-code-mini/prefs.json` | remembered choices: model, effort, mode, `/limit`, `/budget`, `/notify`, `/prompts`, `/guard`, `/statusline`, pinned conversations, … (readable only by your account) |
 | `~/.local/share/claude-code-mini/worktrees/` | worktrees from `--worktree` and parallel conversations (section 20) |
-| `<project>/.claude-code-mini.json` | the project's actions, prompts and guard list (section 15) |
+| `<project>/.codeboy.json` | the project's actions, prompts and guard list (section 15) |
 | `~/.config/claude-code-mini/api_key` | the API key (macOS/Linux; readable only by your account) |
 | `~/.config/claude-code-mini/rotated_keys` | SHA-256 fingerprints of replaced keys (not the keys) |
 | `~/.claude-code-mini_history` | your typing history |
 | `~/.claude/projects/` | conversations (Claude Code format) |
 | `<project>/CLAUDE.md`, `<project>/.claude/` | project settings (section 15) |
 
-If `XDG_DATA_HOME` is set, the data folder moves to `$XDG_DATA_HOME/claude-code-mini`. On Windows, `~` is
-`%USERPROFILE%` (e.g. `C:\Users\budi`) and the command is `claude-code-mini.exe`.
+If `XDG_DATA_HOME` is set, the data folder moves to `$XDG_DATA_HOME/codeboy`. On Windows, `~` is
+`%USERPROFILE%` (e.g. `C:\Users\budi`) and the command is `codeboy.exe`.
 
 ### E. Environment variables
 
@@ -2180,7 +2184,7 @@ If `XDG_DATA_HOME` is set, the data folder moves to `$XDG_DATA_HOME/claude-code-
 | `CCMINI_HIBERNATE_MIN=30` | GUI: minutes until an idle conversation sleeps; `0` = never (section 21) |
 | `CCMINI_LIMIT_WAIT=60` | seconds to wait after a rate limit that doesn't say when it resets (section 8.5) |
 | `CCMINI_CLIPBOARD=osc52` | copy through the terminal instead of the system clipboard; `none` = only print the text (section 7.5) |
-| `CLAUDE_CODE_ENABLE_TODO_TOOLS=0` | don't offer Claude the tools for its plan (the list of tasks). The Claude Code engine itself switches them off for current models; claude-code-mini switches them on and tells Claude when a plan is useful (not with `-p`) |
+| `CLAUDE_CODE_ENABLE_TODO_TOOLS=0` | don't offer Claude the tools for its plan (the list of tasks). The Claude Code engine itself switches them off for current models; CodeBoy switches them on and tells Claude when a plan is useful (not with `-p`) |
 | `CCMINI_NO_ARROWS=1` | use the plain typed prompt instead of arrow-key menus |
 | `CCMINI_NO_TURN_DIFF=1` | turn off the per-turn change summary (section 20) |
 | `CCMINI_BUDGET_DAY`, `CCMINI_BUDGET_MONTH` | daily and monthly spending limits in dollars (section 22) |
@@ -2203,4 +2207,4 @@ For the installer and `--update`:
 
 ## License
 
-claude-code-mini is licensed under the [Apache License 2.0](../LICENSE).
+CodeBoy is licensed under the [Apache License 2.0](../LICENSE).

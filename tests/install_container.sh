@@ -2,7 +2,7 @@
 # Tes install.sh di container Ubuntu yang masih bersih (tanpa Python), dipanggil dari .github/workflows/tests.yml:
 #   root: sebagai root -> installer memasang python3 + python3-venv + git lewat apt-get
 #   user: user biasa tanpa sudo, dibuat dengan useradd (shell login /bin/sh) -> installer memasang Python lewat uv
-# Sesudahnya perintah claude-code-mini yang terpasang dipakai dengan API palsu (tests/fakeapi.py), lewat dua shell
+# Sesudahnya perintah codeboy yang terpasang dipakai dengan API palsu (tests/fakeapi.py), lewat dua shell
 # baru: bash interaktif (seperti jendela terminal, membaca ~/.bashrc) dan shell login milik user itu (seperti sesi
 # SSH, membaca ~/.profile). Keduanya harus menemukan perintahnya lewat blok yang ditambahkan installer.
 #
@@ -63,14 +63,14 @@ for sh in "bash -ic" "$login_shell -ilc"; do
     # shellcheck disable=SC2016,SC2086 # $HOME diperluas oleh shell baru; $sh sengaja dipecah jadi perintah + opsi
     out="$(ANTHROPIC_API_KEY=sk-ant-fake-container-key ANTHROPIC_BASE_URL=http://127.0.0.1:8899 \
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
-        $sh 'cd "$HOME/proyek" && claude-code-mini --model haiku -p "[[say:halo dari container]]"' 2>&1)" || rc=$?
+        $sh 'cd "$HOME/proyek" && codeboy --model haiku -p "[[say:halo dari container]]"' 2>&1)" || rc=$?
     printf '[%s] exit %s\n%s\n' "$sh" "$rc" "$(printf '%s\n' "$out" | tail -n 3)"
     if [ "$rc" != 0 ] || ! printf '%s\n' "$out" | grep -q "halo dari container"; then
-        echo "GAGAL: claude-code-mini tidak jalan lewat $sh" >&2
+        echo "GAGAL: codeboy tidak jalan lewat $sh" >&2
         exit 1
     fi
 done
-echo "OK: shell login $login_shell dan bash interaktif menemukan claude-code-mini"
+echo "OK: shell login $login_shell dan bash interaktif menemukan codeboy"
 EOF
 
 if [ "$mode" = root ]; then

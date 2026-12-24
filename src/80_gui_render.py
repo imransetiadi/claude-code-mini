@@ -2,14 +2,14 @@
 _GUI_LOCKED_HEAD = r'''<!doctype html>
 '''
 _GUI_LOCKED_BODY = r'''<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>claude-code-mini</title>
+<title>CodeBoy</title>
 <style>body{font:400 16px/24px system-ui,-apple-system,"Segoe UI",sans-serif;color:#E8F3FF;display:flex;
 background:radial-gradient(900px 520px at 85% -10%,rgba(56,120,255,.22),transparent 62%),radial-gradient(ellipse at 50% 40%,#060D24 0%,#02040C 72%);
 align-items:center;justify-content:center;min-height:100vh;margin:0;padding:16px;box-sizing:border-box}
 div{max-width:560px;padding:24px;border:1px solid rgba(56,189,255,.38);border-radius:16px;background:rgba(9,17,39,.92);
 box-shadow:0 0 0 1px rgba(56,189,255,.12),0 0 32px rgba(56,189,255,.18)}
 b{color:#E8F3FF;font-weight:600}code{font:400 14px/20px ui-monospace,Menlo,Consolas,monospace;color:#BFE8FF}</style></head>
-<body><div><p><svg viewBox="0 0 256 256" width="24" height="24" aria-hidden="true" style="vertical-align:-5px;margin-right:8px"><path fill="none" stroke="#E8F3FF" d="M98 52L30 128L98 204M158 52L226 128L158 204" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/><circle fill="#38BDFF" cx="128" cy="128" r="32"/></svg><b>claude-code-mini</b></p>
+<body><div><p><svg viewBox="20 6 494 494" width="28" height="28" aria-hidden="true" style="vertical-align:-7px;margin-right:8px"><defs><linearGradient id="llb" gradientUnits="userSpaceOnUse" x1="0" y1="80" x2="0" y2="264"><stop offset="0" stop-color="#3F86EE"/><stop offset="1" stop-color="#1F57C6"/></linearGradient></defs><path fill="#F4F8FF" d="M88 190C72 240 66 300 72 344C85 424 152 492 240 492C328 492 393 424 406 344C411 300 406 240 392 190Z"/><path fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="50" stroke="#0B1F42" d="M136 288L214 344L136 400M258 406H336"/><g transform="translate(-20 -50) scale(1.05)"><path fill="#EE2A3A" d="M218 88C217 64 232 57 248 58C265 59 277 67 275 88Z"/><path fill="url(#llb)" d="M90 228C86 142 150 80 244 80C338 80 396 140 398 222C398 236 396 246 392 256C300 270 190 270 104 260C95 252 91 242 90 228Z"/><path fill="#EE2A3A" stroke="#EE2A3A" stroke-width="18" stroke-linejoin="round" d="M170 250C236 226 350 222 426 236C466 244 490 262 488 275C486 288 462 290 436 285C372 275 304 288 246 283C212 280 188 266 170 250Z"/></g></svg><b>CodeBoy</b></p>
 '''
 
 
@@ -19,9 +19,9 @@ def _gui_locked_html() -> None:
     global GUI_LOCKED_HTML
     GUI_LOCKED_HTML = (_GUI_LOCKED_HEAD + T('<html lang="en">', '<html lang="id">') + _GUI_LOCKED_BODY + T(
         '<p>This page needs a token. Open it with the full URL printed in the terminal when you ran\n'
-        '<code>claude-code-mini --gui</code> (the address ending in <code>/?t=…</code>).</p></div></body></html>\n',
+        '<code>codeboy --gui</code> (the address ending in <code>/?t=…</code>).</p></div></body></html>\n',
         '<p>Halaman ini butuh token. Buka lewat URL lengkap yang dicetak di terminal saat menjalankan\n'
-        '<code>claude-code-mini --gui</code> (alamat yang berakhiran <code>/?t=…</code>).</p></div></body></html>\n'))
+        '<code>codeboy --gui</code> (alamat yang berakhiran <code>/?t=…</code>).</p></div></body></html>\n'))
 
 
 _HTML_CONSOLE: Any = None
@@ -242,7 +242,7 @@ def read_upload_image(raw: str) -> tuple[bytes, str] | None:
 
 
 def clean_uploads(days: int = 14) -> None:
-    """Hapus folder lampiran lama milik claude-code-mini sendiri (UPLOAD_DIR/*), bukan file lain."""
+    """Hapus folder lampiran lama milik CodeBoy sendiri (UPLOAD_DIR/*), bukan file lain."""
     limit = time.time() - days * 86400
     with contextlib.suppress(OSError):
         for d in UPLOAD_DIR.iterdir():

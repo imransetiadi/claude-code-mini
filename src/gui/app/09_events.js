@@ -1,4 +1,4 @@
-// ---------- event dari claude-code-mini ----------
+// ---------- event dari CodeBoy ----------
 let lastAsk = null;
 function doing() {  // the line above the message box while Claude works
   if (into) return;
@@ -59,7 +59,7 @@ const H = {
   },
   plan(ev) { setPlan(ev.items); },
   speak(ev) { st.speak = !!ev.on; if (!ev.on) stopSpeaking(); },
-  notice(ev) { if (!replaying) { toast(ev.text, "info"); notify(ev.text, st.name || "claude-code-mini"); announce(ev.text); } },
+  notice(ev) { if (!replaying) { toast(ev.text, "info"); notify(ev.text, st.name || "CodeBoy"); announce(ev.text); } },
   models(ev) { st.models = ev.models || {}; st.modelInfo = ev.model_info || {}; selects(); },
   lang(ev) {  // the language was switched (from this tab or another): labels from the server + every text on the page
     LANG = ev.lang === "id" ? "id" : "en";
@@ -232,7 +232,7 @@ const H = {
     // daftar riwayat diperbarui saat percakapan berganti (/clear, lanjutkan) atau giliran selesai (judul & urutan)
     if (s.session !== st.session || (st.busy && !s.busy)) refreshSessions();
     st.lastStatus = s;
-    if (st.busy && !s.busy && !s.asking) { notify(t("✓ Claude is done", "✓ Claude selesai"), st.name || "claude-code-mini"); if (!replaying) announce(t("Claude is done", "Claude selesai")); }
+    if (st.busy && !s.busy && !s.asking) { notify(t("✓ Claude is done", "✓ Claude selesai"), st.name || "CodeBoy"); if (!replaying) announce(t("Claude is done", "Claude selesai")); }
     const turned = st.busy !== s.busy || st.asking !== s.asking;
     chat.setAttribute("aria-busy", s.busy && !s.asking ? "true" : "false");
     st.session = s.session;
@@ -278,8 +278,8 @@ const H = {
     if (ev && ev.restart) { restarting((st.update || {}).version || ""); return; }
     closed = true;
     if (es) es.close();
-    banner(t("claude-code-mini has stopped. Run it again from the terminal to continue the conversation.",
-      "claude-code-mini sudah berhenti. Jalankan lagi dari terminal untuk melanjutkan percakapan."), "err");
+    banner(t("CodeBoy has stopped. Run it again from the terminal to continue the conversation.",
+      "CodeBoy sudah berhenti. Jalankan lagi dari terminal untuk melanjutkan percakapan."), "err");
     connLabel("stopped");
     input.disabled = true; $("send").disabled = true; $("working").hidden = true;
   },
@@ -296,7 +296,7 @@ function connLabel(state) {  // status koneksi di footer (teksnya mengikuti baha
 // A reload stays in the conversation this tab was showing (parallel conversations), as long as the app is the same run.
 const RUN = TOKEN.slice(0, 8) + ":";
 try { const was = sessionStorage.getItem("ccmini.slot") || ""; if (was.startsWith(RUN)) st.slot = was.slice(RUN.length); } catch (e) { /* no storage */ }
-const LOST = () => t("Lost the connection to claude-code-mini — retrying…", "Koneksi ke claude-code-mini terputus — mencoba lagi…");
+const LOST = () => t("Lost the connection to CodeBoy — retrying…", "Koneksi ke CodeBoy terputus — mencoba lagi…");
 let heard = 0, retryTimer = null, wakeTimer = null, openTimer = null, tries = 0;  // heard: when the server last said something
 function connect() {
   clearTimeout(retryTimer); clearTimeout(openTimer);
@@ -312,11 +312,11 @@ function connect() {
     if (closed || src !== es) return;
     connLabel("lost");
     if (src.readyState !== 2) { banner(LOST(), "err"); return; }  // the browser tries again by itself
-    post("slots").then(r => {  // the browser gave up: is it still the same claude-code-mini?
+    post("slots").then(r => {  // the browser gave up: is it still the same CodeBoy?
       if (closed || src !== es) return;
       if (r.status !== 403) { banner(LOST(), "err"); retryTimer = setTimeout(reconnect, 3000); return; }
-      banner(t("Lost the connection to claude-code-mini and can't reconnect. If you restart claude-code-mini, open the new URL printed in the terminal.",
-        "Koneksi ke claude-code-mini terputus dan tidak bisa disambung lagi. Kalau claude-code-mini dijalankan ulang, buka URL baru yang dicetak di terminal."), "err");
+      banner(t("Lost the connection to CodeBoy and can't reconnect. If you restart CodeBoy, open the new URL printed in the terminal.",
+        "Koneksi ke CodeBoy terputus dan tidak bisa disambung lagi. Kalau CodeBoy dijalankan ulang, buka URL baru yang dicetak di terminal."), "err");
     });
   };
   es.onmessage = (e) => {

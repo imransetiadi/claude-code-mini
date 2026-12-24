@@ -47,6 +47,11 @@ const version = (v, more = "") => `"""x"""\nVERSION = "${v}"\n${more}`;
   check("DL2 --setup runs the first time, for a newer version once, and for a newer Python; never to undo an update or a rollback",
     JSON.stringify(said) === JSON.stringify(["first", "", "newer", "", "", "", "first", "python", ""]), said);
 
+  const both = [p.command]; fs.renameSync(p.command, p.command.replace("codeboy", "claude-code-mini")); both.push(p.command, setupNeeded(p, bundle("1.10.0", "# changed\n")));
+  put(both[0], ""); both.push(p.command); fs.rmSync(both[1]);
+  check("DL2b an installation from before the new name starts with its own command until --setup has made the new one",
+    /[\\/]codeboy(\.exe)?$/.test(both[0]) && /[\\/]claude-code-mini(\.exe)?$/.test(both[1]) && both[2] === "newer" && both[3] === both[0], both);
+
   put(path.join(p.data, "previous", "versions.json"), '{"version": "1.8.2"}');
   check("DL3 the version to go back to", previousVersion(p) === "1.8.2");
   const a = path.join(home, "a"), c = path.join(home, "c"); fs.mkdirSync(a); fs.mkdirSync(c);
@@ -80,12 +85,13 @@ const version = (v, more = "") => `"""x"""\nVERSION = "${v}"\n${more}`;
   server.close();
 
   if (process.platform === "linux") {
-    const apps = path.join(home, ".local", "share", "applications"), old = path.join(apps, "claude-code-mini.desktop");
-    put(old, "[Desktop Entry]\nExec=claude-code-mini --app %f\n");
+    const apps = path.join(home, ".local", "share", "applications"), old = path.join(apps, "codeboy.desktop");
+    put(old, "[Desktop Entry]\nExec=codeboy --app %f\n");
+    put(path.join(apps, "claude-code-mini.desktop"), "[Desktop Entry]\nName=Claude Code Mini\nExec=/x/claude-code-mini --app %f\n");  // up to 1.9.0
     process.env.APPIMAGE = path.join(home, "My apps", "x.AppImage"); put(process.env.APPIMAGE, ""); put(path.join(home, "icon.png"), "png");
     oneIcon(p, {}, path.join(home, "icon.png"));
     const text = fs.existsSync(old) ? fs.readFileSync(old, "utf8") : fs.readdirSync(apps).map((n) => fs.readFileSync(path.join(apps, n), "utf8")).join("\n");
-    check("DL9 the AppImage puts itself in the menu, in place of the icon for the terminal", fs.readdirSync(apps).length === 1 && text.includes("My apps/x.AppImage") && !text.includes("--app %f"), text);
+    check("DL9 the AppImage puts itself in the menu, in place of the icons for the terminal, the one with the old name too", fs.readdirSync(apps).length === 1 && text.includes("My apps/x.AppImage") && !text.includes("--app %f"), text);
   }
   fs.rmSync(home, { recursive: true, force: true });
   console.log("\nFAILS:", failed || "none");

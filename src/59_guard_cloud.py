@@ -143,7 +143,7 @@ def _cloud_reason(name: str, args: list[str]) -> str:
 
 
 def guard_rules(repo: Path) -> tuple[list[tuple[str, str]], str]:
-    """The project's own list from "guard" in .claude-code-mini.json: [(command, reason or "")], and a warning when the
+    """The project's own list from "guard" in .codeboy.json: [(command, reason or "")], and a warning when the
     file is there but can't be used. The list only adds commands to ask about; it can't switch anything off."""
     data, fname = project_config(repo)
     if not data:
