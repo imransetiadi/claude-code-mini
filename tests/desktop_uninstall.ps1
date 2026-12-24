@@ -23,15 +23,19 @@ $uninstaller = (Get-ChildItem (Split-Path $Program) -Filter 'Uninstall*.exe').Fu
 if ($Answer -eq 'silent') { Start-Process $uninstaller -ArgumentList '/S' }
 else {
   Start-Process $uninstaller
-  $box = [IntPtr]::Zero
-  for ($i = 0; $i -lt 60 -and $box -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 500; $box = [Box]::FindWindowW('#32770', $null) }
-  if ($box -eq [IntPtr]::Zero) { throw 'it asked nothing' }
-  $text = New-Object System.Text.StringBuilder 500
-  [Box]::GetWindowTextW([Box]::GetDlgItem($box, 0xFFFF), $text, 500) | Out-Null
-  "it asks: $text"
-  if ($text.ToString() -notmatch '700 MB') { throw 'another question' }
-  $id = if ($Answer -eq 'yes') { 6 } else { 7 }  # IDYES, IDNO
-  [Box]::PostMessageW($box, 0x0111, [IntPtr]$id, [IntPtr]::Zero) | Out-Null
+  $asked = $false
+  for ($i = 0; $i -lt 120 -and -not $asked; $i++) {
+    Start-Sleep -Milliseconds 500
+    $box = [Box]::FindWindowW('#32770', [NullString]::Value)
+    if ($box -eq [IntPtr]::Zero) { continue }
+    $text = New-Object System.Text.StringBuilder 500
+    [Box]::GetWindowTextW([Box]::GetDlgItem($box, 0xFFFF), $text, 500) | Out-Null
+    "it asks: $text"
+    $asked = $text.ToString() -match '700 MB'
+    $id = if (-not $asked) { 1 } elseif ($Answer -eq 'yes') { 6 } else { 7 }  # IDOK for "Are you sure?", then IDYES or IDNO
+    [Box]::PostMessageW($box, 0x0111, [IntPtr]$id, [IntPtr]::Zero) | Out-Null
+  }
+  if (-not $asked) { throw "it didn't ask about the libraries" }
 }
 for ($i = 0; $i -lt 60 -and (Test-Path $Program); $i++) { Start-Sleep 1 }
 Start-Sleep 5

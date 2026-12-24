@@ -94,6 +94,7 @@ async function install(why) {
   try {
     error = await runSetup(p, bundle, env, why, (line) => {
       log.push(line);
+      if (!/^[→✓!]/.test(line)) { show({ ...state, log: [...log] }); return; }  // pip's own words: only in the details
       show({ ...state, line: line.replace(/^[→✓!]\s*/, "").replace(/[<>=~!]+[\d.]+(?:,[<>=~!]+[\d.]+)*/g, ""), progress: null, log: [...log] });
     }, (done, total) => {
       if (total > 5e6) show({ ...state, progress: done / total, line: t(`Downloading Claude's engine: ${Math.round(done / 1e6)} of ${Math.round(total / 1e6)} MB`, `Mengunduh mesin Claude: ${Math.round(done / 1e6)} dari ${Math.round(total / 1e6)} MB`) });

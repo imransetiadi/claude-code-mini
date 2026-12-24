@@ -97,7 +97,7 @@ async function firstStart() {
     const why = await page.locator("#view p").first().textContent();
     if (!/tidak bisa diunduh|internet/i.test(why)) throw new Error(why);
     await page.getByRole("button", { name: "Coba lagi" }).click();
-    await page.locator("#line", { hasText: "Memasang" }).waitFor({ timeout: 60000 });
+    await page.waitForFunction(() => /virtualenv/.test((document.getElementById("line") || {}).textContent), null, { timeout: 60000 });
     await close(); await nobodyLeft();
   });
   await check("W1 the first start sets everything up by itself, and says what it is doing", async () => {
@@ -208,7 +208,7 @@ async function secondStart() {
     await shot("again");
   });
   await check("W12 the window disappears without a word (killed): claude-code-mini ends too", async () => {
-    program.kill("SIGKILL");
+    process.kill(await app.evaluate(() => process.pid), "SIGKILL");  // `program` is a cmd.exe around it on Windows
     await nobodyLeft();
   });
 }
