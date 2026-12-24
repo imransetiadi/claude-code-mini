@@ -224,7 +224,7 @@ async function updating() {
     await restart.waitFor({ timeout: 400000 });
     await page.evaluate(() => { window.beforeUpdate = true; });
     await restart.click();
-    await until("the new process", () => { const now = backends(); return now.length && !now.some((x) => before.includes(x)); }, 90000);
+    await until("the new process", () => backends().some((x) => !before.includes(x)), 90000);  // on Windows the first one stays and waits for it
     await until("the page to load again", () => page.evaluate(() => !window.beforeUpdate).catch(() => false), 60000);
     await inApp(); await shot("updated");
     same(installed(), facts.next, "installed version");

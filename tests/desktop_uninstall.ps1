@@ -30,7 +30,7 @@ else {
     if ($box -eq [IntPtr]::Zero) { continue }
     $text = New-Object System.Text.StringBuilder 500
     [Box]::GetWindowTextW([Box]::GetDlgItem($box, 0xFFFF), $text, 500) | Out-Null
-    "it asks: $text"
+    if ("$text" -ne $before) { "it asks: $text"; $before = "$text" }
     $asked = $text.ToString() -match '700 MB'
     $id = if (-not $asked) { 1 } elseif ($Answer -eq 'yes') { 6 } else { 7 }  # IDOK for "Are you sure?", then IDYES or IDNO
     [Box]::PostMessageW($box, 0x0111, [IntPtr]$id, [IntPtr]::Zero) | Out-Null
