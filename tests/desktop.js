@@ -10,7 +10,7 @@ const { _electron } = require("playwright");
 const [out, factsJson] = process.argv.slice(2);
 const facts = JSON.parse(factsJson);  // {program, args, home, env, project, second, version, next, data}
 const WIN = process.platform === "win32";
-let failed = 0, shots = 0, app = null, page = null;
+let failed = 0, shots = 0, app = null, program = null, page = null;
 
 const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
 async function shot(name) {
@@ -51,7 +51,8 @@ async function start(args = [], extra = {}) {
   const env = { ...facts.env, ...extra };
   for (const k of Object.keys(env)) if (env[k] === null) delete env[k];
   app = await _electron.launch({ executablePath: facts.program, args: [...facts.args, ...args], env, timeout: 60000, colorScheme: null });
-  app.process().stderr.on("data", (d) => fs.appendFileSync(path.join(out, "electron.log"), d));
+  program = app.process();  // Playwright forgets it once the app has closed
+  program.stderr.on("data", (d) => fs.appendFileSync(path.join(out, "electron.log"), d));
   page = await app.firstWindow();
   page.setDefaultTimeout(20000);
   await app.evaluate(({ dialog }, folder) => {  // the system's own dialogs can't be clicked from here
@@ -73,7 +74,7 @@ async function ask(text, answer) {
   await page.waitForFunction(() => document.getElementById("working").hidden, null, { timeout: 60000 });
 }
 async function close() {
-  const ended = new Promise((r) => { app.process().once("exit", r); });
+  const ended = new Promise((r) => { program.once("exit", r); });
   await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].close(); }).catch(() => {});
   await Promise.race([ended, wait(20000).then(() => { throw new Error("the window is still there after 20 s"); })]);
 }
@@ -208,7 +209,7 @@ async function secondStart() {
     await shot("again");
   });
   await check("W12 the window disappears without a word (killed): claude-code-mini ends too", async () => {
-    app.process().kill("SIGKILL");
+    program.kill("SIGKILL");
     await nobodyLeft();
   });
 }
@@ -277,6 +278,6 @@ async function existing() {
 (async () => {
   const parts = { first: [firstStart, using, secondStart, updating], existing: [existing] };
   try { for (const part of parts[facts.part]) await part(); } catch (e) { console.log("FAIL (exception)  [" + String(e && e.stack || e).slice(0, 900) + "]"); failed += 1; }
-  if (app && app.process().exitCode === null) app.process().kill("SIGKILL");
+  if (program && program.exitCode === null && program.signalCode === null) program.kill("SIGKILL");
   process.exit(failed ? 1 : 0);
 })();
