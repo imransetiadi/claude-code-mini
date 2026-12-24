@@ -15,7 +15,6 @@ concurrency:
 
 permissions:
   contents: read
-  actions: read  # TEMPORARY
 
 jobs:
   build:
@@ -54,21 +53,6 @@ jobs:
           # a path that Node understands on Windows too
           node -e 'console.log("NODE_PATH=" + require("path").join(process.env.RUNNER_TEMP, "browser", "node_modules"))' >>"$GITHUB_ENV"
 
-      # TEMPORARY: the test build with the old name first, so that the new installer has to replace it
-      - uses: actions/download-artifact@v8
-        if: runner.os == 'Windows'
-        with: {artifact-ids: "17751023473", run-id: "51546544300", github-token: "${{ github.token }}", path: old-installer}
-      - name: TEMPORARY the test build with the old name
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $old = (Get-ChildItem old-installer -Recurse -Filter *.exe | Select-Object -First 1).FullName
-          Start-Process -Wait $old -ArgumentList /S
-          Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter *.exe | ForEach-Object FullName
-          Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\*.lnk", "$([Environment]::GetFolderPath('Desktop'))\*.lnk" | ForEach-Object FullName
-          Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* | Select-Object PSChildName, DisplayName, UninstallString | Format-List
-          if (-not (Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter "Claude Code Mini.exe")) { throw 'the old one was not installed' }
-
       - name: Install (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -79,19 +63,6 @@ jobs:
           $links | ForEach-Object { if (-not (Test-Path $_)) { throw "no shortcut: $_" } }
           "PROGRAM=$exe" >> $env:GITHUB_ENV
           Get-ChildItem (Split-Path $exe) | Format-Table Length, Name
-
-      - name: TEMPORARY the old one is gone
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter *.exe | ForEach-Object FullName
-          $links = Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\*.lnk", "$([Environment]::GetFolderPath('Desktop'))\*.lnk" | ForEach-Object FullName
-          $links
-          $apps = Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object DisplayName -match 'CodeBoy|Claude Code Mini'
-          $apps | Select-Object PSChildName, DisplayName, UninstallString | Format-List
-          if (Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter "Claude Code Mini.exe") { throw 'the old program is still there' }
-          if ($links -match 'Claude Code Mini') { throw 'an old shortcut is still there' }
-          if (@($apps).Count -ne 1) { throw "entries in the list of apps: $(@($apps).Count)" }
 
       - name: Install (Mac)
         if: runner.os == 'macOS'
