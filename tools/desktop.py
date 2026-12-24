@@ -114,6 +114,7 @@ def index(folder: Path) -> list[Path]:
 
 
 def main() -> None:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]  # Windows, when it isn't a terminal
     here = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
     p = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     p.add_argument("--arch", choices=["x64", "arm64"], default=here)
