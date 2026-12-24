@@ -1,0 +1,67 @@
+/* The start page: setting up, the API key, a folder, what went wrong. The colors, type and spacing of the GUI (src/gui/style.css):
+   its default dark theme and its light one. */
+@font-face { font-family: "Geist"; src: url("geist.woff2") format("woff2"); font-weight: 100 900; font-display: block; }
+@font-face { font-family: "Geist Mono"; src: url("geist-mono.woff2") format("woff2"); font-weight: 100 900; font-display: block; }
+:root {
+  color-scheme: dark;
+  --bg:#02040C; --panel:#091127; --hover:#14244B; --text:#E8F3FF; --muted:#9DB4D9; --border:rgba(77,170,255,.16); --border2:rgba(77,170,255,.30);
+  --accent:#38BDFF; --accent-soft:rgba(56,189,255,.14); --primary:#2BA6FF; --primary-hover:#5BBBFF; --primary-fg:#00101F; --err:#FF5C8A; --ok:#34F5C5; --link:#6FD0FF;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --bg:#FFFFFF; --panel:#FAFAFA; --hover:#EBEBEC; --text:#0A0A0A; --muted:#52525B; --border:rgba(0,0,0,.08); --border2:rgba(0,0,0,.14);
+    --accent:#1D4ED8; --accent-soft:rgba(29,78,216,.08); --primary:#0A0A0A; --primary-hover:#333338; --primary-fg:#FFFFFF; --err:#B91C1C; --ok:#166534; --link:#1D4ED8;
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--text); font: 400 16px/24px "Geist", ui-sans-serif, system-ui, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+main { min-height: 100%; display: flex; flex-direction: column; justify-content: center; width: 100%; max-width: 520px; margin: 0 auto; padding: 48px 32px; }
+.logo { width: 48px; height: 48px; margin-bottom: 24px; }
+.dot { fill: var(--accent); }
+h1 { font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -.01em; margin: 0 0 8px; text-wrap: balance; }
+h1:focus { outline: none; }
+h2 { font-size: 16px; line-height: 24px; font-weight: 600; margin: 24px 0 4px; }
+p { margin: 0 0 16px; color: var(--muted); text-wrap: pretty; }
+a { color: var(--link); text-underline-offset: 2px; }
+code, pre { font-family: "Geist Mono", ui-monospace, Menlo, Consolas, monospace; font-size: 14px; }
+.sr { position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.bar { height: 4px; border-radius: 2px; background: var(--border2); overflow: hidden; margin: 16px 0 12px; }
+.bar i { display: block; height: 100%; width: 100%; border-radius: 2px; background: var(--accent); transform-origin: 0 50%; transition: transform 300ms linear; }
+.bar.wait i { width: 32%; animation: go 1.4s var(--ease) infinite; transition: none; }
+@keyframes go { from { transform: translateX(-100%); } to { transform: translateX(320%); } }
+@media (prefers-reduced-motion: reduce) { .bar.wait i { width: 100%; animation: none; opacity: .5; } }
+.line { min-height: 24px; font-size: 14px; font-variant-numeric: tabular-nums; margin: 0; overflow-wrap: anywhere; }
+
+form { display: flex; gap: 8px; margin: 16px 0 8px; }
+input { flex: 1; min-width: 0; height: 40px; padding: 0 12px; border: 1px solid var(--border2); border-radius: 8px; background: var(--panel); color: var(--text); font: 400 14px/24px "Geist Mono", ui-monospace, monospace; }
+button { height: 40px; padding: 0 16px; border: 1px solid var(--border2); border-radius: 8px; background: transparent; color: var(--text); font: 500 14px/24px "Geist", ui-sans-serif, system-ui, sans-serif; cursor: pointer; white-space: nowrap; transition: background-color 200ms var(--ease); }
+button:hover { background: var(--hover); }
+button.primary { background: var(--primary); border-color: transparent; color: var(--primary-fg); }
+button.primary:hover { background: var(--primary-hover); }
+button:disabled { opacity: .55; cursor: default; }
+button.link { height: auto; padding: 0; border: 0; color: var(--link); text-decoration: underline; text-underline-offset: 2px; font: inherit; white-space: normal; text-align: left; }
+button.link:hover { background: none; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.note { font-size: 14px; min-height: 24px; margin: 0 0 8px; }
+.note.err { color: var(--err); }
+.note.ok { color: var(--ok); }
+
+.folders { list-style: none; margin: 8px 0 16px; padding: 0; border-top: 1px solid var(--border); }
+.folders li { border-bottom: 1px solid var(--border); }
+.folders button { display: block; width: 100%; height: auto; padding: 8px; border: 0; border-radius: 0; text-align: left; }
+.folders small { display: block; color: var(--muted); font-size: 13px; line-height: 20px; font-weight: 400; overflow: hidden; text-overflow: ellipsis; }
+
+details { margin-top: 24px; font-size: 14px; color: var(--muted); }
+summary { cursor: pointer; width: max-content; }
+pre { max-height: 200px; overflow: auto; margin: 8px 0 0; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text); font-size: 12px; line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+
+.small main { justify-content: flex-start; padding: 32px; }
+.small .logo { width: 32px; height: 32px; margin-bottom: 16px; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; font-size: 14px; }
+dt { color: var(--muted); }
+dd { margin: 0; overflow-wrap: anywhere; }

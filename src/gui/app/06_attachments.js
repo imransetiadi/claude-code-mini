@@ -27,7 +27,7 @@ function notify(head, body) {
   if ("Notification" in window && Notification.permission === "granted") {
     try {
       const n = new Notification(head, { body: body || "", tag: "claude-code-mini", icon: (document.querySelector('link[rel="icon"]') || {}).href });
-      n.onclick = () => { window.focus(); n.close(); };
+      n.onclick = () => { window.focus(); if (DESKTOP) DESKTOP.focus(); n.close(); };
     } catch (e) { /* tidak didukung */ }
   }
 }

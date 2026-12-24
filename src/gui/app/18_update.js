@@ -96,9 +96,10 @@ function restarting(version) {
     if (Date.now() - since > 40000 && !box.dataset.late) {
       box.dataset.late = "1"; spin.remove();
       h.textContent = t("The new version hasn't answered yet", "Versi baru belum menjawab");
-      hint.textContent = t("Look at the terminal window where claude-code-mini runs: it says what is wrong, or prints a new address. This page keeps trying. To go back to the version you had: ",
+      if (DESKTOP) hint.textContent = t("This page keeps trying. If it stays like this, close the app and open it again.", "Halaman ini terus mencoba. Kalau tetap begini, tutup aplikasinya lalu buka lagi.");
+      else hint.textContent = t("Look at the terminal window where claude-code-mini runs: it says what is wrong, or prints a new address. This page keeps trying. To go back to the version you had: ",
         "Lihat jendela terminal tempat claude-code-mini jalan: di sana tertulis masalahnya, atau alamat yang baru. Halaman ini terus mencoba. Untuk kembali ke versi tadi: ");
-      hint.appendChild(mk("code", null, "claude-code-mini --rollback"));
+      if (!DESKTOP) hint.appendChild(mk("code", null, "claude-code-mini --rollback"));
     }
     upd.timer = setTimeout(look, box.dataset.late ? 3000 : 700);
   };

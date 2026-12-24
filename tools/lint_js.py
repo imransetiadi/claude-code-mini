@@ -1,4 +1,4 @@
-"""eslint for the GUI's script and the browser tests: only mistakes (eslint.config.mjs), no style rules.
+"""eslint for the GUI's script, the desktop app and the browser tests: only mistakes (eslint.config.mjs), no style rules.
 
     python tools/lint_js.py        # needs Node.js; npx downloads eslint the first time
 
@@ -10,6 +10,7 @@ import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 import build
 
@@ -29,6 +30,7 @@ def where(line: int) -> tuple[str, int]:
 
 
 def eslint(*args: str, stdin: str | None = None) -> list[dict]:
+    """One entry per file: {filePath, messages, …}"""
     npx = shutil.which("npx")
     if not npx:
         sys.exit("npx not found: install Node.js first")
@@ -36,12 +38,13 @@ def eslint(*args: str, stdin: str | None = None) -> list[dict]:
                        encoding="utf-8", cwd=build.ROOT)
     if r.returncode not in (0, 1):  # 2: eslint itself failed, e.g. a mistake in its configuration
         sys.exit(r.stderr or r.stdout)
-    return [m for f in json.loads(r.stdout) for m in f["messages"]]
+    return json.loads(r.stdout)
 
 
 def main() -> None:
-    found = [(*where(m.get("line") or 1), m) for m in eslint("--stdin", "--stdin-filename", JOINED, stdin=build.gui_script())]
-    found += [("tests/browser.js", m.get("line") or 1, m) for m in eslint("tests/browser.js")]
+    found = [(*where(m.get("line") or 1), m) for f in eslint("--stdin", "--stdin-filename", JOINED, stdin=build.gui_script()) for m in f["messages"]]
+    found += [(Path(f["filePath"]).relative_to(build.ROOT).as_posix(), m.get("line") or 1, m)
+              for f in eslint("tests/*.js", "desktop/*.js", "desktop/lib/*.js", "desktop/start/*.js") for m in f["messages"]]
     for name, line, m in found:
         text = f"{m['message']} ({m.get('ruleId') or 'syntax'})"
         print(f"{name}:{line}:{m.get('column') or 1}  {text}")

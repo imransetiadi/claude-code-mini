@@ -9,6 +9,7 @@
 # 1.8.2 and older know only `venv` and change it in place (old_style).
 APP_FILE = "claude-code-mini.py"
 VENVS_FILE = DATA_DIR / "venvs.json"
+PYTHONS = DATA_DIR / "python"  # the Python that the desktop app brings (desktop/lib/setup.js); not there with the other installers
 VENV_NAME = re.compile(r"venv(-\d{1,6})?")
 IN_USE = ".in-use"  # locked by every process that runs from this virtualenv (macOS, Linux; Windows guards running programs itself)
 _HELD: list[Any] = []
@@ -173,6 +174,17 @@ def venv_works(venv: Path) -> bool:
         return False
 
 
+def older_python(venv: Path) -> bool:
+    """This virtualenv was made with the Python of an earlier desktop app (PYTHONS), and a newer one is running now: go on with
+    that one instead of cloning. A virtualenv with any other Python stays with it."""
+    try:
+        home = re.search(r"^home\s*=\s*(.+)$", (venv / "pyvenv.cfg").read_text(encoding="utf-8"), re.M)
+        mine, now = (p.resolve().relative_to(PYTHONS.resolve()).parts[0] for p in (Path(home.group(1).strip()), Path(sys.base_prefix)))  # type: ignore[union-attr]
+    except (OSError, ValueError, AttributeError, IndexError):
+        return False
+    return mine != now
+
+
 def clone_venv(src: Path, dst: Path) -> None:
     """A second virtualenv with the same libraries. Hard links are safe here: pip and Python never write into a file that is
     there, they put a new one in its place. A disk without hard links (exFAT) gets copies."""
@@ -226,15 +238,32 @@ def no_space() -> str:
     return T(f"the disk is full ({free} free; it needs about 1 GB for a moment)", f"disk penuh (sisa {free}; sementara butuh sekitar 1 GB)")
 
 
+# what pip says without -q when nothing is wrong
+PIP_CHATTER = re.compile(r"\s*(?:Collecting|Downloading|Using cached|Requirement already|Installing|Successfully|Looking in|Attempting|"
+                         r"Found existing|Uninstalling|Preparing|Getting|Building|Created|Stored|Obtaining|Processing)\b|\s*$")
+
+
+def pip_progress(venv: Path) -> list[str]:
+    """The desktop app draws a bar while the engine is downloaded (CCMINI_PROGRESS): "Progress 1024 of 2048" lines, which pip
+    has since 24.1. Otherwise -q: only warnings and errors."""
+    found = [d.name.removesuffix(".dist-info").split("-")[1].split(".") for d in site_packages(venv).glob("pip-*.dist-info")]
+    new = any(v[0].isdigit() and (int(v[0]), int(re.sub(r"\D.*", "", v[1]) or 0)) >= (24, 1) for v in found if len(v) > 1)
+    return ["--progress-bar", "raw"] if os.environ.get("CCMINI_PROGRESS") and new else ["-q"]
+
+
 def run_pip(venv: Path, *args: str) -> str:
     """pip in this virtualenv; its messages are passed on. Returns "" when it worked, otherwise why it didn't, in plain words."""
-    p = subprocess.Popen([str(venv_python(venv)), "-m", "pip", "install", "-q", "--disable-pip-version-check", "--prefer-binary", *args],
+    how = pip_progress(venv)
+    p = subprocess.Popen([str(venv_python(venv)), "-m", "pip", "install", *how, "--disable-pip-version-check", "--prefer-binary", *args],
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     tail: deque[str] = deque(maxlen=60)
     try:
         for line in p.stdout:  # type: ignore[union-attr]
+            if how != ["-q"] and PIP_CHATTER.match(line):
+                continue
             print(line, end="", flush=True)
-            tail.append(line)
+            if not line.startswith("Progress "):
+                tail.append(line)
         if p.wait() == 0:
             return ""
     finally:  # also with Ctrl+C: nothing keeps writing into a folder that is about to be deleted
@@ -269,10 +298,11 @@ def new_venv(*want: str) -> tuple[Path, str]:
     """(a new virtualenv with the libraries `want`, ""), or (what is left of it, why it didn't work). The one in use isn't touched."""
     venv = free_venv()
     try:
-        if venv_works(VENV_DIR):
+        works = venv_works(VENV_DIR)
+        if works and not older_python(VENV_DIR):
             clone_venv(VENV_DIR, venv)
         else:
-            if os.path.lexists(VENV_DIR):
+            if os.path.lexists(VENV_DIR) and not works:
                 print(T("→ The old virtualenv is unusable (Python too old / broken), making a new one …",
                         "→ Virtualenv lama tidak bisa dipakai (Python terlalu lama / rusak), membuat yang baru …"), flush=True)
             why = create_venv(venv)
@@ -292,7 +322,7 @@ def new_venv(*want: str) -> tuple[Path, str]:
 def install_deps() -> tuple[Path | None, str]:
     """(the virtualenv with the newest libraries, ""), or (None, why there isn't one). It is the one in use when nothing in it
     has to change; otherwise a new one beside it, which nothing uses yet."""
-    if venv_works(VENV_DIR) and libraries_newest(VENV_DIR) and (not WINDOWS or launcher_ready(VENV_DIR)):
+    if venv_works(VENV_DIR) and not older_python(VENV_DIR) and libraries_newest(VENV_DIR) and (not WINDOWS or launcher_ready(VENV_DIR)):
         return VENV_DIR, ""
     venv, why = new_venv("-U", *REQUIREMENTS)
     try:

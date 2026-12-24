@@ -9,6 +9,18 @@ To release: bump `VERSION` in `src/00_bootstrap.py`, add a section here, run `py
 **Run workflow** at [Actions > release](https://github.com/imransetiadi/claude-code-mini/actions/workflows/release.yml).
 It checks that everything is in place and publishes the release with this section as its notes.
 
+## [Unreleased]
+
+### Added
+
+- **An app with its own window**, for Windows (`.exe`), Mac (`.dmg`, for Apple silicon and Intel), Ubuntu and Debian (`.deb`) and
+  other Linux (`.AppImage`). Download one file and open it: no terminal, no Python. The first start downloads Claude's engine,
+  asks for your API key and a project folder, and shows the GUI; after that it opens your last project right away. It works on
+  the installation you may already have, with your settings, key and conversations, and brings the `claude-code-mini` command along.
+  Updating and going back to the version before work from the window too. The installers aren't signed with a certificate yet, so
+  Windows and macOS warn about an unknown publisher; the [guide](docs/TUTORIAL.en.md#38-the-app-with-its-own-window) says what to
+  click.
+
 ## [1.9.0] - 2026-12-23
 
 Updates that can't leave you without a working app, backups that move between Windows, Mac and Linux, long conversations that

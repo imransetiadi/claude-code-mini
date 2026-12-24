@@ -1,4 +1,4 @@
-// The page's script (the parts in src/gui/app/, joined) and the browser tests. Only rules that find mistakes, no style rules.
+// The page's script (the parts in src/gui/app/, joined), the desktop app and the browser tests. Only rules that find mistakes, no style rules.
 //   python tools/lint_js.py
 const on = (...names) => Object.fromEntries(names.map((n) => [n, "error"]));
 const readonly = (...names) => Object.fromEntries(names.map((n) => [n, "readonly"]));
@@ -29,7 +29,18 @@ export default [
   {
     files: ["tests/*.js"],
     languageOptions: { ecmaVersion: 2022, sourceType: "commonjs", globals: readonly("require", "process", "console", "document", "window", "URL", "Event", "fetch",
-      "setTimeout", "getComputedStyle", "innerHeight") },
+      "setTimeout", "setInterval", "clearInterval", "getComputedStyle", "innerHeight", "global", "location", "__dirname", "Buffer") },
+    rules,
+  },
+  {
+    files: ["desktop/*.js", "desktop/lib/*.js"],
+    languageOptions: { ecmaVersion: 2023, sourceType: "commonjs", globals: readonly("require", "module", "process", "console", "__dirname", "location", "fetch", "URL",
+      "Buffer", "AbortSignal", "setTimeout", "clearTimeout", "setInterval", "clearInterval") },
+    rules,
+  },
+  {
+    files: ["desktop/start/*.js"],
+    languageOptions: { ecmaVersion: 2023, sourceType: "script", globals: readonly("window", "document", "location") },
     rules,
   },
 ];

@@ -13,6 +13,7 @@ lihat bagian 2.3 dan 3.5.
 1. [Kenalan dulu](#1-kenalan-dulu)
 2. [Persiapan](#2-persiapan)
 3. [Instalasi](#3-instalasi)
+   - [3.8 Aplikasi dengan jendela sendiri](#38-aplikasi-dengan-jendela-sendiri)
 4. [Sesi pertama](#4-sesi-pertama)
 5. [Membaca layar](#5-membaca-layar)
 6. [Izin dan mode izin](#6-izin-dan-mode-izin)
@@ -355,6 +356,58 @@ tetap ada). `claude-code-mini --doctor` menampilkan apakah ikonnya terpasang.
 
 Pertama kali di macOS, sistem bertanya apakah **Claude Code Mini** boleh mengendalikan **Terminal**: klik **OK**,
 karena dengan itulah aplikasinya membuka Terminal.
+
+### 3.8 Aplikasi dengan jendela sendiri
+
+Kalau tidak mau memakai terminal sama sekali, unduh aplikasinya, tidak perlu menjalankan installer di atas. Isinya GUI dari
+[bagian 4.1](#41-atau-pakai-gui-di-browser) di jendelanya sendiri, dengan ikon sendiri.
+
+| Komputermu | File | Cara memasang |
+|---|---|---|
+| Windows 10 atau 11 (64-bit) | [claude-code-mini-windows.exe](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/claude-code-mini-windows.exe) | Klik dua kali. Dipasang hanya untuk akunmu, tanpa hak admin, lalu terbuka sendiri |
+| Mac dengan Apple silicon (M1 atau lebih baru) | [claude-code-mini-mac-arm64.dmg](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/claude-code-mini-mac-arm64.dmg) | Buka file-nya, seret **Claude Code Mini** ke **Applications**, lalu buka dari sana |
+| Mac dengan Intel | [claude-code-mini-mac-x64.dmg](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/claude-code-mini-mac-x64.dmg) | Sama |
+| Ubuntu, Debian (64-bit) | [claude-code-mini-ubuntu.deb](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/claude-code-mini-ubuntu.deb) | `sudo apt install ./claude-code-mini-ubuntu.deb`, lalu buka dari menu aplikasi |
+| Linux lain (64-bit) | [claude-code-mini-linux.AppImage](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/claude-code-mini-linux.AppImage) | `chmod +x claude-code-mini-linux.AppImage`, lalu klik dua kali. Aplikasinya masuk sendiri ke menu aplikasi |
+
+**Sistemmu akan memberi peringatan.** Aplikasinya tidak ditandatangani dengan sertifikat berbayar, jadi sistem tidak mengenal
+pembuatnya:
+
+- **Windows** menampilkan "Windows protected your PC" ("Windows melindungi PC Anda"): klik **More info** ("Info selengkapnya"),
+  lalu **Run anyway** ("Tetap jalankan"). Kalau **Smart App Control** aktif (di sebagian komputer Windows 11 baru), aplikasi
+  tanpa tanda tangan diblokir tanpa pilihan itu; di sana pakai installer di
+  [bagian 3.0](#30-cara-tercepat-installer-sekali-jalan).
+- **macOS** mengatakan aplikasinya tidak bisa diperiksa: klik **Done**, lalu **Open Anyway** di **System Settings > Privacy &
+  Security**. Ini hanya sekali.
+
+Untuk memeriksa sendiri hasil unduhanmu, bandingkan SHA-256-nya dengan `SHA256SUMS` di
+[rilisnya](https://github.com/imransetiadi/claude-code-mini/releases/latest).
+
+**Pembukaan pertama** butuh beberapa menit: mesin Claude dan library lain (sekitar 160 MB) diunduh dari Python Package Index,
+karena mesin itu milik Anthropic dan lisensinya tidak mengizinkan orang lain membagikannya. Butuh sekitar 1 GB ruang disk. Setelah itu aplikasi meminta
+API key, yang langsung dicek ke Anthropic, dan folder proyek. Berikutnya proyek terakhirmu langsung terbuka.
+
+**Ini claude-code-mini yang sama.** Aplikasinya juga memasang perintah `claude-code-mini`, di tempat yang sama dengan installer.
+Sudah punya? Setelan, API key, dan percakapanmu langsung dipakai, dan ikon dari bagian 3.7 digantikan yang ini. Terminal dan
+aplikasi bisa dipakai berdampingan.
+
+Yang ditambahkan jendelanya:
+
+- **⋯ > Aplikasi ini**: versi yang terpasang, ganti API key, kembali ke versi sebelumnya, dan log;
+- **Ganti proyek** punya tombol **Pilih folder…**; folder yang dijatuhkan ke ikon aplikasi, atau disebut di command line, juga
+  terbuka;
+- menutup jendela menghentikan semuanya. Kalau Claude masih bekerja, kamu ditanya dulu;
+- tidak ada input suara: tombol mikrofonnya memberi tahu cara sistemmu mengetik ucapan (Windows: **Windows+H**, Mac: tombol
+  dikte).
+
+**Update** lewat tombol di halaman, seperti di [bagian 17](#17-update-dan-uninstall), begitu juga kembali ke versi lama. Program di
+sekelilingnya (jendela, dan Python yang ikut di dalamnya) lebih jarang berubah; kalau berubah, aplikasinya menawarkan untuk
+mengunduh installer baru, memeriksa SHA-256-nya, lalu membukanya.
+
+**Uninstall.** Windows: **Settings > Apps**. Kamu ditanya apakah mesin dan library-nya (sekitar 700 MB) ikut dihapus. Mac: pindahkan
+aplikasinya ke Trash. Ubuntu: `sudo apt remove claude-code-mini`. AppImage: hapus file-nya. Di Mac dan Linux, mesin dan library
+tetap ada di `~/.local/share/claude-code-mini`; cara menghapusnya ada di bagian 17. Setelan, API key, dan percakapanmu tidak
+pernah ikut terhapus.
 
 ## 4. Sesi pertama
 
@@ -1472,7 +1525,8 @@ Kalau hanya ingin memperbarui library (mis. `claude-agent-sdk` yang membawa mesi
 claude-code-mini --setup
 ```
 
-Untuk uninstall, hapus dulu ikon aplikasinya (bagian 3.7), lalu file-filenya:
+Untuk uninstall aplikasi dengan jendela sendiri, lihat [bagian 3.8](#38-aplikasi-dengan-jendela-sendiri). Selebihnya, hapus dulu
+ikon aplikasinya (bagian 3.7), lalu file-filenya:
 
 ```bash
 claude-code-mini --remove-app
@@ -2092,6 +2146,7 @@ Kalau `XDG_DATA_HOME` di-set, folder data pindah ke `$XDG_DATA_HOME/claude-code-
 | `ANTHROPIC_API_KEY` | API key (wajib) |
 | `CCMINI_LANG=id` | bahasa tampilan (`en` atau `id`); juga dipakai installer (bagian 3.6) |
 | `CCMINI_NO_APP=1` | `--setup` / installer tidak memasang ikon aplikasi (bagian 3.7); di Windows, `CCMINI_NO_DESKTOP_ICON=1` hanya meniadakan yang di desktop |
+| `CCMINI_PROGRESS`, `CCMINI_WINDOW_PID` | diisi oleh aplikasi dengan jendela sendiri (bagian 3.8): menampilkan kemajuan unduhan, dan menutup diri kalau jendela itu sudah tidak ada |
 | `CCMINI_NO_CAFFEINATE=1` | macOS/Windows: jangan cegah komputer tidur |
 | `CCMINI_NO_BELL=1` | jangan bunyikan bel terminal saat Claude selesai / bertanya (bagian 8.4) |
 | `CCMINI_ON_LIMIT=otomatis` | pilihan bawaan saat kena limit API: `otomatis`, `manual`, atau `tanya` (bagian 8.5) |

@@ -2,7 +2,8 @@ name: release
 
 # Makes the GitHub release for the VERSION on main, with the notes from CHANGELOG.md and the files the installers use.
 # Actions > release > "Run workflow" (branch main, nothing to fill in), or push a tag vX.Y.Z. tools/release.py has the
-# checks; when one fails, the run says why and nothing is released.
+# checks; when one fails, the run says why and nothing is released. The installers of the desktop app are made first
+# (desktop.yml), which takes about 15 minutes; a Mac may have to be waited for.
 on:
   workflow_dispatch:
   push:
@@ -17,15 +18,25 @@ concurrency:  # pressed twice: the second run finds the release and stops
   cancel-in-progress: false
 
 jobs:
+  installers:  # the desktop app for each system, built and tried out from this very commit
+    uses: ./.github/workflows/desktop.yml
+
   release:
+    needs: installers
     runs-on: ubuntu-latest
     timeout-minutes: 50  # it waits for tests that are still running
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # tools/desktop.py numbers the window by the history of desktop/
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
+      - uses: actions/download-artifact@v8
+        with:
+          path: installers
+          merge-multiple: true
       - name: Check, then publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python tools/release.py
+        run: python tools/release.py --installers installers

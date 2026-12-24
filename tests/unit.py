@@ -2580,14 +2580,14 @@ _rspec = importlib.util.spec_from_file_location("ccm_release", str(Path(__file__
 rel = importlib.util.module_from_spec(_rspec); _rspec.loader.exec_module(rel)
 _RELV = f"v{rel.release_notes.script_version()}"
 _green = {"status": "completed", "conclusion": "success", "html_url": "https://run/1"}
-def _release(ref="refs/heads/main", tags=(), runs=(_green,), files_ok=True, refused=""):
+def _release(ref="refs/heads/main", tags=(), runs=(_green,), files_ok=True, refused="", installers=None):
     """rel.main() with this state on GitHub: (exit code, the calls that publish something, output, seconds waited).
     runs: the newest test run at each look (None: there is none yet); the last one stays."""
     calls, clock, looks = [], [0.0], list(runs)
     def gh(*a, stdin=None):
         if a[0] == "release":
             if refused: raise RuntimeError(refused)
-            calls.append((a, stdin)); return "https://github.com/o/r/releases/tag/x\n"
+            calls.append((a, stdin, Path(next(x for x in a if x.endswith("SHA256SUMS"))).read_text())); return "https://github.com/o/r/releases/tag/x\n"
         if "matching-refs" in a[1]: return _js.dumps([{"ref": f"refs/tags/{t}"} for t in tags])
         assert "head_sha=abc123" in a[1], a
         run_ = looks.pop(0) if len(looks) > 1 else looks[0]
@@ -2596,7 +2596,7 @@ def _release(ref="refs/heads/main", tags=(), runs=(_green,), files_ok=True, refu
         if not files_ok: raise rel.Refused("CHANGELOG.md has no section")
     keep = (rel.gh, rel.time, rel.check_files, sys.argv, dict(os.environ)); buf = io.StringIO()
     summary = Path(_tf.mkdtemp()) / "summary.md"
-    rel.gh, rel.check_files, sys.argv = gh, files, ["release.py"]
+    rel.gh, rel.check_files, sys.argv = gh, files, ["release.py", *(["--installers", str(installers)] if installers else [])]
     rel.time = _ty.SimpleNamespace(monotonic=lambda: clock[0], sleep=lambda s: clock.__setitem__(0, clock[0] + s))
     os.environ.update(GITHUB_REPOSITORY="o/r", GITHUB_SHA="abc123", GITHUB_REF=ref, GITHUB_STEP_SUMMARY=str(summary))
     code = 0
@@ -2635,6 +2635,17 @@ _why = ""
 try: rel.check_files("v0.0.1")
 except rel.Refused as e: _why = str(e)
 check("RL7 the real check refuses a version that isn't the one in the code", bool(_why), _why)
+_inst = Path(_tf.mkdtemp()); rel.desktop.window_number = lambda: 7
+for n in rel.desktop.INSTALLERS.values(): (_inst / n).write_bytes(n.encode())
+_c, _calls, _t, _ = _release(installers=_inst)
+_names, _index = [Path(x).name for x in _calls[0][0][3:13]], _js.loads((_inst / "desktop.json").read_text())
+check("RL9 with the desktop app: its installers and desktop.json are in the release, and all of them in SHA256SUMS", _c == 0 and len(set(_names)) == 10
+      and set(_names) == {*rel.FILES, *rel.desktop.INSTALLERS.values(), "desktop.json", "SHA256SUMS"} and _index["window"] == 7 and f"v{_index['version']}" == _RELV
+      and _index["files"]["windows"]["sha256"] == rel.hashlib.sha256(b"claude-code-mini-windows.exe").hexdigest()
+      and sorted(ln.split("  ")[1] for ln in _calls[0][2].splitlines()) == sorted(set(_names) - {"SHA256SUMS"}), repr((_c, _names, _index, _calls[0][2])))
+(_inst / "claude-code-mini-mac-x64.dmg").unlink()
+_c, _calls, _t, _ = _release(installers=_inst)
+check("RL10 an installer is missing: nothing is released", _c == 1 and _calls == [] and "no installer for mac-x64" in _t, _t)
 
 # --- --setup, --update and --rollback, step by step: releases come from fakegithub.py, and the virtualenvs only look like one
 # (tests/update.py does the same with real ones). What is installed has to stay as it is until the last step.
@@ -3264,5 +3275,44 @@ check("PL7 other names lead nowhere", ng.page_lib("mermaid-2.0.0", "../katex-1.0
 ng.LIB_DIR, ng.PAGE_LIBS, ng.http_open = _lk; ng._LIB_READY.clear(); ng._LIB_FAILED.clear()
 
 print("\nFAILS (offline libraries):", fails[nfails:] or "none")
+
+# ================================================================ the desktop app (desktop/), the part that is in Python
+nfails = len(fails)
+_wd = Path(_tf.mkdtemp()); _wk = {k: getattr(ng, k) for k in ("WINDOW_FILE", "PYTHONS", "site_packages")}; _wa = _wd / "Claude Code Mini"; _wa.write_text("")
+ng.WINDOW_FILE = _wd / "window.json"
+_none = ng.window_app(); ng.WINDOW_FILE.write_text(_js.dumps({"app": str(_wa)})); _there = (ng.window_app(), ng.install_desktop_app(), ng.desktop_app_paths())
+_io_out, _code = io.StringIO(), 0
+try:
+    with contextlib.redirect_stdout(_io_out), contextlib.redirect_stderr(_io_out): ng.remove_desktop_app()
+except SystemExit as e: _code = e.code
+_wa.unlink()
+check("DA1 with the desktop app there is no second icon, --remove-app says to uninstall it, and after that everything is as before",
+      _none is None and _there == (_wa, None, [_wa]) and _code == 1 and str(_wa) in _io_out.getvalue().replace("\n", "") and ng.window_app() is None, repr((_none, _there, _code, _io_out.getvalue())))
+ng.PYTHONS = _wd / "python"; _wv = _wd / "venv"; _wv.mkdir(); _base = sys.base_prefix
+def _made_with(home, now):
+    (_wv / "pyvenv.cfg").write_text(f"home = {home}\nversion = 3.13.1\n"); sys.base_prefix = str(now)
+    try: return ng.older_python(_wv)
+    finally: sys.base_prefix = _base
+check("DA2 only a virtualenv made with an earlier desktop app's own Python gets a newer one", [_made_with(*x) for x in (
+      (ng.PYTHONS / "3.13.1-a" / "bin", ng.PYTHONS / "3.13.2-b"), (ng.PYTHONS / "3.13.2-b", ng.PYTHONS / "3.13.2-b"), ("/usr/bin", ng.PYTHONS / "3.13.2-b"),
+      (ng.PYTHONS / "3.13.1-a" / "bin", "/usr"))] == [True, False, False, False] and not ng.older_python(_wd / "nothing"))
+ng.site_packages = lambda v: v; _how = []
+for _v, _on in (("26.3", True), ("24.1b1", True), ("24.0", True), ("26.3", False)):
+    for d in _wv.glob("pip-*"): d.rmdir()
+    (_wv / f"pip-{_v}.dist-info").mkdir(); os.environ.pop("CCMINI_PROGRESS", None)
+    if _on: os.environ["CCMINI_PROGRESS"] = "1"
+    _how.append(ng.pip_progress(_wv)[0])
+os.environ.pop("CCMINI_PROGRESS", None)
+check("DA3 pip reports its progress only to the desktop app, and only when it can", _how == ["--progress-bar", "--progress-bar", "-q", "-q"], repr(_how))
+_p = ng.subprocess.Popen([sys.executable, "-c", "input()"], stdin=ng.subprocess.PIPE); _alive = ng.process_runs(_p.pid)
+class _Window:
+    quits = 0
+    def quit(self): self.quits += 1
+async def _gone():
+    w = _Window(); t = asyncio.ensure_future(ng.quit_with_window(w, _p.pid)); await asyncio.sleep(0.2); before = w.quits
+    _p.communicate(b"\n"); await asyncio.wait_for(t, 10); return before, w.quits
+check("DA4 claude-code-mini notices that its window is gone, and quits", _alive and asyncio.run(_gone()) == (0, 1) and not ng.process_runs(_p.pid))
+for k, v in _wk.items(): setattr(ng, k, v)
+print("\nFAILS (desktop app):", fails[nfails:] or "none")
 
 sys.exit(1 if fails else 0)

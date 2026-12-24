@@ -18,6 +18,7 @@ and CI. The examples come from real sessions on macOS and Ubuntu 26.04. Windows 
 3. [Installation](#3-installation)
    - [3.6 Language](#36-language)
    - [3.7 The desktop app](#37-the-desktop-app-a-clickable-icon)
+   - [3.8 The app with its own window](#38-the-app-with-its-own-window)
 4. [Your first session](#4-your-first-session)
 5. [Reading the screen](#5-reading-the-screen)
 6. [Permissions and permission modes](#6-permissions-and-permission-modes)
@@ -363,6 +364,55 @@ over SSH. Skip it with `CCMINI_NO_APP=1`, remove it with `claude-code-mini --rem
 
 The first time on macOS, the system asks whether **Claude Code Mini** may control **Terminal**: click **OK**, since
 that is how the app opens Terminal.
+
+### 3.8 The app with its own window
+
+If you'd rather not use a terminal at all, download the app instead of running the installer. It is the GUI of
+[section 4.1](#41-or-use-the-gui-in-your-browser) in a window of its own, with its own icon.
+
+| Your computer | File | Installing it |
+|---|---|---|
+| Windows 10 or 11 (64-bit) | [claude-code-mini-windows.exe](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/claude-code-mini-windows.exe) | Double-click. It installs for your account only, without admin rights, and opens by itself |
+| Mac with Apple silicon (M1 or newer) | [claude-code-mini-mac-arm64.dmg](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/claude-code-mini-mac-arm64.dmg) | Open the file, drag **Claude Code Mini** to **Applications**, and open it there |
+| Mac with Intel | [claude-code-mini-mac-x64.dmg](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/claude-code-mini-mac-x64.dmg) | The same |
+| Ubuntu, Debian (64-bit) | [claude-code-mini-ubuntu.deb](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/claude-code-mini-ubuntu.deb) | `sudo apt install ./claude-code-mini-ubuntu.deb`, then open it from the app menu |
+| Other Linux (64-bit) | [claude-code-mini-linux.AppImage](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/claude-code-mini-linux.AppImage) | `chmod +x claude-code-mini-linux.AppImage`, then double-click it. It adds itself to the app menu |
+
+**Your system warns about it.** The app isn't signed with a paid certificate, so the system doesn't know who made it:
+
+- **Windows** shows "Windows protected your PC": click **More info**, then **Run anyway**. If **Smart App Control** is on (some
+  new Windows 11 computers), it blocks unsigned apps without that choice; use the installer in
+  [section 3.0](#30-the-fastest-way-the-one-command-installer) there.
+- **macOS** says the app can't be checked: click **Done**, then **Open Anyway** in **System Settings > Privacy & Security**.
+  This is needed once.
+
+To check a download yourself, compare its SHA-256 with `SHA256SUMS` in the
+[release](https://github.com/imransetiadi/claude-code-mini/releases/latest).
+
+**The first start** takes a few minutes: it downloads Claude's engine and the other libraries (about 160 MB) from the Python
+Package Index, because the engine is Anthropic's and its license doesn't let others pass it on. It needs about 1 GB of disk space. Then it asks for
+your API key, which it checks with Anthropic, and for a project folder. After that it opens your last project right away.
+
+**It is the same claude-code-mini.** The app installs the `claude-code-mini` command too, in the same place as the installer. Do you
+have it already? Then the app goes on with your settings, API key and conversations, and the clickable icon of section 3.7 makes
+way for this one. You can use the terminal and the app side by side.
+
+What the window adds to the page:
+
+- **⋯ > This app**: which version you have, a new API key, going back to the version before, and the log;
+- **Switch project** has a **Choose a folder…** button; a folder dropped on the app's icon, or given on the command line, opens too;
+- closing the window stops everything. When Claude is still working, it asks first;
+- there is no voice input: the microphone button says how your system types what you say (Windows: **Windows+H**, Mac: the
+  dictation key).
+
+**Updates** work with the button in the page, as in [section 17](#17-updating-and-uninstalling), and so does going back. The program
+around it (the window, and the Python that comes with it) changes less often; when it does, the app offers to download the new
+installer, checks its SHA-256, and opens it.
+
+**Uninstalling.** Windows: **Settings > Apps**. It asks whether the engine and libraries (about 700 MB) should go too. Mac: put the
+app in the Trash. Ubuntu: `sudo apt remove claude-code-mini`. AppImage: delete the file. On a Mac and on Linux the engine and
+libraries stay in `~/.local/share/claude-code-mini`; section 17 says how to delete those. Your settings, API key and
+conversations are never deleted by uninstalling.
 
 ## 4. Your first session
 
@@ -1493,7 +1543,8 @@ To update only the libraries (e.g. `claude-agent-sdk`, which brings a newer Clau
 claude-code-mini --setup
 ```
 
-To uninstall, remove the app icon first (section 3.7), then the files:
+To uninstall the app with its own window, see [section 3.8](#38-the-app-with-its-own-window). For the rest, remove the app icon
+first (section 3.7), then the files:
 
 ```bash
 claude-code-mini --remove-app
@@ -2111,6 +2162,7 @@ If `XDG_DATA_HOME` is set, the data folder moves to `$XDG_DATA_HOME/claude-code-
 | `ANTHROPIC_API_KEY` | the API key (required) |
 | `CCMINI_LANG=id` | the interface language (`en` or `id`); the installers read it too (section 3.6) |
 | `CCMINI_NO_APP=1` | `--setup` / the installer don't add the app icon (section 3.7); on Windows, `CCMINI_NO_DESKTOP_ICON=1` only leaves out the one on the desktop |
+| `CCMINI_PROGRESS`, `CCMINI_WINDOW_PID` | set by the app with its own window (section 3.8): show the download's progress, and close when that window is gone |
 | `CCMINI_NO_CAFFEINATE=1` | macOS/Windows: don't keep the computer awake |
 | `CCMINI_NO_BELL=1` | don't ring the terminal bell when Claude finishes or asks (section 8.4) |
 | `CCMINI_ON_LIMIT=auto` | the default on an API limit: `auto`, `manual`, or `ask` (section 8.5) |

@@ -1,0 +1,141 @@
+name: desktop app
+
+# The installers of the desktop app (desktop/): built on each system, installed there the way a user does it, and used
+# (tests/desktop.py: the real Claude Code engine, a simulated API, no key). release.yml runs this too and publishes the result.
+on:
+  pull_request:
+    paths: ["desktop/**", "tools/desktop.py", "tests/desktop.*", "src/00_bootstrap.py", "src/01_venvs.py", "src/02_update.py", "src/05_desktop_app.py",
+            "src/82_gui_server.py", "src/85_gui_update.py", ".github/workflows/desktop.yml"]
+  workflow_dispatch:
+  workflow_call:
+
+concurrency:
+  group: desktop-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: "Windows (.exe)", os: windows-2025, files: "claude-code-mini-windows.exe"}
+          - {name: "Mac with Apple silicon (.dmg)", os: macos-latest, files: "claude-code-mini-mac-arm64.dmg"}
+          - {name: "Mac with Intel (.dmg)", os: macos-15-intel, files: "claude-code-mini-mac-x64.dmg"}
+          - {name: "Ubuntu (.deb, .AppImage)", os: ubuntu-24.04, files: "claude-code-mini-ubuntu.deb claude-code-mini-linux.AppImage"}
+    env:
+      CCMINI_OUT: ${{ github.workspace }}/test-out
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # tools/desktop.py numbers the window by the history of desktop/
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - name: Build
+        run: python tools/desktop.py
+
+      - name: Test tools
+        shell: bash
+        run: |
+          python -m pip install --disable-pip-version-check "pyte>=0.8.2" $([ "$RUNNER_OS" = Windows ] && echo pywinpty || echo ptyprocess)
+          npm install --no-save --no-package-lock --ignore-scripts --prefix "$RUNNER_TEMP/browser" playwright@1.63.0
+          # a path that Node understands on Windows too
+          node -e 'console.log("NODE_PATH=" + require("path").join(process.env.RUNNER_TEMP, "browser", "node_modules"))' >>"$GITHUB_ENV"
+
+      - name: Install (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Start-Process -Wait desktop/dist/claude-code-mini-windows.exe -ArgumentList /S
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter "Claude Code Mini.exe" | Select-Object -First 1 -ExpandProperty FullName
+          $links = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Claude Code Mini.lnk", "$([Environment]::GetFolderPath('Desktop'))\Claude Code Mini.lnk"
+          $links | ForEach-Object { if (-not (Test-Path $_)) { throw "no shortcut: $_" } }
+          "PROGRAM=$exe" >> $env:GITHUB_ENV
+          Get-ChildItem (Split-Path $exe) | Format-Table Length, Name
+
+      - name: Install (Mac)
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/dmg" desktop/dist/*.dmg
+          ls -la "$RUNNER_TEMP/dmg"
+          ditto "$RUNNER_TEMP/dmg/Claude Code Mini.app" "/Applications/Claude Code Mini.app"
+          hdiutil detach -quiet "$RUNNER_TEMP/dmg"
+          codesign --verify --deep --strict --verbose=1 "/Applications/Claude Code Mini.app"
+          echo "PROGRAM=/Applications/Claude Code Mini.app/Contents/MacOS/Claude Code Mini" >>"$GITHUB_ENV"
+
+      - name: Install (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q ./desktop/dist/claude-code-mini-ubuntu.deb xvfb desktop-file-utils
+          desktop-file-validate /usr/share/applications/claude-code-mini*.desktop
+          cat /usr/share/applications/claude-code-mini*.desktop
+          echo "PROGRAM=/opt/Claude Code Mini/claude-code-mini-app" >>"$GITHUB_ENV"
+
+      - name: From the first start to an update and back; an older installation goes on
+        shell: bash
+        run: |
+          ls -la "$PROGRAM"
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a -s "-screen 0 1400x1000x24" python tests/desktop.py --program "$PROGRAM"
+          else
+            python tests/desktop.py --program "$PROGRAM"
+          fi
+
+      - name: The same with the AppImage
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: |
+          chmod +x desktop/dist/claude-code-mini-linux.AppImage
+          xvfb-run -a -s "-screen 0 1400x1000x24" python tests/desktop.py --program "$PWD/desktop/dist/claude-code-mini-linux.AppImage"
+        env:
+          CCMINI_OUT: ${{ github.workspace }}/test-out/appimage
+
+      - name: Uninstall (Windows)
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        shell: pwsh
+        run: |
+          $folder = Split-Path $env:PROGRAM
+          Start-Process -Wait (Get-ChildItem $folder -Filter "Uninstall*.exe").FullName -ArgumentList /S
+          for ($i = 0; $i -lt 60 -and (Test-Path $env:PROGRAM); $i++) { Start-Sleep 1 }
+          if (Test-Path $env:PROGRAM) { throw "still installed" }
+          if (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Claude Code Mini.lnk") { throw "the shortcut is still there" }
+
+      - name: Uninstall (Ubuntu)
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: |
+          sudo apt-get remove -y -q claude-code-mini
+          test ! -e "/opt/Claude Code Mini"
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() }}
+        with:
+          name: test-out-desktop-${{ matrix.os }}
+          path: |
+            test-out/**/*.png
+            test-out/**/*.log
+            test-out/**/*.txt
+
+      # The installers themselves, each under its own name and not in a .zip: from the run's page they can be tried before a release
+      - uses: actions/upload-artifact@v7
+        if: ${{ runner.os == 'Windows' }}
+        with: {archive: false, path: desktop/dist/claude-code-mini-windows.exe}
+      - uses: actions/upload-artifact@v7
+        if: ${{ runner.os == 'macOS' }}
+        with: {archive: false, path: "desktop/dist/${{ matrix.files }}"}
+      - uses: actions/upload-artifact@v7
+        if: ${{ runner.os == 'Linux' }}
+        with: {archive: false, path: desktop/dist/claude-code-mini-ubuntu.deb}
+      - uses: actions/upload-artifact@v7
+        if: ${{ runner.os == 'Linux' }}
+        with: {archive: false, path: desktop/dist/claude-code-mini-linux.AppImage}

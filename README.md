@@ -33,7 +33,27 @@ Its plan stays in view above the message box.*
 ## Install
 
 You need an **Anthropic API key** with credit: create one in the [Claude Console](https://platform.claude.com/settings/keys).
-The installer takes care of the rest, Python included, and asks for the key at the end.
+
+### The app
+
+Download one file and open it. It has its own window and icon, and needs no terminal and no Python.
+
+| Your computer | Download | Then |
+|---|---|---|
+| Windows 10 or 11 | [claude-code-mini-windows.exe](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/claude-code-mini-windows.exe) | Double-click it. On "Windows protected your PC": **More info**, **Run anyway** |
+| Mac with Apple silicon (M1 or newer) | [claude-code-mini-mac-arm64.dmg](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/claude-code-mini-mac-arm64.dmg) | Drag the app to Applications and open it. On the first warning: **System Settings > Privacy & Security > Open Anyway** |
+| Mac with Intel | [claude-code-mini-mac-x64.dmg](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/claude-code-mini-mac-x64.dmg) | The same |
+| Ubuntu, Debian | [claude-code-mini-ubuntu.deb](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/claude-code-mini-ubuntu.deb) | `sudo apt install ./claude-code-mini-ubuntu.deb` |
+| Other Linux | [claude-code-mini-linux.AppImage](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/claude-code-mini-linux.AppImage) | `chmod +x` the file, then open it |
+
+The system warns because the app isn't signed with a paid certificate. The first start downloads Claude's engine from the
+Python Package Index (about 160 MB), then asks for your key and a project folder. The `claude-code-mini` command for the
+terminal comes with it. [More about the app](docs/TUTORIAL.en.md#38-the-app-with-its-own-window).
+
+### In the terminal
+
+One line installs the terminal command, and the same GUI in your browser. The installer takes care of the rest, Python
+included, and asks for the key at the end.
 
 **macOS and Linux**, in a terminal:
 

@@ -138,8 +138,10 @@ jobs:
       - uses: actions/checkout@v7
       - name: ruff (claude-code-mini.py, tests, tools)
         run: pipx run ruff==0.17.8 check --output-format github
-      - name: eslint (the page's script and the browser tests)
+      - name: eslint (the page's script, the desktop app and the browser tests)
         run: python tools/lint_js.py
+      - name: What the desktop app decides (desktop/lib), without its window
+        run: node tests/desktop_unit.js
 
   browser:
     # the page itself in Chromium: send a message, answer a permission, view changes, switch conversations, drafts, menu

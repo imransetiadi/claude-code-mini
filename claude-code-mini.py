@@ -1289,6 +1289,7 @@ def bootstrap() -> None:
 # 1.8.2 and older know only `venv` and change it in place (old_style).
 APP_FILE = "claude-code-mini.py"
 VENVS_FILE = DATA_DIR / "venvs.json"
+PYTHONS = DATA_DIR / "python"  # the Python that the desktop app brings (desktop/lib/setup.js); not there with the other installers
 VENV_NAME = re.compile(r"venv(-\d{1,6})?")
 IN_USE = ".in-use"  # locked by every process that runs from this virtualenv (macOS, Linux; Windows guards running programs itself)
 _HELD: list[Any] = []
@@ -1453,6 +1454,17 @@ def venv_works(venv: Path) -> bool:
         return False
 
 
+def older_python(venv: Path) -> bool:
+    """This virtualenv was made with the Python of an earlier desktop app (PYTHONS), and a newer one is running now: go on with
+    that one instead of cloning. A virtualenv with any other Python stays with it."""
+    try:
+        home = re.search(r"^home\s*=\s*(.+)$", (venv / "pyvenv.cfg").read_text(encoding="utf-8"), re.M)
+        mine, now = (p.resolve().relative_to(PYTHONS.resolve()).parts[0] for p in (Path(home.group(1).strip()), Path(sys.base_prefix)))  # type: ignore[union-attr]
+    except (OSError, ValueError, AttributeError, IndexError):
+        return False
+    return mine != now
+
+
 def clone_venv(src: Path, dst: Path) -> None:
     """A second virtualenv with the same libraries. Hard links are safe here: pip and Python never write into a file that is
     there, they put a new one in its place. A disk without hard links (exFAT) gets copies."""
@@ -1506,15 +1518,32 @@ def no_space() -> str:
     return T(f"the disk is full ({free} free; it needs about 1 GB for a moment)", f"disk penuh (sisa {free}; sementara butuh sekitar 1 GB)")
 
 
+# what pip says without -q when nothing is wrong
+PIP_CHATTER = re.compile(r"\s*(?:Collecting|Downloading|Using cached|Requirement already|Installing|Successfully|Looking in|Attempting|"
+                         r"Found existing|Uninstalling|Preparing|Getting|Building|Created|Stored|Obtaining|Processing)\b|\s*$")
+
+
+def pip_progress(venv: Path) -> list[str]:
+    """The desktop app draws a bar while the engine is downloaded (CCMINI_PROGRESS): "Progress 1024 of 2048" lines, which pip
+    has since 24.1. Otherwise -q: only warnings and errors."""
+    found = [d.name.removesuffix(".dist-info").split("-")[1].split(".") for d in site_packages(venv).glob("pip-*.dist-info")]
+    new = any(v[0].isdigit() and (int(v[0]), int(re.sub(r"\D.*", "", v[1]) or 0)) >= (24, 1) for v in found if len(v) > 1)
+    return ["--progress-bar", "raw"] if os.environ.get("CCMINI_PROGRESS") and new else ["-q"]
+
+
 def run_pip(venv: Path, *args: str) -> str:
     """pip in this virtualenv; its messages are passed on. Returns "" when it worked, otherwise why it didn't, in plain words."""
-    p = subprocess.Popen([str(venv_python(venv)), "-m", "pip", "install", "-q", "--disable-pip-version-check", "--prefer-binary", *args],
+    how = pip_progress(venv)
+    p = subprocess.Popen([str(venv_python(venv)), "-m", "pip", "install", *how, "--disable-pip-version-check", "--prefer-binary", *args],
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     tail: deque[str] = deque(maxlen=60)
     try:
         for line in p.stdout:  # type: ignore[union-attr]
+            if how != ["-q"] and PIP_CHATTER.match(line):
+                continue
             print(line, end="", flush=True)
-            tail.append(line)
+            if not line.startswith("Progress "):
+                tail.append(line)
         if p.wait() == 0:
             return ""
     finally:  # also with Ctrl+C: nothing keeps writing into a folder that is about to be deleted
@@ -1549,10 +1578,11 @@ def new_venv(*want: str) -> tuple[Path, str]:
     """(a new virtualenv with the libraries `want`, ""), or (what is left of it, why it didn't work). The one in use isn't touched."""
     venv = free_venv()
     try:
-        if venv_works(VENV_DIR):
+        works = venv_works(VENV_DIR)
+        if works and not older_python(VENV_DIR):
             clone_venv(VENV_DIR, venv)
         else:
-            if os.path.lexists(VENV_DIR):
+            if os.path.lexists(VENV_DIR) and not works:
                 print(T("→ The old virtualenv is unusable (Python too old / broken), making a new one …",
                         "→ Virtualenv lama tidak bisa dipakai (Python terlalu lama / rusak), membuat yang baru …"), flush=True)
             why = create_venv(venv)
@@ -1572,7 +1602,7 @@ def new_venv(*want: str) -> tuple[Path, str]:
 def install_deps() -> tuple[Path | None, str]:
     """(the virtualenv with the newest libraries, ""), or (None, why there isn't one). It is the one in use when nothing in it
     has to change; otherwise a new one beside it, which nothing uses yet."""
-    if venv_works(VENV_DIR) and libraries_newest(VENV_DIR) and (not WINDOWS or launcher_ready(VENV_DIR)):
+    if venv_works(VENV_DIR) and not older_python(VENV_DIR) and libraries_newest(VENV_DIR) and (not WINDOWS or launcher_ready(VENV_DIR)):
         return VENV_DIR, ""
     venv, why = new_venv("-U", *REQUIREMENTS)
     try:
@@ -2957,6 +2987,13 @@ MAC_APP = Path.home() / "Applications" / f"{APP_NAME}.app"
 LINUX_APPS = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "applications"
 LINUX_DESKTOP = LINUX_APPS / "claude-code-mini.desktop"
 APP_ICON_DIR = DATA_DIR / "icons"
+WINDOW_FILE = DATA_DIR / "window.json"  # written by the desktop app (desktop/main.js): where it is
+
+
+def window_app() -> Path | None:
+    """The desktop app with its own window, when that is installed. It has its own icon, so --setup makes none."""
+    app = read_settings(WINDOW_FILE)[0].get("app")
+    return Path(app) if isinstance(app, str) and app and Path(app).exists() else None
 
 
 def _icon_bytes(size: int) -> bytes:
@@ -3222,7 +3259,7 @@ def install_windows_app(launcher: Path = LAUNCHER) -> list[Path]:
 
 def install_desktop_app() -> list[Path] | None:
     """Pasang ikon aplikasi untuk OS ini. None = dilewati (CCMINI_NO_APP=1 atau Linux tanpa desktop)."""
-    if os.environ.get("CCMINI_NO_APP") == "1":
+    if os.environ.get("CCMINI_NO_APP") == "1" or window_app():
         return None
     if WINDOWS:
         return install_windows_app()
@@ -3235,6 +3272,9 @@ def install_desktop_app() -> list[Path] | None:
 
 def desktop_app_paths() -> list[Path]:
     """Ikon aplikasi yang sudah terpasang."""
+    window = window_app()
+    if window:
+        return [window]
     if WINDOWS:
         menu = win_start_menu()
         return [p for p in (menu / f"{APP_NAME}.lnk", menu / f"{APP_NAME} (GUI).lnk") if p.exists()]
@@ -3246,6 +3286,11 @@ def desktop_app_paths() -> list[Path]:
 def remove_desktop_app() -> None:
     """--remove-app: hapus ikon aplikasi (perintah claude-code-mini tetap ada)."""
     setup_windows_console()
+    window = window_app()
+    if window:
+        _say("!", T(f"The icon belongs to the desktop app ({window}). Uninstall that like any other program.",
+                    f"Ikon ini milik aplikasi desktop ({window}). Copot seperti program lain."), "yellow")
+        sys.exit(1)
     gone: list[Path] = []
     if WINDOWS:
         for lnk, _ in win_shortcuts():
@@ -16226,6 +16271,7 @@ html.kb #pane:has(.ask:focus-within) #dockwrap { display: none; }
 "use strict";
 const TOKEN = __CCM_TOKEN__;
 const $ = (id) => document.getElementById(id);
+const DESKTOP = window.ccmDesktop || null;  // in the desktop app's own window (desktop/preload.js), not in a browser
 const chat = $("chat"), main = $("main"), input = $("input"), sugg = $("sugg");
 const st = { busy: false, asking: false, tasks: [], modes: {}, cycle: [], models: {}, efforts: {}, name: "", mode: "", model: "", effort: "", slot: "", slots: [] };
 const tools = new Map(), asks = new Map(), sent = [];
@@ -16551,6 +16597,7 @@ function themeMode() { try { const t = localStorage.getItem("ccmini.theme"); ret
 function applyTheme() {
   const mode = themeMode(), b = $("themebtn");
   window.ccmTheme(mode);
+  if (DESKTOP) DESKTOP.theme(mode === "auto" ? "system" : window.CCM_THEMES[mode][0]);  // the title bar
   repaintDiagrams();
   b.innerHTML = THEMES[mode][1];
   b.title = t("Theme: ", "Tema: ") + THEMES[mode][0]() + t(" (click to change)", " (klik untuk ganti)"); b.setAttribute("aria-label", b.title);
@@ -16936,7 +16983,7 @@ function notify(head, body) {
   if ("Notification" in window && Notification.permission === "granted") {
     try {
       const n = new Notification(head, { body: body || "", tag: "claude-code-mini", icon: (document.querySelector('link[rel="icon"]') || {}).href });
-      n.onclick = () => { window.focus(); n.close(); };
+      n.onclick = () => { window.focus(); if (DESKTOP) DESKTOP.focus(); n.close(); };
     } catch (e) { /* tidak didukung */ }
   }
 }
@@ -19268,6 +19315,7 @@ const ICON_REWIND = '<svg class="ic" viewBox="0 0 256 256" fill="currentColor" a
 const ICON_PLUG = '<svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M149.66,138.34a8,8,0,0,0-11.32,0L120,156.69,99.31,136l18.35-18.34a8,8,0,0,0-11.32-11.32L88,124.69,69.66,106.34a8,8,0,0,0-11.32,11.32L64.69,124,41.37,147.31a32,32,0,0,0,0,45.26l5.38,5.37-28.41,28.4a8,8,0,0,0,11.32,11.32l28.4-28.41,5.37,5.38a32,32,0,0,0,45.26,0L132,191.31l6.34,6.35a8,8,0,0,0,11.32-11.32L131.31,168l18.35-18.34A8,8,0,0,0,149.66,138.34Zm-52.29,65a16,16,0,0,1-22.62,0L52.69,181.25a16,16,0,0,1,0-22.62L76,135.31,120.69,180Zm140.29-185a8,8,0,0,0-11.32,0l-28.4,28.41-5.37-5.38a32.05,32.05,0,0,0-45.26,0L124,64.69l-6.34-6.35a8,8,0,0,0-11.32,11.32l80,80a8,8,0,0,0,11.32-11.32L191.31,132l23.32-23.31a32,32,0,0,0,0-45.26l-5.38-5.37,28.41-28.4A8,8,0,0,0,237.66,18.34Zm-34.35,79L180,120.69,135.31,76l23.32-23.31a16,16,0,0,1,22.62,0l22.06,22A16,16,0,0,1,203.31,97.37Z"/></svg>';
 const ICON_PHONE = '<svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M176,16H80A24,24,0,0,0,56,40V216a24,24,0,0,0,24,24h96a24,24,0,0,0,24-24V40A24,24,0,0,0,176,16ZM72,64H184V192H72Zm8-32h96a8,8,0,0,1,8,8v8H72V40A8,8,0,0,1,80,32Zm96,192H80a8,8,0,0,1-8-8v-8H184v8A8,8,0,0,1,176,224Z"/></svg>';
 const ICON_EXIT = '<svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M120,216a8,8,0,0,1-8,8H48a8,8,0,0,1-8-8V40a8,8,0,0,1,8-8h64a8,8,0,0,1,0,16H56V208h56A8,8,0,0,1,120,216Zm109.66-93.66-40-40a8,8,0,0,0-11.32,11.32L204.69,120H112a8,8,0,0,0,0,16h92.69l-26.35,26.34a8,8,0,0,0,11.32,11.32l40-40A8,8,0,0,0,229.66,122.34Z"/></svg>';
+const ICON_WINDOW = '<svg class="ic" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40Zm0,160H40V56H216V200ZM80,84A12,12,0,1,1,68,72,12,12,0,0,1,80,84Zm40,0a12,12,0,1,1-12-12A12,12,0,0,1,120,84Z"/></svg>';
 const MORE = () => [
   ["/clear", ICON_PLUS, t("New conversation", "Percakapan baru"), t("Old context is dropped (it stays in the history)", "Konteks lama dibuang (tetap ada di riwayat)")],
   ["/rewind", ICON_REWIND, "Rewind", t("Restore files to before a given prompt", "Kembalikan file ke sebelum prompt tertentu")],
@@ -19278,6 +19326,7 @@ const MORE = () => [
   [openShare, ICON_PHONE, t("Open on your phone", "Buka di ponsel"), t("QR code of this window's address", "Kode QR alamat jendela ini")],
   [openBackup, icon("archive"), t("Back up and restore", "Backup dan pulihkan"), t("Everything in one file, also for another computer", "Semuanya dalam satu file, juga untuk komputer lain")],
   [checkUpdate, icon("download-simple"), t("Check for updates", "Cek versi baru"), t("Install a new version from here", "Pasang versi baru dari sini")],
+  ...(DESKTOP ? [[() => DESKTOP.about(), ICON_WINDOW, t("This app", "Aplikasi ini"), t("API key, previous version, log", "API key, versi sebelumnya, log")]] : []),
   ["/help", icon("question"), t("Help", "Bantuan"), t("Commands and shortcuts", "Perintah dan pintasan")],
   null,
   ["/exit", ICON_EXIT, t("Quit", "Keluar"), t("Close claude-code-mini; conversations stay saved", "Tutup claude-code-mini; percakapan tetap tersimpan")],
@@ -19588,6 +19637,11 @@ function openMcp() { sheet(t("MCP servers", "Server MCP")).appendChild(mk("p", "
 
 // ---------- voice input: dictate into the message box (the browser's own speech recognition) ----------
 const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+// The desktop app has no speech service of its own (Chrome's belongs to Google Chrome), but the system types what you say
+// into any text field.
+const DICTATE = DESKTOP && { win32: () => t("Press Windows+H to dictate into the message box.", "Tekan Windows+H untuk mendikte ke kotak pesan."),
+  darwin: () => t("Press the microphone key (F5) to dictate into the message box. It is switched on in System Settings > Keyboard > Dictation.",
+    "Tekan tombol mikrofon (F5) untuk mendikte ke kotak pesan. Mengaktifkannya di System Settings > Keyboard > Dictation.") }[DESKTOP.platform];
 let rec = null;
 // What was said so far. Chrome on Android calls every guess final (with confidence 0) and repeats the words before it in the
 // next one ("open", "open the", "open the file"): only the longest of such a row counts.
@@ -19598,11 +19652,12 @@ function spoken(results) {
 }
 function micUI() {
   const b = $("mic"), on = !!rec;
-  b.hidden = !SpeechRec || !window.isSecureContext; b.classList.toggle("rec", on); b.setAttribute("aria-pressed", on ? "true" : "false");
+  b.hidden = DESKTOP ? !DICTATE : !SpeechRec || !window.isSecureContext; b.classList.toggle("rec", on); b.setAttribute("aria-pressed", on ? "true" : "false");
   b.title = on ? t("Stop dictating", "Berhenti mendikte") : t("Dictate your message (voice input)", "Dikte pesan (input suara)");
   b.setAttribute("aria-label", b.title);
 }
 function toggleMic() {
+  if (DESKTOP) { toast(DICTATE(), "info"); input.focus(); return; }
   if (rec) { rec.stop(); return; }
   let base = input.value;
   if (base && !/\s$/.test(base)) base += " ";
@@ -19781,6 +19836,7 @@ function palRoot() {
   out.push(E(t("MCP servers", "Server MCP"), "/mcp", openMcp, "mcp tools"));
   out.push(E(t("Open on your phone (QR code)", "Buka di ponsel (kode QR)"), "--host", openShare, "qr phone ponsel hp share"));
   out.push(E(t("Back up and restore", "Backup dan pulihkan"), "--backup", openBackup, "backup restore export import move computer pindah komputer cadangan pulihkan"));
+  if (DESKTOP) out.push(E(t("This app", "Aplikasi ini"), t("API key, previous version, log", "API key, versi sebelumnya, log"), () => DESKTOP.about(), "about tentang api key rollback version log"));
   out.push(E(t("Check for updates", "Cek versi baru"), "--update", checkUpdate, "update version versi baru"));
   out.push(E(t("Show or hide chat history", "Tampilkan atau sembunyikan riwayat obrolan"), SIDE_KEY, () => setSide(!sideOpen(), true), "sidebar history riwayat"));
   if (st.busy) out.push(E(t("Stop Claude", "Hentikan Claude"), "Esc", () => post("stop"), "stop cancel batal"));
@@ -19814,6 +19870,7 @@ async function palMode(mode) {
   else if (mode === "project") {
     const r = await post("projects", {});
     all = ((r && r.items) || []).map(p => palEntry(p.name + (p.current ? t(" (this one)", " (yang ini)") : ""), p.path, () => openProject(p.path)));
+    if (DESKTOP) all.push(palEntry(t("Choose a folder…", "Pilih folder…"), t("another project", "proyek lain"), chooseFolder));
   } else if (mode === "issue") {
     const r = await post("issues", {});
     all = ((r && r.items) || []).map(i => palEntry("#" + i.number + " " + i.title, "/issue " + i.number, () => sendCmd("/issue " + i.number)));
@@ -19882,6 +19939,9 @@ async function openProject(path) {
   if (r.ok) { switchSlot(r.slot); toast(t("New conversation in ", "Percakapan baru di ") + r.project, "ok"); }
   else toast(r.error || t("Couldn't open that folder", "Folder itu tidak bisa dibuka"), "err");
 }
+// The desktop app (desktop/preload.js): the system's own folder dialog, and folders that come from its menu or its icon
+async function chooseFolder() { const path = await DESKTOP.pickFolder(); if (path) openProject(path); }
+if (DESKTOP) DESKTOP.onOpenFolder(openProject);
 $("palinput").addEventListener("input", palInput);
 $("palinput").addEventListener("keydown", (e) => {
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -19994,9 +20054,10 @@ function restarting(version) {
     if (Date.now() - since > 40000 && !box.dataset.late) {
       box.dataset.late = "1"; spin.remove();
       h.textContent = t("The new version hasn't answered yet", "Versi baru belum menjawab");
-      hint.textContent = t("Look at the terminal window where claude-code-mini runs: it says what is wrong, or prints a new address. This page keeps trying. To go back to the version you had: ",
+      if (DESKTOP) hint.textContent = t("This page keeps trying. If it stays like this, close the app and open it again.", "Halaman ini terus mencoba. Kalau tetap begini, tutup aplikasinya lalu buka lagi.");
+      else hint.textContent = t("Look at the terminal window where claude-code-mini runs: it says what is wrong, or prints a new address. This page keeps trying. To go back to the version you had: ",
         "Lihat jendela terminal tempat claude-code-mini jalan: di sana tertulis masalahnya, atau alamat yang baru. Halaman ini terus mencoba. Untuk kembali ke versi tadi: ");
-      hint.appendChild(mk("code", null, "claude-code-mini --rollback"));
+      if (!DESKTOP) hint.appendChild(mk("code", null, "claude-code-mini --rollback"));
     }
     upd.timer = setTimeout(look, box.dataset.late ? 3000 : 700);
   };
@@ -21808,6 +21869,39 @@ def gui_bind(args: argparse.Namespace) -> tuple[str, set[str], bool, list[str]]:
     return host, extra, False, [host]
 
 
+def process_runs(pid: int) -> bool:
+    if WINDOWS:
+        import ctypes
+        from ctypes import wintypes
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.OpenProcess.restype, k32.OpenProcess.argtypes = wintypes.HANDLE, [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        k32.WaitForSingleObject.argtypes, k32.CloseHandle.argtypes = [wintypes.HANDLE, wintypes.DWORD], [wintypes.HANDLE]
+        handle = k32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+        if not handle:
+            return ctypes.get_last_error() == 5  # access denied: it is there
+        try:
+            return k32.WaitForSingleObject(handle, 0) == 0x102  # WAIT_TIMEOUT: not ended
+        finally:
+            k32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+async def quit_with_window(app: GuiApp, pid: int) -> None:
+    """The desktop app (desktop/) runs this in the background. When its window is gone without saying so (it crashed, or was ended
+    in the task manager), nobody could stop Claude any more: close, as with Quit."""
+    while process_runs(pid):
+        await asyncio.sleep(2)
+    LOG.info("jendela aplikasi (pid %s) sudah tidak ada: GUI ditutup", pid)
+    app.quit()
+
+
 def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continue_last: bool, again: dict[str, Any] | None = None) -> WebUI:
     """Mode --gui: server web lokal + percakapan Claude (bisa beberapa sekaligus) di event loop yang sama, sampai
     /exit atau Ctrl+C di terminal. again: this process takes over from the version before an update (take_handoff)."""
@@ -21898,6 +21992,8 @@ def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continu
             await asyncio.to_thread(clean_uploads)
 
             helpers = [asyncio.ensure_future(app.update.watch()), asyncio.ensure_future(app.budget_guard())]
+            if os.environ.get("CCMINI_WINDOW_PID", "").isdigit():
+                helpers.append(asyncio.ensure_future(quit_with_window(app, int(os.environ["CCMINI_WINDOW_PID"]))))
             await app.done.wait()
             for h in helpers:
                 h.cancel()

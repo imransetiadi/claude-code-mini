@@ -1,5 +1,6 @@
 const TOKEN = __CCM_TOKEN__;
 const $ = (id) => document.getElementById(id);
+const DESKTOP = window.ccmDesktop || null;  // in the desktop app's own window (desktop/preload.js), not in a browser
 const chat = $("chat"), main = $("main"), input = $("input"), sugg = $("sugg");
 const st = { busy: false, asking: false, tasks: [], modes: {}, cycle: [], models: {}, efforts: {}, name: "", mode: "", model: "", effort: "", slot: "", slots: [] };
 const tools = new Map(), asks = new Map(), sent = [];

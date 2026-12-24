@@ -15,6 +15,13 @@ MAC_APP = Path.home() / "Applications" / f"{APP_NAME}.app"
 LINUX_APPS = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "applications"
 LINUX_DESKTOP = LINUX_APPS / "claude-code-mini.desktop"
 APP_ICON_DIR = DATA_DIR / "icons"
+WINDOW_FILE = DATA_DIR / "window.json"  # written by the desktop app (desktop/main.js): where it is
+
+
+def window_app() -> Path | None:
+    """The desktop app with its own window, when that is installed. It has its own icon, so --setup makes none."""
+    app = read_settings(WINDOW_FILE)[0].get("app")
+    return Path(app) if isinstance(app, str) and app and Path(app).exists() else None
 
 
 def _icon_bytes(size: int) -> bytes:
@@ -280,7 +287,7 @@ def install_windows_app(launcher: Path = LAUNCHER) -> list[Path]:
 
 def install_desktop_app() -> list[Path] | None:
     """Pasang ikon aplikasi untuk OS ini. None = dilewati (CCMINI_NO_APP=1 atau Linux tanpa desktop)."""
-    if os.environ.get("CCMINI_NO_APP") == "1":
+    if os.environ.get("CCMINI_NO_APP") == "1" or window_app():
         return None
     if WINDOWS:
         return install_windows_app()
@@ -293,6 +300,9 @@ def install_desktop_app() -> list[Path] | None:
 
 def desktop_app_paths() -> list[Path]:
     """Ikon aplikasi yang sudah terpasang."""
+    window = window_app()
+    if window:
+        return [window]
     if WINDOWS:
         menu = win_start_menu()
         return [p for p in (menu / f"{APP_NAME}.lnk", menu / f"{APP_NAME} (GUI).lnk") if p.exists()]
@@ -304,6 +314,11 @@ def desktop_app_paths() -> list[Path]:
 def remove_desktop_app() -> None:
     """--remove-app: hapus ikon aplikasi (perintah claude-code-mini tetap ada)."""
     setup_windows_console()
+    window = window_app()
+    if window:
+        _say("!", T(f"The icon belongs to the desktop app ({window}). Uninstall that like any other program.",
+                    f"Ikon ini milik aplikasi desktop ({window}). Copot seperti program lain."), "yellow")
+        sys.exit(1)
     gone: list[Path] = []
     if WINDOWS:
         for lnk, _ in win_shortcuts():
