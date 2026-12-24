@@ -9,6 +9,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         self.live: Live | None = None  # spinner + baris progres tugas background di bawahnya
         self.spinning = False
         self.session_allow: set[str] = set()
+        self.refused: set[str] = set()  # tool_use_id of the steps you said no to: their "error" is no news
         self.extra_dirs: list[str] = []  # /add-dir: folder tambahan untuk Claude (ikut dipakai saat menyambung ulang)
         self.flag_settings: dict[str, Any] = {}  # pengaturan sesi yang dikirim lewat apply_flag_settings
         self.keys = KeyWatcher()
@@ -209,7 +210,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         t = Text()
         if self.waiting_bg:
             n = len(self.running_bg())
-            t.append(T(f"Waiting for {n} background task(s) to finish…", f"Menunggu {n} tugas background selesai…") if n
+            t.append(T(f"Waiting for {many(n, 'background task')} to finish…", f"Menunggu {n} tugas background selesai…") if n
                      else T("Waiting for Claude to respond…", "Menunggu Claude menanggapi…"), style="cyan")
         else:
             retry = self.retry_text()
@@ -292,44 +293,50 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         return rows
 
     def footer(self) -> Text:
-        mode = self.args.mode
-        t = Text("  ")
-        t.append(MODE_LABEL.get(mode, mode), style="bold red" if mode == "bypassPermissions" else "magenta")
+        """The line under the prompt. In a narrow terminal the parts that matter least go, whole, instead of cutting the end off."""
+        mode, parts = self.args.mode, []  # (text, style, when it goes: 1 first, 0 = stays)
+        parts.append(("  " + MODE_LABEL.get(mode, mode), "bold red" if mode == "bypassPermissions" else "magenta", 0))
         if mode in MODE_CYCLE:
-            t.append(" (shift+tab)", style="dim")
+            parts.append((" (shift+tab)", "dim", 2))
         vim = vim_insert_mode()
         if vim is not None:
-            t.append("  ·  " + ("-- INSERT --" if vim else "-- NORMAL --"), style="green" if vim else "bold yellow")
-        extra = [self.args.model.replace("claude-", "") + (f" · effort {self.args.effort}" if self.args.effort else "")]
+            parts.append(("  ·  " + ("-- INSERT --" if vim else "-- NORMAL --"), "green" if vim else "bold yellow", 0))
+        parts.append(("  ·  " + self.args.model.replace("claude-", ""), "dim", 5))
+        if self.args.effort:
+            parts.append((f" · effort {self.args.effort}", "dim", 4))
         if self.ctx_pct is not None:
-            extra.append(T(f"context {self.ctx_pct:.0f}%", f"konteks {self.ctx_pct:.0f}%"))
-        extra.append(f"${self.cost_total:.4f}")
-        t.append("  ·  " + " · ".join(extra), style="dim")
+            parts.append((T(f" · context {self.ctx_pct:.0f}%", f" · konteks {self.ctx_pct:.0f}%"), "dim", 0))
+        parts.append((f" · ${self.cost_total:.4f}", "dim", 0))
         g = self.goal
         if g:
             dur = fmt_dur(time.monotonic() - g.set_at)
-            t.append(T(f"  ·  🎯 goal · {dur} · {g.checks} check{'' if g.checks == 1 else 's'}", f"  ·  🎯 goal · {dur} · {g.checks} cek")
-                     + (" ⏸" if g.paused else ""), style="yellow" if g.paused else "cyan")
-            t.append(" (/goal)", style="dim")
+            parts.append((T(f"  ·  🎯 goal · {dur} · {many(g.checks, 'check')}", f"  ·  🎯 goal · {dur} · {g.checks} cek")
+                          + (" ⏸" if g.paused else ""), "yellow" if g.paused else "cyan", 0))
+            parts.append((" (/goal)", "dim", 3))
         runs = [r for r in PARALLEL_RUNS if r.proc.poll() is None]
         if runs:
-            t.append(T(f"  ·  ⧉ {len(runs)} parallel", f"  ·  ⧉ {len(runs)} paralel"), style="cyan")
-            t.append(" (/paralel)", style="dim")
+            parts.append((T(f"  ·  ⧉ {len(runs)} parallel", f"  ·  ⧉ {len(runs)} paralel"), "cyan", 0))
+            parts.append((" (/paralel)", "dim", 3))
         n = len(self.running_bg())
         if n:
-            t.append(f"  ·  ⧗ {n} background", style="yellow")
-            t.append(" (/tasks)", style="dim")
+            parts.append((f"  ·  ⧗ {n} background", "yellow", 0))
+            parts.append((" (/tasks)", "dim", 3))
         elif not g:
-            t.append(T(" · ? for help", " · ? untuk bantuan"), style="dim")
+            parts.append((T(" · ? for help", " · ? untuk bantuan"), "dim", 1))
         if self.ci_status:
-            t.append(f"  ·  CI {self.ci_status}", style="red" if ("gagal" in self.ci_status or "failed" in self.ci_status) else "cyan")
+            parts.append((f"  ·  CI {self.ci_status}", "red" if ("gagal" in self.ci_status or "failed" in self.ci_status) else "cyan", 0))
         if self.limit_at:
-            t.append(f"  ·  ⏸ {self.limit_label()}", style="yellow")
-            t.append(" (/limit)", style="dim")
+            parts.append((f"  ·  ⏸ {self.limit_label()}", "yellow", 0))
+            parts.append((" (/limit)", "dim", 3))
         badge = self.git_badge()
         if badge:
-            t.append(f"  ·  {badge}", style="green" if "±" not in badge else "yellow")
-        return t
+            parts.append((f"  ·  {badge}", "green" if "±" not in badge else "yellow", 0))
+        width = max(shutil.get_terminal_size().columns - 1, 20)
+        for step in range(1, 6):
+            if sum(cell_len(text) for text, _, _ in parts) <= width:
+                break
+            parts = [p for p in parts if p[2] != step]
+        return Text.assemble(*((text, style) for text, style, _ in parts))
 
     # ---------- git: lencana branch (⎇ main ±3 ↑1) ----------
     def git_root(self) -> Path | None:
@@ -974,6 +981,25 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
     def connected_note(self, markup: str) -> None:
         console.print(f"[dim]✓ {markup}[/]")
 
+    def turn_line(self, head: str, stats: list[str]) -> None:
+        """ "✓ Done  ·  3 steps · 8.2s · … · cost: $0.02 · session total: $0.11". In a terminal it stays one line where that is
+        possible: the session's total goes first (the toolbar shows it too), what doesn't fit then starts on a new line."""
+        if getattr(self, "gui", False) or not console.is_terminal:
+            if head:
+                console.print(head, end="", soft_wrap=True)
+            console.print(f"[dim]  ·  {' · '.join(stats)}[/]", soft_wrap=True)
+            return
+        used = Text.from_markup(head).cell_len + 5
+        if self.prompt.interactive and used + cell_len(" · ".join(stats)) > console.width:
+            stats = stats[:-1]
+        rows, room = [""], console.width - used
+        for part in stats:
+            more = (" · " if rows[-1] else "") + part
+            if rows[-1] and cell_len(rows[-1] + more) > room:
+                rows, room, more = [*rows, ""], console.width - 5, part
+            rows[-1] += more
+        console.print((head + "[dim]  ·  " if head else "[dim]  ·  ") + "\n     ".join(rows) + "[/]", soft_wrap=True)
+
     def on_result(self, msg: ResultMessage) -> None:
         self.spin_stop()
         self.session_id = msg.session_id or self.session_id
@@ -1015,10 +1041,11 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             T(f" · ↓ {fmt_tokens(usage['output_tokens'])} tokens", f" · ↓ {fmt_tokens(usage['output_tokens'])} token")
             if usage.get("output_tokens") else "")
         checks = T(f" · 🎯 {self.turn_checks} check{'' if self.turn_checks == 1 else 's'}", f" · 🎯 {self.turn_checks} cek") if self.turn_checks else ""
-        stats = T(f"{msg.num_turns} steps · {msg.duration_ms / 1000:.1f}s{tokens}{checks} · "
-                  f"cost: ${turn_cost:.4f} · session total: ${self.cost_total:.4f}",
-                  f"{msg.num_turns} langkah · {msg.duration_ms / 1000:.1f} detik{tokens}{checks} · "
-                  f"biaya: ${turn_cost:.4f} · total sesi: ${self.cost_total:.4f}")
+        stats = [T(many(msg.num_turns, "step"), f"{msg.num_turns} langkah"),
+                 T(f"{msg.duration_ms / 1000:.1f}s", f"{msg.duration_ms / 1000:.1f} detik"),
+                 *(x for x in (tokens + checks).split(" · ") if x),
+                 T(f"cost: ${turn_cost:.4f}", f"biaya: ${turn_cost:.4f}"),
+                 T(f"session total: ${self.cost_total:.4f}", f"total sesi: ${self.cost_total:.4f}")]
         # Jawaban perintah lokal Claude Code (/goal, /compact, ...): 0 langkah, tanpa panggilan API.
         local = msg.num_turns == 0 and msg.subtype == "success" and not msg.is_error and not self.interrupted
         if local:
@@ -1044,7 +1071,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
                 limited = self.note_limit(msg)
             else:
                 head = T("[green]✓ Auto-response done[/]", "[green]✓ Respons otomatis selesai[/]")
-            console.print(f"{head}[dim]  ·  {stats}[/]")
+            self.turn_line(head, stats)
             if failed:
                 self.show_next_step(msg, limited)
             if g:  # tidak bisa tanya Claude Code dari sini (jalur pembaca pesan) -> simpulkan dari alurnya
@@ -1066,36 +1093,37 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
             if not self.printed_text and msg.result and msg.result.strip():
                 self.show_text(msg.result)
             if turn_cost > 0 or msg.duration_ms >= 1000:  # mis. /compact: ada biaya/waktu -> tetap tampilkan
-                console.print(T("[green]✓ Done[/]", "[green]✓ Selesai[/]") + f"[dim]  ·  {stats}[/]")
+                self.turn_line(T("[green]✓ Done[/]", "[green]✓ Selesai[/]"), stats)
             return  # jawaban seketika (/goal status, dll): tanpa "✓ Selesai · 0 langkah"
         failed = limited = False
+        head = ""  # empty: that line is printed already
         if self.interrupted and self.perm_unanswerable:
-            console.print(T("[yellow]⏹ Turn stopped: a permission couldn't be asked (no terminal)[/]",
-                            "[yellow]⏹ Giliran dihentikan: ada izin yang tidak bisa ditanyakan (tanpa terminal)[/]"), end="")
+            head = T("[yellow]⏹ Turn stopped: a permission couldn't be asked (no terminal)[/]",
+                     "[yellow]⏹ Giliran dihentikan: ada izin yang tidak bisa ditanyakan (tanpa terminal)[/]")
         elif self.budget_stop:
             console.print(f"[red]✗ {T('Stopped:', 'Berhenti:')} {rich_escape(self.budget_stop)}[/]")
         elif self.interrupted and self.sent_pending:  # pesan susulan menunggu: Claude Code lanjut ke pesan itu
-            console.print(T("[yellow]⏹ Interrupted by user[/] [dim]· moving on to the follow-up message[/]",
-                            "[yellow]⏹ Dihentikan oleh user[/] [dim]· lanjut ke pesan susulan[/]"), end="")
+            head = T("[yellow]⏹ Interrupted by user[/] [dim]· moving on to the follow-up message[/]",
+                     "[yellow]⏹ Dihentikan oleh user[/] [dim]· lanjut ke pesan susulan[/]")
         elif self.interrupted:
-            console.print(T("[yellow]⏹ Interrupted by user[/] [dim]· type new instructions, or 'continue'[/]",
-                            "[yellow]⏹ Dihentikan oleh user[/] [dim]· ketik instruksi baru, atau 'lanjutkan'[/]"), end="")
+            head = T("[yellow]⏹ Interrupted by user[/] [dim]· type new instructions, or 'continue'[/]",
+                     "[yellow]⏹ Dihentikan oleh user[/] [dim]· ketik instruksi baru, atau 'lanjutkan'[/]")
         elif msg.subtype == "error_max_budget_usd":
             console.print(T(f"[red]✗ Stopped: budget limit ${self.args.budget} reached.[/]",
                             f"[red]✗ Berhenti: batas budget ${self.args.budget} tercapai.[/]"))
         elif msg.is_error or msg.subtype != "success":
             failed, limited = True, self.note_limit(msg)
-            console.print(T(f"[red]✗ Stopped ({'hit a usage limit' if limited else stop_word(msg)})[/]",
-                            f"[red]✗ Berhenti ({'kena limit' if limited else stop_word(msg)})[/]"), end="")
+            head = T(f"[red]✗ Stopped ({'hit a usage limit' if limited else stop_word(msg)})[/]",
+                     f"[red]✗ Berhenti ({'kena limit' if limited else stop_word(msg)})[/]")
         elif g and self.turn_capped:
-            console.print(T("[yellow]⏹ Turn force-ended — goal paused[/]", "[yellow]⏹ Giliran diakhiri paksa — goal dijeda[/]"), end="")
+            head = T("[yellow]⏹ Turn force-ended — goal paused[/]", "[yellow]⏹ Giliran diakhiri paksa — goal dijeda[/]")
         else:
             self.limit_streak = 0  # giliran berhasil: hitungan "lanjut otomatis tetap kena limit" mulai lagi
             # Perintah slash yang diteruskan ke Claude (mis. /compact) kadang cuma kirim hasil akhir.
             if not self.printed_text and msg.result and msg.result.strip():
                 self.show_text(msg.result)
-            console.print(T("[green]✓ Done[/]", "[green]✓ Selesai[/]"), end="")
-        console.print(f"[dim]  ·  {stats}[/]")
+            head = T("[green]✓ Done[/]", "[green]✓ Selesai[/]")
+        self.turn_line(head, stats)
         if failed:
             if msg.result and not (self.api_error and msg.result.strip() == self.api_error[1].strip()):
                 console.print(f"[red]{rich_escape(clip(msg.result, 500))}[/]")
@@ -1103,7 +1131,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         self.bell()
         n = len(self.running_bg())
         if n:
-            console.print(T(f"[yellow]⧗ {n} background task(s) still running[/] [dim]— live progress below the "
+            console.print(T(f"[yellow]⧗ {many(n, 'background task')} still running[/] [dim]— live progress below the "
                             "prompt, details: /tasks. Claude responds automatically when they finish",
                             f"[yellow]⧗ {n} tugas background masih berjalan[/] [dim]— progresnya tampil live di bawah "
                             "prompt, detail: /tasks. Claude otomatis menanggapi begitu selesai")

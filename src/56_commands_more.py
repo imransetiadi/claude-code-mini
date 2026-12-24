@@ -111,8 +111,14 @@ def check_memory_watch(ui: Any) -> None:
 
 @command("/language")
 async def cmd_language(client: Any, ui: UI, arg: str) -> Any:
-    """/language [en|id]: interface language for the terminal and the GUI, remembered for next time."""
+    """/language [en|id]: interface language, remembered for next time. The terminal and the GUI each have their own."""
+    if not arg:
+        picked = pick_value(ui, T("Language", "Bahasa"), [(k, name, "") for k, name in LANGS.items()], LANG)
+        if picked is None or picked == LANG:
+            return None
+        arg = picked
     code = lang_code(arg) if arg else None
+    gui = lang_key() == "language"
     if not arg:
         console.print(T(f"Language: [bold]{LANGS[LANG]}[/]. Switch with /language en or /language id",
                         f"Bahasa: [bold]{LANGS[LANG]}[/]. Ganti dengan /language en atau /language id"))
@@ -123,8 +129,8 @@ async def cmd_language(client: Any, ui: UI, arg: str) -> Any:
         return None
     set_lang(code)
     ui.language_changed()
-    console.print(T(f"[green]✓ Language: {LANGS[code]}[/] [dim](remembered for next time)[/]",
-                    f"[green]✓ Bahasa: {LANGS[code]}[/] [dim](diingat untuk berikutnya)[/]"))
+    console.print(T(f"[green]✓ Language: {LANGS[code]}[/] [dim](remembered for the {'GUI' if gui else 'terminal'})[/]",
+                    f"[green]✓ Bahasa: {LANGS[code]}[/] [dim](diingat untuk {'GUI' if gui else 'terminal'})[/]"))
     return None
 
 
@@ -159,7 +165,7 @@ async def cmd_memory(client: Any, ui: UI, arg: str) -> Any:
             shown = ui.rel(str(p)) if p.is_relative_to(ui.repo) else tilde(p)
             state = "" if f["loaded"] else T(" · [yellow]not loaded[/] [dim](enable with --user-settings)[/]",
                                              " · [yellow]tidak dimuat[/] [dim](aktifkan dengan --user-settings)[/]")
-            console.print(T(f"  [bold]{i:>2}.[/] {rich_escape(shown)}  [dim]{f['label']} · {n} lines[/]{state}",
+            console.print(T(f"  [bold]{i:>2}.[/] {rich_escape(shown)}  [dim]{f['label']} · {many(n, 'line')}[/]{state}",
                             f"  [bold]{i:>2}.[/] {rich_escape(shown)}  [dim]{f['label']} · {n} baris[/]{state}"))
     else:
         console.print(T("No memory files (CLAUDE.md) for this folder yet.",

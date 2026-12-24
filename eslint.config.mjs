@@ -35,7 +35,7 @@ export default [
   {
     files: ["desktop/*.js", "desktop/lib/*.js"],
     languageOptions: { ecmaVersion: 2023, sourceType: "commonjs", globals: readonly("require", "module", "process", "console", "__dirname", "location", "fetch", "URL",
-      "Buffer", "AbortSignal", "setTimeout", "clearTimeout", "setInterval", "clearInterval") },
+      "Buffer", "AbortController", "AbortSignal", "setTimeout", "clearTimeout", "setInterval", "clearInterval") },
     rules,
   },
   {

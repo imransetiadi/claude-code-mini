@@ -9,55 +9,39 @@ GUI_WIDTH = 100  # lebar (kolom) output rich yang dikirim ke browser
 
 @localized
 def _gui_shortcuts_text() -> None:
-    global GUI_SHORTCUTS_TEXT
-    GUI_SHORTCUTS_TEXT = T("""\
-[bold]In the GUI:[/]
-  [cyan]Enter[/] send · [cyan]Shift+Enter[/] new line · [cyan]Esc[/] stop Claude · [cyan]Shift+Tab[/] switch permission mode
-  [cyan]![/][dim]command[/], [cyan]@[/][dim]path[/], [cyan]#[/][dim] note[/], /command: same as in the terminal ([cyan]Tab[/] completes / and @)
-  While Claude works: plain messages are read after the current step; /commands, !commands, # notes are queued
-  (↑ in an empty box = last message) · permission prompts: click a button or press 1/2/3
-[bold]Copy:[/] copy buttons on code blocks, on Claude's answers and on command (Bash) cards · or type
-  [cyan]/copy[/] (last answer) / [cyan]/copy 2[/] (code block number 2)
-[bold]History:[/] conversations in this folder are listed in the left sidebar; click one to continue it ·
-  [cyan]+ New[/] = new conversation · search box above the list · ✎ rename · 🗑 delete (hover an item) ·
-  hide/show: the panel button at the top left, or [cyan]Ctrl+B[/] (⌘B on Mac)
-[bold]Attachments:[/] the 📎 button, drag files onto the page, or paste an image ([cyan]Ctrl+V[/]); Claude reads them with Read
-[bold]Notifications:[/] the 🔔 button at the bottom: a sound + notification when Claude finishes or asks for permission while this tab is in the background
-[bold]Claude asks:[/] click an option (keys 1-9), type your own answer under Other, or Let Claude decide
-[bold]Theme:[/] the moon/sun button in the top bar: seven themes, or follow the system · images in messages can be clicked to enlarge
-[bold]Effort:[/] the Effort setting in the bottom bar (or [cyan]/effort high[/]) · [cyan]/export[/] saves the conversation to a Markdown file
-[bold]Background tasks:[/] progress shows at the bottom · [cyan]/tasks[/] details & logs · [cyan]/stop 2[/] stop one
-[bold]Goal:[/] [cyan]/goal[/] [dim]condition[/] keeps working until it is met · [cyan]/goal[/] status · [cyan]/goal clear[/] cancel
-[bold]Changes (git):[/] the ⎇ branch button in the top bar or [cyan]Ctrl+Shift+G[/]: diff of the last turn / uncommitted / branch ·
-  click a line number to reference it in your message · Commit button (Claude writes the message) and Create PR · an "N files changed" card after each turn
-[bold]Parallel conversations:[/] [cyan]+ New[/] or clicking history while Claude is still working = a new conversation next to it; the
-  running one is not stopped · switch via the [cyan]Running[/] list in the sidebar (the number on the sidebar button) · ✕ = close
-[bold]Project actions:[/] the ▶ Actions button in the bottom bar (scripts from .codeboy.json / t3.json) or [cyan]/run[/]
-[bold]Long pastes:[/] text ≥ 32 KB becomes a .txt attachment automatically · [cyan]Ctrl+Shift+V[/] = paste inline
-""", """\
-[bold]Di GUI:[/]
-  [cyan]Enter[/] kirim · [cyan]Shift+Enter[/] baris baru · [cyan]Esc[/] hentikan Claude · [cyan]Shift+Tab[/] ganti mode izin
-  [cyan]![/][dim]command[/], [cyan]@[/][dim]path[/], [cyan]#[/][dim] catatan[/], /perintah: sama seperti di terminal ([cyan]Tab[/] melengkapi / dan @)
-  Saat Claude bekerja: pesan biasa dibaca Claude setelah langkah ini; /perintah, !command, # catatan antre
-  (↑ di kolom kosong = pesan terakhir) · pertanyaan izin: klik tombolnya atau tekan 1/2/3
-[bold]Salin:[/] tombol salin di pojok blok kode, di jawaban Claude dan di kartu command (Bash) · atau ketik
-  [cyan]/copy[/] (jawaban terakhir) / [cyan]/copy 2[/] (blok kode nomor 2)
-[bold]Riwayat:[/] daftar percakapan di folder ini ada di sidebar kiri; klik salah satunya untuk melanjutkan ·
-  [cyan]+ Baru[/] = percakapan baru · kotak cari di atas daftar · ✎ ganti nama · 🗑 hapus (arahkan kursor ke item) ·
-  sembunyikan/tampilkan: tombol panel di kiri atas, atau [cyan]Ctrl+B[/] (⌘B di Mac)
-[bold]Lampiran:[/] tombol 📎, seret file ke halaman, atau tempel gambar ([cyan]Ctrl+V[/]); Claude membacanya dengan Read
-[bold]Notifikasi:[/] tombol 🔔 di bawah: bunyi + notifikasi saat Claude selesai atau minta izin selagi tab ini tidak dilihat
-[bold]Claude bertanya:[/] klik pilihannya (tombol 1-9), ketik jawaban sendiri di Lainnya, atau Biarkan Claude memutuskan
-[bold]Tema:[/] tombol bulan/matahari di bar atas: tujuh tema, atau ikuti sistem · gambar di pesan bisa diklik untuk diperbesar
-[bold]Effort:[/] pilihan Effort di bar bawah (atau [cyan]/effort high[/]) · [cyan]/export[/] simpan percakapan ke file Markdown
-[bold]Tugas background:[/] progres tampil di bawah · [cyan]/tasks[/] detail & log · [cyan]/stop 2[/] hentikan
-[bold]Goal:[/] [cyan]/goal[/] [dim]kondisi[/] kerja terus sampai terpenuhi · [cyan]/goal[/] status · [cyan]/goal clear[/] batal
-[bold]Perubahan (git):[/] tombol ⎇ branch di bar atas atau [cyan]Ctrl+Shift+G[/]: diff giliran terakhir / belum masuk commit / branch ·
-  klik nomor baris untuk merujuknya di pesan · tombol Commit (pesan ditulis Claude) dan Buat PR · kartu "N file berubah" tiap giliran
-[bold]Percakapan paralel:[/] [cyan]+ Baru[/] atau klik riwayat saat Claude masih bekerja = percakapan baru di sebelahnya, yang
-  sedang jalan tidak dihentikan · pindah lewat daftar [cyan]Sedang berjalan[/] di sidebar (angka di tombol sidebar) · ✕ = tutup
-[bold]Aksi proyek:[/] tombol ▶ Aksi di bar bawah (script dari .codeboy.json / t3.json) atau [cyan]/run[/]
-[bold]Tempelan panjang:[/] teks ≥ 32 KB otomatis jadi lampiran .txt · [cyan]Ctrl+Shift+V[/] = tempel langsung
-""")
+    # The Help window of the page (/help): [(title, [(keys, what they do)])]. Keys apart with " · " are drawn as keys.
+    global GUI_HELP
+    GUI_HELP = [
+        (T("In the message box", "Di kotak pesan"), [
+            ("Enter", T("send", "kirim")),
+            ("Shift+Enter", T("new line", "baris baru")),
+            ("Esc", T("stop Claude", "hentikan Claude")),
+            ("Shift+Tab", T("next permission mode", "mode izin berikutnya")),
+            ("↑", T("your last message, in an empty box", "pesan terakhirmu, di kotak yang kosong")),
+            ("/", T("a command; Tab completes it", "perintah; Tab untuk melengkapi")),
+            ("@", T("a file or folder of the project", "file atau folder proyek")),
+            ("!", T("run a shell command yourself; its output goes into Claude's context",
+                    "jalankan command shell sendiri; outputnya masuk konteks Claude")),
+            ("#", T("save a note to the project's memory (CLAUDE.md)", "simpan catatan ke memori proyek (CLAUDE.md)")),
+            ("Ctrl+Shift+V", T("paste a long text into the box; otherwise 32 KB and more becomes a .txt attachment",
+                               "tempel teks panjang langsung ke kotak; tanpa ini, 32 KB ke atas menjadi lampiran .txt")),
+        ]),
+        (T("Anywhere", "Di mana saja"), [
+            ("Ctrl+K", T("every action, command, conversation, file and project", "semua aksi, perintah, percakapan, file, dan proyek")),
+            ("Ctrl+F", T("find words in this conversation", "cari kata di percakapan ini")),
+            ("Ctrl+B", T("show or hide the chat history", "tampilkan atau sembunyikan riwayat obrolan")),
+            ("Ctrl+Shift+G", T("show the changes in the files (git)", "lihat perubahan di file (git)")),
+            ("Alt+↑ · Alt+↓", T("your question above or below", "pertanyaanmu di atas atau di bawah")),
+            ("1 · 2 · 3", T("answer a permission or a question of Claude's", "jawab pertanyaan izin atau pertanyaan Claude")),
+        ]),
+        (T("While Claude works", "Saat Claude bekerja"), [
+            (T("A message", "Pesan"), T("is read as soon as the current step is done", "dibaca begitu langkah yang sedang jalan selesai")),
+            (T("/ ! #", "/ ! #"), T("wait until the turn ends", "menunggu giliran selesai")),
+            (T("+ New", "+ Baru"), T("a second conversation beside this one, which goes on; both are under Running in the history",
+                                     "percakapan kedua di samping yang ini, yang tetap jalan; keduanya ada di Sedang berjalan di riwayat")),
+            ("/goal", T("Claude goes on until a condition is met: /goal the tests pass, or stop after 20 turns",
+                        "Claude terus bekerja sampai kondisi terpenuhi: /goal tesnya lulus, atau berhenti setelah 20 giliran")),
+        ]),
+    ]
 
 

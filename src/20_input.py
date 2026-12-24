@@ -71,10 +71,11 @@ def arrow_menu_ok() -> bool:
     return True
 
 
-def choose_menu(lines: list[Any], prompt: str, multi: bool = False, default: int = 0) -> str:
+def choose_menu(lines: list[Any], prompt: str, multi: bool = False, default: int = 0, brief: bool = False) -> str:
     """Daftar pilihan bernomor yang bisa dipilih dengan ↑/↓ lalu Enter (Spasi = centang di pilihan ganda).
     Mengetik tetap bisa seperti dulu: angka ("2", "1,3") atau teks bebas, lalu Enter. Return string yang sama
     dengan yang dulu dikembalikan ask(raw=True): nomor pilihan, "1,3", teks ketikan, atau CANCEL.
+    brief: afterwards only the choice stays on the screen.
     Tanpa terminal yang mendukung (atau CCMINI_NO_ARROWS=1): baris pilihan dicetak lalu ask() biasa."""
     if not arrow_menu_ok():
         for line in lines:
@@ -95,27 +96,34 @@ def choose_menu(lines: list[Any], prompt: str, multi: bool = False, default: int
         # lebih banyak pilihan daripada baris layar: tampilkan jendela yang bergulir (menggambar ulang lewat "naik N
         # baris" hanya benar selama seluruh menu muat di layar)
         room = max(size.lines - 2, 3)
+        texts = [line.copy() if isinstance(line, Text) else Text.from_markup(str(line)) for line in lines]
+        gap = 2 + (4 if multi else 0)  # "❯ " and "[x] "
+        folded = [list(t.wrap(console, max(width - gap - 3, 20))) or [t] for t in texts]
+        whole = sum(len(f) for f in folded) <= room  # everything fits: long choices wrap, nothing is cut off
         show = n if n <= room else max(room - 2, 1)
         if 0 <= pick < n:
             top = min(max(top, pick - show + 1), pick)
         top = max(0, min(top, n - show))
         if show < n:
             rows.append(Text(T(f"  ↑ {top} more", f"  ↑ {top} lagi") if top else "", style="dim"))
-        for i, line in list(enumerate(lines))[top:top + show]:
-            t = line.copy() if isinstance(line, Text) else Text.from_markup(str(line))
+        for i, t in list(enumerate(texts))[top:top + show]:
             on = i == pick
             mark = ("[x] " if i in checked else "[ ] ") if multi else ""
             row = Text.assemble(("❯ " if on else "  ", "bold cyan"), (mark, "cyan" if i in checked else "dim"))
-            row.append_text(t)
-            if on:
-                row.stylize("bold cyan", 2 + len(mark))
-            row.truncate(width, overflow="ellipsis")
-            rows.append(row)
+            for k, part in enumerate(folded[i] if whole else [t]):
+                if k:
+                    row = Text(" " * (gap + 2))
+                row.append_text(part)
+                if on:
+                    row.stylize("bold cyan", gap)
+                row.truncate(width, overflow="ellipsis")
+                rows.append(row)
         if show < n:
             below = n - top - show
             rows.append(Text(T(f"  ↓ {below} more", f"  ↓ {below} lagi") if below else "", style="dim"))
         head = Text.from_markup(prompt)
-        head.append(typed, style="bold")
+        left = max(width - head.cell_len - 1, 10)  # a long answer: its end stays in view while you type
+        head.append(typed if cell_len(typed) <= left else "…" + typed[-(left - 1):], style="bold")
         if not typed:
             head.append(f"  ({hint})", style="dim")
         head.truncate(width, overflow="ellipsis")
@@ -129,13 +137,19 @@ def choose_menu(lines: list[Any], prompt: str, multi: bool = False, default: int
     def finish(shown: str) -> None:
         write_raw("\x1b[%dF" % drawn if drawn else "\r")
         write_raw("\x1b[J")  # hapus menu, cetak ringkasannya saja
+        if brief and not shown:
+            console.print(T("[dim]  Nothing changed[/]", "[dim]  Tidak ada yang diubah[/]"))
+            return
         for i, line in enumerate(lines):
             t = line.copy() if isinstance(line, Text) else Text.from_markup(str(line))
             chosen = (i in checked) if multi else (str(i + 1) == shown)
-            if n > 20 and not chosen:  # a long list that scrolled: only the choice stays on the screen
+            if (n > 20 or brief) and not chosen:  # a long list that scrolled: only the choice stays on the screen
                 continue
-            console.print(Text.assemble(("❯ " if chosen else "  ", "bold cyan")) + t, style="bold cyan" if chosen else "")
-        console.print(Text.from_markup(prompt) + Text(shown, style="bold"))
+            for k, part in enumerate(t.wrap(console, max(console.width - 5, 20)) or [t]):
+                mark = "    " if k else "❯ " if chosen else "  "
+                console.print(Text.assemble((mark, "bold cyan")) + part, style="bold cyan" if chosen else "")
+        if not brief:
+            console.print(Text.from_markup(prompt) + Text(shown, style="bold"))
 
     try:
         with _Keys() as keys:
@@ -415,8 +429,9 @@ class PromptInput:
                     pass  # another name of a command: runs as it is
                 elif len(starts) == 1:
                     buf.apply_completion(starts[0])  # "/cont" + Enter -> /context
-                elif typed not in self.commands:
-                    return  # "/c" cocok dengan /clear, /compact, /cost, …: pilih dulu dari menunya (Tab)
+                elif starts and typed not in self.commands:
+                    buf.go_to_completion(state.completions.index(starts[0]))  # "/c" is /clear, /compact, …: choose first
+                    return
             if ui.busy():  # Claude sedang bekerja: prompt tetap aktif, pesan dikirim / diantrekan dari sini
                 text = buf.text.strip()
                 if text:

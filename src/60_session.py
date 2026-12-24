@@ -128,7 +128,7 @@ async def session(ui: UI, resume_id: str | None, continue_last: bool = False) ->
                 if piped:  # `git diff | codeboy -p "review"`: isi pipe ikut dikirim di belakang prompt
                     cut = len(piped) > STDIN_MAX
                     piped = piped[:STDIN_MAX] + (T("\n…(truncated)…", "\n…(dipotong)…") if cut else "")
-                    console.print(T(f"[dim]  ⎿ Piped input attached ({len(piped.splitlines())} lines"
+                    console.print(T(f"[dim]  ⎿ Piped input attached ({many(len(piped.splitlines()), 'line')}"
                                     + (", truncated" if cut else "") + ")[/]",
                                     f"[dim]  ⎿ Input dari pipe dilampirkan ({len(piped.splitlines())} baris"
                                     + (", dipotong" if cut else "") + ")[/]"))

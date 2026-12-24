@@ -10,6 +10,43 @@ To release: bump `VERSION` in `src/00_bootstrap.py`, add a section here, run `py
 **Run workflow** at [Actions > release](https://github.com/imransetiadi/claude-code-mini/actions/workflows/release.yml).
 It checks that everything is in place and publishes the release with this section as its notes.
 
+## [2.1.0] - 2026-12-25
+
+A check of everything in CodeBoy, in the terminal, the browser and the app with its own window, with what it found fixed.
+
+### Changed
+
+- **The terminal has its own language, English by default.** The terminal and the GUI used to share one choice. Now each remembers its
+  own: if you had chosen Bahasa Indonesia, the GUI stays that way and the terminal starts in English. `/language id` in the terminal
+  brings Indonesian back there.
+- **`/help` in the terminal is a table you can read**, also in a narrow window. `/help diff` explains one command, `/help keys` shows
+  only the keys, and a mistyped command gets a suggestion (`/skils`: did you mean `/skills`?).
+- **`/model`, `/effort`, `/mode` and `/language` without anything after them open a list to pick from** with the arrow keys.
+- Long choices in the terminal's questions wrap instead of being cut off, and the status bar drops whole items in a narrow window,
+  the least important first.
+- **Help in the GUI is a window with a search box**: every key and every command. Click a command to put it in the message box.
+- `/status` in the GUI is a table that fits on a phone.
+
+### Added
+
+- **Find in the conversation** (**⋯ > Find in this conversation**, and Ctrl+F in the app with its own window): marks every place and jumps
+  from one to the next. It works on phones too, and in conversations with hundreds of questions.
+- **The app with its own window has a right-click menu**: copy, cut and paste, copy a picture, open or copy a link. Its menus follow the
+  language you choose in the page.
+- When the page in that window crashes it is loaded again, and when it stops responding you are asked whether to wait. Claude goes on
+  working meanwhile.
+
+### Fixed
+
+- A step that you refused said the same as one that had failed. It now says "Not run".
+- After "yes, and don't ask again" the note says what is no longer asked and where that is saved.
+- Counts are written correctly in English ("1 file", not "1 files").
+- What a parallel task or the queue reported could land in the middle of the line you were typing.
+- `codeboy --version` answers about three times faster, and `codeboy --doctor` notices libraries that are installed but can't be loaded.
+  `codeboy --doctor | head` no longer ends with an error.
+- "Open on your phone" shows the command to start with, ready to copy.
+- The **Listen** button can be reached by voice control under the name it shows.
+
 ## [2.0.0] - 2026-12-24
 
 claude-code-mini is now called **CodeBoy**, and it can be an app with its own window.

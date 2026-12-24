@@ -7,6 +7,7 @@ function palEntry(label, sub, run, kw, stay) {
 function palRoot() {
   const E = palEntry, out = [];
   out.push(E(t("New conversation", "Percakapan baru"), "/clear", () => goConversation("/clear"), "new baru"));
+  out.push(E(t("Find in this conversation", "Cari di percakapan ini"), "Ctrl+F", openFind, "search find cari teks text"));
   out.push(E(t("Open a file…", "Buka file…"), t("view a project file", "lihat file proyek"), () => palMode("file"), "file viewer lihat", true));
   out.push(E(t("Switch project…", "Ganti proyek…"), t("a new conversation in another folder", "percakapan baru di folder lain"), () => palMode("project"), "project folder proyek", true));
   if (st.isGit) out.push(E(t("Work on an issue…", "Kerjakan issue…"), "/issue", () => palMode("issue"), "issue github gitlab", true));
@@ -16,6 +17,7 @@ function palRoot() {
   out.push(E(t("Open on your phone (QR code)", "Buka di ponsel (kode QR)"), "--host", openShare, "qr phone ponsel hp share"));
   out.push(E(t("Back up and restore", "Backup dan pulihkan"), "--backup", openBackup, "backup restore export import move computer pindah komputer cadangan pulihkan"));
   if (DESKTOP) out.push(E(t("This app", "Aplikasi ini"), t("API key, previous version, log", "API key, versi sebelumnya, log"), () => DESKTOP.about(), "about tentang api key rollback version log"));
+  out.push(E(t("Help", "Bantuan"), "/help", openHelp, "help bantuan keys shortcuts pintasan tombol commands perintah"));
   out.push(E(t("Check for updates", "Cek versi baru"), "--update", checkUpdate, "update version versi baru"));
   out.push(E(t("Show or hide chat history", "Tampilkan atau sembunyikan riwayat obrolan"), SIDE_KEY, () => setSide(!sideOpen(), true), "sidebar history riwayat"));
   if (st.busy) out.push(E(t("Stop Claude", "Hentikan Claude"), "Esc", () => post("stop"), "stop cancel batal"));

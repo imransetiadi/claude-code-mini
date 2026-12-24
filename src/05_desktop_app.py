@@ -476,4 +476,8 @@ def prepare_app_launch(args: Any) -> None:
 
 
 if __name__ == "__main__":
-    bootstrap()
+    try:
+        bootstrap()
+    except BrokenPipeError:  # codeboy --doctor | head
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())  # or Python complains once more when it exits
+        sys.exit(1)

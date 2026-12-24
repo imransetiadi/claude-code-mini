@@ -99,7 +99,8 @@ the fix as a diff, and runs the tests again.*
 | `/` | see the commands, the ones you use most first |
 | `@file`, `!command`, `# note` | attach a file, run a command yourself, save a note for Claude |
 | `/model sonnet` | switch to a cheaper model for lighter work; `/model` lists them all with their prices |
-| `/language id` | switch the interface to Bahasa Indonesia |
+| `/help diff` | explain one command; `/help` lists them all |
+| `/language id` | switch to Bahasa Indonesia; the terminal and the GUI each remember their own language |
 | Ctrl+D | quit; `codeboy -c` continues where you left off |
 
 Claude reads the project folder freely, edits files in it without asking (you see every change, and `/rewind` undoes

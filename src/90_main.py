@@ -351,6 +351,8 @@ def _run(args: argparse.Namespace, p: argparse.ArgumentParser, ui_ref: list[Any]
                 border_style="cyan",
             )
         )
+        if note := terminal_language_note():
+            console.print(f"[dim]{note}[/]")
     if args.mode == "bypassPermissions":
         console.print(T("[bold red]⚠ YOLO mode: Claude can run any command without asking.[/]",
                         "[bold red]⚠ Mode YOLO: Claude bisa menjalankan command apa pun tanpa bertanya.[/]"))

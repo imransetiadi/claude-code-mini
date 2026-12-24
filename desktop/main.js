@@ -1,7 +1,7 @@
 "use strict";
 // The window of CodeBoy. It sets the app up at the first start (lib/setup.js), asks for the API key and a folder, runs
 // the installed CodeBoy in the background (lib/backend.js) and shows its page.
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, screen, session, shell } = require("electron");
+const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, screen, session, shell } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
@@ -53,9 +53,11 @@ function readBundle() {
   return { app: { file, ...info }, python: { ...python, archive: path.join(RESOURCES, "python.tar.gz") }, window: Number(window.window) || 0 };
 }
 
+// The page's language. Nothing saved: English, as in the page itself, except on a computer where CodeBoy is new: there it is
+// the computer's language, which rememberLanguage() then saves for the page.
 function chooseLanguage() {
   const saved = String(readJson(path.join(p.config, "config.json")).language || env.CCMINI_LANG || "").toLowerCase();
-  setLang(saved ? (/^(id|in|indonesian?|bahasa)$/.test(saved) ? "id" : "en") : /^(id|in)\b/i.test(app.getLocale()) ? "id" : "en");
+  setLang(saved ? (/^(id|in|indonesian?|bahasa)$/.test(saved) ? "id" : "en") : !fs.existsSync(p.app) && /^(id|in)\b/i.test(app.getLocale()) ? "id" : "en");
 }
 
 // The language that was found is also the page's, until the user chooses one there
@@ -175,6 +177,7 @@ function createWindow() {
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#02040C" : "#FFFFFF", icon: path.join(RESOURCES, "icon.png"), webPreferences: prefs(),
   });
   guard(win);
+  rightClick(win); watchPage(win.webContents);
   if (maximized) win.maximize();
   win.once("ready-to-show", () => win.show());
   win.on("close", (e) => {
@@ -183,6 +186,49 @@ function createWindow() {
     if (!quitting) { e.preventDefault(); quit(); }
   });
   win.on("closed", () => { win = null; });
+}
+
+// The page's process can crash or hang (a broken graphics driver, too little memory). CodeBoy itself goes on in the
+// background, so the page is loaded again; when that doesn't help, the start page says so instead of a white window.
+let crashes = [];
+function watchPage(page) {
+  page.on("render-process-gone", async (e, why) => {
+    if (quitting || why.reason === "clean-exit") return;
+    crashes = [...crashes.filter((at) => Date.now() - at < 60000), Date.now()];
+    if (crashes.length < 4) { page.reload(); return; }
+    crashes = [];
+    await problem(t("The page keeps crashing", "Halamannya terus berhenti"), t("Your conversations are saved. Closing other programs or restarting the computer often helps.", "Percakapanmu tersimpan. Menutup program lain atau memulai ulang komputer sering membantu."), [`${why.reason} (${why.exitCode})`], {});
+  });
+  let shown = null;
+  page.on("unresponsive", async () => {
+    if (quitting || shown) return;
+    shown = new AbortController();
+    const r = await dialog.showMessageBox(win, { type: "warning", buttons: [t("Wait", "Tunggu"), t("Load again", "Muat ulang")], defaultId: 0, cancelId: 0, noLink: true, title: NAME, signal: shown.signal,
+      message: t("The page isn't responding", "Halamannya tidak merespons"), detail: t("Claude goes on working in the background. Loading the page again doesn't stop it.", "Claude tetap bekerja di latar. Memuat ulang halaman tidak menghentikannya.") });
+    const still = shown && !shown.signal.aborted;
+    shown = null;
+    if (r.response === 1 && still) page.forcefullyCrashRenderer();  // the handler above loads it again
+  });
+  page.on("responsive", () => { if (shown) shown.abort(); });
+}
+
+function rightClick(w) {  // Electron has no menu of its own for the right mouse button
+  const page = w.webContents;
+  page.on("context-menu", (e, on) => {
+    const can = on.editFlags, items = [], add = (label, more) => items.push({ label, ...more });
+    if (/^(https?|mailto):/i.test(on.linkURL) && !ours(on.linkURL)) {
+      add(t("Open link in the browser", "Buka tautan di browser"), { click: () => outside(on.linkURL) });
+      add(t("Copy link", "Salin tautan"), { click: () => clipboard.writeText(on.linkURL) });
+    }
+    if (on.mediaType === "image" && on.hasImageContents) add(t("Copy image", "Salin gambar"), { click: () => page.copyImageAt(on.x, on.y) });
+    if (items.length && (on.isEditable || on.selectionText.trim())) items.push({ type: "separator" });
+    if (on.isEditable) add(t("Cut", "Potong"), { role: "cut", enabled: can.canCut });
+    if (on.isEditable || on.selectionText.trim()) add(t("Copy", "Salin"), { role: "copy", enabled: can.canCopy });
+    if (on.isEditable) add(t("Paste", "Tempel"), { role: "paste", enabled: can.canPaste });
+    if (on.isEditable) add(t("Select all", "Pilih semua"), { role: "selectAll", enabled: can.canSelectAll });
+    if (!items.length) return;
+    Menu.buildFromTemplate(items).popup({ window: w, x: on.x, y: on.y });
+  });
 }
 
 let asking = false;
@@ -228,19 +274,23 @@ function openAbout() {
   about = new BrowserWindow({ width: 520, height: 600, parent: win, title: NAME, autoHideMenuBar: true, resizable: false, minimizable: false, maximizable: false,
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#02040C" : "#FFFFFF", webPreferences: prefs() });
   about.removeMenu();
-  guard(about);
+  guard(about); rightClick(about);
   about.loadURL(START_URL + "#app");
 }
 const aboutState = () => ({ view: "app", version: (appInfo(p.app) || {}).version || "?", window: bundle ? bundle.window : 0, electron: process.versions.electron, previous: previousVersion(p), folder: p.data, running: !!(backend && backend.url) });
 
 function menu() {
   const item = (label, click, accelerator) => ({ label, click, accelerator });
+  const roles = (list) => list.map(([role, label]) => (role ? { role, label } : { type: "separator" }));
+  const quiet = (role, accelerator) => ({ role, accelerator, visible: false, acceleratorWorksWhenHidden: true });  // one more key for the same
   const template = [
     ...(MAC ? [{ label: NAME, submenu: [item(t("This app…", "Aplikasi ini…"), openAbout), { type: "separator" }, { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, item(t("Quit", "Keluar"), quit, "Cmd+Q")] }] : []),
     { label: t("File", "File"), submenu: [item(t("Open folder…", "Buka folder…"), async () => openFolder(await pickFolder(win)), "CmdOrCtrl+O"),
       ...(MAC ? [] : [item(t("This app…", "Aplikasi ini…"), openAbout), { type: "separator" }, item(t("Quit", "Keluar"), quit, "Ctrl+Q")])] },
-    { label: t("Edit", "Edit"), submenu: ["undo", "redo", "cut", "copy", "paste", "selectAll"].map((role) => ({ role })) },
-    { label: t("View", "Tampilan"), submenu: ["reload", "resetZoom", "zoomIn", "zoomOut", "togglefullscreen"].map((role) => ({ role })) },
+    { label: t("Edit", "Edit"), submenu: [...roles([["undo", t("Undo", "Urungkan")], ["redo", t("Redo", "Ulangi")], [], ["cut", t("Cut", "Potong")], ["copy", t("Copy", "Salin")], ["paste", t("Paste", "Tempel")], ["selectAll", t("Select all", "Pilih semua")], []]),
+      item(t("Find in the conversation…", "Cari di percakapan…"), () => win && win.webContents.send("find"), "CmdOrCtrl+F")] },
+    { label: t("View", "Tampilan"), submenu: [...roles([["reload", t("Load again", "Muat ulang")], [], ["zoomIn", t("Larger", "Perbesar")], ["zoomOut", t("Smaller", "Perkecil")], ["resetZoom", t("Normal size", "Ukuran normal")], [], ["togglefullscreen", t("Full screen", "Layar penuh")]]),
+      quiet("zoomIn", "CmdOrCtrl+="), quiet("zoomIn", "CmdOrCtrl+numadd"), quiet("zoomOut", "CmdOrCtrl+numsub"), quiet("resetZoom", "CmdOrCtrl+num0")] },
     { label: t("Help", "Bantuan"), submenu: [item(t("Guide", "Panduan"), () => outside(LINKS.guide)), item(t("All versions", "Semua versi"), () => outside(LINKS.releases))] },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
@@ -343,6 +393,7 @@ handle("show-files", fromStart, () => { shell.openPath(p.data); });
 handle("about", fromPage, openAbout);
 handle("focus", fromPage, () => openFolder(""));
 handle("theme", fromPage, (e, name) => look(name, true));
+handle("language", fromPage, (e, code) => { if (code !== getLang()) { setLang(code); menu(); } });
 
 function runCommand(args) {
   return new Promise((done) => {

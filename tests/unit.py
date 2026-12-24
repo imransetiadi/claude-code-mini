@@ -130,8 +130,16 @@ check("jawaban lokal terlambat (otomatis): tanpa kepala respons otomatis", "Resp
 
 # 9) footer / status_text / status row
 ui.goal = ng.Goal(condition="z"); ui.goal.checks = 3; ui.goal.paused = True; ui.goal.pause_cause = "cap"
-f = ui.footer().plain
+def footer_at(columns):
+    old = os.environ.get("COLUMNS"); os.environ["COLUMNS"] = str(columns)
+    try: return ui.footer().plain
+    finally: os.environ.pop("COLUMNS") if old is None else os.environ.__setitem__("COLUMNS", old)
+f = footer_at(200)
 check("footer chip", "🎯 goal" in f and "3 cek ⏸" in f and "(/goal)" in f, f)
+f = [footer_at(n) for n in (200, 80, 60)]
+check("footer in a narrow terminal: hints and the model go first, whole; mode, cost and goal stay and nothing is cut off",
+      all(len(x) < n for x, n in zip(f, (200, 80, 60), strict=True)) and all("auto-terima edit" in x and "$0.0100" in x and "3 cek ⏸" in x for x in f)
+      and "(shift+tab)" in f[0] and "(shift+tab)" not in f[1] and "haiku-5-5" in f[1] and "haiku-5-5" not in f[2], repr(f))
 ui.goal_note = ""; st = ui.status_text().plain
 check("spinner bit", "🎯 goal · 3 cek" in st, st)
 ui.goal_note = "🎯 pemeriksa menilai goal…"; st = ui.status_text().plain
@@ -1028,6 +1036,27 @@ check("M2 alias menunjuk ke perintah yang ada", all(t in ng.COMMANDS for t in ng
 ui = mkui()
 out = capture(lambda: run(ng.handle_command("/help", None, ui)))
 check("M3 /help menampilkan alias", "(juga /quit)" in out and "(juga /parallel)" in out, out[:400])
+def printed(what, width):
+    import io
+    old = ng.console; ng.console = Console(file=io.StringIO(), force_terminal=False, width=width, highlight=False)
+    try: run(ng.handle_command(what, None, ui)); return ng.console.file.getvalue().splitlines()
+    finally: ng.console = old
+rows = printed("/help", 80)
+check("M3b /help at 80 columns: every command on its own line, and long explanations wrap below themselves", max(map(len, rows)) <= 80
+      and all(any(r.startswith(f"  {c} ") for r in rows) for c in ng.LOCAL_COMMANDS) and not [r for r in rows if r.startswith("   ") and not r.startswith(" " * 16)], "\n".join(rows))
+check("M3c /help <command> shows how to write it, /help keys all shortcuts, and a typing mistake gets a suggestion",
+      any("/diff turn = " in r for r in printed("/help diff", 80)) and any("/new" in r for r in printed("/help new", 80)) and any("Shift+Tab" in r for r in printed("/help keys", 80))
+      and any("/model?" in r for r in printed("/modle", 80)) and any("/diff" in r for r in printed("/help dif", 80)) and "Maksudmu" not in "".join(printed("/tidakada", 80)))
+class _Terminal(__import__("io").StringIO):
+    def isatty(self): return True
+def turn_end(width, stats):
+    old = ng.console; ng.console = Console(file=_Terminal(), force_terminal=True, color_system=None, width=width, highlight=False)
+    try: ui.turn_line("✓ Selesai", stats); return ng.console.file.getvalue().rstrip("\n").split("\n")
+    finally: ng.console = old
+_stats = ["3 langkah", "1m 20s", "↑ 120.4k", "↓ 3.6k token", "biaya: $0.2160", "total sesi: $1.2345"]
+rows = {n: turn_end(n, list(_stats)) for n in (120, 80, 50)}
+check("M3d the line at the end of a turn never breaks inside a word", len(rows[120]) == 1 and all(len(r) <= n for n, rs in rows.items() for r in rs)
+      and all(" ".join(rs).count(x) == 1 for rs in rows.values() for x in _stats[:5]), repr(rows))
 ui.tasks = {}
 res = run(ng.handle_command("/quit", None, ui))
 check("M4 alias /quit = /exit", res == "exit", repr(res))
@@ -1274,7 +1303,7 @@ ng.CONFIG_FILE = cfgdir / "config.json"
 try:
     os.environ.pop("CCMINI_LANG", None); sys.argv = ["codeboy"]
     check("L1 tanpa pengaturan apa pun bahasanya Inggris", ng.detect_lang() == "en", ng.detect_lang())
-    ng.CONFIG_FILE.write_text('{"language": "id", "other": 1}', encoding="utf-8")
+    ng.CONFIG_FILE.write_text('{"language": "en", "terminal_language": "id", "other": 1}', encoding="utf-8")
     a = ng.detect_lang()
     os.environ["CCMINI_LANG"] = "english"; b = ng.detect_lang()
     sys.argv = ["codeboy", "--lang", "indonesia"]; c = ng.detect_lang()
@@ -1286,7 +1315,7 @@ try:
     en_mode, en_cmd, en_t = ng.MODE_LABEL.get("plan"), dict(ng.LOCAL_COMMANDS).get("/language"), ng.T("Done", "Selesai")
     cfg = json.loads(ng.CONFIG_FILE.read_text(encoding="utf-8"))
     check("L3 set_lang('en'): teks modul ikut Inggris, disimpan ke config.json tanpa menghapus isian lain",
-          en_t == "Done" and en_mode and "rencana" not in en_mode.lower() and cfg == {"language": "en", "other": 1},
+          en_t == "Done" and en_mode and "rencana" not in en_mode.lower() and cfg == {"language": "en", "terminal_language": "en", "other": 1},
           repr((en_mode, en_cmd, cfg)))
     ui = mkui(); changed = []
     ui.language_changed = lambda: changed.append(ng.LANG)
@@ -1295,8 +1324,15 @@ try:
     out3 = capture(lambda: run(ng.cmd_language(None, ui, "")))
     check("L4 /language id: ganti ke Indonesia, UI diberi tahu, bahasa tak dikenal ditolak, tanpa argumen = status",
           ng.LANG == "id" and changed == ["id"] and "Bahasa Indonesia" in out and "tidak dikenal" in out2
-          and "Bahasa:" in out3 and json.loads(ng.CONFIG_FILE.read_text(encoding="utf-8"))["language"] == "id",
+          and "Bahasa:" in out3 and json.loads(ng.CONFIG_FILE.read_text(encoding="utf-8"))["terminal_language"] == "id",
           repr((out, out2, out3)))
+    os.environ.pop("CCMINI_LANG", None)
+    ng.CONFIG_FILE.write_text('{"language": "id"}', encoding="utf-8")  # chosen in the GUI, or by the desktop app on an Indonesian computer
+    ng.set_lang(ng.detect_lang(), save=False); first = (ng.LANG, ng.terminal_language_note(), ng.terminal_language_note())
+    sys.argv = ["codeboy", "--gui"]; gui = ng.detect_lang(); ng.set_lang("en"); there = ng.read_config(); ng.set_lang("id"); sys.argv = ["codeboy"]
+    check("L4b the terminal is English also when the GUI is Indonesian, and says so once; each of the two keeps its own choice",
+          first[0] == "en" and "/language id" in first[1] and first[2] == "" and gui == "id" and there == {"language": "en", "terminal_language": "en"}
+          and ng.read_config() == {"language": "id", "terminal_language": "en"} and ng.detect_lang() == "en", repr((first, gui, there, ng.read_config())))
     check("L5 /bahasa dan /lang adalah alias /language", ng.COMMAND_ALIASES.get("/bahasa") == "/language"
           and ng.COMMAND_ALIASES.get("/lang") == "/language" and "/language" in dict(ng.LOCAL_COMMANDS))
     ng.set_lang("en", save=False)
@@ -2179,13 +2215,13 @@ class _FakeKeys:  # tombol yang "ditekan" di menu panah
     def __enter__(self): return self
     def __exit__(self, *a): return False
     def read(self): return self.keys.pop(0)
-def _menu(keys, n=40, lines=12):
+def _menu(keys, n=40, lines=12, items=None, **kw):
     raw, keep = [], (ng._Keys, ng.write_raw, ng.arrow_menu_ok, ng.shutil.get_terminal_size)
     ng._Keys, ng.write_raw, ng.arrow_menu_ok = (lambda: _FakeKeys(keys)), raw.append, (lambda: True)
     ng.shutil.get_terminal_size = lambda *a: os.terminal_size((60, lines))
     try:
         ans = []
-        capture(lambda: ans.append(ng.choose_menu([f"pilihan {i}" for i in range(1, n + 1)], "Pilih › ")))
+        capture(lambda: ans.append(ng.choose_menu(items or [f"pilihan {i}" for i in range(1, n + 1)], "Pilih › ", **kw)))
     finally:
         ng._Keys, ng.write_raw, ng.arrow_menu_ok, ng.shutil.get_terminal_size = keep
     return ans[0], [re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", r) for r in raw if "pilihan" in r]
@@ -2195,6 +2231,10 @@ check("A10 menu yang lebih panjang dari layar bergulir mengikuti pilihan dan tid
 _ans, _screens = _menu(["3", "5", "enter"])
 check("A11 angka yang diketik menyorot pilihannya; menu pendek tampil utuh",
       _ans == "35" and "❯ pilihan 35" in _screens[-1] and _menu(["enter"], n=3)[1][0].count("pilihan") == 3, repr(_screens[-1]))
+_long = "2 pilihan jangan tanya lagi untuk Bash(npm run build && npm test -- --runInBand --coverage), folder /home/orang/proyek/toko (disimpan)"
+_ans, _screens = _menu(["down", "enter"], items=["1 pilihan ya", _long, "3 pilihan tidak"])
+check("A11b a choice longer than the terminal is wide wraps, so that you see all of what you approve", _ans == "2" and all(
+      " ".join(s_.split()).count("--runInBand --coverage), folder /home/orang/proyek/toko (disimpan)") == 1 and "…" not in s_ and max(map(len, s_.split("\n"))) < 60 for s_ in _screens), repr(_screens))
 def _slow(*a, **k): raise _sp.TimeoutExpired(a[0], k.get("timeout"))
 _keep_run, ng.subprocess.run = ng.subprocess.run, _slow
 try: _ps = ng._powershell("x")
@@ -2213,9 +2253,17 @@ check("A15 komentar SQL yang dihapus (--- …) tampil sebagai baris yang dihapus
       [str(t.style) for t in ng.diff_lines(_sql)][1:5] == ["dim", "dim", "cyan", "red"])
 _su = mkui(); _su.args.model = "claude-opus-5-6"
 _rows = [r for r in capture(lambda: run(ng.handle_command("/status", FakeClient(), _su))).splitlines() if r.strip()]
-_su.gui = True
-_grows = [r for r in capture(lambda: run(ng.handle_command("/status", FakeClient(), _su))).splitlines() if r.strip()]
-check("A16 /status: nama model yang bisa dibaca; di GUI tanpa ikon", any("Opus 5.6 (claude-opus-5-6)" in r for r in _rows)
+class _Hub:
+    def __init__(self): self.sent = []
+    def emit(self, kind, data=None): self.sent.append((kind, data))
+_su.gui, _su.hub = True, _Hub()
+_out = capture(lambda: [run(ng.handle_command(c, FakeClient(), _su)) for c in ("/status", "/help", "/help diff")])
+_grows = [f"{label} {html}" for label, html in _su.hub.sent[0][1]["rows"]]
+_help = ng.help_data(_su)
+check("A16b /help in the GUI opens a window with every command and key once; /help diff answers in the conversation",
+      [k for k, _ in _su.hub.sent] == ["facts", "open_help"] and "/diff turn" in _out and json.dumps(_help) and _help["keys"][0]["rows"][0] == ["Enter", "kirim"]
+      and sorted(c["name"] for g in _help["commands"] for c in g["rows"] if c["name"] in ng.LOCAL_COMMANDS) == sorted(ng.LOCAL_COMMANDS), repr(_su.hub.sent)[:600])
+check("A16 /status: nama model yang bisa dibaca; di GUI tanpa ikon", any("Opus 5.6 (claude-opus-5-6)" in r for r in _rows) and any("Opus 5.6" in r and "(claude-opus-5-6)" in r for r in _grows)
       and any("🤖" in r for r in _rows) and not any("🤖" in r for r in _grows) and len(_rows) == len(_grows), repr(_rows))
 _ev = []
 _wc = ng.WebConsole(lambda kind, data: _ev.append(data["html"]))
@@ -2790,7 +2838,7 @@ check("VE7 Ctrl+C in the middle: the same, exit 130", _c[0] == 130 and "Dibatalk
 _venv("venv-9"); (_ud / "venv-8.gone1").mkdir(); ng.UNFINISHED.write_text('{"version": "2.2.0"}')
 _say1 = ng.interrupted_update()
 for _ in range(100):
-    if not (_ud / "venv-9").exists() and not (_ud / "venv-8.gone1").exists(): break
+    if not (_ud / "venv-9").exists() and not list(_ud.glob("*.gone*")): break  # renamed first, then deleted
     time.sleep(0.05)
 _say2 = ng.interrupted_update()
 check("VE8 an update that was killed: said once at the next start, and what it left is deleted, but not what is in use or kept",

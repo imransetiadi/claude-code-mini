@@ -46,7 +46,7 @@ lihat bagian 2.3 dan 3.5.
   ternyata mesin Claude memakai sumber login lain (mis. langganan Claude Pro/Max), CodeBoy langsung
   berhenti supaya tagihan tidak nyasar ke kuota langganan.
 - **Tampilan dua bahasa.** Bawaannya bahasa Inggris; ganti ke bahasa Indonesia dengan `/language id`
-  (sekali saja, diingat untuk berikutnya). Lihat [bagian 3.6](#36-memilih-bahasa-tampilan).
+  (sekali saja, diingat untuk terminal dan GUI masing-masing). Lihat [bagian 3.6](#36-memilih-bahasa-tampilan).
 - **Satu file Python.** Library-nya dipasang ke virtualenv sendiri, tanpa sudo dan tanpa pip global.
 
 > **Dulu namanya claude-code-mini?** Betul, sampai versi 1.9.0. Update membawa nama barunya dan tidak mengubah yang lain:
@@ -325,15 +325,20 @@ bahasa Indonesia; tutorial ini memakai tampilan bahasa Indonesia. Cara memilihny
 
 | Cara | Contoh | Berlaku |
 |---|---|---|
-| Di dalam sesi | `/language id` atau `/bahasa id` (kembali: `/language en`) | langsung, dan diingat untuk berikutnya |
-| GUI | menu **Language / Bahasa** di panel pengaturan bawah (tombol model dan mode) | semua tab percakapan sekaligus, diingat |
+| Di dalam sesi | `/language id` atau `/bahasa id` (kembali: `/language en`) | langsung, dan diingat untuk tempat kamu mengetiknya: terminal atau GUI |
+| GUI | menu **Language / Bahasa** di panel pengaturan bawah (tombol model dan mode) | semua tab percakapan sekaligus, diingat untuk GUI |
 | Opsi baris perintah | `codeboy --lang id` | hanya untuk jalan itu |
 | Environment variable | `export CCMINI_LANG=id` | selama variabel itu ada |
-| Installer | `CCMINI_LANG=id` di depan perintah installer (bagian 3.0) | pesan installer + disimpan sebagai pilihan |
+| Installer | `CCMINI_LANG=id` di depan perintah installer (bagian 3.0) | pesan installer + disimpan sebagai pilihan untuk terminal dan GUI |
 
-`/language` tanpa argumen menampilkan bahasa sekarang. Nama yang diterima: `en`, `english`, `inggris`, `id`,
-`indonesia`, `indonesian`, `bahasa`. Pilihan disimpan di `~/.config/claude-code-mini/config.json`
-(`{"language": "id"}`; Windows: `%USERPROFILE%\.config\claude-code-mini\config.json`). Urutan yang menang:
+**Terminal dan GUI mengingat bahasanya masing-masing**, jadi terminal bisa tetap berbahasa Inggris sementara GUI berbahasa
+Indonesia. Sampai versi 2.0.0 keduanya memakai satu pilihan yang sama; setelah update, pilihan lamamu tetap berlaku di GUI, dan
+terminal mulai dalam bahasa Inggris sampai kamu mengetik `/language id` sekali di sana.
+
+`/language` tanpa argumen menampilkan kedua bahasa untuk dipilih. Nama yang diterima: `en`, `english`, `inggris`, `id`,
+`indonesia`, `indonesian`, `bahasa`. Pilihan disimpan di `~/.config/claude-code-mini/config.json`: `{"language": "id"}` untuk GUI,
+`{"terminal_language": "id"}` untuk terminal
+(Windows: `%USERPROFILE%\.config\claude-code-mini\config.json`). Urutan yang menang:
 `--lang`, lalu `CCMINI_LANG`, lalu `config.json`, lalu bahasa Inggris.
 
 Bahasa tampilan tidak mengubah bahasa Claude: Claude menjawab dalam bahasa yang kamu pakai saat mengetik.
@@ -390,6 +395,10 @@ Untuk memeriksa sendiri hasil unduhanmu, bandingkan SHA-256-nya dengan `SHA256SU
 **Pembukaan pertama** butuh beberapa menit: mesin Claude dan library lain (sekitar 160 MB) diunduh dari Python Package Index,
 karena mesin itu milik Anthropic dan lisensinya tidak mengizinkan orang lain membagikannya. Butuh sekitar 1 GB ruang disk. Setelah itu aplikasi meminta
 API key, yang langsung dicek ke Anthropic, dan folder proyek. Berikutnya proyek terakhirmu langsung terbuka.
+
+**Di jendelanya**, klik kanan bisa menyalin dan menempel, menyalin gambar, serta membuka atau menyalin link. Ctrl+F (⌘F di Mac)
+mencari kata di percakapan, dan Ctrl dengan + atau - memperbesar atau memperkecil semuanya. Kalau halamannya tidak merespons,
+aplikasi menawarkan memuatnya ulang; Claude tetap bekerja sementara itu.
 
 **Ini CodeBoy yang sama.** Aplikasinya juga memasang perintah `codeboy`, di tempat yang sama dengan installer.
 Sudah punya? Setelan, API key, dan percakapanmu langsung dipakai, dan ikon dari bagian 3.7 digantikan yang ini. Terminal dan
@@ -548,7 +557,13 @@ Isinya sama dengan versi terminal, hanya tampilannya berbeda:
 - **Bawah.** Satu tombol ringkasan model & mode izin (mis. `Sonnet 5.6 · auto-terima edit`); klik untuk mengganti
   mode izin, model, dan effort (bagian 10). Di sebelahnya pemakaian konteks, biaya, goal, dan tugas background.
 - **Atas.** Tombol sidebar (tampilkan/sembunyikan riwayat), folder proyek, branch git (`main · 3 berubah`), tombol
-  tema, dan menu **⋯** berisi **Percakapan baru** (`/clear`), **Rewind**, **Bantuan**, dan **Keluar**.
+  tema, dan menu **⋯** berisi **Percakapan baru** (`/clear`), **Rewind**, **Cari di percakapan ini**, **Bantuan**, dan
+  **Keluar**.
+- **Cari di percakapan ini.** **⋯ > Cari di percakapan ini** menandai semua tempat yang memuat kata-katamu dan melompat dari satu
+  ke berikutnya dengan Enter (Shift+Enter untuk mundur). Di aplikasi dengan jendela sendiri, Ctrl+F juga membukanya; di
+  browser, Ctrl+F adalah pencarian milik browser.
+- **Bantuan.** **⋯ > Bantuan** atau `/help` membuka jendela berisi semua tombol dan perintah, dengan kotak cari. Klik sebuah
+  perintah untuk memasukkannya ke kotak pesan.
 - **`!command`.** Command yang dijalankan dengan `!` terlihat sedang berjalan di atas kolom pesan dan bisa
   dihentikan dengan **■ Stop** atau Esc.
 
@@ -719,7 +734,7 @@ Kalau permintaan datang dari sub-agent atau agent background, judul panelnya men
 Cara mengganti mode:
 
 - **Shift+Tab** di prompt: berputar `default → acceptEdits → plan → default`. Teks yang sedang diketik tidak hilang.
-- `/mode <nama>`, misalnya `/mode plan`. `/mode` tanpa nama menampilkan mode sekarang.
+- `/mode <nama>`, misalnya `/mode plan`. `/mode` tanpa nama menampilkan daftar mode untuk dipilih (↑/↓ lalu Enter).
 - Saat start: `--mode plan`, atau `--yolo` (sama dengan `--mode bypassPermissions`).
 
 Mode yang terakhir kamu pilih lewat Shift+Tab, `/mode`, atau GUI dipakai lagi saat start berikutnya, tetapi yang diingat
@@ -1142,11 +1157,11 @@ data](https://platform.claude.com/data-controls/retention) untuk satu workspace.
 memilih (Sonnet 5.5 memakai `high`): naikkan dengan `/effort high` untuk pekerjaan yang sulit.
 
 - Saat start: `codeboy --model sonnet` (atau ID lengkap model lain).
-- Di tengah sesi: `/model` menampilkan model sekarang beserta daftar model dan harganya, `/model haiku`
+- Di tengah sesi: `/model` menampilkan daftar model dan harganya untuk dipilih (↑/↓ lalu Enter), `/model haiku`
   menggantinya. Di GUI: pilihan **Model** di bar bawah, lengkap dengan harga per juta token.
 - `--effort low|medium|high|xhigh|max` mengatur seberapa keras Claude berpikir (`auto`: setelan model). Makin
   tinggi makin teliti, tapi lebih lambat dan lebih mahal.
-- Di tengah sesi: `/effort` menampilkan effort sekarang, `/effort high` menggantinya mulai permintaan berikutnya
+- Di tengah sesi: `/effort` menampilkan daftar tingkatnya untuk dipilih, `/effort high` menggantinya mulai permintaan berikutnya
   (tanpa restart), `/effort auto` kembali ke bawaan model. Di GUI: pilihan **Effort** di bar bawah.
 - Model dan effort yang kamu pilih lewat `/model`, `/effort`, atau menu GUI juga dipakai saat start berikutnya. `--model`
   dan `--effort` menang untuk run itu saja, sedangkan `-p` dan `--queue` selalu memakai bawaan.
@@ -2047,19 +2062,19 @@ usage: codeboy [-h] [--model MODEL]
 
 | Perintah | Fungsi |
 |---|---|
-| `/help` (atau `?`) | bantuan |
+| `/help [perintah\|keys]` (atau `?`) | semua perintah dan tombol; `/help diff` menjelaskan satu perintah, `/help keys` hanya tombolnya |
 | `/status` | info sesi: model, mode, folder, session ID, auth, versi Claude Code, background, goal, biaya |
 | `/cost` | total biaya sesi, plus hari ini / 7 hari / 30 hari |
 | `/context` | pemakaian context window |
-| `/model [alias atau ID]` | lihat daftar model + harga, atau ganti model |
-| `/effort [level]` | lihat atau ganti effort: low, medium, high, xhigh, max, auto (bagian 10) |
+| `/model [alias atau ID]` | pilih model dari daftar + harga, atau langsung ganti |
+| `/effort [level]` | pilih atau ganti effort: low, medium, high, xhigh, max, auto (bagian 10) |
 | `/export [file]` | simpan percakapan ke file Markdown, atau halaman web kalau namanya berakhiran `.html` (bagian 9 dan 22) |
-| `/mode [nama]` | lihat atau ganti mode izin |
+| `/mode [nama]` | pilih atau ganti mode izin |
 | `/allow` / `/allow reset` | lihat izin / hapus izin sesi |
 | `/permissions` / `/permissions hapus N` | aturan izin tersimpan, bernomor / cabut aturan nomor N (bagian 6.6) |
 | `/add-dir [folder]` | izinkan Claude bekerja di folder lain juga, sampai sesi ditutup (bagian 6.6) |
 | `/rename [judul]` | lihat atau ganti nama percakapan ini |
-| `/language [en\|id]` (alias `/bahasa`, `/lang`) | lihat atau ganti bahasa tampilan, diingat (bagian 3.6) |
+| `/language [en\|id]` (alias `/bahasa`, `/lang`) | pilih atau ganti bahasa tampilan; diingat untuk terminal dan GUI masing-masing (bagian 3.6) |
 | `/memory` / `/memory edit [N]` / `/memory add <catatan>` | file memori yang dibaca Claude / buka di editor / tambah catatan (bagian 7.3) |
 | `/statusline [command\|off]` | baris status buatanmu di bawah prompt (bagian 5.3) |
 | `/vim [on\|off]` | mode vim di kolom ketik (bagian 5.3) |
@@ -2130,7 +2145,7 @@ usage: codeboy [-h] [--model MODEL]
 | `~/.local/share/claude-code-mini/previous/` | versi sebelum update terakhir, untuk `--rollback` (bagian 17) |
 | `~/.local/share/claude-code-mini/usage.jsonl` | catatan biaya per giliran untuk `/cost` (waktu, biaya, token, model, folder) |
 | `~/.local/share/claude-code-mini/logs/` | log kejadian (tanpa isi pesan; API key disensor) untuk melacak masalah (bagian 18) |
-| `~/.config/claude-code-mini/config.json` | bahasa tampilan pilihanmu (bagian 3.6) |
+| `~/.config/claude-code-mini/config.json` | bahasa tampilan pilihanmu, untuk terminal dan GUI (bagian 3.6) |
 | `~/.config/claude-code-mini/prefs.json` | pilihan yang diingat: model, effort, mode, `/limit`, `/budget`, `/notify`, `/prompts`, `/guard`, `/statusline`, percakapan yang disematkan, … (hanya bisa dibaca akunmu) |
 | `~/.local/share/claude-code-mini/worktrees/` | worktree dari `--worktree` dan percakapan paralel (bagian 20) |
 | `<proyek>/.codeboy.json` | aksi, prompt, dan daftar penjaga milik proyek (bagian 15) |

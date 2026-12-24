@@ -33,7 +33,7 @@ class UIPermissionMixin:
             if s.type in ("addRules", "replaceRules") and s.rules and s.behavior in (None, "allow"):
                 rules += [r.tool_name + (f"({r.rule_content})" if r.rule_content else "") for r in s.rules]
             elif s.type == "setMode" and s.mode:
-                rules.append(f"mode {s.mode}")
+                rules.append(T("file edits", "edit file") if s.mode == "acceptEdits" else f"mode {s.mode}")
             elif s.type == "addDirectories" and s.directories:
                 rules.append("folder " + ", ".join(s.directories))
             else:
@@ -41,6 +41,12 @@ class UIPermissionMixin:
             if s.destination:
                 where.add(where_map.get(s.destination, s.destination))
         return ", ".join(rules), ", ".join(sorted(where))
+
+    @staticmethod
+    def kept_where(where: str) -> str:
+        """ "saved in .claude/settings.local.json", or how long an answer holds that isn't saved anywhere."""
+        here = T("this session", "sesi ini")
+        return T(f"for {here}", f"untuk {here}") if where == here else T(f"saved in {where}", f"disimpan di {where}")
 
     async def can_use_tool(
         self, tool: str, inp: dict[str, Any], ctx: ToolPermissionContext
@@ -65,7 +71,10 @@ class UIPermissionMixin:
                 return self.ask_questions(inp)
             return self.ask_tool(tool, inp, ctx)
 
-        return await self.run_question(question)
+        answer = await self.run_question(question)
+        if isinstance(answer, PermissionResultDeny) and ctx.tool_use_id:
+            self.refused.add(ctx.tool_use_id)
+        return answer
 
     async def run_question(self, question: Any) -> Any:
         """Run a question for the user in the terminal (a permission, a plan, a dangerous command): above the prompt
@@ -145,8 +154,8 @@ class UIPermissionMixin:
             why = T("No user can approve this request (running without a terminal).",
                     "Tidak ada user yang bisa menyetujui permintaan ini (berjalan tanpa terminal).")
         else:
-            console.print(T(f"[yellow]✗ {what} cancelled (Ctrl+C)[/]", f"[yellow]✗ {what} dibatalkan (Ctrl+C)[/]"))
-            why = T("The user cancelled this request (Ctrl+C).", "User membatalkan permintaan ini (Ctrl+C).")
+            console.print(T(f"[yellow]✗ {what} cancelled[/]", f"[yellow]✗ {what} dibatalkan[/]"))
+            why = T("The user cancelled this request.", "User membatalkan permintaan ini.")
         if self.fg_active:
             self.interrupted = True
         return PermissionResultDeny(message=why, interrupt=self.fg_active)
@@ -180,8 +189,7 @@ class UIPermissionMixin:
         if rules:
             lines.append(T(f"[bold]2[/] Yes, and don't ask again for [bold]{rich_escape(rules)}[/]",
                            f"[bold]2[/] Ya, dan jangan tanya lagi untuk [bold]{rich_escape(rules)}[/]")
-                         + (T(f" [dim](saved in {rich_escape(where)})[/]", f" [dim](disimpan di {rich_escape(where)})[/]")
-                            if where else ""))
+                         + (f" [dim]({rich_escape(self.kept_where(where))})[/]" if where else ""))
         else:
             lines.append(T(f"[bold]2[/] Yes, and don't ask again for [bold]{rich_escape(tool)}[/] "
                            "[dim](until you exit)[/]",
@@ -210,7 +218,7 @@ class UIPermissionMixin:
             return PermissionResultAllow()
         if ans in ("2", "a", "always", "selalu"):
             if rules:
-                self.permission_note(T(f"Rule added: {rules}", f"Aturan ditambahkan: {rules}"))
+                self.permission_note(T(f"No longer asked: {rules}", f"Tidak ditanya lagi: {rules}"))
                 for s in suggestions:  # saran bisa ikut mengganti mode (mis. acceptEdits) -> sinkronkan footer
                     if s.type == "setMode" and s.mode:
                         self.args.mode = s.mode

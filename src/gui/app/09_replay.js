@@ -10,7 +10,7 @@ let into = null;  // the waiting part that is being drawn
 let bulk = false;  // many events are drawn in one go: what sums them up is worked out once, at the end
 let waiting = [];  // the parts that wait, in order
 let drawing = 0;  // the number (seq) of the event that is being drawn
-const DRAWN = new Set(["user", "assistant", "thinking", "tool", "tool_result", "log", "ask", "answered", "answer_note", "changes", "checkpoint"]);
+const DRAWN = new Set(["user", "assistant", "thinking", "tool", "tool_result", "log", "ask", "answered", "answer_note", "facts", "changes", "checkpoint"]);
 const AT_ONCE = new Set(["update", "models", "lang"]);
 const noPicture = [];  // attached pictures that didn't load: [the name shown instead, the picture]
 const NEWEST = 150, PIECE = 90;  // events that are drawn at once, and in one waiting part (about five questions)
@@ -67,7 +67,7 @@ function guessHeight(events) {  // of a part that isn't drawn yet, in pixels: cl
 function newPage() {  // nothing of the conversation that was shown stays
   clearChat(); tools.clear(); asks.clear(); answers.length = 0; setPlan([]);
   lastLog = steps = lastAsk = null; lastSpeaker = lastUserText = "";
-  stale = false;
+  stale = false; closeFind(false);
 }
 function drawHeld() {
   const events = held;

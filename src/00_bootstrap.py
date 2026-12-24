@@ -104,6 +104,7 @@ import warnings
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -309,6 +310,8 @@ CONSOLE_KEYS_URL = "https://platform.claude.com/settings/keys"
 # Every user-visible text is written as T("English", "Indonesian"); T picks by the current language. Texts kept in
 # module-level constants are (re)built by functions marked @localized, so /language takes effect immediately.
 # Order of precedence: --lang (this run) > CCMINI_LANG > ~/.config/claude-code-mini/config.json > English.
+# The terminal and the GUI each remember a choice of their own. Up to 2.0.0 there was one for both ("language"), so choosing
+# Indonesian in the GUI, or starting the desktop app on an Indonesian computer, switched the terminal too.
 LANGS = {"en": "English", "id": "Bahasa Indonesia"}
 LANG_ALIASES = {"en": "en", "english": "en", "inggris": "en", "id": "id", "indonesia": "id", "indonesian": "id",
                 "bahasa": "id", "in": "id"}
@@ -401,6 +404,11 @@ def lang_code(value: Any) -> str | None:
     return LANG_ALIASES.get(str(value or "").strip().lower())
 
 
+def lang_key() -> str:
+    """Where this process keeps the language in config.json: "language" is the GUI's (desktop/main.js uses it too)."""
+    return "language" if "--gui" in sys.argv[1:] else "terminal_language"
+
+
 def detect_lang() -> str:
     argv = sys.argv[1:]
     for i, a in enumerate(argv):  # --lang is read here already, so texts built at import time are right
@@ -408,7 +416,7 @@ def detect_lang() -> str:
             return lang_code(argv[i + 1])  # type: ignore[return-value]
         if a.startswith("--lang=") and lang_code(a.split("=", 1)[1]):
             return lang_code(a.split("=", 1)[1])  # type: ignore[return-value]
-    return lang_code(os.environ.get("CCMINI_LANG")) or lang_code(read_config().get("language")) or "en"
+    return lang_code(os.environ.get("CCMINI_LANG")) or lang_code(read_config().get(lang_key())) or "en"
 
 
 LANG = detect_lang()
@@ -418,6 +426,11 @@ _LOCALIZED: list[Any] = []
 def T(en: str, id_: str) -> str:
     """The text in the current language: T("Done", "Selesai")."""
     return id_ if LANG == "id" else en
+
+
+def many(n: int, one: str) -> str:
+    """ "1 step", "3 steps": for the English texts; Indonesian has no plural."""
+    return f"{n} {one}{'' if n == 1 else 's'}"
 
 
 def localized(fn: Any) -> Any:
@@ -435,7 +448,21 @@ def set_lang(lang: str, save: bool = True) -> None:
         fn()
     if save:
         with contextlib.suppress(OSError):
-            write_config(language=lang)
+            write_config(**{lang_key(): lang})
+
+
+def terminal_language_note() -> str:
+    """Once, for someone who saved Indonesian when the terminal still followed that choice: why it is in English now."""
+    config = read_config()
+    if LANG != "en" or lang_code(config.get("language")) != "id" or config.get("terminal_language") or lang_code(os.environ.get("CCMINI_LANG")):
+        return ""
+    if any(a == "--lang" or a.startswith("--lang=") for a in sys.argv[1:]):
+        return ""
+    try:
+        write_config(terminal_language="en")
+    except OSError:
+        return ""
+    return "The terminal now has its own language, English by default. Untuk bahasa Indonesia di sini: /language id"
 
 
 def tilde(path: Path) -> str:
@@ -920,7 +947,7 @@ def windows_engine_notes() -> None:
 
 # Versi rilis (GitHub Releases, tag vX.Y.Z, CHANGELOG.md). Dinaikkan saat rilis; workflow release memastikan tag dan
 # angka ini sama. --update dan pemberitahuan versi baru hanya melihat rilis (02_update.py).
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 GITHUB_REPO = "imransetiadi/claude-code-mini"
 UPDATE_FILE = DATA_DIR / "update-check.json"
 
@@ -1015,13 +1042,12 @@ def install_facts() -> dict[str, str]:
     facts = {"script": "", "sdk": "", "rich": "", "prompt_toolkit": "", "engine": ""}
     with contextlib.suppress(OSError):
         facts["script"] = blob_sha(Path(__file__).read_bytes())[:7]
-    code = ("import json, importlib.metadata as m, pathlib\n"
+    code = ("import json, importlib.metadata as m, importlib.util, pathlib\n"
             "out = {}\n"
             "for key, name in (('sdk', 'claude-agent-sdk'), ('rich', 'rich'), ('prompt_toolkit', 'prompt_toolkit')):\n"
             "    try:\n        out[key] = m.version(name)\n    except Exception:\n        out[key] = ''\n"
             "try:\n"
-            "    import claude_agent_sdk\n"
-            "    v = pathlib.Path(claude_agent_sdk.__file__).parent / '_bundled' / 'claude.version'\n"
+            "    v = pathlib.Path(importlib.util.find_spec('claude_agent_sdk').origin).parent / '_bundled' / 'claude.version'\n"  # found, not imported: that takes a second
             "    out['engine'] = v.read_text().split()[0]\n"
             "except Exception:\n    out['engine'] = ''\n"
             "print(json.dumps(out))\n")
@@ -1032,6 +1058,16 @@ def install_facts() -> dict[str, str]:
         r = subprocess.run([py, "-c", code], capture_output=True, text=True, timeout=60)
         facts.update({k: str(v) for k, v in json.loads(r.stdout.strip().splitlines()[-1]).items()})
     return facts
+
+
+def library_problem() -> str:
+    """"" when the installed libraries can be loaded, otherwise the last line of the error."""
+    try:
+        r = subprocess.run([str(VENV_PY) if VENV_PY.exists() else sys.executable, "-c", DEPS_CHECK], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=60)
+    except (OSError, subprocess.SubprocessError) as e:
+        return str(e)[:200]
+    return "" if r.returncode == 0 else (r.stderr.strip() or f"exit {r.returncode}").splitlines()[-1][:200]
 
 
 def show_version() -> None:
@@ -1100,8 +1136,10 @@ def doctor() -> None:
     row("✓", T("System", "Sistem"), f"{platform.system()} {platform.release()} · {platform.machine()} · Python "
                                     f"{sys.version.split()[0]} ({sys.executable})")
     if f["sdk"] and f["rich"] and f["prompt_toolkit"]:
-        row("✓", T("Libraries", "Library"),
-            f"claude-agent-sdk {f['sdk']} · rich {f['rich']} · prompt_toolkit {f['prompt_toolkit']}")
+        names = f"claude-agent-sdk {f['sdk']} · rich {f['rich']} · prompt_toolkit {f['prompt_toolkit']}"
+        why = library_problem()
+        row("✗" if why else "✓", T("Libraries", "Library"), f"{names} · {why}" if why else names,
+            f"{PY_CMD} {quote_arg(os.path.abspath(__file__))} --setup" if why else "")
     else:
         row("✗", T("Libraries", "Library"), T("incomplete in ", "belum lengkap di ") + tilde(VENV_DIR),
             f"{PY_CMD} {quote_arg(os.path.abspath(__file__))} --setup")

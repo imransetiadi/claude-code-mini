@@ -501,13 +501,13 @@ def notify_command(ui: Any, arg: str) -> None:
         console.print(T("[dim]Set an address: /notify ntfy:my-secret-topic (the free ntfy app) · /notify telegram:<bot token>/<chat id> "
                         "· /notify https://… (Slack, Discord or any webhook that takes JSON) · /notify email:you@example.com "
                         "(needs CCMINI_SMTP_URL).\nYou get a message when a turn "
-                        f"of {BELL_AFTER}s or more finishes, when Claude needs your permission, when an API limit resets, when CI "
+                        f"of {BELL_AFTER:.0f}s or more finishes, when Claude needs your permission, when an API limit resets, when CI "
                         "or a background run ends, and when a spending limit is reached. It carries the folder name and the "
                         "status only, never your messages or code.[/]",
                         "[dim]Pasang alamat: /notify ntfy:topik-rahasia-saya (aplikasi ntfy, gratis) · /notify telegram:<token bot>/<chat id> "
                         "· /notify https://… (Slack, Discord, atau webhook apa pun yang menerima JSON) · /notify email:kamu@contoh.com "
                         "(perlu CCMINI_SMTP_URL).\nKamu dikabari saat giliran "
-                        f"yang berjalan {BELL_AFTER} detik atau lebih selesai, saat Claude butuh izin, saat limit API reset, saat CI "
+                        f"yang berjalan {BELL_AFTER:.0f} detik atau lebih selesai, saat Claude butuh izin, saat limit API reset, saat CI "
                         "atau tugas latar selesai, dan saat batas biaya tercapai. Isinya hanya nama folder dan status, "
                         "tidak pernah pesan atau kodemu.[/]"))
         return

@@ -416,7 +416,7 @@ async def commit_command(ui: UI, arg: str) -> bool:
         return False
     sha = (await asyncio.to_thread(git_out, repo, "rev-parse", "--short", "HEAD") or "").strip()
     console.print(f"[green]✓ Commit {sha}[/] {rich_escape(clip(msg.splitlines()[0], 90))}")
-    what = T(f"{len(only)} selected file(s)", f"{len(only)} file pilihan") if only else T("all changes", "semua perubahan")
+    what = T(many(len(only), 'selected file'), f"{len(only)} file pilihan") if only else T("all changes", "semua perubahan")
     ui.pending_context.append(T(f"(Note: the user committed {what} as {sha}: {clip(msg.splitlines()[0], 120)})",
                                 f"(Catatan: user meng-commit {what} sebagai {sha}: {clip(msg.splitlines()[0], 120)})"))
     return True
@@ -1041,7 +1041,7 @@ async def worktree_command(ui: UI, arg: str) -> None:
                 return
         dirty = [x for x in (await asyncio.to_thread(git_out, wpath, "status", "--porcelain") or "").splitlines() if x.strip()]
         if dirty and not force:
-            if not await ask_yes_no(ui, T(f"Worktree {name} has {len(dirty)} uncommitted file(s). Discard those changes too?",
+            if not await ask_yes_no(ui, T(f"Worktree {name} has {many(len(dirty), 'uncommitted file')}. Discard those changes too?",
                                           f"Worktree {name} punya {len(dirty)} file yang belum masuk commit. Hapus juga perubahan itu?"),
                                     T("Yes, remove it with its changes", "Ya, hapus beserta perubahannya")):
                 console.print(T("[dim]Not removed.[/]", "[dim]Tidak jadi dihapus.[/]"))
@@ -1075,19 +1075,24 @@ async def worktree_command(ui: UI, arg: str) -> None:
                         f"[dim]  Gabungkan: /pr (push + pull request), atau dari repo utama: git merge {rich_escape(wt['branch'])}[/]"))
     items = await asyncio.to_thread(worktree_list, top)
     console.print(T("[bold]Worktrees of this repo:[/]", "[bold]Worktree repo ini:[/]"))
+
+    def label_of(it: dict[str, Any]) -> str:
+        return T("main", "utama") if it.get("main") else (it["name"] if it.get("ours") else T("other", "lainnya"))
+
+    wide = [max((cell_len(label_of(it)) for it in items), default=0), max((cell_len(it.get("branch", "")) for it in items), default=0)]
     for it in items:
         here = ""
         with contextlib.suppress(OSError, ValueError):
             here = T(" [green](this session)[/]", " [green](sesi ini)[/]") if ui.repo.resolve().is_relative_to(Path(it["path"]).resolve()) else ""
-        label = T("main", "utama") if it.get("main") else (it["name"] if it.get("ours") else T("other", "lainnya"))
+        label = label_of(it)
         dirty = len([x for x in (await asyncio.to_thread(git_out, Path(it["path"]), "status", "--porcelain") or "").splitlines() if x.strip()])
-        console.print(f"  [cyan]{rich_escape(label):<18}[/] {rich_escape(it.get('branch', '')):<28} "
+        console.print(f"  [cyan]{rich_escape(label):<{wide[0]}}[/]  {rich_escape(it.get('branch', '')):<{wide[1]}}  "
                       f"{('±' + str(dirty)) if dirty else T('clean', 'bersih'):<8} [dim]{rich_escape(it['path'])}[/]{here}", soft_wrap=True)
     console.print(T("[dim]New: ", "[dim]Baru: ") + f"{self_command()} {quote_arg(str(top))} --worktree " + T("name", "nama")
                   + T(" · in the GUI: + New while Claude is working → Separate worktree · remove: /worktree remove <name> · "
                       "clean up records: /worktree prune[/]",
                       " · di GUI: + Baru saat Claude bekerja → "
-                      "Worktree terpisah · hapus: /worktree remove <nama> · bersihkan catatan: /worktree prune[/]"), soft_wrap=True)
+                      "Worktree terpisah · hapus: /worktree remove <nama> · bersihkan catatan: /worktree prune[/]"))
 
 
 # --- aksi proyek: script setup/dev/test dari .codeboy.json (atau t3.json milik T3 Code) ---

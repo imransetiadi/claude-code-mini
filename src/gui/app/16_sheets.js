@@ -182,8 +182,12 @@ function qrSvg(rows) {
 async function openShare() {
   const r = await post("share", {}), body = sheet(t("Open on your phone", "Buka di ponsel"));
   if (!r.urls || !r.urls.length) {
-    body.appendChild(mk("p", "empty-u", t("Right now this window can only be opened on this computer. To use it from your phone, start CodeBoy with --gui --host tailscale (or --host with this computer's LAN address); a QR code then appears here.",
-      "Saat ini jendela ini hanya bisa dibuka di komputer ini. Untuk memakainya dari ponsel, jalankan CodeBoy dengan --gui --host tailscale (atau --host dengan alamat LAN komputer ini); kode QR-nya lalu muncul di sini.")));
+    body.appendChild(mk("p", "empty-u", t("Right now this window can only be opened on this computer. To use CodeBoy from your phone, start it in a terminal like this. The QR code then appears here.",
+      "Saat ini jendela ini hanya bisa dibuka di komputer ini. Untuk memakai CodeBoy dari ponsel, jalankan lewat terminal seperti ini. Kode QR-nya lalu muncul di sini.")));
+    const start = "codeboy --gui --host tailscale", row = mk("div", "share-url");
+    row.append(mk("code", null, start), copyBtn(t("Copy the command", "Salin perintahnya"), () => start));
+    body.append(row, mk("p", "empty-u", t("That needs the Tailscale app on both devices. In a network you trust, this computer's LAN address works in place of the word tailscale.",
+      "Ini perlu aplikasi Tailscale di kedua perangkat. Di jaringan yang kamu percaya, alamat LAN komputer ini bisa dipakai sebagai ganti kata tailscale.")));
     return;
   }
   if (r.qr && r.qr.length) body.appendChild(qrSvg(r.qr));
@@ -194,6 +198,47 @@ async function openShare() {
   body.appendChild(mk("p", "empty-u", t("Scan the code with your phone's camera. Whoever has this address can use this session, so only open it on your own devices.",
     "Pindai kodenya dengan kamera ponsel. Siapa pun yang punya alamat ini bisa memakai sesi ini, jadi buka hanya di perangkatmu sendiri.")));
 }
+
+// ---------- help: every key and command, with a search box ----------
+const macKeys = (keys) => (/Mac|iPhone|iPad/.test(navigator.platform) ? keys.replace(/Ctrl\+Shift\+/g, "⇧⌘").replace(/Ctrl\+/g, "⌘").replace(/Alt\+/g, "⌥").replace(/Shift\+/g, "⇧") : keys);
+async function openHelp() {
+  const r = await post("help", {}), body = sheet(t("Help", "Bantuan"), true);
+  if (!r.ok) { body.appendChild(mk("p", "empty-u", r.error || t("That didn't work", "Tidak berhasil"))); return; }
+  const q = mk("input", "field"), none = mk("p", "empty-u", t("Nothing matches.", "Tidak ada yang cocok.")), parts = [];
+  q.type = "search"; q.placeholder = t("Search keys and commands…", "Cari tombol dan perintah…"); q.setAttribute("aria-label", q.placeholder);
+  none.hidden = true; body.append(q, none);
+  const part = (title, rows, kind) => {
+    const box = mk("section", "help " + kind), list = mk("dl");
+    box.append(mk("h3", null, title), list); body.appendChild(box);
+    parts.push({ box, rows: rows.map(([name, text, find]) => { const d = mk("div"); d.append(name, text); list.appendChild(d); return { d, find: find.toLowerCase() }; }) });
+  };
+  r.keys.forEach(g => part(g.title, g.rows.filter(x => DESKTOP || x[0] !== "Ctrl+F").map(([keys, text]) => {
+    const dt = mk("dt");
+    macKeys(keys).split(" · ").forEach(k => dt.appendChild(mk("kbd", null, k)));
+    return [dt, mk("dd", null, text), keys + " " + text];
+  }), "keys"));
+  r.commands.forEach(g => part(g.title, g.rows.map(c => {
+    const dt = mk("dt"), dd = mk("dd", null, c.text), b = mk("button", "cmdname", c.name);
+    b.type = "button"; b.title = t("Put it in the message box", "Masukkan ke kotak pesan");
+    b.onclick = () => { $("sheet").close(); fillInput(c.name + " "); };
+    dt.appendChild(b);
+    if (c.also) dd.appendChild(mk("small", null, t(" also ", " juga ") + c.also));
+    if (c.usage) dd.appendChild(mk("code", null, c.usage));
+    return [dt, dd, [c.name, c.text, c.usage, c.also].join(" ")];
+  }), "cmds"));
+  q.oninput = () => {
+    const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
+    let any = false;
+    parts.forEach(({ box, rows }) => {
+      let here = false;
+      rows.forEach(({ d, find }) => { d.hidden = !words.every(w => find.includes(w)); here = here || !d.hidden; });
+      box.hidden = !here; any = any || here;
+    });
+    none.hidden = any;
+  };
+  if (!touch()) q.focus();
+}
+H.open_help = () => { if (!replaying) openHelp(); };
 
 // ---------- MCP servers: see, switch on/off, add, remove ----------
 const MCP_STATE = () => ({ connected: t("connected", "tersambung"), failed: t("failed", "gagal"), "needs-auth": t("needs sign-in", "perlu login"),

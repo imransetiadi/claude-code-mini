@@ -1,5 +1,6 @@
 
 try:
+    from rich.cells import cell_len
     from rich.console import Console, Group
     from rich.live import Live
     from rich.markdown import CodeBlock, Markdown
@@ -367,7 +368,7 @@ PT_STYLE = Style.from_dict({"bottom-toolbar": "noreverse"})
 
 @localized
 def _texts_commands() -> None:
-    global LOCAL_COMMANDS, SHORTCUTS_TEXT
+    global LOCAL_COMMANDS, SHORTCUTS
     LOCAL_COMMANDS = {
         "/help": T("show this help",
                    "tampilkan bantuan ini"),
@@ -409,8 +410,8 @@ def _texts_commands() -> None:
                   "server MCP dan statusnya ( /mcp add <nama> <url atau perintah> · remove · on · off · reconnect )"),
         "/memory": T("memory files (CLAUDE.md) Claude reads ( /memory edit = open in editor · /memory add <note> )",
                      "file memori (CLAUDE.md) yang dibaca Claude ( /memory edit = buka di editor · /memory add <catatan> )"),
-        "/model": T("switch model: opus, sonnet, haiku, fable, an older version ( /model opus 5.5 ), or a full id",
-                    "ganti model: opus, sonnet, haiku, fable, versi lama ( /model opus 5.5 ), atau id lengkap"),
+        "/model": T("switch model: opus, sonnet, haiku, fable, an older version or a full id ( /model sonnet · /model opus 5.5 )",
+                    "ganti model: opus, sonnet, haiku, fable, versi lama, atau id lengkap ( /model sonnet · /model opus 5.5 )"),
         "/effort": T("how hard Claude thinks: low, medium, high, xhigh, max ( /effort auto = model default )",
                      "seberapa keras Claude berpikir: low, medium, high, xhigh, max ( /effort auto = bawaan model )"),
         "/mode": T("switch permission mode (or press Shift+Tab)",
@@ -437,14 +438,14 @@ def _texts_commands() -> None:
                      "kembalikan file ke kondisi sebelum prompt tertentu"),
         "/edit": T("edit an earlier message: the conversation (and files) go back to before it, then change it and send again",
                    "edit pesan lama: percakapan (dan file) kembali ke sebelum pesan itu, lalu ubah dan kirim lagi"),
-        "/diff": T("show changes: /diff (uncommitted) · /diff turn (last turn) · /diff branch · /diff stat",
-                   "lihat perubahan: /diff (belum masuk commit) · /diff turn (giliran terakhir) · /diff branch · /diff stat"),
+        "/diff": T("show what changed in the files ( /diff = not committed yet · /diff turn = last turn · /diff branch · /diff stat )",
+                   "lihat perubahan di file ( /diff = belum masuk commit · /diff turn = giliran terakhir · /diff branch · /diff stat )"),
         "/commit": T("commit all changes; without a message Claude writes it ( /commit <message> )",
                      "commit semua perubahan; tanpa pesan = Claude yang menulis pesannya ( /commit <pesan> )"),
-        "/pr": T("push the branch + open a pull request on GitHub (gh) or GitLab (glab) · /pr watch = watch CI · /pr review 12 = Claude reviews a PR",
-                 "push branch + buat pull request di GitHub (gh) atau GitLab (glab) · /pr watch = pantau CI · /pr review 12 = Claude meninjau PR"),
-        "/issue": T("work on an issue: /issue = open issues, /issue 12 = new branch + the issue as the task (/pr then closes it)",
-                    "kerjakan issue: /issue = issue terbuka, /issue 12 = branch baru + isi issue jadi tugas (/pr lalu menutupnya)"),
+        "/pr": T("push the branch and open a pull request on GitHub (gh) or GitLab (glab) ( /pr watch = watch CI · /pr review 12 = Claude reviews a PR )",
+                 "push branch dan buat pull request di GitHub (gh) atau GitLab (glab) ( /pr watch = pantau CI · /pr review 12 = Claude meninjau PR )"),
+        "/issue": T("work on an issue; /pr then closes it ( /issue = open issues · /issue 12 = new branch, the issue is the task )",
+                    "kerjakan issue; /pr lalu menutupnya ( /issue = issue terbuka · /issue 12 = branch baru, isi issue jadi tugasnya )"),
         "/queue": T("tasks run one after another in the background ( /queue add <task> · load <file> · run · stop · clear )",
                     "tugas dijalankan satu per satu di latar ( /queue add <tugas> · load <file> · run · stop · clear )"),
         "/compare": T("one task, two models, each in its own worktree ( /compare sonnet opus <task> · diff <n> · pick <n> )",
@@ -453,8 +454,8 @@ def _texts_commands() -> None:
                   "aksi proyek dari .codeboy.json / t3.json ( /run = daftar, /run test = jalankan )"),
         "/limit": T("when an API limit is hit: continue automatically at reset or manually ( /limit auto · manual · ask · cancel · now )",
                     "kalau kena limit API: lanjut otomatis saat reset atau manual ( /limit otomatis · manual · tanya · batal · sekarang )"),
-        "/worktree": T("list worktrees · /worktree remove <name> · /worktree prune (new: codeboy --worktree name)",
-                       "daftar worktree · /worktree remove <nama> · /worktree prune (baru: codeboy --worktree nama)"),
+        "/worktree": T("list, remove and tidy up worktrees ( /worktree remove <name> · /worktree prune · new one: codeboy --worktree <name> )",
+                       "lihat, hapus, dan rapikan worktree ( /worktree remove <nama> · /worktree prune · buat baru: codeboy --worktree <nama> )"),
         "/statusline": T("your own status line below the prompt: a command's output ( /statusline <command> · off )",
                          "baris status buatanmu di bawah prompt: output sebuah command ( /statusline <command> · off )"),
         "/vim": T("vim mode in the input box: on / off (saved)",
@@ -466,65 +467,70 @@ def _texts_commands() -> None:
         "/exit": T("exit",
                    "keluar"),
     }
-    SHORTCUTS_TEXT = T("""\
-[bold]Shortcuts:[/]
-  [cyan]![/][dim]command[/]        run a shell command directly (output goes into Claude's context)
-  [cyan]@[/][dim]path[/]           attach a file/folder to the message (Tab to complete)
-  [cyan]Ctrl+V[/]          paste an image/screenshot from the clipboard as an attachment (Windows Terminal: [cyan]Alt+V[/]);
-                  image files dragged into the terminal become attachments automatically too
-  [cyan]#[/][dim] note[/]          save a note to CLAUDE.md (project memory)
-  [cyan]Tab[/]             complete /commands and @paths
-  [cyan]Shift+Tab[/]       switch permission mode: default → acceptEdits → plan
-  [cyan]Esc[/] / [cyan]Ctrl+C[/]    stop Claude while it's working (also while it responds to background tasks)
-  [cyan]Ctrl+C 2x[/] / [cyan]Ctrl+D[/]  exit
-  end a line with [cyan]\\\\[/] or [cyan]Alt+Enter[/]  multi-line message (a multi-line paste becomes one message automatically)
-[bold]Copy:[/] [cyan]/copy[/] Claude's last answer · [cyan]/copy 2[/] code block number 2 (the number is shown below each
-  code block: 📋 /copy 2) · goes to the clipboard; over SSH it's sent through the terminal (OSC 52) and the text is shown too
-[bold]While Claude works:[/] the input box stays usable.
-  [cyan]Enter[/]  sends the message right away; Claude reads it as soon as the current step (tool) finishes
-  /commands, !command, # notes  queue until the turn ends ([cyan]↑[/] in an empty box = take it back)
-  /tasks /help /status /cost /stop /mode /copy  run immediately
-[bold]Background tasks:[/] progress of background agents/commands shows live below the prompt.
-  [cyan]/tasks[/] list & progress · [cyan]/tasks 2[/] details, log & output · [cyan]/stop 2[/] stop
-[bold]Goal:[/] [cyan]/goal[/] [dim]condition[/]   Claude keeps working until a checker judges the condition met · [cyan]/goal[/] status · [cyan]/goal clear[/] cancel
-  write a condition that Claude's output can prove (e.g. "`pytest` exits 0 and `git status` is clean") and cap it,
-  e.g. "or stop after 20 turns" · Esc = pause (the goal stays active, send a message to continue) · each check = 1
-  small API call · commands not allowed yet are still asked: answer 2 (don't ask again) or use --yolo
-[bold]Git:[/] every turn that changes files is summarized (📝 N files changed) · [cyan]/diff turn[/] details · [cyan]/diff[/] uncommitted ·
-  [cyan]/diff branch[/] · [cyan]/commit[/] (Claude writes the message) · [cyan]/pr[/] push + pull request · toolbar: ⎇ branch ±files ↑ahead
-  session in a separate worktree: [cyan]codeboy --worktree name[/] · [cyan]/run[/] project actions (.codeboy.json / t3.json)
-[bold]Long pastes:[/] pasted text ≥ 32 KB automatically becomes a .txt attachment (\\[File #N])
-""", """\
-[bold]Shortcut:[/]
-  [cyan]![/][dim]command[/]        jalankan command shell langsung (output masuk konteks Claude)
-  [cyan]@[/][dim]path[/]           lampirkan file/folder ke pesan (Tab untuk melengkapi)
-  [cyan]Ctrl+V[/]          tempel gambar/screenshot dari clipboard sebagai lampiran (Windows Terminal: [cyan]Alt+V[/]);
-                  file gambar yang diseret ke terminal juga otomatis jadi lampiran
-  [cyan]#[/][dim] catatan[/]       simpan catatan ke CLAUDE.md (memori proyek)
-  [cyan]Tab[/]             lengkapi /perintah dan @path
-  [cyan]Shift+Tab[/]       ganti mode izin: default → acceptEdits → plan
-  [cyan]Esc[/] / [cyan]Ctrl+C[/]    hentikan Claude saat sedang bekerja (juga saat menanggapi tugas background)
-  [cyan]Ctrl+C 2x[/] / [cyan]Ctrl+D[/]  keluar
-  akhiri baris dengan [cyan]\\\\[/] atau [cyan]Alt+Enter[/]  pesan multi-baris (paste multi-baris otomatis jadi satu pesan)
-[bold]Salin:[/] [cyan]/copy[/] jawaban terakhir Claude · [cyan]/copy 2[/] blok kode nomor 2 (nomornya tertulis di bawah tiap
-  blok kode: 📋 /copy 2) · masuk clipboard; lewat SSH dikirim lewat terminal (OSC 52) dan teksnya juga ditampilkan
-[bold]Saat Claude bekerja:[/] kolom chat tetap bisa dipakai.
-  [cyan]Enter[/]  pesan langsung dikirim; Claude membacanya begitu langkah (tool) yang sedang jalan selesai
-  /perintah, !command, # catatan  antre sampai giliran selesai ([cyan]↑[/] di kolom kosong = ambil kembali)
-  /tasks /help /status /cost /stop /mode /copy  langsung dijalankan
-[bold]Tugas background:[/] progres agent/command background tampil live di bawah prompt.
-  [cyan]/tasks[/] daftar & progres · [cyan]/tasks 2[/] detail, log & output · [cyan]/stop 2[/] hentikan
-[bold]Goal:[/] [cyan]/goal[/] [dim]kondisi[/]   Claude kerja terus sampai pemeriksa menilai kondisinya terpenuhi · [cyan]/goal[/] status · [cyan]/goal clear[/] batal
-  tulis kondisi yang bisa dibuktikan dari output Claude (mis. "`pytest` exit 0 dan `git status` bersih") dan batasi,
-  mis. "atau berhenti setelah 20 giliran" · Esc = jeda (goal tetap aktif, kirim pesan untuk lanjut) · tiap cek = 1
-  panggilan API kecil · command yang belum diizinkan tetap ditanya: jawab 2 (jangan tanya lagi) atau pakai --yolo
-[bold]Git:[/] tiap giliran yang mengubah file diringkas (📝 N file berubah) · [cyan]/diff turn[/] detailnya · [cyan]/diff[/] belum masuk commit ·
-  [cyan]/diff branch[/] · [cyan]/commit[/] (pesan ditulis Claude) · [cyan]/pr[/] push + pull request · toolbar: ⎇ branch ±file ↑ahead
-  sesi di worktree terpisah: [cyan]codeboy --worktree nama[/] · [cyan]/run[/] aksi proyek (.codeboy.json / t3.json)
-[bold]Tempelan panjang:[/] teks ≥ 32 KB yang ditempel otomatis jadi lampiran .txt (\\[Lampiran #N])
-""")
-    if WINDOWS:  # Alt+Enter dipakai Windows Terminal untuk layar penuh: tawarkan \ saja
-        SHORTCUTS_TEXT = SHORTCUTS_TEXT.replace(T(" or [cyan]Alt+Enter[/]", " atau [cyan]Alt+Enter[/]"), "")
+    # /help keys: [(title, [(keys, what they do)])]. The first group is also below the commands of a plain /help.
+    # On Windows Alt+Enter belongs to the terminal (full screen), so only "\" is offered there.
+    newline = "\\ Enter" if WINDOWS else "\\ Enter · Alt+Enter"
+    SHORTCUTS = [
+        (T("Keys", "Tombol"), [
+            ("!command", T("run a shell command yourself; its output goes into Claude's context",
+                           "jalankan command shell sendiri; outputnya masuk konteks Claude")),
+            ("@path", T("attach a file or folder to the message (Tab completes)",
+                        "lampirkan file atau folder ke pesan (Tab untuk melengkapi)")),
+            (T("# note", "# catatan"), T("save a note to CLAUDE.md, the project's memory",
+                                         "simpan catatan ke CLAUDE.md, memori proyek ini")),
+            ("Ctrl+V", T("paste a picture from the clipboard (Windows Terminal: Alt+V)",
+                         "tempel gambar dari clipboard (Windows Terminal: Alt+V)")),
+            ("Tab", T("complete /commands and @paths", "lengkapi /perintah dan @path")),
+            ("Shift+Tab", T("next permission mode: default, acceptEdits, plan",
+                            "mode izin berikutnya: default, acceptEdits, plan")),
+            (newline, T("a new line in the message (pasted lines stay one message)",
+                        "baris baru di pesan (tempelan beberapa baris tetap satu pesan)")),
+            ("Esc · Ctrl+C", T("stop Claude while it works", "hentikan Claude saat sedang bekerja")),
+            (T("Ctrl+C twice · Ctrl+D", "Ctrl+C dua kali · Ctrl+D"), T("exit", "keluar")),
+        ]),
+        (T("While Claude works", "Saat Claude bekerja"), [
+            ("Enter", T("send a message right away; Claude reads it after the current step",
+                        "kirim pesan langsung; Claude membacanya setelah langkah yang sedang jalan")),
+            ("/ ! #", T("commands and notes wait until the turn ends (↑ in an empty box takes them back)",
+                        "perintah dan catatan menunggu giliran selesai (↑ di kolom kosong mengambilnya kembali)")),
+            (T("at once", "langsung"), T("/tasks, /help, /status, /cost, /stop, /mode and /copy don't wait",
+                                         "/tasks, /help, /status, /cost, /stop, /mode, dan /copy tidak menunggu")),
+        ]),
+        (T("Copying", "Menyalin"), [
+            ("/copy", T("Claude's last answer", "jawaban terakhir Claude")),
+            ("/copy 2", T("code block 2; the number is below each block (📋 /copy 2). Over SSH it goes through the terminal (OSC 52)",
+                          "blok kode 2; nomornya ada di bawah tiap blok (📋 /copy 2). Lewat SSH dikirim lewat terminal (OSC 52)")),
+        ]),
+        (T("Background tasks", "Tugas background"), [
+            ("/tasks", T("list and progress, also live below the prompt", "daftar dan progres, juga tampil live di bawah prompt")),
+            ("/tasks 2", T("details, log and output of task 2", "detail, log, dan output tugas 2")),
+            ("/stop 2", T("stop task 2", "hentikan tugas 2")),
+        ]),
+        (T("Goals", "Goal"), [
+            (T("/goal <condition>", "/goal <kondisi>"),
+             T("Claude keeps working until a checker finds the condition met. Write one that Claude's output can prove, with a "
+               "limit: \"`pytest` exits 0, or stop after 20 turns\"",
+               "Claude kerja terus sampai pemeriksa menilai kondisinya terpenuhi. Tulis yang bisa dibuktikan dari output Claude, "
+               "dengan batas: \"`pytest` exit 0, atau berhenti setelah 20 giliran\"")),
+            ("/goal", T("status; each check is a small API call", "status; tiap pemeriksaan = satu panggilan API kecil")),
+            ("Esc", T("pause; your next message continues it", "jeda; pesanmu berikutnya melanjutkannya")),
+            ("/goal clear", T("cancel", "batalkan")),
+        ]),
+        ("Git", [
+            ("/diff", T("changes that are not committed yet · /diff turn = the last turn · /diff branch",
+                        "perubahan yang belum masuk commit · /diff turn = giliran terakhir · /diff branch")),
+            ("/commit · /pr", T("Claude writes the message · push and open a pull request",
+                                "Claude yang menulis pesannya · push dan buka pull request")),
+            ("⎇ main ±2 ↑1", T("in the toolbar: branch, changed files, commits not pushed yet",
+                               "di toolbar: branch, file yang berubah, commit yang belum di-push")),
+            ("--worktree name", T("start with it to work in a separate worktree: codeboy --worktree fix-login",
+                                  "pakai saat membuka untuk bekerja di worktree terpisah: codeboy --worktree perbaikan-login")),
+        ]),
+        (T("Long pastes", "Tempelan panjang"), [
+            ("≥ 32 KB", T("pasted text becomes a .txt attachment by itself ([File #N])",
+                          "teks yang ditempel otomatis jadi lampiran .txt ([Lampiran #N])")),
+        ]),
+    ]
 
 
 # Nama lain untuk perintah lokal (ditampilkan di /help, tidak ikut di daftar Tab supaya menunya tetap pendek).
@@ -1209,7 +1215,7 @@ class BgTask:
     def stats(self) -> list[str]:
         bits = [fmt_dur(self.elapsed())]
         if self.tool_uses:
-            bits.append(T(f"{self.tool_uses} tools", f"{self.tool_uses} tool"))
+            bits.append(T(many(self.tool_uses, "tool"), f"{self.tool_uses} tool"))
         if self.tokens:
             bits.append(T(f"{fmt_tokens(self.tokens)} tokens", f"{fmt_tokens(self.tokens)} token"))
         return bits

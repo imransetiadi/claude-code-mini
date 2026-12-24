@@ -251,8 +251,10 @@ def test_flow(g):
     # perintah ringan + /help versi GUI
     m = g.mark()
     g.api("send", {"text": "/help"})
-    g.wait(lambda e: e["type"] == "log" and "Di GUI:" in e["html"], 20, m)
-    check("G7 /help menampilkan pintasan GUI", True)
+    g.wait(lambda e: e["type"] == "open_help", 20, m)
+    r = g.api("help")
+    check("G7 /help membuka jendela bantuan: pintasan GUI dan semua perintah", r["keys"][0]["title"] == "Di kotak pesan"
+          and any(c["name"] == "/diff" and "/diff turn" in c["usage"] for part in r["commands"] for c in part["rows"]), repr(r)[:600])
 
     # diff dari tool Edit
     (REPO / "kalkulator.py").write_text("def bagi(a, b):\n    return a * b\n", encoding="utf-8")
@@ -1072,12 +1074,12 @@ def test_backup():
                            env=env(CCMINI_LANG="en", **{home: str(old)}), stdin=subprocess.DEVNULL)
         check("GB1 a conversation on the old computer", b"first-answer" in r.stdout, r.stdout.decode("utf-8", "replace")[-600:])
         code, out = run(old, "--backup", str(zipped))
-        check("GB2 --backup works without a project or a question, and says what was removed", code == 0 and "1 conversations from 1 projects" in out
+        check("GB2 --backup works without a project or a question, and says what was removed", code == 0 and "1 conversation from 1 project," in out
               and "keys or tokens inside conversations were removed" in out, out[-900:])
         code, out = run(new, "--restore", str(zipped), "--map", f"{REPO}={moved}")
         check("GB3 --restore without an answer changes nothing", code == 1 and "Nothing was changed" in out and not (new / ".claude").exists(), out[-900:])
         code, out = run(new, "--restore", str(zipped), "--map", f"{REPO}={moved}", say="y\n")
-        check("GB4 --restore puts it back under the new folder", code == 0 and "1 conversations restored" in out, out[-900:])
+        check("GB4 --restore puts it back under the new folder", code == 0 and "1 conversation restored" in out, out[-900:])
         g = Gui(app=[*APP, str(moved)], environ=env(CCMINI_LANG="en", **{home: str(new)}), repo=False)
         items = g.api("sessions", {}).get("items", [])
         check("GB5 the new computer lists it", len(items) == 1 and "first-answer" in items[0]["title"], json.dumps(items)[:600])

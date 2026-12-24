@@ -435,7 +435,7 @@ class WebUI(UI):
                 reason=T("What should change in the plan?", "Apa yang perlu diubah dari rencananya?"))
             return self.cancelled(T("Plan approval", "Persetujuan rencana")) if ans is None else self.plan_answer(ans, why)
         title, body, suggestions, rules, where = self.permission_view(tool, inp, ctx)
-        note = (T(f"saved in {where}", f"disimpan di {where}") if where else "") if rules else \
+        note = (self.kept_where(where) if where else "") if rules else \
             T("until CodeBoy closes", "sampai CodeBoy ditutup")
         ans, why = await self.ask_web(
             "permission", f"🔐 {title}", rich_html(body),
