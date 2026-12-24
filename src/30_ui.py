@@ -124,6 +124,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         self.todos: list[dict[str, Any]] = []  # Claude's plan (59_plan.py), shown in the GUI and used by /poke
         self.poke_sig: tuple | None = None  # unfinished todos at the last nudge: never nudge twice for the same list
         self.poke_count = 0  # nudges since the user's last message
+        self.jev_ok: set[str] = set()  # commands that Jev doubted and the user doesn't want to be asked about again
         self.edit_stats: dict[str, Any] = {"add": 0, "del": 0, "files": set()}  # lines changed by Claude's file tools
         self.token_stats = {"in": 0, "out": 0, "cache": 0}  # this conversation's tokens (in = new + cache read + written)
         self.read_paths: dict[str, float] = {}  # files Claude read in this conversation (conflict notices in the GUI)

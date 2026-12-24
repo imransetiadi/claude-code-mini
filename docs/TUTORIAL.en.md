@@ -769,7 +769,7 @@ every permission mode, `auto` and `--yolo` included, and also when a saved rule 
 - **In databases:** `DROP TABLE`, `prisma migrate reset`, `redis-cli flushall`, …
 
 Without anyone to ask (`-p` in a script) such a command is blocked, and Claude is told why. The guard is a list, not a
-sandbox: it doesn't know every way to do damage.
+sandbox: it doesn't know every way to do damage. [Jev](#69-jev-a-second-look-optional) can look at the rest.
 
 **Your project's own list.** Add commands that your team wants to be asked about to `.claude-code-mini.json` in the
 project folder. `*` stands for anything, and `why` finishes the sentence "This command …":
@@ -781,6 +781,47 @@ project folder. `*` stands for anything, and `why` finishes the sentence "This c
 The list can only add commands to ask about, so a repository can't use it to switch the guard off. `/guard` shows the
 state and the project's list. `/guard off` turns the guard off and is remembered; `--no-guard` or `CCMINI_GUARD=off` does
 it for one run.
+
+### 6.9 Jev: a second look (optional)
+
+The guard is a list, so it can't know every command that does damage: `npm publish`, `rm -rf src`, or a line of Python that
+deletes a folder. [Jev](https://typesafe.ai/) is a small model from TypeSafe that only answers typed questions, with a
+probability. Claude still does all the work; Jev looks at two moments where the app has to decide something itself:
+
+- **A command that the guard doesn't know.** Jev judges whether it may delete something for good, change something other
+  people use, send a password or private file away, weaken the computer's security, or run hidden code. If so, you get a card with the
+  reason and how sure Jev is, in every permission mode, `--yolo` included. You can also choose not to be asked about exactly that
+  command again in this conversation.
+- **Claude stops with todos open.** If Jev sees that Claude is waiting for you (a choice, an approval, something you have to do),
+  the nudge from section 8.6 is left out. That saves a turn.
+
+Jev is **off** until you switch it on, and needs a key of its own from [console.typesafe.ai](https://console.typesafe.ai/):
+
+```bash
+claude-code-mini --set-jev-key   # hidden while you paste it, checked with TypeSafe
+```
+
+Then type `/jev on`. `/jev` shows whether it is on, how often it was asked and what that cost; `/jev off` stops it. If
+`TYPESAFE_API_KEY` is set already, `/jev on` is enough.
+
+**Jev can only add a question.** It never allows a command: where the app asks for permission today, it still does. When Jev
+doesn't answer within 3 seconds, refuses the key or can't be reached, you are told once and everything works as without
+Jev. It can be wrong both ways, so it is no sandbox either. In a script (`-p`) nobody can answer, so a command that Jev
+doubts is blocked and Claude is told why.
+
+**What goes to TypeSafe**, only while Jev is on:
+
+- the shell commands Claude is about to run, except those that only read (`ls`, `grep`, `git status`, …) and those the guard already
+  asks about. Text that a command only writes to a file is left out;
+- when Claude stops with todos open: its last message and the names of those todos.
+
+Your own messages and files are not sent as such. Keys and passwords that are recognized, your project's folder and your home folder
+are taken out first, but a command can hold other private text. TypeSafe [says](https://typesafe.ai/legal/privacy-policy) that
+it doesn't train models on it without your consent; it may store it, and by default chooses the region itself. For processing
+in the United States only, set `TYPESAFE_BASE_URL=https://api.us.typesafe.ai`.
+
+One check is about 750 tokens, or $0.00003 at $0.042 per million (December 2026). It is billed by TypeSafe and isn't part of the
+costs that claude-code-mini shows.
 
 ## 7. Typing messages
 
@@ -912,7 +953,7 @@ queue behind it too, so the order stays the order you typed. Queued something by
 field to pull the last queued entry back into the prompt, then edit or delete it.
 
 **Some commands run immediately**, because they only read something or change a setting: `/tasks`, `/stop`, `/help` (or
-`?`), `/status`, `/cost`, `/wrapped`, `/copy`, `/mode`, `/allow`, `/guard`, `/limit`, `/poke`, `/autoreview`, `/speak`,
+`?`), `/status`, `/cost`, `/wrapped`, `/copy`, `/mode`, `/allow`, `/guard`, `/jev`, `/limit`, `/poke`, `/autoreview`, `/speak`,
 `/btw` and `/catchup`. Their output is printed above the prompt, and Claude keeps working.
 
 **Everything else works as usual.** Text you have not sent yet is never lost: permission questions (section 6)
@@ -1045,7 +1086,8 @@ Note: an empty credit balance ("credit balance is too low") is not a limit with 
   files. It appears in its own panel and stays out of the conversation.
 - **A nudge when Claude stops halfway.** When a turn ends with items on Claude's todo list still open, Claude is asked to
   continue them: at most twice per message, and not when it asked you a question or while a goal or a background task is
-  running. `/poke off` turns this off.
+  running. `/poke off` turns this off. With [Jev](#69-jev-a-second-look-optional) on, it is also left out when Claude is waiting
+  for you without asking a question.
 - **`/catchup`** tells you what happened while you were looking elsewhere: in the GUI, the state, last answer and edited
   files of every other conversation; in the terminal, the background tasks and `/paralel` runs that finished.
 
@@ -1573,7 +1615,8 @@ projects' conversations go in.
 
 **What isn't in it**, because the file would then work like a password:
 
-- your API key. On the other computer, save it with `claude-code-mini --set-key` (section 17.1);
+- your API key. On the other computer, save it with `claude-code-mini --set-key` (section 17.1), and the one for Jev with
+  `--set-jev-key`;
 - the phone notification address (`/notify`);
 - MCP servers: they are in each project's `.mcp.json`, often with a token.
 
@@ -1593,7 +1636,8 @@ It first shows what is in the file and asks. **Nothing that is there already is 
 - a conversation that is already there is skipped, or gets the messages it lacks. When both sides went on in their own way,
   the backup's becomes a second conversation with "(backup)" in its title;
 - a setting that is different there stays, unless you choose the backup's. Settings that make Claude ask less
-  (`/guard off`, auto mode) or that run a command (`/statusline`) are each asked about;
+  (`/guard off`, auto mode), that run a command (`/statusline`) or that send commands to TypeSafe (`/jev on`) are each asked
+  about;
 - a saved prompt with the same name comes beside yours.
 
 Restore only files you made yourself: Claude reads a restored conversation when you continue it. Close conversations that
@@ -1960,7 +2004,8 @@ usage: claude-code-mini [-h] [--model MODEL]
                         [--no-guard] [-c] [-r [SESSION_ID]] [-p PROMPT] [--queue FILE]
                         [--output-format {text,json}] [--buffer-mb BUFFER_MB] [--setup]
                         [--update] [--rollback [VERSION]] [--backup [FILE]]
-                        [--restore FILE] [--map OLD=NEW] [--set-key] [--doctor]
+                        [--restore FILE] [--map OLD=NEW] [--set-key]
+                        [--set-jev-key] [--doctor]
                         [--bundle] [--user-settings] [--version] [--app] [--remove-app]
                         [--gui] [--port PORT] [--no-browser] [--host ADDRESS]
                         [--allow-host NAME] [-w [NAME]]
@@ -1990,6 +2035,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `--restore FILE` | put a backup back, also on another computer; shows what is in it and asks first (section 17.2) |
 | `--map OLD=NEW` | with `--restore`: conversations of the folder OLD belong to the folder NEW here (section 17.2) |
 | `--set-key` | save or replace the API key; checked with Anthropic first, never shown on screen (section 17.1) |
+| `--set-jev-key` | save the key for Jev, the optional second look at commands (section 6.9) |
 | `--doctor` | check the installation end to end and show how to fix what is wrong (section 18) |
 | `--doctor --bundle` | the same, then save its output and the logs to a zip file for a bug report (section 18) |
 | `--user-settings` | also load your user settings from `~/.claude` (skills, agents, commands, hooks, MCP, `CLAUDE.md`; section 15) |
@@ -2054,6 +2100,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `/catchup` | what happened elsewhere since you last looked (section 8.6) |
 | `/poke [on\|off]` | nudge Claude when it stops with todos unfinished (section 8.6) |
 | `/guard [on\|off]` | ask before dangerous commands (section 6.8) |
+| `/jev [on\|off]` | let Jev look at commands that the guard doesn't know; sends them to TypeSafe (section 6.9) |
 | `/autoreview [on\|off\|now]` | a second model reviews each turn's changes (section 20) |
 | `/wrapped [year\|all] [save]` | your usage at a glance (section 10) |
 | `/speak [on\|off]` | GUI: read every answer aloud |
@@ -2092,10 +2139,11 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `~/.local/share/claude-code-mini/usage.jsonl` | cost per turn for `/cost` (time, cost, tokens, model, folder) |
 | `~/.local/share/claude-code-mini/logs/` | event log (no message content; API keys masked) for tracking down problems (section 18) |
 | `~/.config/claude-code-mini/config.json` | your interface language (section 3.6) |
-| `~/.config/claude-code-mini/prefs.json` | remembered choices: model, effort, mode, `/limit`, `/budget`, `/notify`, `/prompts`, `/guard`, `/statusline`, pinned conversations, … (readable only by your account) |
+| `~/.config/claude-code-mini/prefs.json` | remembered choices: model, effort, mode, `/limit`, `/budget`, `/notify`, `/prompts`, `/guard`, `/jev`, `/statusline`, pinned conversations, … (readable only by your account) |
 | `~/.local/share/claude-code-mini/worktrees/` | worktrees from `--worktree` and parallel conversations (section 20) |
 | `<project>/.claude-code-mini.json` | the project's actions, prompts and guard list (section 15) |
 | `~/.config/claude-code-mini/api_key` | the API key (macOS/Linux; readable only by your account) |
+| `~/.config/claude-code-mini/typesafe_key` | the key for Jev, if you saved one (macOS/Linux; readable only by your account) |
 | `~/.config/claude-code-mini/rotated_keys` | SHA-256 fingerprints of replaced keys (not the keys) |
 | `~/.claude-code-mini_history` | your typing history |
 | `~/.claude/projects/` | conversations (Claude Code format) |
@@ -2123,6 +2171,8 @@ If `XDG_DATA_HOME` is set, the data folder moves to `$XDG_DATA_HOME/claude-code-
 | `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` | the limit on consecutive `/goal` rejections (Claude Code default: 8) |
 | `XDG_DATA_HOME` | where the data folder lives (default: `~/.local/share`) |
 | `CCMINI_GUARD=off` | don't ask before dangerous commands (section 6.8) |
+| `CCMINI_JEV=off` | don't use Jev, or do with `on`, whatever `/jev` says (section 6.9) |
+| `TYPESAFE_API_KEY` | the key for Jev, when none is saved with `--set-jev-key`; `TYPESAFE_BASE_URL` changes the address |
 | `CCMINI_AUTOREVIEW=on` | review every turn's changes, or never with `off`, whatever `/autoreview` says (section 20) |
 | `CCMINI_NO_CACHE_NOTICE=1` | don't say when the prompt cache went cold (section 10) |
 | `CCMINI_HIBERNATE_MIN=30` | GUI: minutes until an idle conversation sleeps; `0` = never (section 21) |

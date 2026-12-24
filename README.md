@@ -94,8 +94,9 @@ conversations and what isn't committed yet. Also a history with search, attachme
 discard edits, formulas and diagrams (without internet too), voice input, a command palette, and seven themes.
 
 **Keeps you safe.** A [guard](docs/TUTORIAL.en.md#68-the-guard-for-dangerous-commands) stops destructive commands such as
-`rm -rf ~`, `git push --force` or `terraform destroy` and waits for your yes, in every mode. It only runs with
-`ANTHROPIC_API_KEY`, so it never draws on a Claude Pro or Max subscription.
+`rm -rf ~`, `git push --force` or `terraform destroy` and waits for your yes, in every mode. Optionally
+[Jev](docs/TUTORIAL.en.md#69-jev-a-second-look-optional), a small decision model, looks at commands that aren't on its list.
+Claude only runs with `ANTHROPIC_API_KEY`, so it never draws on a Claude Pro or Max subscription.
 
 **Shows what it costs.** Live tokens and cost, a dashboard per model and project, and
 [limits](docs/TUTORIAL.en.md#22-more-tools-budgets-notifications-search-issues-queue) per session, day and month.

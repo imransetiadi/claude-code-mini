@@ -79,7 +79,7 @@ def guard_hooks(ui: Any) -> dict[str, Any] | None:
         if problem and problem != getattr(ui, "guard_problem", ""):
             console.print(f"[yellow]⚠ {rich_escape(problem)}[/]")
         ui.guard_problem = problem
-        why = danger_reason(cmd, ui.repo, own)
+        why = danger_reason(cmd, ui.repo, own) or await jev_danger(ui, cmd)
         if not why:
             return {}
         LOG.info("guard: %s: %s", why, clip(oneline(str(cmd)), 200))
@@ -98,13 +98,24 @@ def guard_hooks(ui: Any) -> dict[str, Any] | None:
     return {"PreToolUse": [HookMatcher(matcher="Bash|PowerShell", hooks=[hook], timeout=86400)]}
 
 
+def danger_title(why: str) -> str:
+    if isinstance(why, JevDoubt):
+        return T("⚠ Jev has a doubt: check this command before it runs", "⚠ Jev ragu: periksa dulu command ini sebelum jalan")
+    return T("⚠ Dangerous command: check it before it runs", "⚠ Command berbahaya: periksa dulu sebelum jalan")
+
+
+def danger_text(why: str) -> str:
+    if isinstance(why, JevDoubt):
+        return T(f"This command {why}. Jev is {why.sure:.0%} sure; it can be wrong.",
+                 f"Command ini {why}. Jev yakin {why.sure:.0%}; ia bisa keliru.")
+    if isinstance(why, OwnRule):
+        return T(f"This command {why}.", f"Command ini {why}.")
+    return T(f"This command {why}. It can't be undone.", f"Command ini {why}. Tidak bisa dibatalkan.")
+
+
 def danger_panel(cmd: str, why: str) -> Any:
-    return Panel(Group(Text(clip(cmd, 2000), style="bold"),
-                       Text(T(f"This command {why}.", f"Command ini {why}.") if isinstance(why, OwnRule) else
-                            T(f"This command {why}. It can't be undone.", f"Command ini {why}. Tidak bisa dibatalkan."),
-                            style="red")),
-                 title=T("⚠ Dangerous command: check it before it runs", "⚠ Command berbahaya: periksa dulu sebelum jalan"),
-                 title_align="left", border_style="red")
+    return Panel(Group(Text(clip(cmd, 2000), style="bold"), Text(danger_text(why), style="red")),
+                 title=danger_title(why), title_align="left", border_style="red")
 
 
 @command("/guard")
@@ -166,8 +177,15 @@ async def poke_after_turn(client: Any, ui: Any) -> bool:
     todo = poke_due(ui)
     if not todo:
         return False
-    ui.poke_count += 1
     n = len(todo)
+    if await jev_waits(ui, todo):
+        await ui.say(T(f"[dim]⚖ {n} todo item{'' if n == 1 else 's'} still open, but Claude seems to be waiting for you, so it "
+                       "wasn't nudged (Jev).[/]",
+                       f"[dim]⚖ Masih ada {n} todo, tapi Claude tampaknya menunggu kamu, jadi tidak didorong (Jev).[/]"))
+        return False
+    if ui.interrupted or ui.sent_pending or ui.prompt.queue:  # you stopped it or wrote something while Jev was asked
+        return False
+    ui.poke_count += 1
     await ui.say(T(f"[cyan]↻ Claude stopped with {n} todo item{'' if n == 1 else 's'} unfinished. We nudged it to "
                    "continue.[/] [dim]/poke off to stop.[/]",
                    f"[cyan]↻ Claude berhenti dengan {n} todo belum selesai. Kami dorong supaya lanjut.[/] "

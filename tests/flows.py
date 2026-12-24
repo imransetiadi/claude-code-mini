@@ -48,6 +48,9 @@ ng = importlib.util.module_from_spec(_spec)
 sys.modules["ccm"] = ng
 _spec.loader.exec_module(ng)
 import claude_agent_sdk  # noqa: E402  (the app's own libraries)
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fakejev import start_jev  # noqa: E402
 from claude_agent_sdk._internal.message_parser import parse_message  # noqa: E402
 
 assert HOME in ng.CONFIG_DIR.parents and HOME in ng.DATA_DIR.parents, "the tests would write into the real home folder"
@@ -262,6 +265,36 @@ check("K20 the key can't be written: exit 1 with the reason, and no 'saved'", co
 no_keys()
 
 
+# ================================================================ --set-jev-key
+JEV = start_jev()
+KEY, BAD = "fake-typesafe-key-zz99", "wrong-typesafe-key-yy88"
+
+
+def set_jev_key(*typed, base=JEV):
+    no_keys()
+    pasted, out = iter(typed), io.StringIO()
+    with (environ(TYPESAFE_BASE_URL=base, TYPESAFE_API_KEY=None), contextlib.redirect_stdout(out), patched(ng, is_terminal=lambda s: True),
+          patched(getpass, getpass=lambda prompt="": next(pasted))):
+        try:
+            ng.set_jev_key()
+            code = "didn't exit"
+        except SystemExit as e:
+            code = e.code
+    return code, out.getvalue()
+
+
+code, out = set_jev_key(BAD, f" {KEY}\n")
+check("KJ1 --set-jev-key: a refused key is asked again, the good one is saved and never shown in full", code == 0 and "rejected by TypeSafe (401)" in out
+      and ng.saved_key(ng.JEV_KEY_ENV) == KEY and ng.saved_key() == "" and KEY not in out and "…zz99" in out and "stays off until" in out, f"{code} {out}")
+if not ng.WINDOWS:
+    check("KJ2 only you can read the file", ng.JEV_KEY_FILE.stat().st_mode & 0o777 == 0o600 and [p.name for p in ng.CONFIG_DIR.iterdir()] == ["typesafe_key"])
+code, out = set_jev_key(NEW, "")
+check("KJ3 an Anthropic key pasted here by mistake isn't sent to TypeSafe and isn't saved", code == 1 and "--set-key" in out and ng.saved_key(ng.JEV_KEY_ENV) == "", f"{code} {out}")
+code, out = set_jev_key(KEY, base=OFFLINE)
+check("KJ4 without internet the key is saved, and it says that it wasn't checked", code == 0 and "not checked" in out and ng.saved_key(ng.JEV_KEY_ENV) == KEY, f"{code} {out}")
+no_keys()
+
+
 # ================================================================ --doctor
 FACTS = {"script": "abc1234", "sdk": "0.2.1", "rich": "14.0", "prompt_toolkit": "3.0", "engine": "2.1.0"}
 RELEASED = {"version": ng.VERSION, "sha256": ng.app_sha256(APP.read_bytes())}
@@ -289,7 +322,7 @@ def doctor(*argv, key=NEW, env=None, facts=None, release=RELEASED, lacking=(), o
         with (environ(ANTHROPIC_API_KEY=env, ANTHROPIC_BASE_URL=base, PATH=path, **more), contextlib.redirect_stdout(out),
               patched(sys, argv=["claude-code-mini", "--doctor", *argv]),
               patched(ng, install_facts=lambda: {**FACTS, **(facts or {})}, release_info=newest, missing_libs=lambda: list(lacking),
-                      desktop_app_paths=lambda: [icon], saved_key=lambda: key),
+                      desktop_app_paths=lambda: [icon], saved_key=lambda name="": "" if name else key),
               patched(ng.shutil, which=lambda name, *a, **k: f"/bin/{name}" if name in programs else None)):
             try:
                 ng.doctor()
@@ -320,6 +353,12 @@ launcher.chmod(0o755)
 code, out, _ = doctor()
 check("D2 everything in order: 'All good.', exit 0, and no other sign than ✓", code == 0 and "All good." in out and "!" not in out and "✗" not in out
       and "the newest release" in row(out, "Version") and "accepted by Anthropic" in row(out, "API key") and _Anthropic.seen == [NEW], out)
+ng.save_pref("jev", True)
+_, good, _ = doctor(TYPESAFE_BASE_URL=JEV, TYPESAFE_API_KEY=KEY)
+code, bad, _ = doctor(TYPESAFE_BASE_URL=JEV, TYPESAFE_API_KEY=BAD)
+ng.save_pref("jev", False)
+check("D2b with Jev on, its key is checked too; a refused one is a warning, not a problem", row(good, "Jev").startswith("✓") and row(bad, "Jev").startswith("!")
+      and "rejected by TypeSafe (401)" in row(bad, "Jev") and "--set-jev-key" in row(bad, "Jev") and code == 0 and not row(out, "Jev"), good + bad)
 code, out, _ = doctor(key=WRONG)
 check("D3 Anthropic refuses the key: a problem, with where to make a new one and how to save it", code == 1 and row(out, "API key").startswith("✗")
       and "rejected by Anthropic (401)" in out and ng.CONSOLE_KEYS_URL in row(out, "API key") and "--set-key" in row(out, "API key"), out)

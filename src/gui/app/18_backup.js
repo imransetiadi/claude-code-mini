@@ -105,7 +105,9 @@ function showBackup(r) {  // what is in the file, and where it goes
     body.append(theirs, items(differ.map(x => x.text)));
   }
   const allow = risky.map(x => {
-    const row = backupCheck(x.text, false, t("Makes Claude ask less, or runs a command by itself. Only tick it if you set this yourself.",
+    const row = backupCheck(x.text, false, x.key === "jev" ? t("Sends commands to another company (TypeSafe). Only tick it if you set this yourself.",
+      "Mengirim command ke perusahaan lain (TypeSafe). Centang hanya kalau kamu yang mengaturnya.")
+      : t("Makes Claude ask less, or runs a command by itself. Only tick it if you set this yourself.",
       "Membuat Claude lebih jarang bertanya, atau menjalankan command sendiri. Centang hanya kalau kamu yang mengaturnya."));
     body.appendChild(row);
     return { key: x.key, on: row.box };

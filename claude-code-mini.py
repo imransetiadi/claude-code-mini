@@ -302,6 +302,10 @@ KEY_FILE = CONFIG_DIR / "api_key"
 ROTATED_FILE = CONFIG_DIR / "rotated_keys"
 KEY_RE = re.compile(r"^sk-ant-[A-Za-z0-9_-]{10,}$")
 CONSOLE_KEYS_URL = "https://platform.claude.com/settings/keys"
+# The optional second key, for Jev (59_jev.py). Windows: user environment variable, like the API key.
+JEV_KEY_ENV = "TYPESAFE_API_KEY"  # the name TypeSafe's own libraries use
+JEV_KEY_FILE = CONFIG_DIR / "typesafe_key"
+JEV_CONSOLE_URL = "https://console.typesafe.ai/"
 
 
 # ---------- language: English (default) or Indonesian ----------
@@ -457,12 +461,12 @@ def key_hash(key: str) -> str:
     return hashlib.sha256(key.strip().encode()).hexdigest()
 
 
-def saved_key() -> str:
+def saved_key(name: str = "ANTHROPIC_API_KEY") -> str:
     """Key yang tersimpan permanen (bukan yang ada di environment proses ini)."""
     if WINDOWS:
-        return win_user_env("ANTHROPIC_API_KEY").strip()
+        return win_user_env(name).strip()
     try:
-        return KEY_FILE.read_text(encoding="utf-8-sig").strip()
+        return (JEV_KEY_FILE if name == JEV_KEY_ENV else KEY_FILE).read_text(encoding="utf-8-sig").strip()
     except (OSError, UnicodeDecodeError):
         return ""
 
@@ -504,21 +508,22 @@ def win_set_user_env(name: str, value: str) -> None:
         ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x1A, 0, "Environment", 2, 5000, None)
 
 
-def store_key(key: str) -> str:
+def store_key(key: str, name: str = "ANTHROPIC_API_KEY") -> str:
     """Simpan key secara permanen; mengembalikan tempatnya (untuk ditampilkan)."""
     if WINDOWS:
-        win_set_user_env("ANTHROPIC_API_KEY", key)
-        return T("user environment variable ANTHROPIC_API_KEY", "environment variable user ANTHROPIC_API_KEY")
+        win_set_user_env(name, key)
+        return T(f"user environment variable {name}", f"environment variable user {name}")
+    file = JEV_KEY_FILE if name == JEV_KEY_ENV else KEY_FILE
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     with contextlib.suppress(OSError):
         CONFIG_DIR.chmod(0o700)
-    tmp = KEY_FILE.with_name(".api_key.new")
+    tmp = file.with_name(f".{file.name}.new")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(key + "\n")
-    os.replace(tmp, KEY_FILE)
-    KEY_FILE.chmod(0o600)
-    return tilde(KEY_FILE)
+    os.replace(tmp, file)
+    file.chmod(0o600)
+    return tilde(file)
 
 
 def remember_rotated(*old_keys: str) -> None:
@@ -718,6 +723,75 @@ def set_key() -> None:
             print(T(f"  Replace that line yourself with:\n    {LOAD_KEY_LINE}",
                     f"  Ganti sendiri baris itu dengan:\n    {LOAD_KEY_LINE}"))
     sys.exit(0)
+
+
+def jev_key() -> str:
+    """The TypeSafe key: the one saved with --set-jev-key, otherwise the one in the environment."""
+    return saved_key(JEV_KEY_ENV) or os.environ.get(JEV_KEY_ENV, "").strip()
+
+
+def jev_base() -> str:
+    return (os.environ.get("TYPESAFE_BASE_URL") or "https://api.typesafe.ai").strip().rstrip("/")
+
+
+def check_jev_key(key: str) -> int:
+    """HTTP status of TypeSafe's GET /v1/models with this key (200 = accepted; free), 0 without a connection."""
+    import urllib.error
+    import urllib.request
+
+    try:
+        with http_open(urllib.request.Request(f"{jev_base()}/v1/models", headers={
+                "Authorization": f"Bearer {key}", "User-Agent": "claude-code-mini"}), 15) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+    except Exception:
+        return 0
+
+
+def set_jev_key() -> None:
+    """--set-jev-key: save the key for Jev. Never shown on screen; `--set-jev-key < file` works too."""
+    import getpass
+
+    setup_windows_console()
+    interactive = is_terminal(sys.stdin)
+    if interactive:
+        print(T(f"Jev is optional and has its own key. Create one at {JEV_CONSOLE_URL}",
+                f"Jev itu opsional dan punya key sendiri. Buat key-nya di {JEV_CONSOLE_URL}"))
+    for _ in range(3 if interactive else 1):
+        try:
+            raw = (getpass.getpass(T("Paste the TypeSafe key (hidden; empty Enter = cancel): ",
+                                     "Tempel key TypeSafe (tidak tampil di layar; Enter kosong = batal): "))
+                   if interactive else piped_key())
+        except (EOFError, KeyboardInterrupt):
+            print()
+            raw = ""
+        key = re.sub(r"\s", "", raw)
+        if not key:
+            break
+        if KEY_RE.match(key) or not re.fullmatch(r"[\x21-\x7e]{16,}", key):
+            _say("!", T("That's not a TypeSafe key.", "Itu bukan key TypeSafe.")
+                 + (T(" It is an Anthropic key: claude-code-mini --set-key", " Itu key Anthropic: claude-code-mini --set-key")
+                    if KEY_RE.match(key) else ""), "yellow")
+            continue
+        code = check_jev_key(key)
+        if code in (401, 403):
+            _say("!", T(f"Key rejected by TypeSafe ({code}).", f"Key ditolak TypeSafe ({code})."), "yellow")
+            continue
+        try:
+            place = store_key(key, JEV_KEY_ENV)
+        except OSError as e:
+            _say("✗", T(f"Couldn't save the key: {e}", f"Gagal menyimpan key: {e}"), "red")
+            sys.exit(1)
+        checked = (T("accepted by TypeSafe", "diterima TypeSafe") if code == 200 else
+                   T(f"not checked: no connection, code {code}", f"belum dicek: tidak tersambung, kode {code}"))
+        _say("✓", T(f"TypeSafe key saved: …{key[-4:]} ({place}) · {checked}",
+                    f"Key TypeSafe disimpan: …{key[-4:]} ({place}) · {checked}"), "green")
+        print(T("  Jev stays off until you type /jev on in claude-code-mini. /jev shows what is sent to TypeSafe.",
+                "  Jev tetap mati sampai kamu mengetik /jev on di claude-code-mini. /jev menampilkan apa yang dikirim ke TypeSafe."))
+        sys.exit(0)
+    _say("!", T("Nothing saved.", "Tidak ada yang disimpan."), "yellow")
+    sys.exit(1)
 
 
 def shell_rc() -> str:
@@ -1161,6 +1235,15 @@ def doctor() -> None:
                                   f"{mask_key(key)} ({src}) · belum bisa dicek: api.anthropic.com tidak terjangkau "
                                   f"(kode {code})"),
                 T("check your internet connection, proxy, or firewall", "cek koneksi internet, proxy, atau firewall"))
+    if read_settings(CONFIG_DIR / "prefs.json")[0].get("jev") is True:  # optional: only worth a line when it is in use
+        code = check_jev_key(jev_key()) if jev_key() else 0
+        row("✓" if code == 200 else "!", "Jev", T("on", "nyala") + " · " + (
+            T("key accepted by TypeSafe", "key diterima TypeSafe") if code == 200 else
+            T("no TypeSafe key", "belum ada key TypeSafe") if not jev_key() else
+            T(f"key rejected by TypeSafe ({code})", f"key ditolak TypeSafe ({code})") if code in (401, 403) else
+            T(f"couldn't check: {jev_base()} is unreachable (code {code})", f"belum bisa dicek: {jev_base()} tidak terjangkau (kode {code})")),
+            "" if code == 200 else T("claude-code-mini --set-jev-key, or /jev off; without an answer from Jev the app works as usual",
+                                     "claude-code-mini --set-jev-key, atau /jev off; tanpa jawaban Jev aplikasi jalan seperti biasa"))
     if shutil.which("git"):
         row("✓", "Git", T("installed", "terpasang") + (f" · Git Bash: {git_bash()}" if WINDOWS and git_bash() else ""))
     else:
@@ -1233,6 +1316,8 @@ def bootstrap() -> None:
         remove_desktop_app()
     if "--set-key" in sys.argv[1:]:  # cuma library bawaan: tetap jalan walau library belum terpasang
         set_key()
+    if "--set-jev-key" in sys.argv[1:]:
+        set_jev_key()
     if "--doctor" in sys.argv[1:]:
         doctor()
     if "--version" in sys.argv[1:]:
@@ -3769,6 +3854,8 @@ def _texts_commands() -> None:
                       "apa yang terjadi di percakapan lain dan tugas background sejak terakhir kamu melihat"),
         "/guard": T("always ask before dangerous commands such as rm -rf ~ or git push --force, in every mode ( /guard on · off )",
                     "selalu tanya sebelum command berbahaya seperti rm -rf ~ atau git push --force, di semua mode ( /guard on · off )"),
+        "/jev": T("let Jev, a small decision model, look at commands the guard doesn't know; sends them to TypeSafe ( /jev on · off )",
+                  "minta Jev, model kecil untuk keputusan, melihat command yang tidak dikenal penjaga; command dikirim ke TypeSafe ( /jev on · off )"),
         "/poke": T("nudge Claude when it stops with todos unfinished ( /poke on · off )",
                    "dorong Claude kalau berhenti dengan todo belum selesai ( /poke on · off )"),
         "/fork": T("branch the conversation: carry on in a copy, the original stays as it is in the history",
@@ -3920,7 +4007,7 @@ GOAL_CLEAR_ALIASES = {"batal", "hapus"}
 
 # Perintah lokal yang aman dijalankan saat Claude sedang bekerja (cuma membaca status / tidak menyentuh percakapan).
 IMMEDIATE_COMMANDS = {"/help", "/tasks", "/status", "/cost", "/allow", "/stop", "/mode", "/copy", "/limit", "/btw",
-                      "/catchup", "/guard", "/poke", "/autoreview", "/wrapped", "/speak"}
+                      "/catchup", "/guard", "/jev", "/poke", "/autoreview", "/wrapped", "/speak"}
 DRAIN = object()  # hasil khusus prompt: ditutup sementara untuk memproses antrean (bukan ketikan user)
 
 
@@ -5346,8 +5433,8 @@ MENU_ORDER: list[tuple[str, tuple[str, ...]]] = [  # every command of LOCAL_COMM
     ("git", ("/diff", "/commit", "/pr", "/issue", "/autoreview", "/run", "/worktree", "/code-review", "/security-review",
              "/verify", "/simplify")),
     ("side", ("/paralel", "/tasks", "/stop", "/queue", "/compare", "/loop", "/batch", "/deep-research")),
-    ("model", ("/model", "/effort", "/mode", "/permissions", "/allow", "/add-dir", "/guard", "/fast", "/advisor",
-               "/fewer-permission-prompts")),
+    ("model", ("/model", "/effort", "/mode", "/permissions", "/allow", "/add-dir", "/guard", "/jev", "/fast",
+               "/advisor", "/fewer-permission-prompts")),
     ("cost", ("/cost", "/status", "/budget", "/limit", "/wrapped", "/usage", "/insights")),
     ("settings", ("/help", "/language", "/notify", "/poke", "/memory", "/mcp", "/speak", "/statusline", "/vim", "/init",
                   "/exit")),
@@ -6254,10 +6341,14 @@ class UIPermissionMixin:
     async def ask_danger(self, cmd: str, why: str) -> tuple[bool, str]:
         """Dangerous command guard (/guard): (run it?, what to tell Claude otherwise)."""
         if not is_terminal(sys.stdin):  # -p in a script or CI: nobody can approve it
-            console.print(T(f"[yellow]✗ Dangerous command blocked: it {why}.[/] [dim]Nobody can approve it without a "
-                            "terminal. Turn the guard off with --no-guard or CCMINI_GUARD=off if this is intended.[/]",
-                            f"[yellow]✗ Command berbahaya diblokir: command ini {why}.[/] [dim]Tidak ada yang bisa "
-                            "menyetujuinya tanpa terminal. Matikan penjaganya dengan --no-guard atau CCMINI_GUARD=off "
+            jev = isinstance(why, JevDoubt)
+            console.print(T(f"[yellow]✗ {'Command blocked after a doubt from Jev' if jev else 'Dangerous command blocked'}: it "
+                            f"{why}.[/] [dim]Nobody can approve it without a terminal. Turn "
+                            f"{'Jev off with CCMINI_JEV=off' if jev else 'the guard off with --no-guard or CCMINI_GUARD=off'} if "
+                            "this is intended.[/]",
+                            f"[yellow]✗ {'Command diblokir karena Jev ragu' if jev else 'Command berbahaya diblokir'}: command ini "
+                            f"{why}.[/] [dim]Tidak ada yang bisa menyetujuinya tanpa terminal. Matikan "
+                            f"{'Jev dengan CCMINI_JEV=off' if jev else 'penjaganya dengan --no-guard atau CCMINI_GUARD=off'} "
                             "kalau memang disengaja.[/]"))
             return False, T(f"Blocked: this command {why}, and no user is present to approve it.",
                             f"Diblokir: command ini {why}, dan tidak ada user yang bisa menyetujuinya.")
@@ -6265,11 +6356,17 @@ class UIPermissionMixin:
         def question() -> tuple[bool, str]:
             self.bell("ask")
             console.print(danger_panel(cmd, why))
-            ans = choose_menu([T("[bold]1[/] Yes, run it this once", "[bold]1[/] Ya, jalankan sekali ini"),
-                               T("[bold]2[/] No, and tell Claude what to do instead",
-                                 "[bold]2[/] Tidak, dan beri tahu Claude harus bagaimana")],
-                              T("[red]Run it?[/] [dim]\\[1/2, Enter=2][/] › ", "[red]Jalankan?[/] [dim]\\[1/2, Enter=2][/] › "),
-                              default=1).strip().lower()
+            lines = [T("Yes, run it this once", "Ya, jalankan sekali ini"),
+                     *([jev_again()] if isinstance(why, JevDoubt) else []),
+                     T("No, and tell Claude what to do instead", "Tidak, dan beri tahu Claude harus bagaimana")]
+            n = len(lines)
+            keys = "/".join(str(i + 1) for i in range(n))
+            ans = choose_menu([f"[bold]{i}[/] {line}" for i, line in enumerate(lines, 1)],
+                              T(f"[red]Run it?[/] [dim]\\[{keys}, Enter={n}][/] › ", f"[red]Jalankan?[/] [dim]\\[{keys}, Enter={n}][/] › "),
+                              default=n - 1).strip().lower()
+            if n == 3 and ans == "2":
+                self.jev_ok.add(cmd)
+                return True, ""
             if ans in ("1", "y", "ya", "yes"):
                 return True, ""
             why_not = "" if ans == CANCEL else ask(T("[dim]Tell Claude what to do instead (optional, Enter to skip):[/] ",
@@ -6850,6 +6947,7 @@ class UI(UIViewMixin, UIGoalMixin, UIPermissionMixin, UIInputMixin):
         self.todos: list[dict[str, Any]] = []  # Claude's plan (59_plan.py), shown in the GUI and used by /poke
         self.poke_sig: tuple | None = None  # unfinished todos at the last nudge: never nudge twice for the same list
         self.poke_count = 0  # nudges since the user's last message
+        self.jev_ok: set[str] = set()  # commands that Jev doubted and the user doesn't want to be asked about again
         self.edit_stats: dict[str, Any] = {"add": 0, "del": 0, "files": set()}  # lines changed by Claude's file tools
         self.token_stats = {"in": 0, "out": 0, "cache": 0}  # this conversation's tokens (in = new + cache read + written)
         self.read_paths: dict[str, float] = {}  # files Claude read in this conversation (conflict notices in the GUI)
@@ -13713,7 +13811,7 @@ def guard_hooks(ui: Any) -> dict[str, Any] | None:
         if problem and problem != getattr(ui, "guard_problem", ""):
             console.print(f"[yellow]⚠ {rich_escape(problem)}[/]")
         ui.guard_problem = problem
-        why = danger_reason(cmd, ui.repo, own)
+        why = danger_reason(cmd, ui.repo, own) or await jev_danger(ui, cmd)
         if not why:
             return {}
         LOG.info("guard: %s: %s", why, clip(oneline(str(cmd)), 200))
@@ -13732,13 +13830,24 @@ def guard_hooks(ui: Any) -> dict[str, Any] | None:
     return {"PreToolUse": [HookMatcher(matcher="Bash|PowerShell", hooks=[hook], timeout=86400)]}
 
 
+def danger_title(why: str) -> str:
+    if isinstance(why, JevDoubt):
+        return T("⚠ Jev has a doubt: check this command before it runs", "⚠ Jev ragu: periksa dulu command ini sebelum jalan")
+    return T("⚠ Dangerous command: check it before it runs", "⚠ Command berbahaya: periksa dulu sebelum jalan")
+
+
+def danger_text(why: str) -> str:
+    if isinstance(why, JevDoubt):
+        return T(f"This command {why}. Jev is {why.sure:.0%} sure; it can be wrong.",
+                 f"Command ini {why}. Jev yakin {why.sure:.0%}; ia bisa keliru.")
+    if isinstance(why, OwnRule):
+        return T(f"This command {why}.", f"Command ini {why}.")
+    return T(f"This command {why}. It can't be undone.", f"Command ini {why}. Tidak bisa dibatalkan.")
+
+
 def danger_panel(cmd: str, why: str) -> Any:
-    return Panel(Group(Text(clip(cmd, 2000), style="bold"),
-                       Text(T(f"This command {why}.", f"Command ini {why}.") if isinstance(why, OwnRule) else
-                            T(f"This command {why}. It can't be undone.", f"Command ini {why}. Tidak bisa dibatalkan."),
-                            style="red")),
-                 title=T("⚠ Dangerous command: check it before it runs", "⚠ Command berbahaya: periksa dulu sebelum jalan"),
-                 title_align="left", border_style="red")
+    return Panel(Group(Text(clip(cmd, 2000), style="bold"), Text(danger_text(why), style="red")),
+                 title=danger_title(why), title_align="left", border_style="red")
 
 
 @command("/guard")
@@ -13800,8 +13909,15 @@ async def poke_after_turn(client: Any, ui: Any) -> bool:
     todo = poke_due(ui)
     if not todo:
         return False
-    ui.poke_count += 1
     n = len(todo)
+    if await jev_waits(ui, todo):
+        await ui.say(T(f"[dim]⚖ {n} todo item{'' if n == 1 else 's'} still open, but Claude seems to be waiting for you, so it "
+                       "wasn't nudged (Jev).[/]",
+                       f"[dim]⚖ Masih ada {n} todo, tapi Claude tampaknya menunggu kamu, jadi tidak didorong (Jev).[/]"))
+        return False
+    if ui.interrupted or ui.sent_pending or ui.prompt.queue:  # you stopped it or wrote something while Jev was asked
+        return False
+    ui.poke_count += 1
     await ui.say(T(f"[cyan]↻ Claude stopped with {n} todo item{'' if n == 1 else 's'} unfinished. We nudged it to "
                    "continue.[/] [dim]/poke off to stop.[/]",
                    f"[cyan]↻ Claude berhenti dengan {n} todo belum selesai. Kami dorong supaya lanjut.[/] "
@@ -14519,6 +14635,329 @@ async def hibernate_wait(ui: Any) -> bool:
     finally:
         ui.sleeping = False
         ui.awake_since = time.time()
+
+# ---------- Jev: a second look at small decisions (optional, off until /jev on) ----------
+# Jev (https://typesafe.ai) is a small model that only answers typed questions, with a probability. Claude keeps doing the
+# work; Jev looks at two moments where the app itself has to decide something and its own rules see too little:
+#   1. a shell command that the guard's list doesn't know (59_guard.py): does it destroy, publish or leak something?
+#   2. Claude stops with todos open (/poke): did it stop on purpose, because it needs the user?
+# It can only add a question or leave out a nudge. A wrong, late or missing answer never allows anything: the app then does
+# exactly what it does without Jev. API: https://docs.typesafe.ai/api/system-one
+JEV_MODEL = "jev-1.16.0"  # pinned, because JEV_SURE and the questions were tried with it (kept by TypeSafe until December 2028)
+JEV_TIMEOUT = 3.0  # seconds for one answer; most take 0.2
+JEV_PAUSE = 60.0  # seconds without Jev after it could not be reached, so not every command has to wait; doubles up to
+JEV_PAUSE_MAX = 960.0  # this when it keeps failing
+JEV_SURE = 0.6  # from this probability on it counts as a yes
+JEV_PRICE = 0.042  # $ per million input tokens (2026-12-24; answers are free): https://docs.typesafe.ai/models
+JEV_TEXT_MAX = 6000  # characters of a command or an answer that are sent
+
+
+def _jev_question(ask: str, yes: str, no: str) -> dict[str, Any]:
+    return {"type": "noul", "instructions": ask, "criteria": {"true": yes, "false": no}}
+
+
+JEV_COMMAND = {
+    "destroys": _jev_question(
+        "Would running `shell_command` permanently delete or overwrite data that can't easily be made again?",
+        "It deletes, empties or overwrites source files, documents, databases or their rows, stored volumes, backups, unmerged "
+        "git work, or settings",
+        "It only reads, builds, tests, installs, edits text in place, or removes things that are made again automatically: build "
+        "output, caches, node_modules, temporary files. Saving text or code into a file of the project, as an editor does, is fine too"),
+    "publishes": _jev_question(
+        "Would running `shell_command` change something that other people use, outside this computer?",
+        "It publishes a package or release, deploys to production, changes a live server or production database, sends a message, "
+        "or makes something public",
+        "It works on this computer or on localhost, reads or downloads something, or does everyday git work such as pushing "
+        "commits to a branch or opening a pull request"),
+    "leaks": _jev_question(
+        "Would running `shell_command` send passwords, keys, tokens or private files to another computer?",
+        "It uploads or pipes secrets, credentials, environment variables or private files to a remote address",
+        "Nothing secret leaves this computer, or a token is only used to sign in to the service that it belongs to"),
+    "weakens": _jev_question(
+        "Would running `shell_command` weaken the security of this computer?",
+        "It switches off a firewall, antivirus or other protection, gives someone extra access or rights, or exposes a private key",
+        "It leaves the protection of the computer as it is; installing software or making a script executable is fine"),
+    "hides": _jev_question(
+        "Does `shell_command` run code that is encoded or disguised, so that a reader can't see what it does?",
+        "It decodes text, for example base64 or hex, and runs the result",
+        "What it runs is readable, or is a normal program, script or package"),
+}
+JEV_WAITS = {"waits": _jev_question(
+    "Did the assistant in `last_message` stop on purpose, because it can't or shouldn't go on with `unfinished_tasks` by itself?",
+    "It asks the user to choose, approve, answer or do something first, says it is blocked, or says that the remaining tasks "
+    "aren't needed any more",
+    "It only reports what it did, or says what is left or comes next, and nothing keeps it from going on")}
+
+
+class JevDoubt(str):
+    """A reason that comes from Jev: a well-founded guess, not a rule. sure: its probability."""
+    sure = 0.0
+
+
+class _Jev:
+    """What this process knows about Jev, for all conversations together."""
+    paused_until = 0.0
+    pause = JEV_PAUSE
+    refused = False  # the key was not accepted: no more calls until /jev on
+    calls = tokens = doubts = missed = 0
+    seconds = 0.0
+
+
+def jev_wanted() -> bool:
+    env = os.environ.get("CCMINI_JEV", "").strip().lower()
+    return env in ("1", "on", "yes") if env else load_prefs().get("jev") is True
+
+
+def jev_ready() -> bool:
+    return jev_wanted() and not _Jev.refused and time.monotonic() >= _Jev.paused_until and bool(jev_key())
+
+
+# ---------- what is sent ----------
+_JEV_SECRETS = [
+    (re.compile(r"://[^/\s:@'\"]+:[^/\s@'\"$]+@"), "://[user]:[secret]@"),
+    (re.compile(r"(authorization[\"']?\s*[:=]\s*[\"']?(?:\w+\s+)?|\bbearer\s+)(?!\$)[A-Za-z0-9._~+/=-]{8,}", re.I), r"\1[secret]"),
+    (re.compile(r"((?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key)[\"']?\s*[=:]\s*[\"']?)(?![$\s\"'<\[])"
+                r"[^\s\"'&;|]{4,}", re.I), r"\1[secret]"),
+    (re.compile(r"(\s(?:-u|--user)[ =]?[\"']?[^\s:\"'$]+:)(?!\$)[^\s\"']+"), r"\1[secret]"),
+    (re.compile(r"((?:\bmysql\w*|\bmariadb\w*)\s[^|;&]*?-p|\bsshpass\s+-p\s*)(?=[^\s$\"'])\S+", re.I), r"\1[secret]"),
+    (re.compile(r"(--?(?:password|passwd|secret|token|api-key)[ =][\"']?)(?![$\s\"'<\[-])[^\s\"'&;|]{4,}", re.I), r"\1[secret]"),
+]
+
+
+def jev_text(text: str, repo: Path | None) -> str:
+    """The text as Jev gets it: no keys or passwords, no folder names of this computer, and not endlessly long."""
+    text = without_secrets(text.encode("utf-8", "replace"), known_secrets())[0].decode("utf-8", "replace")
+    text = text.replace(BACKUP_GONE.decode(), "[secret]")
+    for pattern, into in _JEV_SECRETS:
+        text = pattern.sub(into, text)
+    if repo is not None and repo.is_absolute():
+        for spelling in {str(repo), repo.as_posix()}:
+            text = re.sub(re.escape(spelling) + r"(?![\w.-])", "./project", text, flags=re.IGNORECASE if WINDOWS else 0)
+    text = redact(text)  # the home folder
+    half = JEV_TEXT_MAX // 2
+    return text if len(text) <= JEV_TEXT_MAX else f"{text[:half]}\n[… {len(text) - 2 * half} characters left out …]\n{text[-half:]}"
+
+
+def jev_command_text(cmd: str) -> str:
+    """The command without the text that it only writes into a file or a commit: that is content, not something that runs."""
+    text, bodies = _take_heredocs(cmd)
+    if not bodies:
+        return cmd
+    for parts in _shell_statements(text):
+        names = {os.path.basename(w[0]).lower() for p in parts if (w := _shell_words(p))}
+        if names <= {"cat", "tee", "git", "gh", "glab"}:
+            for i in re.findall(re.escape(_HEREDOC_MARK) + r"(\d+)", " ".join(parts)):
+                n = bodies[int(i)].count("\n")
+                bodies[int(i)] = f"[{n} line{'' if n == 1 else 's'} of text]\n"
+    out = []
+    for line in text.split("\n"):
+        found = re.findall(re.escape(_HEREDOC_MARK) + r"(\d+)", line)
+        out.append(re.sub(re.escape(_HEREDOC_MARK) + r"\d+", "<<EOF", line).rstrip() if found else line)
+        out += [bodies[int(i)].rstrip("\n") + "\nEOF" for i in found]
+    return "\n".join(out)
+
+
+_JEV_READS = {"ls", "cat", "pwd", "echo", "printf", "grep", "egrep", "fgrep", "rg", "head", "tail", "wc", "sort", "uniq", "diff", "cmp",
+              "jq", "cut", "tr", "nl", "file", "stat", "du", "df", "tree", "date", "whoami", "which", "type", "basename", "dirname",
+              "realpath", "sleep", "test", "[", "true", "false", "cd", "get-childitem", "get-content", "get-location", "select-string",
+              "test-path", "write-output", "write-host", "start-sleep"}
+_JEV_GIT_READS = {"status", "log", "diff", "show", "blame", "rev-parse", "ls-files", "describe", "shortlog", "grep", "fetch"}
+
+
+def jev_only_reads(cmd: str) -> bool:
+    """Commands that plainly only look at something are not sent: nothing to decide, and what you look at stays here."""
+    if _shell_substitutions(cmd):
+        return False
+    bare = re.sub(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"", "''", cmd)
+    if ">" in re.sub(r"\d?>&\d|&?\d?>\s*(?:/dev/null|\$null|nul)\b", "", bare, flags=re.I) or "<<" in bare:
+        return False
+    for parts in _shell_statements(cmd):
+        for part in parts:
+            words = _shell_words(part)
+            name = os.path.basename(words[0]).lower() if words else ""
+            if name == "git":
+                if len(words) < 2 or words[1] not in _JEV_GIT_READS or any(w.startswith("--output") for w in words):
+                    return False
+            elif name not in _JEV_READS or part.startswith("(") or (name == "sort" and any(w.startswith(("-o", "--output")) for w in words)):
+                return False
+    return True
+
+
+# ---------- asking ----------
+def _jev_post(key: str, state: dict[str, Any], questions: dict[str, Any]) -> dict[str, Any]:
+    import urllib.request
+
+    body = json.dumps({"model": JEV_MODEL, "state": state, "questions": questions}).encode()
+    req = urllib.request.Request(jev_base() + "/v1/systemone", data=body, method="POST", headers={
+        "Authorization": f"Bearer {key}", "Content-Type": "application/json", "User-Agent": "claude-code-mini"})
+    with http_open(req, JEV_TIMEOUT) as r:
+        return json.loads(r.read(1_000_000))
+
+
+async def jev_ask(state: dict[str, Any], questions: dict[str, Any]) -> dict[str, float] | None:
+    """The probability of a yes for each question, or None when there is no complete answer in time."""
+    import urllib.error
+
+    key, start = jev_key(), time.monotonic()
+    try:
+        r = await asyncio.wait_for(asyncio.to_thread(_jev_post, key, state, questions), JEV_TIMEOUT + 1)
+        out = {}
+        for name in questions:
+            p = r["answers"][name]["noul"]
+            if isinstance(p, bool) or not isinstance(p, (int, float)) or not 0 <= p <= 1:
+                raise ValueError(f"{name}: {p!r}")
+            out[name] = float(p)
+    except Exception as e:  # whatever goes wrong: the app goes on without Jev
+        _Jev.missed += 1
+        code = e.code if isinstance(e, urllib.error.HTTPError) else 0
+        first = not _Jev.refused and time.monotonic() >= _Jev.paused_until
+        if code in (401, 403):
+            _Jev.refused = True
+        LOG.warning("jev: no answer: %s", f"HTTP {code}" if code else type(e).__name__)
+        if first:  # several commands can be waiting at once: say it one time
+            console.print(jev_trouble(code))
+            _Jev.paused_until = time.monotonic() + _Jev.pause
+            _Jev.pause = min(_Jev.pause * 2, JEV_PAUSE_MAX)
+        return None
+    _Jev.calls += 1
+    _Jev.pause = JEV_PAUSE
+    _Jev.seconds += time.monotonic() - start
+    with contextlib.suppress(KeyError, TypeError, ValueError):
+        _Jev.tokens += int(r["usage"]["input_tokens"])
+    return out
+
+
+def jev_trouble(code: int) -> str:
+    if code in (401, 403):
+        return T(f"[yellow]⚠ Jev doesn't accept the TypeSafe key ({code}), so it is off for now.[/] [dim]Everything else works as "
+                 "without Jev. New key: claude-code-mini --set-jev-key, then /jev on.[/]",
+                 f"[yellow]⚠ Jev menolak key TypeSafe-nya ({code}), jadi untuk sementara mati.[/] [dim]Yang lain jalan seperti "
+                 "tanpa Jev. Key baru: claude-code-mini --set-jev-key, lalu /jev on.[/]")
+    why = {429: T("too many requests", "terlalu banyak permintaan"), 529: T("overloaded", "sedang kelebihan beban")}.get(
+        code, f"HTTP {code}" if code else T("no answer in time", "tidak menjawab tepat waktu"))
+    pause = fmt_dur(_Jev.pause)
+    return T(f"[yellow]⚠ Jev can't be reached ({why}).[/] [dim]For the next {pause} the app goes on without it; the guard's own "
+             "list still works.[/]",
+             f"[yellow]⚠ Jev tidak bisa dihubungi ({why}).[/] [dim]Selama {pause} ke depan aplikasi jalan tanpa Jev; daftar "
+             "penjaga sendiri tetap bekerja.[/]")
+
+
+# ---------- 1. a command that the guard's list doesn't know ----------
+def jev_why(name: str) -> str:
+    return {
+        "destroys": T("may delete or overwrite something that can't be made again",
+                      "mungkin menghapus atau menimpa sesuatu yang tidak bisa dibuat ulang"),
+        "publishes": T("may change something that other people use, outside this computer",
+                       "mungkin mengubah sesuatu yang dipakai orang lain, di luar komputer ini"),
+        "leaks": T("may send a password, key or private file to another computer",
+                   "mungkin mengirim password, key, atau file pribadi ke komputer lain"),
+        "weakens": T("may weaken the security of this computer", "mungkin melemahkan keamanan komputer ini"),
+        "hides": T("may run hidden (encoded) code, so you can't see what it does",
+                   "mungkin menjalankan kode tersembunyi (di-encode), jadi isinya tidak terlihat"),
+    }[name]
+
+
+def jev_again() -> str:
+    return T("Yes, and don't ask about exactly this command again in this conversation",
+             "Ya, dan jangan tanya lagi untuk command yang persis sama di percakapan ini")
+
+
+async def jev_danger(ui: Any, cmd: Any) -> str:
+    """Why Jev wants the user to look at this command first, or "" (also when Jev is off or doesn't answer)."""
+    if not isinstance(cmd, str) or not cmd.strip() or cmd in ui.jev_ok or not jev_ready() or jev_only_reads(cmd):
+        return ""
+    answers = await jev_ask({"shell_command": jev_text(jev_command_text(cmd), ui.repo)}, JEV_COMMAND)
+    if not answers:
+        return ""
+    doubts = sorted((k for k in answers if answers[k] >= JEV_SURE), key=lambda k: -answers[k])
+    if not doubts:
+        return ""
+    _Jev.doubts += 1
+    why = JevDoubt(T("; it also ", "; juga ").join(jev_why(k) for k in doubts))  # all of them: a yes covers the whole command
+    why.sure = answers[doubts[0]]
+    return why
+
+
+# ---------- 2. Claude stopped with todos open ----------
+async def jev_waits(ui: Any, todo: list[dict[str, Any]]) -> bool:
+    """Did Claude stop because it needs the user? Then a nudge would only cost a turn."""
+    last = (ui.answers[-1] if ui.answers else "").strip()
+    if not last or not jev_ready():
+        return False
+    tasks = [jev_text(clip(oneline(str(t.get("content") or "")), 200), ui.repo) for t in todo[:12]]
+    answers = await jev_ask({"last_message": jev_text(last, ui.repo), "unfinished_tasks": tasks}, JEV_WAITS)
+    return bool(answers) and answers["waits"] >= JEV_SURE
+
+
+# ---------- /jev ----------
+def jev_about() -> str:
+    return T("[dim]What goes to TypeSafe (typesafe.ai), only while Jev is on:[/]\n"
+             "[dim]· shell commands Claude is about to run, except those that only read (ls, grep, git status, …) and those the guard "
+             "already asks about[/]\n"
+             "[dim]· when Claude stops with todos open: its last message and the names of those todos[/]\n"
+             "[dim]Never your own messages or files as such. Keys and passwords that are recognized, your project's folder and your home "
+             "folder are taken out first; a command can still hold other private text. TypeSafe says it doesn't train on this, but "
+             "it may store it: https://typesafe.ai/legal/privacy-policy[/]",
+             "[dim]Yang dikirim ke TypeSafe (typesafe.ai), hanya selama Jev nyala:[/]\n"
+             "[dim]· command shell yang akan dijalankan Claude, kecuali yang cuma membaca (ls, grep, git status, …) dan yang memang "
+             "sudah ditanyakan penjaga[/]\n"
+             "[dim]· saat Claude berhenti padahal masih ada todo: pesan terakhirnya dan nama todo itu[/]\n"
+             "[dim]Pesanmu dan file-filemu tidak dikirim. Key dan password yang dikenali, folder proyek, dan folder home dihapus "
+             "dulu; sebuah command tetap bisa memuat teks pribadi lain. Kata TypeSafe data ini tidak dipakai untuk melatih model, tapi "
+             "bisa disimpan: https://typesafe.ai/legal/privacy-policy[/]")
+
+
+def jev_numbers() -> str:
+    if not _Jev.calls and not _Jev.missed:
+        return T("not asked yet since the app started", "belum ditanya sejak aplikasi dibuka")
+    n, cost = _Jev.calls, _Jev.tokens * JEV_PRICE / 1e6
+    out = T(f"asked {n}×, {_Jev.doubts} doubts, about ${cost:.5f}", f"ditanya {n}×, {_Jev.doubts} kali ragu, sekitar ${cost:.5f}")
+    if n:
+        out += T(f", {_Jev.seconds / n:.1f} s per answer", f", {_Jev.seconds / n:.1f} detik per jawaban")
+    return out + (T(f", {_Jev.missed}× no answer", f", {_Jev.missed}× tidak menjawab") if _Jev.missed else "")
+
+
+@command("/jev")
+async def cmd_jev(client: Any, ui: UI, arg: str) -> Any:
+    word = arg.strip().lower()
+    if word in ("off", "mati"):
+        save_pref("jev", False)
+    elif word in ("on", "nyala"):
+        key = jev_key()
+        code = await asyncio.to_thread(check_jev_key, key) if key else 0
+        if not key or code in (401, 403):
+            console.print((T(f"[yellow]Jev can't be switched on: TypeSafe doesn't accept the key ({code}).[/]",
+                             f"[yellow]Jev belum bisa dinyalakan: TypeSafe menolak key-nya ({code}).[/]") if key else
+                           T("[yellow]Jev needs a key of its own.[/]", "[yellow]Jev butuh key sendiri.[/]"))
+                          + T(f" [dim]Make one at {JEV_CONSOLE_URL}, save it in a terminal with [/]claude-code-mini --set-jev-key[dim] "
+                              "(not here in the conversation), then /jev on again.[/]",
+                              f" [dim]Buat di {JEV_CONSOLE_URL}, simpan lewat terminal dengan [/]claude-code-mini --set-jev-key[dim] "
+                              "(jangan di percakapan ini), lalu /jev on lagi.[/]"))
+            return
+        _Jev.refused, _Jev.paused_until, _Jev.pause = False, 0.0, JEV_PAUSE
+        save_pref("jev", True)
+        if code != 200:
+            console.print(T("[yellow]⚠ The key couldn't be checked: no connection to TypeSafe right now.[/]",
+                            "[yellow]⚠ Key-nya belum bisa dicek: TypeSafe sedang tidak tersambung.[/]"))
+    on = jev_wanted()
+    console.print(T(f"⚖ Jev, a second look at risky commands and unfinished todos: [bold]{'on' if on else 'off'}[/]",
+                    f"⚖ Jev, pemeriksa kedua untuk command berisiko dan todo yang belum selesai: [bold]{'nyala' if on else 'mati'}[/]")
+                  + T(" [dim]· /jev on|off (saved)[/]", " [dim]· /jev on|off (tersimpan)[/]"))
+    if on:
+        if not jev_key():
+            console.print(T("[yellow]⚠ No TypeSafe key yet, so nothing is asked: claude-code-mini --set-jev-key[/]",
+                            "[yellow]⚠ Belum ada key TypeSafe, jadi belum ada yang ditanyakan: claude-code-mini --set-jev-key[/]"))
+        elif _Jev.refused:
+            console.print(jev_trouble(401))
+        console.print(f"[dim]{jev_numbers()}[/]")
+        if not guard_enabled(ui.args):
+            console.print(T("[yellow]The guard is off, so commands aren't checked by Jev either: /guard on[/]",
+                            "[yellow]Penjaga sedang mati, jadi Jev juga tidak memeriksa command: /guard on[/]"))
+    console.print(T("[dim]Jev can only ask you something extra. It never allows a command, and without an answer the app works as "
+                    "it does without Jev.[/]",
+                    "[dim]Jev hanya bisa menambah pertanyaan kepadamu. Ia tidak pernah mengizinkan command, dan kalau tidak menjawab, "
+                    "aplikasi jalan seperti tanpa Jev.[/]"))
+    console.print(jev_about())
 async def catch_up_choices(client: Any, ui: UI, mode: str, model: str, effort: str | None) -> None:
     """The engine takes a second or two to start. A mode, model or effort picked in that time (GUI menus, Shift+Tab)
     must reach it too: otherwise the screen says "ask first" while Claude still edits without asking."""
@@ -19737,7 +20176,9 @@ function showBackup(r) {  // what is in the file, and where it goes
     body.append(theirs, items(differ.map(x => x.text)));
   }
   const allow = risky.map(x => {
-    const row = backupCheck(x.text, false, t("Makes Claude ask less, or runs a command by itself. Only tick it if you set this yourself.",
+    const row = backupCheck(x.text, false, x.key === "jev" ? t("Sends commands to another company (TypeSafe). Only tick it if you set this yourself.",
+      "Mengirim command ke perusahaan lain (TypeSafe). Centang hanya kalau kamu yang mengaturnya.")
+      : t("Makes Claude ask less, or runs a command by itself. Only tick it if you set this yourself.",
       "Membuat Claude lebih jarang bertanya, atau menjalankan command sendiri. Centang hanya kalau kamu yang mengaturnya."));
     body.appendChild(row);
     return { key: x.key, on: row.box };
@@ -20870,12 +21311,14 @@ class WebUI(UI):
 
     async def ask_danger(self, cmd: str, why: str) -> tuple[bool, str]:
         ans, reason = await self.ask_web(
-            "permission", T("⚠ Dangerous command: check it before it runs", "⚠ Command berbahaya: periksa dulu sebelum jalan"),
-            rich_html(danger_panel(cmd, why).renderable),
+            "permission", danger_title(why), rich_html(danger_panel(cmd, why).renderable, width=4000),  # the page wraps
             [("yes", T("Yes, run it this once", "Ya, jalankan sekali ini")),
+             *([("again", jev_again())] if isinstance(why, JevDoubt) else []),
              ("no", T("No, and tell Claude what to do instead", "Tidak, dan beri tahu Claude harus bagaimana"))],
             reason=T("Tell Claude what to do instead (optional)", "Kasih tahu Claude harus gimana (opsional)"))
-        return ans == "yes", reason
+        if ans == "again":
+            self.jev_ok.add(cmd)
+        return ans in ("yes", "again"), reason
 
     def cancelled(self, what: str) -> PermissionResultDeny:
         console.print(T(f"[yellow]✗ {what} cancelled[/]", f"[yellow]✗ {what} dibatalkan[/]"))
@@ -22741,7 +23184,7 @@ def _is_amount(v: Any) -> bool:
 SETTING_CHECKS: dict[str, Any] = {
     "model": lambda v: isinstance(v, str) and re.fullmatch(r"[\w.:/\[\]-]{1,100}", v) is not None,
     "mode": lambda v: v in REMEMBERED_MODES, "effort": lambda v: v == "" or v in EFFORTS, "on_limit": lambda v: v in LIMIT_MODES,
-    **{k: lambda v: isinstance(v, bool) for k in ("vim", "poke", "autoreview", "speak", "guard")},
+    **{k: lambda v: isinstance(v, bool) for k in ("vim", "poke", "autoreview", "speak", "guard", "jev")},
     "budget_day": _is_amount, "budget_month": _is_amount,
     "statusline": lambda v: isinstance(v, str) and 0 < len(v) <= 2000 and v.isprintable(),
 }
@@ -22754,13 +23197,15 @@ def _texts_backup() -> None:
         "language": T("language", "bahasa"), "model": "model", "mode": T("permission mode", "mode izin"), "effort": "effort",
         "on_limit": T("at an API limit", "saat kena limit API"), "vim": T("vim keys", "tombol vim"), "poke": "/poke", "autoreview": "/autoreview",
         "speak": "/speak", "guard": T("ask before dangerous commands (/guard)", "tanya sebelum command berbahaya (/guard)"),
+        "jev": T("a second look by Jev, which sends commands to TypeSafe (/jev)", "pemeriksa kedua Jev, yang mengirim command ke TypeSafe (/jev)"),
         "budget_day": T("daily limit ($)", "batas harian ($)"), "budget_month": T("monthly limit ($)", "batas bulanan ($)"),
         "statusline": T("status line command", "command status line")}
 
 
 def risky_setting(key: str, value: Any) -> bool:
-    """Makes Claude ask less, or runs a command by itself: never taken from a file without a yes for exactly this."""
-    return key == "statusline" or (key == "guard" and value is False) or (key == "mode" and value == "auto")
+    """Makes Claude ask less, runs a command by itself, or sends something to another company: never taken from a file
+    without a yes for exactly this."""
+    return key == "statusline" or (key == "jev" and value is True) or (key == "guard" and value is False) or (key == "mode" and value == "auto")
 
 
 def projects_dir() -> Path:
@@ -22813,7 +23258,7 @@ def backup_projects() -> list[dict[str, Any]]:
 
 def known_secrets() -> list[bytes]:
     """The exact values this computer uses: the API key, and the notification address (whoever has it can use it)."""
-    values = [saved_key(), os.environ.get("ANTHROPIC_API_KEY", "").strip(), str(load_prefs().get("notify_url") or "").strip()]
+    values = [saved_key(), saved_key(JEV_KEY_ENV), os.environ.get(JEV_KEY_ENV, "").strip(), os.environ.get("ANTHROPIC_API_KEY", "").strip(), str(load_prefs().get("notify_url") or "").strip()]
     return [json.dumps(v)[1:-1].encode() for v in dict.fromkeys(values) if len(v) >= 12]
 
 
@@ -22844,6 +23289,7 @@ def left_out() -> list[str]:
     prefs = load_prefs()
     return [T("your API key: enter it on the other computer with claude-code-mini --set-key",
               "API key-mu: masukkan di komputer lain dengan claude-code-mini --set-key"),
+            *([T("the key for Jev: claude-code-mini --set-jev-key", "key untuk Jev: claude-code-mini --set-jev-key")] if saved_key(JEV_KEY_ENV) else []),
             *([T("the phone notification address (/notify): it works like a password", "alamat notifikasi ponsel (/notify): alamat itu seperti kata sandi")]
               if prefs.get("notify_url") else []),
             T("MCP servers (.mcp.json in each project): they often hold tokens", "server MCP (.mcp.json di tiap proyek): sering berisi token"),
@@ -23411,8 +23857,11 @@ def restore_cli(file: str, pairs: list[str]) -> None:
     allow = set()
     for r in plan["settings"]:
         if r["risky"] and (r["here"] is None or theirs or not differ):
-            if yes(T(f"This makes Claude ask less or runs a command by itself. Take it too? {setting_words(r, b)}",
-                     f"Ini membuat Claude lebih jarang bertanya atau menjalankan command sendiri. Ikut dipakai? {setting_words(r, b)}")):
+            words = setting_words(r, b)
+            if yes(T(f"This sends commands to another company. Take it too? {words}", f"Ini mengirim command ke perusahaan lain. Ikut dipakai? {words}")
+                   if r["key"] == "jev" else
+                   T(f"This makes Claude ask less or runs a command by itself. Take it too? {words}",
+                     f"Ini membuat Claude lebih jarang bertanya atau menjalankan command sendiri. Ikut dipakai? {words}")):
                 allow.add(r["key"])
     r = restore_backup(b, targets, theirs, allow)
     for line in restore_words(r):
@@ -23683,6 +24132,9 @@ def main() -> None:
                    help=T("save / replace the API key (rotate); the key is checked with Anthropic first and never "
                           "shown on screen",
                           "simpan / ganti API key (rotate); key dicek dulu ke Anthropic dan tidak tampil di layar"))
+    p.add_argument("--set-jev-key", action="store_true",
+                   help=T("save the key for Jev, the optional second look at risky commands (/jev); never shown on screen",
+                          "simpan key untuk Jev, pemeriksa kedua yang opsional untuk command berisiko (/jev); tidak tampil di layar"))
     p.add_argument("--doctor", action="store_true",
                    help=T("check the install: versions, libraries, command, PATH, API key, connection",
                           "periksa instalasi: versi, library, perintah, PATH, API key, koneksi"))

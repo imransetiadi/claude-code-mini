@@ -47,6 +47,7 @@ PARTS = [
     "59_jcode.py",  # from jcode: cache notice, /guard, /poke, /btw, edit & token stats, /catchup, conflict notices
     "59_plan.py",  # Claude's plan (TaskCreate, TaskUpdate, TodoWrite)
     "59_jcode_more.py",  # from jcode: /fork, /autoreview, /wrapped, /speak, idle hibernation in the GUI
+    "59_jev.py",  # Jev, an optional second look: commands the guard doesn't know, nudges that aren't needed
     "60_session.py",
     "70_gui_head.py",
     "71_gui_fonts.py",

@@ -9,6 +9,19 @@ To release: bump `VERSION` in `src/00_bootstrap.py`, add a section here, run `py
 **Run workflow** at [Actions > release](https://github.com/imransetiadi/claude-code-mini/actions/workflows/release.yml).
 It checks that everything is in place and publishes the release with this section as its notes.
 
+## [Unreleased]
+
+### Added
+
+- **Jev can take a second look at commands (`/jev on`, off by default).** The guard is a list, so it doesn't know that
+  `npm publish`, `rm -rf src` or a line of Python can do damage. [Jev](https://typesafe.ai/), a small model that only makes
+  decisions, judges the commands that aren't on the list; when it has a doubt, you see the reason and are asked first, in every
+  mode. Measured on 77 invented risky commands, the list knew 11 and Jev doubted the other 66; of 143 ordinary ones
+  it doubted 2. Jev also notices when Claude stops because it is waiting for you, so it isn't nudged for nothing.
+  It can only add a question: it never allows a command, and when it doesn't answer, everything works as without it. It needs
+  its own key (`--set-jev-key`), and while it is on, the commands go to TypeSafe. The guide says exactly
+  [what is sent](docs/TUTORIAL.en.md#69-jev-a-second-look-optional).
+
 ## [1.9.0] - 2026-12-23
 
 Updates that can't leave you without a working app, backups that move between Windows, Mac and Linux, long conversations that

@@ -450,12 +450,14 @@ class WebUI(UI):
 
     async def ask_danger(self, cmd: str, why: str) -> tuple[bool, str]:
         ans, reason = await self.ask_web(
-            "permission", T("⚠ Dangerous command: check it before it runs", "⚠ Command berbahaya: periksa dulu sebelum jalan"),
-            rich_html(danger_panel(cmd, why).renderable),
+            "permission", danger_title(why), rich_html(danger_panel(cmd, why).renderable, width=4000),  # the page wraps
             [("yes", T("Yes, run it this once", "Ya, jalankan sekali ini")),
+             *([("again", jev_again())] if isinstance(why, JevDoubt) else []),
              ("no", T("No, and tell Claude what to do instead", "Tidak, dan beri tahu Claude harus bagaimana"))],
             reason=T("Tell Claude what to do instead (optional)", "Kasih tahu Claude harus gimana (opsional)"))
-        return ans == "yes", reason
+        if ans == "again":
+            self.jev_ok.add(cmd)
+        return ans in ("yes", "again"), reason
 
     def cancelled(self, what: str) -> PermissionResultDeny:
         console.print(T(f"[yellow]✗ {what} cancelled[/]", f"[yellow]✗ {what} dibatalkan[/]"))

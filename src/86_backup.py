@@ -32,7 +32,7 @@ def _is_amount(v: Any) -> bool:
 SETTING_CHECKS: dict[str, Any] = {
     "model": lambda v: isinstance(v, str) and re.fullmatch(r"[\w.:/\[\]-]{1,100}", v) is not None,
     "mode": lambda v: v in REMEMBERED_MODES, "effort": lambda v: v == "" or v in EFFORTS, "on_limit": lambda v: v in LIMIT_MODES,
-    **{k: lambda v: isinstance(v, bool) for k in ("vim", "poke", "autoreview", "speak", "guard")},
+    **{k: lambda v: isinstance(v, bool) for k in ("vim", "poke", "autoreview", "speak", "guard", "jev")},
     "budget_day": _is_amount, "budget_month": _is_amount,
     "statusline": lambda v: isinstance(v, str) and 0 < len(v) <= 2000 and v.isprintable(),
 }
@@ -45,13 +45,15 @@ def _texts_backup() -> None:
         "language": T("language", "bahasa"), "model": "model", "mode": T("permission mode", "mode izin"), "effort": "effort",
         "on_limit": T("at an API limit", "saat kena limit API"), "vim": T("vim keys", "tombol vim"), "poke": "/poke", "autoreview": "/autoreview",
         "speak": "/speak", "guard": T("ask before dangerous commands (/guard)", "tanya sebelum command berbahaya (/guard)"),
+        "jev": T("a second look by Jev, which sends commands to TypeSafe (/jev)", "pemeriksa kedua Jev, yang mengirim command ke TypeSafe (/jev)"),
         "budget_day": T("daily limit ($)", "batas harian ($)"), "budget_month": T("monthly limit ($)", "batas bulanan ($)"),
         "statusline": T("status line command", "command status line")}
 
 
 def risky_setting(key: str, value: Any) -> bool:
-    """Makes Claude ask less, or runs a command by itself: never taken from a file without a yes for exactly this."""
-    return key == "statusline" or (key == "guard" and value is False) or (key == "mode" and value == "auto")
+    """Makes Claude ask less, runs a command by itself, or sends something to another company: never taken from a file
+    without a yes for exactly this."""
+    return key == "statusline" or (key == "jev" and value is True) or (key == "guard" and value is False) or (key == "mode" and value == "auto")
 
 
 def projects_dir() -> Path:
@@ -104,7 +106,7 @@ def backup_projects() -> list[dict[str, Any]]:
 
 def known_secrets() -> list[bytes]:
     """The exact values this computer uses: the API key, and the notification address (whoever has it can use it)."""
-    values = [saved_key(), os.environ.get("ANTHROPIC_API_KEY", "").strip(), str(load_prefs().get("notify_url") or "").strip()]
+    values = [saved_key(), saved_key(JEV_KEY_ENV), os.environ.get(JEV_KEY_ENV, "").strip(), os.environ.get("ANTHROPIC_API_KEY", "").strip(), str(load_prefs().get("notify_url") or "").strip()]
     return [json.dumps(v)[1:-1].encode() for v in dict.fromkeys(values) if len(v) >= 12]
 
 
@@ -135,6 +137,7 @@ def left_out() -> list[str]:
     prefs = load_prefs()
     return [T("your API key: enter it on the other computer with claude-code-mini --set-key",
               "API key-mu: masukkan di komputer lain dengan claude-code-mini --set-key"),
+            *([T("the key for Jev: claude-code-mini --set-jev-key", "key untuk Jev: claude-code-mini --set-jev-key")] if saved_key(JEV_KEY_ENV) else []),
             *([T("the phone notification address (/notify): it works like a password", "alamat notifikasi ponsel (/notify): alamat itu seperti kata sandi")]
               if prefs.get("notify_url") else []),
             T("MCP servers (.mcp.json in each project): they often hold tokens", "server MCP (.mcp.json di tiap proyek): sering berisi token"),
@@ -702,8 +705,11 @@ def restore_cli(file: str, pairs: list[str]) -> None:
     allow = set()
     for r in plan["settings"]:
         if r["risky"] and (r["here"] is None or theirs or not differ):
-            if yes(T(f"This makes Claude ask less or runs a command by itself. Take it too? {setting_words(r, b)}",
-                     f"Ini membuat Claude lebih jarang bertanya atau menjalankan command sendiri. Ikut dipakai? {setting_words(r, b)}")):
+            words = setting_words(r, b)
+            if yes(T(f"This sends commands to another company. Take it too? {words}", f"Ini mengirim command ke perusahaan lain. Ikut dipakai? {words}")
+                   if r["key"] == "jev" else
+                   T(f"This makes Claude ask less or runs a command by itself. Take it too? {words}",
+                     f"Ini membuat Claude lebih jarang bertanya atau menjalankan command sendiri. Ikut dipakai? {words}")):
                 allow.add(r["key"])
     r = restore_backup(b, targets, theirs, allow)
     for line in restore_words(r):

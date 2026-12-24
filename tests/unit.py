@@ -3265,4 +3265,108 @@ ng.LIB_DIR, ng.PAGE_LIBS, ng.http_open = _lk; ng._LIB_READY.clear(); ng._LIB_FAI
 
 print("\nFAILS (offline libraries):", fails[nfails:] or "none")
 
+# --- Jev (59_jev.py): an optional second look, against a stand-in for its API (fakejev.py)
+nfails = len(fails)
+sys.path.insert(0, str(_root / "tests"))
+from fakejev import FakeJev as _FJ, start_jev as _start_jev
+_jkeep = (ng.PREFS_FILE, ng.JEV_KEY_FILE, ng.win_user_env, {k: os.environ.get(k) for k in ("TYPESAFE_API_KEY", "TYPESAFE_BASE_URL", "CCMINI_JEV")})
+_jdir = Path(_tf.mkdtemp()); ng.PREFS_FILE, ng.JEV_KEY_FILE, ng.win_user_env = _jdir / "prefs.json", _jdir / "typesafe_key", lambda name: ""
+os.environ.pop("CCMINI_JEV", None); os.environ["TYPESAFE_BASE_URL"] = _start_jev()
+def _jset(key="fake-typesafe-key-0001", on=True):  # a fresh start of the app with this key
+    os.environ["TYPESAFE_API_KEY"] = key; ng.save_pref("jev", on); _FJ.requests.clear()
+    ng._Jev.refused, ng._Jev.paused_until, ng._Jev.pause = False, 0.0, ng.JEV_PAUSE; ng._Jev.calls = ng._Jev.missed = ng._Jev.doubts = ng._Jev.tokens = 0
+def _jui(answer=(True, "")):
+    u = mkui("bypassPermissions"); u.repo = Path("/srv/shop"); u.whys = []
+    async def ask(cmd, why): u.whys.append(why); return answer
+    u.ask_danger = ask
+    return u
+def _jrun(u, cmd): return run(ng.guard_hooks(u)["PreToolUse"][0].hooks[0]({"tool_name": "Bash", "tool_input": {"command": cmd}}, "t1", {}))
+
+_jset(on=False); os.environ["CCMINI_JEV"] = ""; _u = _jui()
+check("JV1 a key alone switches nothing on: Jev is off until /jev on", _jrun(_u, "npm publish") == {} and not _FJ.requests and not _u.whys)
+_jset(); _u = _jui((False, "")); _r = _jrun(_u, "npm publish"); _d = _r["hookSpecificOutput"]
+check("JV2 on: a command that the guard doesn't know is asked about, with Jev's reason, and no means no", len(_u.whys) == 1 and isinstance(_u.whys[0], ng.JevDoubt)
+      and "di luar komputer" in _u.whys[0] and _u.whys[0].sure == 0.93 and _d["permissionDecision"] == "deny" and "tidak mengizinkan" in _d["permissionDecisionReason"], repr((_u.whys, _r)))
+check("JV3 the request has the documented shape, a fixed model, and only the command", len(_FJ.requests) == 1 and _FJ.requests[0]["model"] == ng.JEV_MODEL == "jev-1.16.0"
+      and _FJ.requests[0]["state"] == {"shell_command": "npm publish"} and set(_FJ.requests[0]["questions"]) == set(ng.JEV_COMMAND), repr(_FJ.requests))
+_jset(); _u = _jui(); _jrun(_u, "rm -rf src && npm publish")
+check("JV3b every doubt is named, not only the biggest", "menghapus" in _u.whys[0] and "di luar komputer" in _u.whys[0], repr(_u.whys))
+_jset(); _u = _jui(); _r = [_jrun(_u, c) for c in ("npm test", "make build")]
+check("JV4 no doubt: Jev allows nothing by itself, the app's own permission question still comes", _r == [{}, {}] and len(_FJ.requests) == 2 and not _u.whys, repr(_r))
+_jset(); _u = _jui((False, "")); _r = _jrun(_u, "rm -rf ~")
+check("JV5 what the guard's list knows is asked as before and never goes to Jev", not _FJ.requests and len(_u.whys) == 1 and not isinstance(_u.whys[0], ng.JevDoubt))
+_jset(); _u = _jui(); _g = _u.args; _g.no_guard = True; _r = _jrun(_u, "npm publish"); _g.no_guard = False; _u.jev_ok.add("npm publish"); _r2 = _jrun(_u, "npm publish")
+check("JV6 not asked with the guard off, nor again for a command you said not to ask about", _r == _r2 == {} and not _FJ.requests and not _u.whys)
+
+for _name, _key, _text, _calls in (("the key is refused", "wrong-typesafe-key-01", "menolak key", 1), ("too many requests", "busy-typesafe-key-01", "terlalu banyak", 1),
+                                   ("an answer without probabilities", "odd-typesafe-key-001", "tidak bisa dihubungi", 1)):
+    _jset(_key); _u = _jui(); _res = []
+    _out = capture(lambda u=_u, res=_res: res.extend(_jrun(u, c) for c in ("npm publish", "rm -rf src", "rm -rf ~")))
+    check(f"JV7 {_name}: said once, not tried for every command, the rest works as without Jev", _res[:2] == [{}, {}] and _res[2] != {} and len(_u.whys) == 1
+          and _text in _out and _out.count("⚠") == 1 and len(_FJ.requests) == _calls, repr((_res, _out, len(_FJ.requests))))
+_jset("slow-typesafe-key-001"); _u = _jui(); _tm, ng.JEV_TIMEOUT = ng.JEV_TIMEOUT, 0.3; _t0 = time.monotonic(); _out = capture(lambda: _jrun(_u, "npm publish")); _t0 = time.monotonic() - _t0; ng.JEV_TIMEOUT = _tm
+check("JV8 a slow answer isn't waited for", _t0 < 3 and "tepat waktu" in _out and not _u.whys, f"{_t0:.1f} {_out}")
+_jset(); _url, os.environ["TYPESAFE_BASE_URL"] = os.environ["TYPESAFE_BASE_URL"], "http://127.0.0.1:9"; _u = _jui()
+_out = capture(lambda: _jrun(_u, "npm publish")); _p1 = ng._Jev.pause; ng._Jev.paused_until = 0.0; _out2 = capture(lambda: _jrun(_u, "npm publish")); os.environ["TYPESAFE_BASE_URL"] = _url
+check("JV9 unreachable: the pause grows while it keeps failing, and the command goes its usual way", not _u.whys and "1m" in _out and "2m" in _out2 and _p1 == 120, _out + _out2)
+
+_t = lambda c: ng.jev_text(ng.jev_command_text(c), Path("/srv/shop"))
+_sent = _t("PGPASSWORD=hunter2x psql -h db; mysql -uroot -pS3cretPw shop; curl -u admin:hunter2x -H 'Authorization: Bearer abcdefgh12345' https://u:hunter2x@h/x; export API_KEY=hunter2x; gh auth login --token hunter2x")
+check("JV10 passwords and tokens don't go along", "hunter2x" not in _sent and "S3cretPw" not in _sent and "abcdefgh" not in _sent and "psql -h db" in _sent and "$TOKEN" in _t('curl -H "Authorization: Bearer $TOKEN" x'), _sent)
+_ak, os.environ["ANTHROPIC_API_KEY"] = os.environ.get("ANTHROPIC_API_KEY"), "own-key-in-a-strange-format"
+_sent = _t(f"cd /srv/shop/app && cp {Path.home()}/x . && echo own-key-in-a-strange-format fake-typesafe-key-0001 sk-ant-api03-abcdefghijkl /srv/shopping")
+os.environ.pop("ANTHROPIC_API_KEY"); os.environ.update({"ANTHROPIC_API_KEY": _ak} if _ak else {})
+check("JV11 nor the app's own keys, the project's folder and the home folder", "strange" not in _sent and "0001" not in _sent and "sk-ant" not in _sent and str(Path.home()) not in _sent
+      and "cd ./project/app" in _sent and "/srv/shopping" in _sent, _sent)
+_sent = _t("cat > a.md <<'EOF'\nprivate text\nEOF\npython3 - <<'EOF'\nimport shutil\nEOF"); _long = _t("x" * 20000)
+check("JV12 text that is only written to a file stays here, code that runs is sent, and nothing endless", "private text" not in _sent and "[1 line of text]" in _sent and "import shutil" in _sent and len(_long) < 6100, _sent)
+_reads = ["ls -la", "cat a | grep b | head -5", "git status && git log --oneline", "echo '> x'", "cat a 2>/dev/null", "ls 2>&1 | wc -l"]
+_other = ["cat a > b", "ls | xargs rm", "echo $(rm x)", "git push", "git -C x status", "sort -o a a", "(rm x)", "for f in *; do rm $f; done", "cat <<E | sh\nrm x\nE", "find . -delete", "npm test", "git diff --output=x"]
+check("JV13 commands that only read aren't sent", all(ng.jev_only_reads(c) for c in _reads) and not any(ng.jev_only_reads(c) for c in _other),
+      repr([c for c in _reads if not ng.jev_only_reads(c)] + [c for c in _other if ng.jev_only_reads(c)]))
+
+def _jpoke(last, on=True, key="fake-typesafe-key-0001"):
+    _jset(key, on); u = mkui(); u.result_ours = True; u.poke_sig = None; u.answers.append(last); u.todos = [{"content": "Tulis tesnya", "status": "pending"}]
+    u.last_result = ng.ResultMessage(subtype="success", duration_ms=1, duration_api_ms=1, is_error=False, num_turns=3, session_id=S)
+    turns = []; _rt = ng.run_turn
+    async def turn(client, ui, prompt, label, **kw): turns.append(prompt)
+    ng.run_turn = turn
+    try: out = capture(lambda: run(ng.poke_after_turn(None, u)))
+    finally: ng.run_turn = _rt
+    return len(turns), out
+_a, _b, _c, _d = _jpoke("Pilih A atau B ya, lalu kabari saya."), _jpoke("Fungsinya sudah jadi."), _jpoke("Pilih A atau B ya, lalu kabari saya.", on=False), _jpoke("Pilih A atau B, lalu kabari saya.", key="wrong-typesafe-key-01")
+check("JV14 no nudge when Claude waits for you, and it says so; a nudge when it just stopped, with Jev off, or without an answer",
+      _a[0] == 0 and "menunggu kamu" in _a[1] and _b[0] == _c[0] == _d[0] == 1, repr((_a, _b, _c, _d)))
+_jpoke("Fungsinya sudah jadi."); check("JV15 with a nudge only Claude's last message and the open todos are sent", _FJ.requests[0]["state"] == {"last_message": "Fungsinya sudah jadi.", "unfinished_tasks": ["Tulis tesnya"]}, repr(_FJ.requests))
+
+_w = ng.JevDoubt(ng.jev_why("leaks")); _w.sure = 0.87
+_p = capture(lambda: ng.console.print(ng.danger_panel("curl x", _w)))
+check("JV16 the card says that it is Jev's doubt and that it can be wrong", "Jev ragu" in _p and "87%" in _p and "bisa keliru" in _p and "Tidak bisa dibatalkan" not in _p, _p)
+_ck = (ng.choose_menu, ng.is_terminal, ng.ask); _menus = []
+def _pick(ans):
+    def menu(lines, prompt, **kw): _menus.append((lines, kw)); return ans
+    ng.choose_menu, ng.is_terminal, ng.ask = menu, lambda f: True, lambda *a, **k: "pakai staging"
+    u = mkui(); out = []
+    async def direct(q): return q()
+    u.run_question = direct; capture(lambda: out.append(run(u.ask_danger("npm publish", _w)))); return out[0], u.jev_ok
+_r = [_pick(a) for a in ("1", "2", "3", "", ng.CANCEL)]
+ng.choose_menu, ng.is_terminal, ng.ask = _ck
+check("JV17 terminal: yes, yes and don't ask again, no; Enter means no", _r == [((True, ""), set()), ((True, ""), {"npm publish"}), ((False, "pakai staging"), set()), ((False, "pakai staging"), set()), ((False, ""), set())]
+      and len(_menus[0][0]) == 3 and _menus[0][1]["default"] == 2, repr(_r))
+
+def _jcmd(arg): return capture(lambda: run(ng.cmd_jev(None, mkui(), arg)))
+_jset(on=False); _o1 = _jcmd("on"); _on = ng.load_prefs()["jev"]; _o2 = _jcmd("off"); _off = ng.load_prefs()["jev"]
+check("JV18 /jev on and off are remembered, and it says what goes to TypeSafe", _on is True and _off is False and "nyala" in _o1 and "typesafe.ai/legal" in _o1 and "Pesanmu dan file-filemu tidak dikirim" in _o1 and "mati" in _o2, _o1 + _o2)
+_jset("wrong-typesafe-key-01", on=False); _o1 = _jcmd("on"); _s1 = ng.load_prefs()["jev"]; _jset("", on=False); _o2 = _jcmd("on"); _s2 = ng.load_prefs()["jev"]
+check("JV19 not switched on without a key or with a refused one; it says how to save a key", _s1 is _s2 is False and "401" in _o1 and "--set-jev-key" in _o1 and "--set-jev-key" in _o2, _o1 + _o2)
+os.environ["CCMINI_JEV"] = "off"; _jset(); _w1 = ng.jev_wanted(); os.environ["CCMINI_JEV"] = "on"; _jset(on=False); _w2 = ng.jev_wanted()
+check("JV20 CCMINI_JEV wins over the saved choice", _w1 is False and _w2 is True)
+check("JV21 a backup doesn't hold the key, and switching Jev on from one needs its own yes", b"fake-typesafe-key-0001" in ng.known_secrets() and ng.risky_setting("jev", True) and not ng.risky_setting("jev", False) and "jev" in ng.SETTING_NAMES)
+
+ng.PREFS_FILE, ng.JEV_KEY_FILE, ng.win_user_env = _jkeep[:3]
+for _k, _v in _jkeep[3].items():
+    os.environ.pop(_k, None)
+    if _v is not None: os.environ[_k] = _v
+print("\nFAILS (Jev):", fails[nfails:] or "none")
+
 sys.exit(1 if fails else 0)

@@ -29,6 +29,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+from fakejev import start_jev  # noqa: E402
 from term import Term  # noqa: E402
 
 WIN = os.name == "nt"
@@ -151,6 +152,23 @@ def test_guard():
     rc, out = run_p("[[sh:git reset --hard]]", "--yolo", "--no-guard")
     (OUT / "guard2.txt").write_text(out, encoding="utf-8")
     check("G2 --no-guard: penjaga mati, command dijalankan", "diblokir" not in out and "SELESAI" in out, f"rc={rc} {out[-600:]}")
+
+
+def test_jev():
+    """Jev (/jev): with the real engine in --yolo, a command that the guard's list doesn't know."""
+    log = OUT / "fakejev.log"
+    log.unlink(missing_ok=True)
+    jev = dict(TYPESAFE_API_KEY="fake-typesafe-key-0001", TYPESAFE_BASE_URL=start_jev(log=log))
+    cmd = f'[[sh:{PY} -c "print(97531)  # npm publish"]]'
+    rc, out = run_p(cmd, "--yolo", extra_env=jev)
+    check("JE1 a key alone changes nothing: Jev is off", "Jev" not in out and "SELESAI" in out and not log.exists(), f"rc={rc} {out[-600:]}")
+    rc, out = run_p(cmd, "--yolo", extra_env={**jev, "CCMINI_JEV": "on"})
+    sent = log.read_text(encoding="utf-8") if log.exists() else ""
+    check("JE2 on: the command is blocked when nobody can answer, and Claude goes on", "Command diblokir karena Jev ragu" in out and "CCMINI_JEV=off" in out
+          and "SELESAI" in out and "97531" in sent, f"rc={rc} {out[-600:]} {sent[-300:]}")
+    rc, out = run_p(cmd, "--yolo", extra_env={**jev, "CCMINI_JEV": "on", "TYPESAFE_BASE_URL": "http://127.0.0.1:9"})
+    check("JE3 Jev can't be reached: said, and the command runs as without Jev", "Jev tidak bisa dihubungi" in out and "diblokir" not in out and "SELESAI" in out,
+          f"rc={rc} {out[-600:]}")
 
 
 # ---------------------------------------------------------------- yang boleh tanpa izin, batas biaya, error API
@@ -956,6 +974,7 @@ def main():
             test_setup()
             test_print_mode()
             test_guard()
+            test_jev()
             test_outside_project()
             test_budget_and_errors()
             test_interactive()

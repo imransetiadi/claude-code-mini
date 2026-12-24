@@ -755,6 +755,7 @@ mengizinkannya:
 
 Kalau tidak ada yang bisa ditanya (`-p` di dalam script), command itu diblokir dan Claude diberi tahu alasannya. Penjaga
 ini berupa daftar, bukan sandbox: ia tidak mengenal semua cara untuk merusak sesuatu.
+[Jev](#69-jev-pemeriksa-kedua-opsional) bisa melihat sisanya.
 
 **Daftar milik proyekmu.** Tambahkan command yang ingin ditanyakan dulu oleh timmu di `.claude-code-mini.json` di folder
 proyek. `*` berarti apa saja, dan `why` melanjutkan kalimat "Command ini …":
@@ -766,6 +767,48 @@ proyek. `*` berarti apa saja, dan `why` melanjutkan kalimat "Command ini …":
 Daftar ini hanya bisa menambah command yang ditanyakan, jadi sebuah repo tidak bisa memakainya untuk mematikan penjaga.
 `/guard` menampilkan statusnya dan daftar milik proyek. `/guard off` mematikan penjaga dan diingat; `--no-guard` atau
 `CCMINI_GUARD=off` hanya untuk satu kali jalan.
+
+### 6.9 Jev: pemeriksa kedua (opsional)
+
+Penjaga berupa daftar, jadi ia tidak mungkin mengenal semua command yang merusak: `npm publish`, `rm -rf src`, atau sebaris
+Python yang menghapus folder. [Jev](https://typesafe.ai/) adalah model kecil dari TypeSafe yang hanya menjawab pertanyaan
+terstruktur, lengkap dengan probabilitasnya. Claude tetap mengerjakan semuanya; Jev melihat dua saat ketika aplikasi harus
+memutuskan sesuatu sendiri:
+
+- **Command yang tidak dikenal penjaga.** Jev menilai apakah command itu mungkin menghapus sesuatu untuk selamanya, mengubah
+  sesuatu yang dipakai orang lain, mengirim password atau file pribadi keluar, melemahkan keamanan komputer, atau menjalankan
+  kode tersembunyi. Kalau ya, kamu mendapat kartu berisi alasannya dan seberapa yakin Jev, di semua mode izin termasuk
+  `--yolo`. Kamu juga bisa memilih supaya command yang persis sama tidak ditanyakan lagi di percakapan ini.
+- **Claude berhenti padahal masih ada todo.** Kalau Jev melihat bahwa Claude sedang menunggumu (pilihan, persetujuan, sesuatu
+  yang harus kamu lakukan), dorongan dari bagian 8.6 tidak dikirim. Itu menghemat satu giliran.
+
+Jev **mati** sampai kamu menyalakannya, dan butuh key sendiri dari [console.typesafe.ai](https://console.typesafe.ai/):
+
+```bash
+claude-code-mini --set-jev-key   # tidak tampil saat ditempel, dicek dulu ke TypeSafe
+```
+
+Lalu ketik `/jev on`. `/jev` menampilkan statusnya, berapa kali Jev ditanya, dan biayanya; `/jev off` mematikannya. Kalau
+`TYPESAFE_API_KEY` sudah di-set, cukup `/jev on`.
+
+**Jev hanya bisa menambah pertanyaan.** Ia tidak pernah mengizinkan command: di mana aplikasi sekarang meminta izin, izin itu
+tetap diminta. Kalau Jev tidak menjawab dalam 3 detik, menolak key-nya, atau tidak bisa dihubungi, kamu diberi tahu sekali dan
+semuanya jalan seperti tanpa Jev. Jev bisa keliru ke dua arah, jadi ia juga bukan sandbox. Di dalam script (`-p`) tidak ada
+yang bisa menjawab, jadi command yang diragukan Jev diblokir dan Claude diberi tahu alasannya.
+
+**Yang dikirim ke TypeSafe**, hanya selama Jev nyala:
+
+- command shell yang akan dijalankan Claude, kecuali yang cuma membaca (`ls`, `grep`, `git status`, …) dan yang memang sudah
+  ditanyakan penjaga. Teks yang hanya ditulis command ke sebuah file tidak ikut;
+- saat Claude berhenti padahal masih ada todo: pesan terakhirnya dan nama todo itu.
+
+Pesanmu dan file-filemu tidak dikirim. Key dan password yang dikenali, folder proyek, dan folder home dihapus dulu, tapi sebuah
+command bisa memuat teks pribadi lain. TypeSafe [menyatakan](https://typesafe.ai/legal/privacy-policy) tidak melatih model
+dengan data itu tanpa persetujuanmu; datanya bisa disimpan, dan wilayah pemrosesannya mereka pilih sendiri. Supaya hanya
+diproses di Amerika Serikat, set `TYPESAFE_BASE_URL=https://api.us.typesafe.ai`.
+
+Satu pemeriksaan sekitar 750 token, atau $0.00003 dengan harga $0.042 per sejuta token (Desember 2026). Itu ditagih TypeSafe dan
+tidak termasuk biaya yang ditampilkan claude-code-mini.
 
 ## 7. Cara mengetik pesan
 
@@ -892,7 +935,7 @@ belakangnya, supaya urutannya tetap seperti yang kamu ketik. Salah antre? Tekan 
 mengambil kembali ketikan terakhir dari antrean ke prompt, lalu edit atau hapus.
 
 **Sebagian perintah langsung jalan**, karena hanya membaca sesuatu atau mengubah setelan: `/tasks`, `/stop`, `/help` (atau
-`?`), `/status`, `/cost`, `/wrapped`, `/copy`, `/mode`, `/allow`, `/guard`, `/limit`, `/poke`, `/autoreview`, `/speak`,
+`?`), `/status`, `/cost`, `/wrapped`, `/copy`, `/mode`, `/allow`, `/guard`, `/jev`, `/limit`, `/poke`, `/autoreview`, `/speak`,
 `/btw`, dan `/catchup`. Outputnya dicetak di atas prompt, dan Claude terus bekerja.
 
 **Yang lain tetap seperti biasa.** Ketikan yang belum kamu kirim tidak pernah hilang: pertanyaan izin (bagian 6)
@@ -1025,7 +1068,8 @@ Catatan: kredit yang habis ("credit balance is too low") bukan limit dengan jam 
   panelnya sendiri dan tidak masuk ke percakapan.
 - **Dorongan saat Claude berhenti di tengah jalan.** Kalau giliran selesai padahal todo list Claude masih ada yang terbuka,
   Claude diminta melanjutkan: paling banyak dua kali per pesan, dan tidak saat ia bertanya kepadamu atau saat goal atau
-  tugas background sedang berjalan. `/poke off` mematikannya.
+  tugas background sedang berjalan. `/poke off` mematikannya. Kalau [Jev](#69-jev-pemeriksa-kedua-opsional) nyala, dorongan juga
+  tidak dikirim saat Claude menunggumu tanpa bertanya.
 - **`/catchup`** menceritakan apa yang terjadi selagi kamu melihat ke tempat lain: di GUI, status, jawaban terakhir, dan
   file yang diedit di tiap percakapan lain; di terminal, tugas background dan `/paralel` yang sudah selesai.
 
@@ -1554,7 +1598,8 @@ percakapan proyek mana yang ikut.
 
 **Yang tidak ikut**, karena file-nya jadi seperti kata sandi:
 
-- API key-mu. Di komputer lain, simpan dengan `claude-code-mini --set-key` (bagian 17.1);
+- API key-mu. Di komputer lain, simpan dengan `claude-code-mini --set-key` (bagian 17.1), dan key untuk Jev dengan
+  `--set-jev-key`;
 - alamat notifikasi ponsel (`/notify`);
 - server MCP: letaknya di `.mcp.json` tiap proyek, sering berisi token.
 
@@ -1574,7 +1619,8 @@ Isinya ditampilkan dulu, lalu kamu ditanya. **Tidak ada yang sudah ada di sana d
 - percakapan yang sudah ada dilewati, atau dilengkapi pesan yang belum ada. Kalau keduanya sudah berlanjut sendiri-sendiri,
   versi backup menjadi percakapan kedua dengan "(backup)" di judulnya;
 - setelan yang berbeda di sana tetap dipakai, kecuali kamu memilih yang dari backup. Setelan yang membuat Claude lebih
-  jarang bertanya (`/guard off`, mode auto) atau menjalankan command (`/statusline`) ditanyakan satu per satu;
+  jarang bertanya (`/guard off`, mode auto), menjalankan command (`/statusline`), atau mengirim command ke TypeSafe
+  (`/jev on`) ditanyakan satu per satu;
 - prompt simpanan dengan nama yang sama ditaruh di samping punyamu.
 
 Pulihkan hanya file buatanmu sendiri: Claude membaca percakapan yang dipulihkan saat kamu melanjutkannya. Tutup dulu
@@ -1941,7 +1987,8 @@ usage: claude-code-mini [-h] [--model MODEL]
                         [--no-guard] [-c] [-r [SESSION_ID]] [-p PROMPT] [--queue FILE]
                         [--output-format {text,json}] [--buffer-mb BUFFER_MB] [--setup]
                         [--update] [--rollback [VERSI]] [--backup [FILE]]
-                        [--restore FILE] [--map LAMA=BARU] [--set-key] [--doctor]
+                        [--restore FILE] [--map LAMA=BARU] [--set-key]
+                        [--set-jev-key] [--doctor]
                         [--bundle] [--user-settings] [--version] [--app] [--remove-app]
                         [--gui] [--port PORT] [--no-browser] [--host ALAMAT]
                         [--allow-host NAMA] [-w [NAMA]]
@@ -1970,6 +2017,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `--restore FILE` | kembalikan sebuah backup, juga di komputer lain; isinya ditampilkan dan ditanya dulu (bagian 17.2) |
 | `--map LAMA=BARU` | dengan `--restore`: percakapan folder LAMA menjadi milik folder BARU di sini (bagian 17.2) |
 | `--set-key` | simpan atau ganti API key; dicek dulu ke Anthropic, tidak tampil di layar (bagian 17.1) |
+| `--set-jev-key` | simpan key untuk Jev, pemeriksa kedua yang opsional untuk command (bagian 6.9) |
 | `--doctor` | periksa instalasi dari ujung ke ujung dan tunjukkan cara memperbaikinya (bagian 18) |
 | `--doctor --bundle` | sama, lalu simpan hasilnya + log ke file zip untuk laporan bug (bagian 18) |
 | `--user-settings` | muat juga setelan user dari `~/.claude` (skill, agent, perintah, hook, MCP, `CLAUDE.md`; bagian 15) |
@@ -2035,6 +2083,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `/catchup` | apa yang terjadi di tempat lain sejak terakhir kamu lihat (bagian 8.6) |
 | `/poke [on\|off]` | dorong Claude kalau berhenti saat todo belum selesai (bagian 8.6) |
 | `/guard [on\|off]` | bertanya sebelum command berbahaya (bagian 6.8) |
+| `/jev [on\|off]` | minta Jev melihat command yang tidak dikenal penjaga; command dikirim ke TypeSafe (bagian 6.9) |
 | `/autoreview [on\|off\|now]` | model kedua meninjau perubahan tiap giliran (bagian 20) |
 | `/wrapped [year\|all] [save]` | ringkasan pemakaianmu (bagian 10) |
 | `/speak [on\|off]` | GUI: bacakan setiap jawaban |
@@ -2073,10 +2122,11 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `~/.local/share/claude-code-mini/usage.jsonl` | catatan biaya per giliran untuk `/cost` (waktu, biaya, token, model, folder) |
 | `~/.local/share/claude-code-mini/logs/` | log kejadian (tanpa isi pesan; API key disensor) untuk melacak masalah (bagian 18) |
 | `~/.config/claude-code-mini/config.json` | bahasa tampilan pilihanmu (bagian 3.6) |
-| `~/.config/claude-code-mini/prefs.json` | pilihan yang diingat: model, effort, mode, `/limit`, `/budget`, `/notify`, `/prompts`, `/guard`, `/statusline`, percakapan yang disematkan, … (hanya bisa dibaca akunmu) |
+| `~/.config/claude-code-mini/prefs.json` | pilihan yang diingat: model, effort, mode, `/limit`, `/budget`, `/notify`, `/prompts`, `/guard`, `/jev`, `/statusline`, percakapan yang disematkan, … (hanya bisa dibaca akunmu) |
 | `~/.local/share/claude-code-mini/worktrees/` | worktree dari `--worktree` dan percakapan paralel (bagian 20) |
 | `<proyek>/.claude-code-mini.json` | aksi, prompt, dan daftar penjaga milik proyek (bagian 15) |
 | `~/.config/claude-code-mini/api_key` | API key (macOS/Linux; hanya bisa dibaca akunmu) |
+| `~/.config/claude-code-mini/typesafe_key` | key untuk Jev, kalau kamu menyimpannya (macOS/Linux; hanya bisa dibaca akunmu) |
 | `~/.config/claude-code-mini/rotated_keys` | sidik jari SHA-256 key lama yang sudah diganti (bukan key-nya) |
 | `~/.claude-code-mini_history` | riwayat ketikan |
 | `~/.claude/projects/` | percakapan (format Claude Code) |
@@ -2104,6 +2154,8 @@ Kalau `XDG_DATA_HOME` di-set, folder data pindah ke `$XDG_DATA_HOME/claude-code-
 | `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` | batas penolakan beruntun `/goal` (bawaan Claude Code: 8) |
 | `XDG_DATA_HOME` | lokasi folder data (bawaan: `~/.local/share`) |
 | `CCMINI_GUARD=off` | jangan bertanya sebelum command berbahaya (bagian 6.8) |
+| `CCMINI_JEV=off` | jangan pakai Jev, atau pakai dengan `on`, apa pun pilihan `/jev` (bagian 6.9) |
+| `TYPESAFE_API_KEY` | key untuk Jev, kalau belum ada yang disimpan dengan `--set-jev-key`; `TYPESAFE_BASE_URL` mengganti alamatnya |
 | `CCMINI_AUTOREVIEW=on` | tinjau perubahan tiap giliran, atau tidak pernah dengan `off`, apa pun pilihan `/autoreview` (bagian 20) |
 | `CCMINI_NO_CACHE_NOTICE=1` | jangan beri tahu saat cache prompt sudah dingin (bagian 10) |
 | `CCMINI_HIBERNATE_MIN=30` | GUI: menit sampai percakapan yang menganggur tidur; `0` = tidak pernah (bagian 21) |

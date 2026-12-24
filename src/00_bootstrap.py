@@ -302,6 +302,10 @@ KEY_FILE = CONFIG_DIR / "api_key"
 ROTATED_FILE = CONFIG_DIR / "rotated_keys"
 KEY_RE = re.compile(r"^sk-ant-[A-Za-z0-9_-]{10,}$")
 CONSOLE_KEYS_URL = "https://platform.claude.com/settings/keys"
+# The optional second key, for Jev (59_jev.py). Windows: user environment variable, like the API key.
+JEV_KEY_ENV = "TYPESAFE_API_KEY"  # the name TypeSafe's own libraries use
+JEV_KEY_FILE = CONFIG_DIR / "typesafe_key"
+JEV_CONSOLE_URL = "https://console.typesafe.ai/"
 
 
 # ---------- language: English (default) or Indonesian ----------
@@ -457,12 +461,12 @@ def key_hash(key: str) -> str:
     return hashlib.sha256(key.strip().encode()).hexdigest()
 
 
-def saved_key() -> str:
+def saved_key(name: str = "ANTHROPIC_API_KEY") -> str:
     """Key yang tersimpan permanen (bukan yang ada di environment proses ini)."""
     if WINDOWS:
-        return win_user_env("ANTHROPIC_API_KEY").strip()
+        return win_user_env(name).strip()
     try:
-        return KEY_FILE.read_text(encoding="utf-8-sig").strip()
+        return (JEV_KEY_FILE if name == JEV_KEY_ENV else KEY_FILE).read_text(encoding="utf-8-sig").strip()
     except (OSError, UnicodeDecodeError):
         return ""
 
@@ -504,21 +508,22 @@ def win_set_user_env(name: str, value: str) -> None:
         ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x1A, 0, "Environment", 2, 5000, None)
 
 
-def store_key(key: str) -> str:
+def store_key(key: str, name: str = "ANTHROPIC_API_KEY") -> str:
     """Simpan key secara permanen; mengembalikan tempatnya (untuk ditampilkan)."""
     if WINDOWS:
-        win_set_user_env("ANTHROPIC_API_KEY", key)
-        return T("user environment variable ANTHROPIC_API_KEY", "environment variable user ANTHROPIC_API_KEY")
+        win_set_user_env(name, key)
+        return T(f"user environment variable {name}", f"environment variable user {name}")
+    file = JEV_KEY_FILE if name == JEV_KEY_ENV else KEY_FILE
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     with contextlib.suppress(OSError):
         CONFIG_DIR.chmod(0o700)
-    tmp = KEY_FILE.with_name(".api_key.new")
+    tmp = file.with_name(f".{file.name}.new")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(key + "\n")
-    os.replace(tmp, KEY_FILE)
-    KEY_FILE.chmod(0o600)
-    return tilde(KEY_FILE)
+    os.replace(tmp, file)
+    file.chmod(0o600)
+    return tilde(file)
 
 
 def remember_rotated(*old_keys: str) -> None:
@@ -718,6 +723,75 @@ def set_key() -> None:
             print(T(f"  Replace that line yourself with:\n    {LOAD_KEY_LINE}",
                     f"  Ganti sendiri baris itu dengan:\n    {LOAD_KEY_LINE}"))
     sys.exit(0)
+
+
+def jev_key() -> str:
+    """The TypeSafe key: the one saved with --set-jev-key, otherwise the one in the environment."""
+    return saved_key(JEV_KEY_ENV) or os.environ.get(JEV_KEY_ENV, "").strip()
+
+
+def jev_base() -> str:
+    return (os.environ.get("TYPESAFE_BASE_URL") or "https://api.typesafe.ai").strip().rstrip("/")
+
+
+def check_jev_key(key: str) -> int:
+    """HTTP status of TypeSafe's GET /v1/models with this key (200 = accepted; free), 0 without a connection."""
+    import urllib.error
+    import urllib.request
+
+    try:
+        with http_open(urllib.request.Request(f"{jev_base()}/v1/models", headers={
+                "Authorization": f"Bearer {key}", "User-Agent": "claude-code-mini"}), 15) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+    except Exception:
+        return 0
+
+
+def set_jev_key() -> None:
+    """--set-jev-key: save the key for Jev. Never shown on screen; `--set-jev-key < file` works too."""
+    import getpass
+
+    setup_windows_console()
+    interactive = is_terminal(sys.stdin)
+    if interactive:
+        print(T(f"Jev is optional and has its own key. Create one at {JEV_CONSOLE_URL}",
+                f"Jev itu opsional dan punya key sendiri. Buat key-nya di {JEV_CONSOLE_URL}"))
+    for _ in range(3 if interactive else 1):
+        try:
+            raw = (getpass.getpass(T("Paste the TypeSafe key (hidden; empty Enter = cancel): ",
+                                     "Tempel key TypeSafe (tidak tampil di layar; Enter kosong = batal): "))
+                   if interactive else piped_key())
+        except (EOFError, KeyboardInterrupt):
+            print()
+            raw = ""
+        key = re.sub(r"\s", "", raw)
+        if not key:
+            break
+        if KEY_RE.match(key) or not re.fullmatch(r"[\x21-\x7e]{16,}", key):
+            _say("!", T("That's not a TypeSafe key.", "Itu bukan key TypeSafe.")
+                 + (T(" It is an Anthropic key: claude-code-mini --set-key", " Itu key Anthropic: claude-code-mini --set-key")
+                    if KEY_RE.match(key) else ""), "yellow")
+            continue
+        code = check_jev_key(key)
+        if code in (401, 403):
+            _say("!", T(f"Key rejected by TypeSafe ({code}).", f"Key ditolak TypeSafe ({code})."), "yellow")
+            continue
+        try:
+            place = store_key(key, JEV_KEY_ENV)
+        except OSError as e:
+            _say("✗", T(f"Couldn't save the key: {e}", f"Gagal menyimpan key: {e}"), "red")
+            sys.exit(1)
+        checked = (T("accepted by TypeSafe", "diterima TypeSafe") if code == 200 else
+                   T(f"not checked: no connection, code {code}", f"belum dicek: tidak tersambung, kode {code}"))
+        _say("✓", T(f"TypeSafe key saved: …{key[-4:]} ({place}) · {checked}",
+                    f"Key TypeSafe disimpan: …{key[-4:]} ({place}) · {checked}"), "green")
+        print(T("  Jev stays off until you type /jev on in claude-code-mini. /jev shows what is sent to TypeSafe.",
+                "  Jev tetap mati sampai kamu mengetik /jev on di claude-code-mini. /jev menampilkan apa yang dikirim ke TypeSafe."))
+        sys.exit(0)
+    _say("!", T("Nothing saved.", "Tidak ada yang disimpan."), "yellow")
+    sys.exit(1)
 
 
 def shell_rc() -> str:
@@ -1161,6 +1235,15 @@ def doctor() -> None:
                                   f"{mask_key(key)} ({src}) · belum bisa dicek: api.anthropic.com tidak terjangkau "
                                   f"(kode {code})"),
                 T("check your internet connection, proxy, or firewall", "cek koneksi internet, proxy, atau firewall"))
+    if read_settings(CONFIG_DIR / "prefs.json")[0].get("jev") is True:  # optional: only worth a line when it is in use
+        code = check_jev_key(jev_key()) if jev_key() else 0
+        row("✓" if code == 200 else "!", "Jev", T("on", "nyala") + " · " + (
+            T("key accepted by TypeSafe", "key diterima TypeSafe") if code == 200 else
+            T("no TypeSafe key", "belum ada key TypeSafe") if not jev_key() else
+            T(f"key rejected by TypeSafe ({code})", f"key ditolak TypeSafe ({code})") if code in (401, 403) else
+            T(f"couldn't check: {jev_base()} is unreachable (code {code})", f"belum bisa dicek: {jev_base()} tidak terjangkau (kode {code})")),
+            "" if code == 200 else T("claude-code-mini --set-jev-key, or /jev off; without an answer from Jev the app works as usual",
+                                     "claude-code-mini --set-jev-key, atau /jev off; tanpa jawaban Jev aplikasi jalan seperti biasa"))
     if shutil.which("git"):
         row("✓", "Git", T("installed", "terpasang") + (f" · Git Bash: {git_bash()}" if WINDOWS and git_bash() else ""))
     else:
@@ -1233,6 +1316,8 @@ def bootstrap() -> None:
         remove_desktop_app()
     if "--set-key" in sys.argv[1:]:  # cuma library bawaan: tetap jalan walau library belum terpasang
         set_key()
+    if "--set-jev-key" in sys.argv[1:]:
+        set_jev_key()
     if "--doctor" in sys.argv[1:]:
         doctor()
     if "--version" in sys.argv[1:]:

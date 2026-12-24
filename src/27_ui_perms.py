@@ -92,10 +92,14 @@ class UIPermissionMixin:
     async def ask_danger(self, cmd: str, why: str) -> tuple[bool, str]:
         """Dangerous command guard (/guard): (run it?, what to tell Claude otherwise)."""
         if not is_terminal(sys.stdin):  # -p in a script or CI: nobody can approve it
-            console.print(T(f"[yellow]✗ Dangerous command blocked: it {why}.[/] [dim]Nobody can approve it without a "
-                            "terminal. Turn the guard off with --no-guard or CCMINI_GUARD=off if this is intended.[/]",
-                            f"[yellow]✗ Command berbahaya diblokir: command ini {why}.[/] [dim]Tidak ada yang bisa "
-                            "menyetujuinya tanpa terminal. Matikan penjaganya dengan --no-guard atau CCMINI_GUARD=off "
+            jev = isinstance(why, JevDoubt)
+            console.print(T(f"[yellow]✗ {'Command blocked after a doubt from Jev' if jev else 'Dangerous command blocked'}: it "
+                            f"{why}.[/] [dim]Nobody can approve it without a terminal. Turn "
+                            f"{'Jev off with CCMINI_JEV=off' if jev else 'the guard off with --no-guard or CCMINI_GUARD=off'} if "
+                            "this is intended.[/]",
+                            f"[yellow]✗ {'Command diblokir karena Jev ragu' if jev else 'Command berbahaya diblokir'}: command ini "
+                            f"{why}.[/] [dim]Tidak ada yang bisa menyetujuinya tanpa terminal. Matikan "
+                            f"{'Jev dengan CCMINI_JEV=off' if jev else 'penjaganya dengan --no-guard atau CCMINI_GUARD=off'} "
                             "kalau memang disengaja.[/]"))
             return False, T(f"Blocked: this command {why}, and no user is present to approve it.",
                             f"Diblokir: command ini {why}, dan tidak ada user yang bisa menyetujuinya.")
@@ -103,11 +107,17 @@ class UIPermissionMixin:
         def question() -> tuple[bool, str]:
             self.bell("ask")
             console.print(danger_panel(cmd, why))
-            ans = choose_menu([T("[bold]1[/] Yes, run it this once", "[bold]1[/] Ya, jalankan sekali ini"),
-                               T("[bold]2[/] No, and tell Claude what to do instead",
-                                 "[bold]2[/] Tidak, dan beri tahu Claude harus bagaimana")],
-                              T("[red]Run it?[/] [dim]\\[1/2, Enter=2][/] › ", "[red]Jalankan?[/] [dim]\\[1/2, Enter=2][/] › "),
-                              default=1).strip().lower()
+            lines = [T("Yes, run it this once", "Ya, jalankan sekali ini"),
+                     *([jev_again()] if isinstance(why, JevDoubt) else []),
+                     T("No, and tell Claude what to do instead", "Tidak, dan beri tahu Claude harus bagaimana")]
+            n = len(lines)
+            keys = "/".join(str(i + 1) for i in range(n))
+            ans = choose_menu([f"[bold]{i}[/] {line}" for i, line in enumerate(lines, 1)],
+                              T(f"[red]Run it?[/] [dim]\\[{keys}, Enter={n}][/] › ", f"[red]Jalankan?[/] [dim]\\[{keys}, Enter={n}][/] › "),
+                              default=n - 1).strip().lower()
+            if n == 3 and ans == "2":
+                self.jev_ok.add(cmd)
+                return True, ""
             if ans in ("1", "y", "ya", "yes"):
                 return True, ""
             why_not = "" if ans == CANCEL else ask(T("[dim]Tell Claude what to do instead (optional, Enter to skip):[/] ",

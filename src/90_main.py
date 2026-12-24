@@ -180,6 +180,9 @@ def main() -> None:
                    help=T("save / replace the API key (rotate); the key is checked with Anthropic first and never "
                           "shown on screen",
                           "simpan / ganti API key (rotate); key dicek dulu ke Anthropic dan tidak tampil di layar"))
+    p.add_argument("--set-jev-key", action="store_true",
+                   help=T("save the key for Jev, the optional second look at risky commands (/jev); never shown on screen",
+                          "simpan key untuk Jev, pemeriksa kedua yang opsional untuk command berisiko (/jev); tidak tampil di layar"))
     p.add_argument("--doctor", action="store_true",
                    help=T("check the install: versions, libraries, command, PATH, API key, connection",
                           "periksa instalasi: versi, library, perintah, PATH, API key, koneksi"))

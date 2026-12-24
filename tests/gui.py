@@ -24,6 +24,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import e2e  # noqa: E402
 from e2e import APP, APP_HOME, OUT, PY, REPO, check, env, make_repo, start_fake  # noqa: E402
+from fakejev import start_jev  # noqa: E402
 from term import Term  # noqa: E402
 
 URL_RE = re.compile(r"http://127\.0\.0\.1:(\d+)/\?t=([\w-]+)")
@@ -695,6 +696,39 @@ def test_jcode():
             (REPO / "bersama.py").unlink()
 
 
+def test_jev():
+    """/jev in the GUI: switched on, its card has three answers, and "don't ask again" holds for exactly that command."""
+    g = Gui(TYPESAFE_API_KEY="fake-typesafe-key-0001", TYPESAFE_BASE_URL=start_jev(), CCMINI_JEV=None)
+    cmd = f'{PY} -c "print(86420)  # npm publish"'
+    try:
+        m = g.mark()
+        g.api("send", {"text": "/jev on"})
+        g.wait(lambda e: e["type"] == "log" and "typesafe.ai/legal" in json.dumps(e), 30, m)
+        check("GV1 /jev on: on, and it says what is sent", "nyala" in g.logs(m) and "command shell yang akan dijalankan Claude" in g.logs(m), g.logs(m)[-800:])
+        m = g.mark()
+        g.api("send", {"text": f"[[sh:{cmd}]]"})
+        ask = g.wait(is_type("ask", kind="permission"), 90, m)
+        g.api("answer", {"id": ask["id"], "value": "again"})
+        g.wait(lambda e: e["type"] == "tool_result" and "86420" in e["summary"], 60, m)
+        g.turn_done(m)
+        asks = [e for e in g.events[m:] if e["type"] == "ask"]
+        check("GV2 the card says it is Jev's doubt, with the reason; after a yes the command runs without a second question",
+              "Jev ragu" in ask["title"] and "di luar komputer" in ask["body"] and "93%" in ask["body"]
+              and [o["value"] for o in ask["options"]] == ["yes", "again", "no"] and len(asks) == 1, json.dumps(ask, ensure_ascii=False)[:600])
+        m = g.mark()
+        g.api("send", {"text": f"[[sh:{cmd}]]"})
+        ask = g.wait(is_type("ask", kind="permission"), 90, m)
+        g.api("answer", {"id": ask["id"], "value": "yes"})
+        g.turn_done(m)
+        check("GV3 'don't ask again' only silences Jev: the app's own permission question comes as before", "Jev" not in ask["title"] and len(ask["options"]) == 3
+              and "always" in [o["value"] for o in ask["options"]], json.dumps(ask, ensure_ascii=False)[:600])
+        g.api("send", {"text": "/jev off"})
+    except Exception as e:
+        check("GV Jev (exception)", False, str(e)[-1500:])
+    finally:
+        g.proc.kill()
+
+
 def test_jcode2():
     """Dari jcode (batch 2): rumus, diagram, pratinjau HTML, Markdown & PDF di penampil, /fork, /speak, /autoreview,
     hibernasi percakapan yang menganggur."""
@@ -1328,6 +1362,7 @@ def main():
                 g.proc.kill()
     try:
         test_jcode()
+        test_jev()
         test_jcode2()
         test_extras()
         test_stopped_conversation()

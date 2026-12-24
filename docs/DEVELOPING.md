@@ -58,6 +58,7 @@ All parts share one namespace: a function in any part can use names from the oth
 | `57_commands_extra.py`, `58_workflows.py` | `/budget`, `/notify`, `/search`, `/prompts`, `/mcp`, export to HTML; GitHub and GitLab, `/issue`, `/pr review`, `/queue`, `/compare` |
 | `59_guard.py`, `59_guard_cloud.py` | what counts as a dangerous command: on this computer and in git; in the cloud, clusters and databases, plus the project's own list |
 | `59_jcode.py`, `59_jcode_more.py` | the guard's question, `/poke`, `/btw`, statistics, `/catchup`; `/fork`, `/autoreview`, `/wrapped`, `/speak`, sleeping GUI conversations |
+| `59_jev.py` | [Jev](https://docs.typesafe.ai/api/system-one), optional: the questions it is asked, what is sent, and what happens without an answer |
 | `59_plan.py` | Claude's plan (its list of tasks): switches the engine's plan tools on, tells Claude when to make a plan (`PLAN_PROMPT`, added to the engine's system prompt) and follows what the tools do |
 | `70_gui_head.py`, `71_gui_fonts.py`, `gui/` | the GUI's fonts, page, styles and script |
 | `gui/app/` | the page's script. The parts are joined inside one function, so they share names just like the Python parts: `01_base.js` (language, requests to the server), `02_chat.js`, `03_themes.js`, `04_copy.js`, `05_sidebar.js` (history, icons), `06_attachments.js`, `07_answers.js` (streaming, formulas, diagrams, reading aloud), `07_highlight.js` (syntax colors, diff rows), `08_plan.js`, `08_steps.js` (one line per step, folding, permissions under their step), `09_events.js` (everything the server sends), `09_replay.js` (drawing a conversation again: the newest messages first, and only what was missed after a lost connection), `10_questions.js`, `11_message_box.js`, `12_changes.js`, `13_costs.js`, `13_jump.js` (between questions), `14_conversations.js` (several at once), `15_menus.js`, `16_sheets.js` (file viewer, phone, MCP), `17_voice.js`, `18_backup.js`, `18_palette.js`, `18_update.js`, `19_start.js` (runs last) |
@@ -88,6 +89,10 @@ Windows, Ubuntu and macOS, plus the oldest supported Python (3.10). They also ru
 | `tests/install.py` | both installers, `--set-key`, `--update` (also from the GUI, with the restart) and `--rollback`, against a local stand-in for GitHub's releases ([`tests/fakegithub.py`](../tests/fakegithub.py), through `CCMINI_GITHUB`) |
 | `tests/update.py` | updates that go wrong halfway, with real virtualenvs: no connection, a cut-off download, a full disk, a version that doesn't run, and the process killed at one moment after another, also when coming from 1.8.2. After each the command must answer a prompt |
 | `tests/move.py` | moving to another computer: a real backup made here, and the ones in `tests/backups` that were made on the other systems, are restored, and the conversations go on |
+
+Jev is replaced by [`tests/fakejev.py`](../tests/fakejev.py), which refuses requests that don't have the documented shape. How
+well the real one judges is measured apart: `python tests/jev_commands.py` asks it about some 220 invented commands (needs
+`TYPESAFE_API_KEY`, costs less than a cent). Run it after changing a question, `JEV_SURE` or `JEV_MODEL`.
 
 The end-to-end tests run the real Claude Code engine against a small local fake of the Messages API
 ([`tests/fakeapi.py`](../tests/fakeapi.py)), so they need no API key and cost nothing. `install.sh` is also run on fresh

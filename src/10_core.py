@@ -385,6 +385,8 @@ def _texts_commands() -> None:
                       "apa yang terjadi di percakapan lain dan tugas background sejak terakhir kamu melihat"),
         "/guard": T("always ask before dangerous commands such as rm -rf ~ or git push --force, in every mode ( /guard on · off )",
                     "selalu tanya sebelum command berbahaya seperti rm -rf ~ atau git push --force, di semua mode ( /guard on · off )"),
+        "/jev": T("let Jev, a small decision model, look at commands the guard doesn't know; sends them to TypeSafe ( /jev on · off )",
+                  "minta Jev, model kecil untuk keputusan, melihat command yang tidak dikenal penjaga; command dikirim ke TypeSafe ( /jev on · off )"),
         "/poke": T("nudge Claude when it stops with todos unfinished ( /poke on · off )",
                    "dorong Claude kalau berhenti dengan todo belum selesai ( /poke on · off )"),
         "/fork": T("branch the conversation: carry on in a copy, the original stays as it is in the history",
@@ -536,7 +538,7 @@ GOAL_CLEAR_ALIASES = {"batal", "hapus"}
 
 # Perintah lokal yang aman dijalankan saat Claude sedang bekerja (cuma membaca status / tidak menyentuh percakapan).
 IMMEDIATE_COMMANDS = {"/help", "/tasks", "/status", "/cost", "/allow", "/stop", "/mode", "/copy", "/limit", "/btw",
-                      "/catchup", "/guard", "/poke", "/autoreview", "/wrapped", "/speak"}
+                      "/catchup", "/guard", "/jev", "/poke", "/autoreview", "/wrapped", "/speak"}
 DRAIN = object()  # hasil khusus prompt: ditutup sementara untuk memproses antrean (bukan ketikan user)
 
 
