@@ -32,7 +32,7 @@ def _gui_shortcuts_text() -> None:
   click a line number to reference it in your message · Commit button (Claude writes the message) and Create PR · an "N files changed" card after each turn
 [bold]Parallel conversations:[/] [cyan]+ New[/] or clicking history while Claude is still working = a new conversation next to it; the
   running one is not stopped · switch via the [cyan]Running[/] list in the sidebar (the number on the sidebar button) · ✕ = close
-[bold]Project actions:[/] the ▶ Actions button in the bottom bar (scripts from .claude-code-mini.json / t3.json) or [cyan]/run[/]
+[bold]Project actions:[/] the ▶ Actions button in the bottom bar (scripts from .codeboy.json / t3.json) or [cyan]/run[/]
 [bold]Long pastes:[/] text ≥ 32 KB becomes a .txt attachment automatically · [cyan]Ctrl+Shift+V[/] = paste inline
 """, """\
 [bold]Di GUI:[/]
@@ -56,7 +56,7 @@ def _gui_shortcuts_text() -> None:
   klik nomor baris untuk merujuknya di pesan · tombol Commit (pesan ditulis Claude) dan Buat PR · kartu "N file berubah" tiap giliran
 [bold]Percakapan paralel:[/] [cyan]+ Baru[/] atau klik riwayat saat Claude masih bekerja = percakapan baru di sebelahnya, yang
   sedang jalan tidak dihentikan · pindah lewat daftar [cyan]Sedang berjalan[/] di sidebar (angka di tombol sidebar) · ✕ = tutup
-[bold]Aksi proyek:[/] tombol ▶ Aksi di bar bawah (script dari .claude-code-mini.json / t3.json) atau [cyan]/run[/]
+[bold]Aksi proyek:[/] tombol ▶ Aksi di bar bawah (script dari .codeboy.json / t3.json) atau [cyan]/run[/]
 [bold]Tempelan panjang:[/] teks ≥ 32 KB otomatis jadi lampiran .txt · [cyan]Ctrl+Shift+V[/] = tempel langsung
 """)
 

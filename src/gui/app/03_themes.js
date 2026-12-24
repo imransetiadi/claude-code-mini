@@ -20,6 +20,7 @@ function themeMode() { try { const t = localStorage.getItem("ccmini.theme"); ret
 function applyTheme() {
   const mode = themeMode(), b = $("themebtn");
   window.ccmTheme(mode);
+  if (DESKTOP) DESKTOP.theme(mode === "auto" ? "system" : window.CCM_THEMES[mode][0]);  // the title bar
   repaintDiagrams();
   b.innerHTML = THEMES[mode][1];
   b.title = t("Theme: ", "Tema: ") + THEMES[mode][0]() + t(" (click to change)", " (klik untuk ganti)"); b.setAttribute("aria-label", b.title);

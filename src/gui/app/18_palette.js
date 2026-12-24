@@ -15,6 +15,7 @@ function palRoot() {
   out.push(E(t("MCP servers", "Server MCP"), "/mcp", openMcp, "mcp tools"));
   out.push(E(t("Open on your phone (QR code)", "Buka di ponsel (kode QR)"), "--host", openShare, "qr phone ponsel hp share"));
   out.push(E(t("Back up and restore", "Backup dan pulihkan"), "--backup", openBackup, "backup restore export import move computer pindah komputer cadangan pulihkan"));
+  if (DESKTOP) out.push(E(t("This app", "Aplikasi ini"), t("API key, previous version, log", "API key, versi sebelumnya, log"), () => DESKTOP.about(), "about tentang api key rollback version log"));
   out.push(E(t("Check for updates", "Cek versi baru"), "--update", checkUpdate, "update version versi baru"));
   out.push(E(t("Show or hide chat history", "Tampilkan atau sembunyikan riwayat obrolan"), SIDE_KEY, () => setSide(!sideOpen(), true), "sidebar history riwayat"));
   if (st.busy) out.push(E(t("Stop Claude", "Hentikan Claude"), "Esc", () => post("stop"), "stop cancel batal"));
@@ -48,6 +49,7 @@ async function palMode(mode) {
   else if (mode === "project") {
     const r = await post("projects", {});
     all = ((r && r.items) || []).map(p => palEntry(p.name + (p.current ? t(" (this one)", " (yang ini)") : ""), p.path, () => openProject(p.path)));
+    if (DESKTOP) all.push(palEntry(t("Choose a folder…", "Pilih folder…"), t("another project", "proyek lain"), chooseFolder));
   } else if (mode === "issue") {
     const r = await post("issues", {});
     all = ((r && r.items) || []).map(i => palEntry("#" + i.number + " " + i.title, "/issue " + i.number, () => sendCmd("/issue " + i.number)));
@@ -116,6 +118,9 @@ async function openProject(path) {
   if (r.ok) { switchSlot(r.slot); toast(t("New conversation in ", "Percakapan baru di ") + r.project, "ok"); }
   else toast(r.error || t("Couldn't open that folder", "Folder itu tidak bisa dibuka"), "err");
 }
+// The desktop app (desktop/preload.js): the system's own folder dialog, and folders that come from its menu or its icon
+async function chooseFolder() { const path = await DESKTOP.pickFolder(); if (path) openProject(path); }
+if (DESKTOP) DESKTOP.onOpenFolder(openProject);
 $("palinput").addEventListener("input", palInput);
 $("palinput").addEventListener("keydown", (e) => {
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {

@@ -100,8 +100,8 @@ class GuiUpdate:
         if self.state in ("running", "ready", "waiting", "restarting"):
             return ""
         if not self.allowed():
-            return T("Only the installed claude-code-mini command can be updated from here.",
-                     "Dari sini hanya perintah claude-code-mini yang terpasang yang bisa diperbarui.")
+            return T("Only the installed codeboy command can be updated from here.",
+                     "Dari sini hanya perintah codeboy yang terpasang yang bisa diperbarui.")
         env = {**os.environ, "CCMINI_LANG": LANG, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
         # its own process group and output file: Ctrl+C here, or a closed window, doesn't leave a half-installed version
         own: dict[str, Any] = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}  # type: ignore[attr-defined]
@@ -140,8 +140,8 @@ class GuiUpdate:
             if broken:
                 lines += [T(f"✗ Version {version} is installed, but it doesn't start on this computer:",
                             f"✗ Versi {version} terpasang, tapi tidak bisa jalan di komputer ini:"), broken,
-                          T("Nothing was restarted, so you can keep working. Go back to the version you had with: claude-code-mini --rollback",
-                            "Belum ada yang dimulai ulang, jadi kamu bisa lanjut bekerja. Kembali ke versi tadi dengan: claude-code-mini --rollback")]
+                          T("Nothing was restarted, so you can keep working. Go back to the version you had with: codeboy --rollback",
+                            "Belum ada yang dimulai ulang, jadi kamu bisa lanjut bekerja. Kembali ke versi tadi dengan: codeboy --rollback")]
         else:
             broken = "" if proc.returncode == 0 else "?"
         LOG.info("update dari GUI selesai: kode %s, terpasang %s", proc.returncode, version)
@@ -224,7 +224,7 @@ def unsent_messages(ui: "WebUI") -> list[str]:
 
 def handoff_row(slot: "GuiSlot") -> dict[str, Any]:
     """What a conversation needs to go on after the restart. Messages that Claude didn't get yet go back to the message
-    box; permissions given "until claude-code-mini closes" are asked again."""
+    box; permissions given "until CodeBoy closes" are asked again."""
     ui = slot.ui
     return {"id": slot.id, "session": ui.session_id or "", "repo": str(ui.repo), "worktree": ui.worktree, "title": ui.slot_title,
             "model": ui.args.model, "alias": ui.args.model_alias, "mode": ui.args.mode, "effort": ui.args.effort, "cost": ui.cost_total + ui.cost_live,

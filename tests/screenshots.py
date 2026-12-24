@@ -182,7 +182,7 @@ TILES = (("dark", "Neon space"), ("midnight", "Midnight"), ("synthwave", "Synthw
          ("aurora", "Aurora"), ("contrast", "High contrast"), ("paper", "Paper"))
 TILE_W, TILE_H, SCALE = 566, 432, 566 / 1180  # dua kolom dalam lebar 1180: tiap petak halaman 1180x900 yang diperkecil
 GALLERY = """<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>claude-code-mini themes</title>
+<html lang="en"><head><meta charset="utf-8"><title>CodeBoy themes</title>
 <style>
 @font-face { font-family: "Geist"; src: url("data:font/woff2;base64,%s") format("woff2"); font-weight: 100 900; }
 body { margin: 0; background: #0B0F1A; color: #E8ECF4; font: 600 14px/20px "Geist", system-ui, sans-serif; }
@@ -242,7 +242,7 @@ def main():
     (DEMO / "calculator.py").write_text(CALCULATOR, encoding="utf-8")
     (DEMO / "test_calculator.py").write_text(TESTS, encoding="utf-8")
     (DEMO / ".gitignore").write_text("__pycache__/\n", encoding="utf-8")  # seperti proyek sungguhan: .pyc tidak dihitung berubah
-    if shutil.which("git"):  # repo sendiri: sidebar menampilkan branch "main", bukan branch repo claude-code-mini
+    if shutil.which("git"):  # repo sendiri: sidebar menampilkan branch "main", bukan branch repo CodeBoy
         subprocess.run(["git", "init", "-q", "-b", "main"], cwd=DEMO, check=False, capture_output=True)
     script_file = OUT / "demo-script.json"
     script_file.write_text(json.dumps(script("python3"), ensure_ascii=False), encoding="utf-8")

@@ -449,12 +449,12 @@ def _texts_commands() -> None:
                     "tugas dijalankan satu per satu di latar ( /queue add <tugas> · load <file> · run · stop · clear )"),
         "/compare": T("one task, two models, each in its own worktree ( /compare sonnet opus <task> · diff <n> · pick <n> )",
                       "satu tugas, dua model, masing-masing di worktree sendiri ( /compare sonnet opus <tugas> · diff <n> · pick <n> )"),
-        "/run": T("project actions from .claude-code-mini.json / t3.json ( /run = list, /run test = run it )",
-                  "aksi proyek dari .claude-code-mini.json / t3.json ( /run = daftar, /run test = jalankan )"),
+        "/run": T("project actions from .codeboy.json / t3.json ( /run = list, /run test = run it )",
+                  "aksi proyek dari .codeboy.json / t3.json ( /run = daftar, /run test = jalankan )"),
         "/limit": T("when an API limit is hit: continue automatically at reset or manually ( /limit auto · manual · ask · cancel · now )",
                     "kalau kena limit API: lanjut otomatis saat reset atau manual ( /limit otomatis · manual · tanya · batal · sekarang )"),
-        "/worktree": T("list worktrees · /worktree remove <name> · /worktree prune (new: claude-code-mini --worktree name)",
-                       "daftar worktree · /worktree remove <nama> · /worktree prune (baru: claude-code-mini --worktree nama)"),
+        "/worktree": T("list worktrees · /worktree remove <name> · /worktree prune (new: codeboy --worktree name)",
+                       "daftar worktree · /worktree remove <nama> · /worktree prune (baru: codeboy --worktree nama)"),
         "/statusline": T("your own status line below the prompt: a command's output ( /statusline <command> · off )",
                          "baris status buatanmu di bawah prompt: output sebuah command ( /statusline <command> · off )"),
         "/vim": T("vim mode in the input box: on / off (saved)",
@@ -492,7 +492,7 @@ def _texts_commands() -> None:
   small API call · commands not allowed yet are still asked: answer 2 (don't ask again) or use --yolo
 [bold]Git:[/] every turn that changes files is summarized (📝 N files changed) · [cyan]/diff turn[/] details · [cyan]/diff[/] uncommitted ·
   [cyan]/diff branch[/] · [cyan]/commit[/] (Claude writes the message) · [cyan]/pr[/] push + pull request · toolbar: ⎇ branch ±files ↑ahead
-  session in a separate worktree: [cyan]claude-code-mini --worktree name[/] · [cyan]/run[/] project actions (.claude-code-mini.json / t3.json)
+  session in a separate worktree: [cyan]codeboy --worktree name[/] · [cyan]/run[/] project actions (.codeboy.json / t3.json)
 [bold]Long pastes:[/] pasted text ≥ 32 KB automatically becomes a .txt attachment (\\[File #N])
 """, """\
 [bold]Shortcut:[/]
@@ -520,7 +520,7 @@ def _texts_commands() -> None:
   panggilan API kecil · command yang belum diizinkan tetap ditanya: jawab 2 (jangan tanya lagi) atau pakai --yolo
 [bold]Git:[/] tiap giliran yang mengubah file diringkas (📝 N file berubah) · [cyan]/diff turn[/] detailnya · [cyan]/diff[/] belum masuk commit ·
   [cyan]/diff branch[/] · [cyan]/commit[/] (pesan ditulis Claude) · [cyan]/pr[/] push + pull request · toolbar: ⎇ branch ±file ↑ahead
-  sesi di worktree terpisah: [cyan]claude-code-mini --worktree nama[/] · [cyan]/run[/] aksi proyek (.claude-code-mini.json / t3.json)
+  sesi di worktree terpisah: [cyan]codeboy --worktree nama[/] · [cyan]/run[/] aksi proyek (.codeboy.json / t3.json)
 [bold]Tempelan panjang:[/] teks ≥ 32 KB yang ditempel otomatis jadi lampiran .txt (\\[Lampiran #N])
 """)
     if WINDOWS:  # Alt+Enter dipakai Windows Terminal untuk layar penuh: tawarkan \ saja
@@ -581,7 +581,7 @@ UPDATE_EVERY = 12 * 3600
 
 
 def update_check_enabled() -> bool:
-    """Only for the installed claude-code-mini command; not in CI or tests, when it is switched off, or when CCMINI_REF
+    """Only for the installed codeboy command; not in CI or tests, when it is switched off, or when CCMINI_REF
     says to follow a branch."""
     return bool(os.environ.get("CCMINI_LAUNCHER")) and not any(
         os.environ.get(k) for k in ("CCMINI_NO_UPDATE_CHECK", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "CCMINI_REF"))
@@ -605,8 +605,8 @@ def newer_version(latest: str | None = None) -> str:
 
 def update_notice(latest: str | None = None) -> str | None:
     new = newer_version(latest)
-    return T(f"claude-code-mini {new} is available (you have {VERSION}). Update with:  claude-code-mini --update",
-             f"claude-code-mini {new} tersedia (versimu {VERSION}). Update dengan:  claude-code-mini --update") if new else None
+    return T(f"CodeBoy {new} is available (you have {VERSION}). Update with:  codeboy --update",
+             f"CodeBoy {new} tersedia (versimu {VERSION}). Update dengan:  codeboy --update") if new else None
 
 
 def check_for_update(force: bool = False) -> str | None:

@@ -1,26 +1,34 @@
 
 # ---------- aplikasi desktop: ikon yang bisa diklik (macOS, Linux, Windows) ----------
-# --setup (dan installer) memasang ikon yang menjalankan `claude-code-mini --app`:
-#   macOS   ~/Applications/Claude Code Mini.app: pilih folder (atau seret folder ke ikonnya), pilih Terminal/GUI,
+# --setup (dan installer) memasang ikon yang menjalankan `codeboy --app`:
+#   macOS   ~/Applications/CodeBoy.app: pilih folder (atau seret folder ke ikonnya), pilih Terminal/GUI,
 #           lalu Terminal dibuka. Applet AppleScript dari osacompile (selalu ada di macOS), ikonnya diganti.
-#   Linux   ~/.local/share/applications/claude-code-mini.desktop (menu aplikasi; Terminal=true, aksi "GUI" lewat
+#   Linux   ~/.local/share/applications/codeboy.desktop (menu aplikasi; Terminal=true, aksi "GUI" lewat
 #           klik kanan). Hanya kalau ada desktop (bukan server lewat SSH).
-#   Windows shortcut di Start Menu (biasa + GUI) dan Desktop yang menjalankan claude-code-mini.exe --app.
+#   Windows shortcut di Start Menu (biasa + GUI) dan Desktop yang menjalankan codeboy.exe --app.
 # --app tanpa folder: jendela pilih folder (macOS osascript, Linux zenity/kdialog, Windows tkinter/PowerShell),
 # atau ditanya di terminal kalau tidak ada. Kalau berhenti karena error, jendela terminal ditahan sampai Enter.
 # CCMINI_NO_APP=1 melewati pemasangan ikon; --remove-app menghapusnya.
-APP_NAME = "Claude Code Mini"
-APP_ID = "local.claude-code-mini.app"
+APP_NAME = "CodeBoy"
+APP_ID = "local.codeboy.app"
 MAC_APP = Path.home() / "Applications" / f"{APP_NAME}.app"
 LINUX_APPS = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "applications"
-LINUX_DESKTOP = LINUX_APPS / "claude-code-mini.desktop"
+LINUX_DESKTOP = LINUX_APPS / "codeboy.desktop"
+OLD_NAME, OLD_ID = "Claude Code Mini", "local.claude-code-mini.app"  # up to 1.9.0; remove_old_icons() clears those away
 APP_ICON_DIR = DATA_DIR / "icons"
+WINDOW_FILE = DATA_DIR / "window.json"  # written by the desktop app (desktop/main.js): where it is
+
+
+def window_app() -> Path | None:
+    """The desktop app with its own window, when that is installed. It has its own icon, so --setup makes none."""
+    app = read_settings(WINDOW_FILE)[0].get("app")
+    return Path(app) if isinstance(app, str) and app and Path(app).exists() else None
 
 
 def _icon_bytes(size: int) -> bytes:
     import base64
 
-    return base64.b64decode(APP_ICON_256 if size == 256 else APP_ICON_512)
+    return base64.b64decode(APP_ICONS[size])
 
 
 def icns_bytes() -> bytes:
@@ -34,11 +42,15 @@ def icns_bytes() -> bytes:
 
 
 def ico_bytes() -> bytes:
-    """File .ico dengan satu gambar PNG 256x256 (didukung sejak Windows Vista; ukuran kecil diturunkan Windows)."""
+    """File .ico berisi PNG (didukung sejak Windows Vista). Ukuran kecil punya gambar sendiri, supaya tetap jelas di taskbar."""
     import struct
 
-    png = _icon_bytes(256)
-    return struct.pack("<HHH", 0, 1, 1) + struct.pack("<BBBBHHII", 0, 0, 0, 0, 1, 32, len(png), 22) + png
+    pictures = {size: _icon_bytes(size) for size in (16, 20, 24, 32, 48, 256)}
+    at, head, body = 6 + 16 * len(pictures), struct.pack("<HHH", 0, 1, len(pictures)), b""
+    for size, png in pictures.items():
+        head += struct.pack("<BBBBHHII", size % 256, size % 256, 0, 0, 1, 32, len(png), at + len(body))
+        body += png
+    return head + body
 
 
 def _write_atomic(path: Path, data: bytes, mode: int | None = None) -> None:
@@ -60,9 +72,9 @@ def mac_applescript(launcher: Path) -> str:
 
     q = _applescript_str
     term, gui, cancel = T("Terminal", "Terminal"), T("GUI (browser)", "GUI (browser)"), T("Cancel", "Batal")
-    prompt = q(T("Pick the project folder for Claude Code Mini:", "Pilih folder proyek untuk Claude Code Mini:"))
+    prompt = q(T("Pick the project folder for CodeBoy:", "Pilih folder proyek untuk CodeBoy:"))
     ask = f'({q(T("Open ", "Buka "))} & p & {q(T(" in:", " pakai:"))})'
-    return f"""-- Dibuat oleh `claude-code-mini --setup`; dibuat ulang setiap --setup (perubahan manual akan hilang).
+    return f"""-- Dibuat oleh `codeboy --setup`; dibuat ulang setiap --setup (perubahan manual akan hilang).
 on run
 	set defLoc to path to home folder
 	try
@@ -114,12 +126,12 @@ end launchIn
 """
 
 
-def _ours_mac(app: Path) -> bool:
+def _ours_mac(app: Path, bundle: str = APP_ID) -> bool:
     import plistlib
 
     try:
         with open(app / "Contents" / "Info.plist", "rb") as f:
-            return plistlib.load(f).get("CFBundleIdentifier") == APP_ID
+            return plistlib.load(f).get("CFBundleIdentifier") == bundle
     except (OSError, ValueError):
         return False
 
@@ -129,8 +141,8 @@ def install_mac_app(launcher: Path = LAUNCHER, dest: Path = MAC_APP) -> list[Pat
     import tempfile
 
     if dest.exists() and not _ours_mac(dest):
-        raise OSError(T(f"{dest} already exists and wasn't made by claude-code-mini",
-                        f"{dest} sudah ada dan bukan buatan claude-code-mini"))
+        raise OSError(T(f"{dest} already exists and wasn't made by CodeBoy",
+                        f"{dest} sudah ada dan bukan buatan CodeBoy"))
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent, prefix=".ccm-app-") as tmp:
         src, app = Path(tmp) / "launcher.applescript", Path(tmp) / dest.name
@@ -149,8 +161,8 @@ def install_mac_app(launcher: Path = LAUNCHER, dest: Path = MAC_APP) -> list[Pat
         info.pop("CFBundleIconName", None)
         info.update(CFBundleIdentifier=APP_ID, CFBundleName=APP_NAME, CFBundleDisplayName=APP_NAME,
                     CFBundleIconFile=icon,
-                    NSAppleEventsUsageDescription=T("Claude Code Mini opens Terminal to run claude-code-mini.",
-                                                    "Claude Code Mini membuka Terminal untuk menjalankan claude-code-mini."))
+                    NSAppleEventsUsageDescription=T("CodeBoy runs in the Terminal app and has to open it.",
+                                                    "CodeBoy berjalan di aplikasi Terminal, jadi perlu membukanya."))
         with open(plist, "wb") as f:
             plistlib.dump(info, f)
         # isi bundle berubah -> tanda tangan ad-hoc ulang (tanpa ini Apple Silicon bisa menolak membukanya)
@@ -179,8 +191,8 @@ def linux_desktop_entry(launcher: Path, icon: Path) -> str:
         "[Desktop Entry]",
         "Type=Application",
         f"Name={APP_NAME}",
-        "Comment=" + T("Claude Code on an API key: pick a project folder and start",
-                       "Claude Code dengan API key: pilih folder proyek lalu mulai"),
+        "Comment=" + T("A coding assistant on your own API key: pick a project folder and start",
+                       "Asisten koding dengan API key-mu sendiri: pilih folder proyek lalu mulai"),
         f"Exec={exe} --app %f",
         f"Icon={icon}",
         "Terminal=true",
@@ -205,7 +217,7 @@ def linux_has_desktop() -> bool:
 
 
 def install_linux_app(launcher: Path = LAUNCHER, entry: Path = LINUX_DESKTOP, icon_dir: Path = APP_ICON_DIR) -> list[Path]:
-    icon = icon_dir / "claude-code-mini.png"
+    icon = icon_dir / "codeboy.png"
     _write_atomic(icon, _icon_bytes(512))
     _write_atomic(entry, linux_desktop_entry(launcher, icon).encode("utf-8"), 0o755)  # +x: "trusted" di GNOME
     if shutil.which("update-desktop-database"):
@@ -233,14 +245,14 @@ def win_start_menu() -> Path:
     return Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
 
 
-def win_shortcuts() -> list[tuple[Path, str]]:
+def win_shortcuts(name: str = APP_NAME) -> list[tuple[Path, str]]:
     """(file .lnk, argumen). Desktop dicari lewat PowerShell (bisa dialihkan ke OneDrive)."""
     menu = win_start_menu()
-    out = [(menu / f"{APP_NAME}.lnk", "--app"), (menu / f"{APP_NAME} (GUI).lnk", "--app --gui")]
+    out = [(menu / f"{name}.lnk", "--app"), (menu / f"{name} (GUI).lnk", "--app --gui")]
     r = _powershell("[Environment]::GetFolderPath('Desktop')")
     desk = r.stdout.strip()
     if r.returncode == 0 and desk and os.environ.get("CCMINI_NO_DESKTOP_ICON") != "1":
-        out.append((Path(desk) / f"{APP_NAME}.lnk", "--app"))
+        out.append((Path(desk) / f"{name}.lnk", "--app"))
     return out
 
 
@@ -251,8 +263,8 @@ def win_icon_file(icon_dir: Path = APP_ICON_DIR) -> Path:
     import hashlib
 
     data = ico_bytes()
-    icon = icon_dir / f"claude-code-mini-{hashlib.sha1(data).hexdigest()[:8]}.ico"
-    for path in {icon, icon_dir / "claude-code-mini.ico", *icon_dir.glob("claude-code-mini-*.ico")}:
+    icon = icon_dir / f"codeboy-{hashlib.sha1(data).hexdigest()[:8]}.ico"
+    for path in {icon, icon_dir / "codeboy.ico", *icon_dir.glob("codeboy-*.ico"), *icon_dir.glob("claude-code-mini*.ico")}:
         try:
             _write_atomic(path, data)
         except OSError:
@@ -271,16 +283,32 @@ def install_windows_app(launcher: Path = LAUNCHER) -> list[Path]:
                         "$s.IconLocation = $env:CCM_ICON + ',0'; $s.WorkingDirectory = $env:USERPROFILE\n"
                         "$s.Description = $env:CCM_DESC; $s.Save()",
                         {"CCM_LNK": str(lnk), "CCM_TARGET": str(launcher), "CCM_ARGS": args, "CCM_ICON": str(icon),
-                         "CCM_DESC": T("Claude Code on an API key", "Claude Code dengan API key")})
+                         "CCM_DESC": T("A coding assistant on your own API key", "Asisten koding dengan API key-mu sendiri")})
         if r.returncode != 0 or not lnk.exists():
             raise OSError(T(f"couldn't create {lnk}: ", f"gagal membuat {lnk}: ") + (r.stderr or r.stdout).strip()[:300])
         made.append(lnk)
     return made
 
 
+def remove_old_icons() -> None:
+    """The icons that --setup made under the app's first name: the new ones have taken their place."""
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        if WINDOWS:
+            if (win_start_menu() / f"{OLD_NAME}.lnk").exists():
+                for lnk, _ in win_shortcuts(OLD_NAME):
+                    lnk.unlink(missing_ok=True)
+        elif sys.platform == "darwin":
+            old = MAC_APP.with_name(f"{OLD_NAME}.app")
+            if _ours_mac(old, OLD_ID):
+                shutil.rmtree(old)
+        else:
+            LINUX_DESKTOP.with_name("claude-code-mini.desktop").unlink(missing_ok=True)
+            (APP_ICON_DIR / "claude-code-mini.png").unlink(missing_ok=True)
+
+
 def install_desktop_app() -> list[Path] | None:
     """Pasang ikon aplikasi untuk OS ini. None = dilewati (CCMINI_NO_APP=1 atau Linux tanpa desktop)."""
-    if os.environ.get("CCMINI_NO_APP") == "1":
+    if os.environ.get("CCMINI_NO_APP") == "1" or window_app():
         return None
     if WINDOWS:
         return install_windows_app()
@@ -293,6 +321,9 @@ def install_desktop_app() -> list[Path] | None:
 
 def desktop_app_paths() -> list[Path]:
     """Ikon aplikasi yang sudah terpasang."""
+    window = window_app()
+    if window:
+        return [window]
     if WINDOWS:
         menu = win_start_menu()
         return [p for p in (menu / f"{APP_NAME}.lnk", menu / f"{APP_NAME} (GUI).lnk") if p.exists()]
@@ -302,8 +333,13 @@ def desktop_app_paths() -> list[Path]:
 
 
 def remove_desktop_app() -> None:
-    """--remove-app: hapus ikon aplikasi (perintah claude-code-mini tetap ada)."""
+    """--remove-app: hapus ikon aplikasi (perintah codeboy tetap ada)."""
     setup_windows_console()
+    window = window_app()
+    if window:
+        _say("!", T(f"The icon belongs to the desktop app ({window}). Uninstall that like any other program.",
+                    f"Ikon ini milik aplikasi desktop ({window}). Copot seperti program lain."), "yellow")
+        sys.exit(1)
     gone: list[Path] = []
     if WINDOWS:
         for lnk, _ in win_shortcuts():
@@ -334,6 +370,7 @@ def setup_desktop_app() -> None:
         return
     if not made:
         return
+    remove_old_icons()
     where = {"darwin": T("Applications folder, Launchpad, Spotlight", "folder Applications, Launchpad, Spotlight")}
     hint = (T("Start menu + desktop", "Start Menu + Desktop") if WINDOWS
             else where.get(sys.platform, T("app menu", "menu aplikasi")))
@@ -364,7 +401,7 @@ def sharp_windows() -> None:
 
 def pick_folder_native(start: Path) -> Path | None:
     """Jendela pilih folder bawaan OS. None = dibatalkan; NotImplementedError = tidak ada jendela yang bisa dipakai."""
-    title = T("Pick the project folder for Claude Code Mini", "Pilih folder proyek untuk Claude Code Mini")
+    title = T("Pick the project folder for CodeBoy", "Pilih folder proyek untuk CodeBoy")
 
     def run(cmd: list[str]) -> Path | None:
         r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")

@@ -6,3 +6,6 @@ venv/
 .claude/settings.local.json
 test-out/
 node_modules/
+desktop/build/
+desktop/dist/
+desktop/start/*.woff2

@@ -1,4 +1,4 @@
-# Tutorial Lengkap claude-code-mini
+# Tutorial Lengkap CodeBoy
 
 [English](TUTORIAL.en.md) · **Bahasa Indonesia**
 
@@ -13,6 +13,7 @@ lihat bagian 2.3 dan 3.5.
 1. [Kenalan dulu](#1-kenalan-dulu)
 2. [Persiapan](#2-persiapan)
 3. [Instalasi](#3-instalasi)
+   - [3.8 Aplikasi dengan jendela sendiri](#38-aplikasi-dengan-jendela-sendiri)
 4. [Sesi pertama](#4-sesi-pertama)
 5. [Membaca layar](#5-membaca-layar)
 6. [Izin dan mode izin](#6-izin-dan-mode-izin)
@@ -38,15 +39,19 @@ lihat bagian 2.3 dan 3.5.
 
 ## 1. Kenalan dulu
 
-**claude-code-mini** adalah asisten coding di terminal yang memakai mesin Claude Code (lewat
+**CodeBoy** adalah asisten coding untuk terminal, browser, atau jendelanya sendiri, yang memakai mesin Claude Code (lewat
 [Claude Agent SDK](https://pypi.org/project/claude-agent-sdk/)), dengan beberapa perbedaan:
 
 - **Selalu memakai API key** (`ANTHROPIC_API_KEY`), jadi biayanya dibayar per pemakaian lewat Claude Console. Kalau
-  ternyata mesin Claude memakai sumber login lain (mis. langganan Claude Pro/Max), claude-code-mini langsung
+  ternyata mesin Claude memakai sumber login lain (mis. langganan Claude Pro/Max), CodeBoy langsung
   berhenti supaya tagihan tidak nyasar ke kuota langganan.
 - **Tampilan dua bahasa.** Bawaannya bahasa Inggris; ganti ke bahasa Indonesia dengan `/language id`
   (sekali saja, diingat untuk berikutnya). Lihat [bagian 3.6](#36-memilih-bahasa-tampilan).
 - **Satu file Python.** Library-nya dipasang ke virtualenv sendiri, tanpa sudo dan tanpa pip global.
+
+> **Dulu namanya claude-code-mini?** Betul, sampai versi 1.9.0. Update membawa nama barunya dan tidak mengubah yang lain:
+> percakapan, API key, dan setelanmu tetap di tempatnya, di folder yang masih memakai nama lama, dan perintah
+> `claude-code-mini` tetap jalan di samping `codeboy`.
 
 Di dalamnya Claude bisa melakukan hal yang sama seperti di Claude Code: membaca dan mengedit file (dengan diff
 bernomor baris), menjalankan command, membuat todo list, memakai sub-agent, menjalankan agent/command di
@@ -56,7 +61,7 @@ selalu terlihat.
 Alurnya:
 
 ```text
-kamu ─▶ claude-code-mini ─▶ Claude Agent SDK ─▶ mesin Claude Code ─▶ API Anthropic
+kamu ─▶ CodeBoy ─▶ Claude Agent SDK ─▶ mesin Claude Code ─▶ API Anthropic
         (tampilan, izin,     (library Python)    (ikut terpasang)
          status, biaya)
 ```
@@ -146,11 +151,11 @@ irm https://raw.githubusercontent.com/imransetiadi/claude-code-mini/main/install
 
 > **Di Windows hanya lewat PowerShell.** `irm` dan `iex` adalah perintah PowerShell; di terminal bash di Windows
 > (terminal lokal MobaXterm, Git Bash, Cygwin) baris ini gagal dengan `irm: command not found`. Sesudah terpasang,
-> jalankan claude-code-mini di Windows Terminal (PowerShell, atau Git Bash di dalam Windows Terminal), bukan di
+> jalankan CodeBoy di Windows Terminal (PowerShell, atau Git Bash di dalam Windows Terminal), bukan di
 > terminal lokal MobaXterm atau jendela Git Bash terpisah. Di WSL, pakai baris macOS/Linux: versi Linux-nya
 > dipasang di dalam WSL.
 
-Installer berbahasa Inggris. Supaya pesan installer (dan tampilan claude-code-mini sesudahnya) berbahasa
+Installer berbahasa Inggris. Supaya pesan installer (dan tampilan CodeBoy sesudahnya) berbahasa
 Indonesia, jalankan dengan `CCMINI_LANG=id`:
 
 ```bash
@@ -163,8 +168,8 @@ $env:CCMINI_LANG = "id"; irm https://raw.githubusercontent.com/imransetiadi/clau
 
 Saat muncul `Tempel API key` (dalam bahasa Inggris: `Paste your API key`), tempel key-nya lalu tekan Enter. Key tidak tampil di layar. Installer mengecek key ke
 Anthropic lewat permintaan gratis; key yang ditolak (`Key ditolak Anthropic (401)`) diminta lagi, maksimal tiga kali,
-dan Enter kosong melewati langkah ini. Setelah muncul `claude-code-mini siap dipakai`, buka terminal baru (di Windows
-cukup jendela yang sama), masuk ke folder proyek, lalu jalankan `claude-code-mini`. Lanjut ke
+dan Enter kosong melewati langkah ini. Setelah muncul `codeboy siap dipakai`, buka terminal baru (di Windows
+cukup jendela yang sama), masuk ke folder proyek, lalu jalankan `codeboy`. Lanjut ke
 [bagian 4](#4-sesi-pertama).
 
 Yang dikerjakan installer:
@@ -179,8 +184,8 @@ Yang dikerjakan installer:
 4. Menyimpan API key di `~/.config/claude-code-mini/api_key`, yang hanya bisa dibaca akunmu dan dimuat oleh blok tadi.
    Di Windows, key disimpan sebagai environment variable user `ANTHROPIC_API_KEY`.
 
-Update ke versi terbaru: `claude-code-mini --update`, atau jalankan perintah yang sama lagi; key yang sudah
-tersimpan tidak ditanya lagi. Untuk mengganti key: `claude-code-mini --set-key` (bagian 17.1).
+Update ke versi terbaru: `codeboy --update`, atau jalankan perintah yang sama lagi; key yang sudah
+tersimpan tidak ditanya lagi. Untuk mengganti key: `codeboy --set-key` (bagian 17.1).
 Tanpa terminal (CI, Docker), installer tidak bertanya apa pun dan melewati API key.
 
 Ingin membaca script-nya dulu? Unduh dengan `curl -fsSLO https://raw.githubusercontent.com/imransetiadi/claude-code-mini/main/install.sh`,
@@ -203,7 +208,7 @@ python3 claude-code-mini.py --setup
 2. Memasang `claude-agent-sdk` (sudah membawa mesin Claude Code), `rich`, dan `prompt_toolkit` (plus `gnureadline`
    di macOS kalau paket siap pakainya ada untuk Python-mu; opsional).
 3. Menyalin script ke `~/.local/share/claude-code-mini/claude-code-mini.py`.
-4. Membuat perintah `~/.local/bin/claude-code-mini`.
+4. Membuat perintah `~/.local/bin/codeboy`.
 5. Mengecek PATH dan API key. Kalau ada yang belum beres, ditampilkan perintah untuk membereskannya.
 
 Contoh output di Ubuntu 26.04 yang masih bersih:
@@ -212,13 +217,13 @@ Contoh output di Ubuntu 26.04 yang masih bersih:
 → Membuat virtualenv di /home/dev/.local/share/claude-code-mini/venv …
 → Memasang claude-agent-sdk>=0.2.178,<0.3, rich>=13,<16, prompt_toolkit>=3.0.40,<4 …
 ✓ Library terpasang (/home/dev/.local/share/claude-code-mini/venv)
-✓ Perintah claude-code-mini dibuat (/home/dev/.local/bin/claude-code-mini → /home/dev/.local/share/claude-code-mini/claude-code-mini.py)
+✓ Perintah codeboy dibuat (/home/dev/.local/bin/codeboy → /home/dev/.local/share/claude-code-mini/claude-code-mini.py)
 ! ~/.local/bin belum ada di PATH. Jalankan ini (sekali saja):
     echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && source ~/.bashrc
 ! ANTHROPIC_API_KEY belum di-set. Simpan sekali dengan (key tidak tampil di layar):
-    /home/dev/.local/bin/claude-code-mini --set-key
+    /home/dev/.local/bin/codeboy --set-key
 
-Coba: claude-code-mini /path/ke/repo
+Coba: codeboy /path/ke/repo
 Versi baru (setelah git pull / edit claude-code-mini.py) dipasang dengan: python3 /home/dev/claude-code-mini/claude-code-mini.py --setup
 ```
 
@@ -241,33 +246,33 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && source ~/.bashrc
 ### 3.3 Simpan API key (sekali saja)
 
 ```bash
-claude-code-mini --set-key
+codeboy --set-key
 ```
 
 Tempel key-mu saat diminta `Tempel API key baru` lalu Enter. Key tidak tampil di layar dan tidak masuk riwayat
-shell. claude-code-mini mengeceknya dulu ke Anthropic (gratis), lalu menyimpannya di
-`~/.config/claude-code-mini/api_key`, yang hanya bisa dibaca akunmu. File itu dibaca claude-code-mini sendiri setiap
+shell. CodeBoy mengeceknya dulu ke Anthropic (gratis), lalu menyimpannya di
+`~/.config/claude-code-mini/api_key`, yang hanya bisa dibaca akunmu. File itu dibaca CodeBoy sendiri setiap
 kali `ANTHROPIC_API_KEY` tidak di-set, jadi tidak perlu mengubah `~/.zshrc` atau `~/.bashrc`. Kalau nanti ingin
 mengganti key, lihat bagian 17.1.
 
 ### 3.4 Cek instalasi
 
 ```bash
-claude-code-mini --help
+codeboy --help
 ```
 
-Kalau muncul `usage: claude-code-mini …`, instalasi selesai. Untuk menguji key-nya sekalian, kirim satu permintaan
+Kalau muncul `usage: CodeBoy …`, instalasi selesai. Untuk menguji key-nya sekalian, kirim satu permintaan
 dengan model termurah:
 
 ```bash
-claude-code-mini -p "Jawab satu kata: halo" --model haiku
+codeboy -p "Jawab satu kata: halo" --model haiku
 ```
 
 > **Tanpa `--setup`?** `python3 claude-code-mini.py` juga bisa dijalankan langsung. Kalau library belum ada, kamu
-> akan ditawari memasangnya (`Pasang otomatis ke …? [Y/n]`). Hanya saja, perintah `claude-code-mini` baru dibuat
+> akan ditawari memasangnya (`Pasang otomatis ke …? [Y/n]`). Hanya saja, perintah `codeboy` baru dibuat
 > oleh `--setup`.
 
-> Perintah `claude-code-mini` menjalankan **salinan** script di `~/.local/share/claude-code-mini/`. Setelah
+> Perintah `codeboy` menjalankan **salinan** script di `~/.local/share/claude-code-mini/`. Setelah
 > `git pull` atau mengedit file di folder clone, jalankan `python3 claude-code-mini.py --setup` lagi (bagian 17).
 
 ### 3.5 Windows 11
@@ -281,7 +286,7 @@ py claude-code-mini.py --setup
 ```
 
 `--setup` mengerjakan hal yang sama seperti di bagian 3.1, dengan lokasi Windows: library dan salinan script di
-`%USERPROFILE%\.local\share\claude-code-mini`, dan perintah `claude-code-mini.exe` di `%USERPROFILE%\.local\bin`.
+`%USERPROFILE%\.local\share\claude-code-mini`, dan perintah `codeboy.exe` di `%USERPROFILE%\.local\bin`.
 Setup juga mengecek mesin Claude Code dan Git Bash, lalu mencetak perintah untuk yang masih kurang. Jalankan sekali saja.
 Yang pertama menambahkan `.local\bin` ke PATH user-mu:
 
@@ -293,13 +298,13 @@ Yang kedua menyimpan API key sebagai environment variable user. Key tidak tampil
 Anthropic:
 
 ```powershell
-claude-code-mini --set-key
+codeboy --set-key
 ```
 
 Keduanya langsung berlaku di jendela itu dan di semua terminal yang dibuka sesudahnya. Cek instalasinya:
 
 ```powershell
-claude-code-mini --help
+codeboy --help
 ```
 
 Selebihnya sama dengan di macOS dan Linux. Beberapa hal yang berbeda di Windows:
@@ -310,19 +315,19 @@ Selebihnya sama dengan di macOS dan Linux. Beberapa hal yang berbeda di Windows:
 | Command yang dijalankan Claude | Lewat Git Bash kalau Git for Windows terpasang. Tanpa Git, lewat PowerShell: baris aktivitasnya `● PowerShell(…)`, dan aturan izinnya tersimpan sebagai `PowerShell(…)`. Saat mulai, ada catatan `Command dijalankan lewat PowerShell`. |
 | `!command` | Dijalankan di PowerShell (`pwsh` kalau ada, kalau tidak Windows PowerShell bawaan). |
 | Baris baru | Alt+Enter dipakai Windows Terminal untuk layar penuh. Akhiri baris dengan `\` lalu Enter. |
-| Folder proyek | `claude-code-mini C:\proyek\app`, atau `claude-code-mini .` dari dalam foldernya. |
-| Tidur | Selama claude-code-mini berjalan, Windows dicegah sleep (layar tetap boleh mati), seperti di macOS (bagian 8.3). |
+| Folder proyek | `codeboy C:\proyek\app`, atau `codeboy .` dari dalam foldernya. |
+| Tidur | Selama CodeBoy berjalan, Windows dicegah sleep (layar tetap boleh mati), seperti di macOS (bagian 8.3). |
 
 ### 3.6 Memilih bahasa tampilan
 
-Tampilan claude-code-mini berbahasa Inggris secara bawaan. Semua teks di terminal dan GUI tersedia juga dalam
+Tampilan CodeBoy berbahasa Inggris secara bawaan. Semua teks di terminal dan GUI tersedia juga dalam
 bahasa Indonesia; tutorial ini memakai tampilan bahasa Indonesia. Cara memilihnya:
 
 | Cara | Contoh | Berlaku |
 |---|---|---|
 | Di dalam sesi | `/language id` atau `/bahasa id` (kembali: `/language en`) | langsung, dan diingat untuk berikutnya |
 | GUI | menu **Language / Bahasa** di panel pengaturan bawah (tombol model dan mode) | semua tab percakapan sekaligus, diingat |
-| Opsi baris perintah | `claude-code-mini --lang id` | hanya untuk jalan itu |
+| Opsi baris perintah | `codeboy --lang id` | hanya untuk jalan itu |
 | Environment variable | `export CCMINI_LANG=id` | selama variabel itu ada |
 | Installer | `CCMINI_LANG=id` di depan perintah installer (bagian 3.0) | pesan installer + disimpan sebagai pilihan |
 
@@ -335,26 +340,78 @@ Bahasa tampilan tidak mengubah bahasa Claude: Claude menjawab dalam bahasa yang 
 
 ### 3.7 Aplikasi desktop: ikon yang tinggal diklik
 
-Installer (dan setiap `--setup`) juga memasang ikon aplikasi **Claude Code Mini**, jadi claude-code-mini bisa dibuka
+Installer (dan setiap `--setup`) juga memasang ikon aplikasi **CodeBoy**, jadi CodeBoy bisa dibuka
 tanpa mengetik perintah:
 
 | Sistem | Letak ikonnya | Saat diklik |
 |---|---|---|
-| macOS | `~/Applications/Claude Code Mini.app`: Launchpad, Spotlight, bisa ditaruh di Dock | Pilih folder proyek, lalu **Terminal** atau **GUI (browser)**; Terminal terbuka dengan claude-code-mini sudah jalan. Folder juga bisa diseret ke ikonnya |
-| Linux (GNOME, KDE, …) | Menu aplikasi (`~/.local/share/applications/claude-code-mini.desktop`) | Jendela pilih folder (zenity / kdialog), lalu claude-code-mini di terminal. Klik kanan ikonnya untuk **Buka di browser (GUI)** |
-| Windows | Start Menu (**Claude Code Mini** dan **Claude Code Mini (GUI)**) dan Desktop | Jendela pilih folder, lalu claude-code-mini di jendela terminal |
+| macOS | `~/Applications/CodeBoy.app`: Launchpad, Spotlight, bisa ditaruh di Dock | Pilih folder proyek, lalu **Terminal** atau **GUI (browser)**; Terminal terbuka dengan CodeBoy sudah jalan. Folder juga bisa diseret ke ikonnya |
+| Linux (GNOME, KDE, …) | Menu aplikasi (`~/.local/share/applications/codeboy.desktop`) | Jendela pilih folder (zenity / kdialog), lalu CodeBoy di terminal. Klik kanan ikonnya untuk **Buka di browser (GUI)** |
+| Windows | Start Menu (**CodeBoy** dan **CodeBoy (GUI)**) dan Desktop | Jendela pilih folder, lalu CodeBoy di jendela terminal |
 
 Folder terakhir diingat untuk berikutnya. Kalau API key belum tersimpan, aplikasinya langsung menanyakan key (tidak
 tampil di layar, seperti `--set-key`) lalu lanjut. Kalau ada error, jendelanya tidak langsung tertutup: tekan Enter
 setelah membaca pesannya.
 
-Ikon itu menjalankan `claude-code-mini --app`, yang bisa juga diketik sendiri: `--app` tanpa folder membuka jendela
+Ikon itu menjalankan `codeboy --app`, yang bisa juga diketik sendiri: `--app` tanpa folder membuka jendela
 pilih folder, `--app ~/proyek/aplikasiku` langsung mulai di sana. Di Linux ikon hanya dipasang kalau ada desktop
-(bukan server lewat SSH). Lewati dengan `CCMINI_NO_APP=1`, hapus dengan `claude-code-mini --remove-app` (perintahnya
-tetap ada). `claude-code-mini --doctor` menampilkan apakah ikonnya terpasang.
+(bukan server lewat SSH). Lewati dengan `CCMINI_NO_APP=1`, hapus dengan `codeboy --remove-app` (perintahnya
+tetap ada). `codeboy --doctor` menampilkan apakah ikonnya terpasang.
 
-Pertama kali di macOS, sistem bertanya apakah **Claude Code Mini** boleh mengendalikan **Terminal**: klik **OK**,
+Pertama kali di macOS, sistem bertanya apakah **CodeBoy** boleh mengendalikan **Terminal**: klik **OK**,
 karena dengan itulah aplikasinya membuka Terminal.
+
+### 3.8 Aplikasi dengan jendela sendiri
+
+Kalau tidak mau memakai terminal sama sekali, unduh aplikasinya, tidak perlu menjalankan installer di atas. Isinya GUI dari
+[bagian 4.1](#41-atau-pakai-gui-di-browser) di jendelanya sendiri, dengan ikon sendiri.
+
+| Komputermu | File | Cara memasang |
+|---|---|---|
+| Windows 10 atau 11 (64-bit) | [codeboy-windows.exe](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/codeboy-windows.exe) | Klik dua kali. Dipasang hanya untuk akunmu, tanpa hak admin, lalu terbuka sendiri |
+| Mac dengan Apple silicon (M1 atau lebih baru) | [codeboy-mac-arm64.dmg](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/codeboy-mac-arm64.dmg) | Buka file-nya, seret **CodeBoy** ke **Applications**, lalu buka dari sana |
+| Mac dengan Intel | [codeboy-mac-x64.dmg](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/codeboy-mac-x64.dmg) | Sama |
+| Ubuntu, Debian (64-bit) | [codeboy-ubuntu.deb](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/codeboy-ubuntu.deb) | `sudo apt install ./codeboy-ubuntu.deb`, lalu buka dari menu aplikasi |
+| Linux lain (64-bit) | [codeboy-linux.AppImage](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/codeboy-linux.AppImage) | `chmod +x codeboy-linux.AppImage`, lalu klik dua kali. Aplikasinya masuk sendiri ke menu aplikasi |
+
+**Sistemmu akan memberi peringatan.** Aplikasinya tidak ditandatangani dengan sertifikat berbayar, jadi sistem tidak mengenal
+pembuatnya:
+
+- **Windows** menampilkan "Windows protected your PC" ("Windows melindungi PC Anda"): klik **More info** ("Info selengkapnya"),
+  lalu **Run anyway** ("Tetap jalankan"). Kalau **Smart App Control** aktif (di sebagian komputer Windows 11 baru), aplikasi
+  tanpa tanda tangan diblokir tanpa pilihan itu; di sana pakai installer di
+  [bagian 3.0](#30-cara-tercepat-installer-sekali-jalan).
+- **macOS** mengatakan aplikasinya tidak bisa diperiksa: klik **Done**, lalu **Open Anyway** di **System Settings > Privacy &
+  Security**. Ini hanya sekali.
+
+Untuk memeriksa sendiri hasil unduhanmu, bandingkan SHA-256-nya dengan `SHA256SUMS` di
+[rilisnya](https://github.com/imransetiadi/claude-code-mini/releases/latest).
+
+**Pembukaan pertama** butuh beberapa menit: mesin Claude dan library lain (sekitar 160 MB) diunduh dari Python Package Index,
+karena mesin itu milik Anthropic dan lisensinya tidak mengizinkan orang lain membagikannya. Butuh sekitar 1 GB ruang disk. Setelah itu aplikasi meminta
+API key, yang langsung dicek ke Anthropic, dan folder proyek. Berikutnya proyek terakhirmu langsung terbuka.
+
+**Ini CodeBoy yang sama.** Aplikasinya juga memasang perintah `codeboy`, di tempat yang sama dengan installer.
+Sudah punya? Setelan, API key, dan percakapanmu langsung dipakai, dan ikon dari bagian 3.7 digantikan yang ini. Terminal dan
+aplikasi bisa dipakai berdampingan.
+
+Yang ditambahkan jendelanya:
+
+- **⋯ > Aplikasi ini**: versi yang terpasang, ganti API key, kembali ke versi sebelumnya, dan log;
+- **Ganti proyek** punya tombol **Pilih folder…**; folder yang dijatuhkan ke ikon aplikasi, atau disebut di command line, juga
+  terbuka;
+- menutup jendela menghentikan semuanya. Kalau Claude masih bekerja, kamu ditanya dulu;
+- tidak ada input suara: tombol mikrofonnya memberi tahu cara sistemmu mengetik ucapan (Windows: **Windows+H**, Mac: tombol
+  dikte).
+
+**Update** lewat tombol di halaman, seperti di [bagian 17](#17-update-dan-uninstall), begitu juga kembali ke versi lama. Program di
+sekelilingnya (jendela, dan Python yang ikut di dalamnya) lebih jarang berubah; kalau berubah, aplikasinya menawarkan untuk
+mengunduh installer baru, memeriksa SHA-256-nya, lalu membukanya.
+
+**Uninstall.** Windows: **Settings > Apps**. Kamu ditanya apakah mesin dan library-nya (sekitar 700 MB) ikut dihapus. Mac: pindahkan
+aplikasinya ke Trash. Ubuntu: `sudo apt remove codeboy`. AppImage: hapus file-nya. Di Mac dan Linux, mesin dan library
+tetap ada di `~/.local/share/claude-code-mini`; cara menghapusnya ada di bagian 17. Setelan, API key, dan percakapanmu tidak
+pernah ikut terhapus.
 
 ## 4. Sesi pertama
 
@@ -362,10 +419,10 @@ Masuk ke folder proyek, lalu jalankan:
 
 ```bash
 cd ~/proyek/kalkulator
-claude-code-mini
+CodeBoy
 ```
 
-Bisa juga `claude-code-mini ~/proyek/kalkulator` dari folder mana saja. Folder itu menjadi wilayah kerja Claude:
+Bisa juga `codeboy ~/proyek/kalkulator` dari folder mana saja. Folder itu menjadi wilayah kerja Claude:
 isinya bebas dibaca, sedangkan akses ke luar folder ditanyakan dulu. Tanpa `--model`, modelnya Opus; gambar di bawah
 memakai `--model sonnet`, yang lebih murah.
 
@@ -373,7 +430,7 @@ Gambarnya dari sesi nyata di proyek Python kecil yang punya bug: fungsi `divide`
 `test_calculator.py` mengetesnya. Tampilannya di sini berbahasa Inggris; setelah `/language id`, semuanya berbahasa
 Indonesia. Tulis saja maumu dengan kata-kata biasa, dalam bahasa apa pun; Claude menjawab dalam bahasa yang kamu pakai.
 
-<img src="images/terminal-permission.svg" width="100%" alt="claude-code-mini di terminal: banner pembuka, pesan 'run the tests with python3 -m unittest -v, then fix anything that fails', baris Connected, dan panel izin 'Claude needs your permission' untuk sebuah command Bash dengan pilihan 1, 2, dan 3.">
+<img src="images/terminal-permission.svg" width="100%" alt="CodeBoy di terminal: banner pembuka, pesan 'run the tests with python3 -m unittest -v, then fix anything that fails', baris Connected, dan panel izin 'Claude needs your permission' untuk sebuah command Bash dengan pilihan 1, 2, dan 3.">
 
 1. **Banner** menampilkan folder proyek (📂), model dan mode izin (🤖), serta shortcut-nya.
 2. **`›` adalah pesanmu**, dan `✓ Connected` (`✓ Terhubung`) memastikan model, mode, dan bahwa API key-mu yang dipakai.
@@ -390,12 +447,12 @@ Indonesia. Tulis saja maumu dengan kata-kata biasa, dalam bahasa apa pun; Claude
 7. **`✓ Done`** (`✓ Selesai`) merangkum giliran itu: jumlah langkah, durasi, token, biaya giliran, dan biaya sesi. Baris
    `📝` di bawahnya menyebut file yang berubah (bagian 20).
 
-Untuk keluar, tekan **Ctrl+D**, ketik `/exit`, atau tekan **Ctrl+C dua kali**. claude-code-mini lalu menampilkan
+Untuk keluar, tekan **Ctrl+D**, ketik `/exit`, atau tekan **Ctrl+C dua kali**. CodeBoy lalu menampilkan
 total biaya dan perintah untuk melanjutkan percakapan ini nanti:
 
 ```text
 Total biaya: $0.0410 · Lanjutkan nanti dengan:
-  claude-code-mini /home/dev/proyek/kalkulator --resume 93d57805-c135-45ea-88ae-2744df32bf27
+  codeboy /home/dev/proyek/kalkulator --resume 93d57805-c135-45ea-88ae-2744df32bf27
 ```
 
 ### 4.1 Atau pakai GUI di browser
@@ -403,15 +460,15 @@ Total biaya: $0.0410 · Lanjutkan nanti dengan:
 Kalau lebih suka jendela daripada terminal, jalankan dengan `--gui`:
 
 ```bash
-claude-code-mini ~/proyek/kalkulator --gui
+codeboy ~/proyek/kalkulator --gui
 ```
 
-claude-code-mini menyalakan server kecil di komputermu sendiri (`127.0.0.1`), lalu membuka tampilannya di browser.
+CodeBoy menyalakan server kecil di komputermu sendiri (`127.0.0.1`), lalu membuka tampilannya di browser.
 Kalau ada Edge atau Chrome, tampilannya dibuka sebagai jendela aplikasi tanpa address bar; kalau tidak, di browser
 bawaan. Terminalnya tetap terbuka dan menampilkan alamatnya:
 
 ```text
-⚛ claude-code-mini GUI · 📂 /home/dev/proyek/kalkulator
+>_ CodeBoy GUI · 📂 /home/dev/proyek/kalkulator
   http://127.0.0.1:8765/?t=…
   Browser sudah dibuka. Biarkan terminal ini terbuka; Ctrl+C (atau /exit di GUI) untuk berhenti.
 ```
@@ -487,7 +544,7 @@ Isinya sama dengan versi terminal, hanya tampilannya berbeda:
   kolom `Lainnya`, lalu klik **Kirim jawaban**. Satu pertanyaan dengan satu pilihan langsung terkirim saat diklik.
   **Biarkan Claude memutuskan** menyerahkan pilihannya ke Claude (bagian 6.7).
 - **Versi baru.** Kalau ada versi baru di GitHub, strip di atas halaman memberi tahu, dengan tombol untuk menyalin
-  perintah `claude-code-mini --update` (bagian 17).
+  perintah `codeboy --update` (bagian 17).
 - **Bawah.** Satu tombol ringkasan model & mode izin (mis. `Sonnet 5.6 · auto-terima edit`); klik untuk mengganti
   mode izin, model, dan effort (bagian 10). Di sebelahnya pemakaian konteks, biaya, goal, dan tugas background.
 - **Atas.** Tombol sidebar (tampilkan/sembunyikan riwayat), folder proyek, branch git (`main · 3 berubah`), tombol
@@ -639,7 +696,7 @@ Pilih [1/2/3, Enter=1] ›   (↑↓ pilih · Enter kirim · atau ketik)
 | Jawaban | Efek |
 |---|---|
 | `1` atau Enter (atau ↑↓ ke pilihan lalu Enter) | izinkan sekali ini |
-| `2` | izinkan, lalu simpan aturan yang disarankan Claude Code ke `.claude/settings.local.json` proyek (berlaku seterusnya di proyek itu). Kalau tidak ada saran aturan, izin berlaku untuk tool tersebut sampai claude-code-mini ditutup. |
+| `2` | izinkan, lalu simpan aturan yang disarankan Claude Code ke `.claude/settings.local.json` proyek (berlaku seterusnya di proyek itu). Kalau tidak ada saran aturan, izin berlaku untuk tool tersebut sampai CodeBoy ditutup. |
 | `3` | tolak, lalu (opsional) ketik instruksi untuk Claude, mis. "pakai pytest -q saja" |
 | Ctrl+C | batalkan: permintaan ditolak dan giliran dihentikan |
 
@@ -686,7 +743,7 @@ Setujui rencana? [1/2/3, Enter=1] ›
 `1` menjalankan rencana dalam mode `acceptEdits`, `2` dalam mode `default`. `3` memintamu menulis apa yang perlu
 diubah, lalu Claude merevisi rencananya.
 
-Contoh: `claude-code-mini ~/proyek --mode plan`, lalu ketik `rancang fitur ekspor laporan ke CSV`.
+Contoh: `codeboy ~/proyek --mode plan`, lalu ketik `rancang fitur ekspor laporan ke CSV`.
 
 ### 6.5 Mode YOLO
 
@@ -695,7 +752,7 @@ penjaga yang tetap menunggu persetujuanmu (bagian 6.8). Pakai hanya di container
 di-reset.
 
 Claude Code menolak mode YOLO kalau dijalankan sebagai root/sudo. Jalankan sebagai user biasa. Khusus untuk
-container/VM sekali pakai, ada jalan pintas: `IS_SANDBOX=1 claude-code-mini . --yolo`.
+container/VM sekali pakai, ada jalan pintas: `IS_SANDBOX=1 codeboy . --yolo`.
 
 ### 6.6 Melihat dan mencabut izin
 
@@ -712,7 +769,7 @@ Aturan izin tersimpan di proyek ini:
 Cabut satu aturan: /permissions hapus <nomor>
 ```
 
-- `/add-dir ../lib-bersama` memberi Claude izin bekerja di folder lain juga, sampai claude-code-mini ditutup. Di mode
+- `/add-dir ../lib-bersama` memberi Claude izin bekerja di folder lain juga, sampai CodeBoy ditutup. Di mode
   `acceptEdits`, edit di folder itu langsung diterapkan, sama seperti di folder proyek.
 
 ### 6.7 Claude bertanya (pilihan ganda)
@@ -743,7 +800,7 @@ Di GUI, pertanyaannya tampil sebagai kartu dengan tombol (bagian 4.1).
 
 ### 6.8 Penjaga command berbahaya
 
-Ada command yang merusak pekerjaan dan tidak bisa dibatalkan. claude-code-mini menampilkannya di kartu merah dan menunggu
+Ada command yang merusak pekerjaan dan tidak bisa dibatalkan. CodeBoy menampilkannya di kartu merah dan menunggu
 persetujuanmu, di semua mode izin, termasuk `auto` dan `--yolo`, juga kalau aturan yang tersimpan sebenarnya
 mengizinkannya:
 
@@ -756,7 +813,7 @@ mengizinkannya:
 Kalau tidak ada yang bisa ditanya (`-p` di dalam script), command itu diblokir dan Claude diberi tahu alasannya. Penjaga
 ini berupa daftar, bukan sandbox: ia tidak mengenal semua cara untuk merusak sesuatu.
 
-**Daftar milik proyekmu.** Tambahkan command yang ingin ditanyakan dulu oleh timmu di `.claude-code-mini.json` di folder
+**Daftar milik proyekmu.** Tambahkan command yang ingin ditanyakan dulu oleh timmu di `.codeboy.json` di folder
 proyek. `*` berarti apa saja, dan `why` melanjutkan kalimat "Command ini …":
 
 ```json
@@ -950,7 +1007,7 @@ Pilih (↑↓ lalu Enter, atau nomor · Esc batal) › 1
 
 ### 8.2 Pemulihan otomatis
 
-Kalau mesin Claude crash atau koneksi putus, claude-code-mini menyambung ulang sendiri (maksimal 3 kali
+Kalau mesin Claude crash atau koneksi putus, CodeBoy menyambung ulang sendiri (maksimal 3 kali
 berturut-turut) dan melanjutkan percakapan yang sama:
 
 ```text
@@ -960,10 +1017,10 @@ Tugas terakhir terhenti. Ketik 'lanjutkan' untuk meneruskan, atau beri instruksi
 
 ### 8.3 Komputer tidak tidur
 
-Di macOS dan Windows, selama claude-code-mini berjalan, komputer dicegah tidur (di macOS seperti `caffeinate -i`;
+Di macOS dan Windows, selama CodeBoy berjalan, komputer dicegah tidur (di macOS seperti `caffeinate -i`;
 di Windows layar tetap boleh mati) supaya pekerjaan panjang tidak terputus. Pencegahan ini berhenti otomatis saat
 kamu keluar. Kalau tidak mau, set environment variable `CCMINI_NO_CAFFEINATE=1`, misalnya
-`CCMINI_NO_CAFFEINATE=1 claude-code-mini` (di PowerShell: `$env:CCMINI_NO_CAFFEINATE = 1` lalu `claude-code-mini`).
+`CCMINI_NO_CAFFEINATE=1 codeboy` (di PowerShell: `$env:CCMINI_NO_CAFFEINATE = 1` lalu `codeboy`).
 
 ### 8.4 Bunyi saat Claude butuh kamu
 
@@ -974,7 +1031,7 @@ Kalau satu giliran sudah berjalan minimal 30 detik, terminal berbunyi sekali saa
 ### 8.5 Kena limit API: lanjut otomatis atau manual
 
 Kalau giliran berhenti karena limit API, misalnya rate limit (429), batas pemakaian bulanan di Console ("You will
-regain access on …"), atau server Anthropic sedang penuh (529), claude-code-mini menghitung kapan limit reset
+regain access on …"), atau server Anthropic sedang penuh (529), CodeBoy menghitung kapan limit reset
 lalu bertanya:
 
 ```text
@@ -986,7 +1043,7 @@ Lanjutkan bagaimana?
   3 Saya lanjutkan sendiri nanti (diberi tahu saat reset)
 ```
 
-- **Otomatis**: toolbar menghitung mundur (`⏸ limit · lanjut otomatis 52s`). Saat reset, claude-code-mini
+- **Otomatis**: toolbar menghitung mundur (`⏸ limit · lanjut otomatis 52s`). Saat reset, CodeBoy
   mengirim `lanjutkan` sendiri dan Claude meneruskan pekerjaannya. Kalau kamu mengirim pesan lain sebelum reset,
   lanjut otomatis batal. Kalau sudah 5 kali berturut-turut lanjut otomatis tetap kena limit, yang berikutnya
   dilanjutkan manual supaya tidak berputar terus.
@@ -1035,9 +1092,9 @@ Setiap percakapan tersimpan otomatis per folder oleh Claude Code, di `~/.claude/
 
 | Cara | Fungsi |
 |---|---|
-| `claude-code-mini -c` | lanjutkan percakapan terakhir di folder ini |
-| `claude-code-mini -r` | pilih dari daftar percakapan lama |
-| `claude-code-mini --resume <ID>` | lanjutkan percakapan tertentu (ID-nya ditampilkan saat keluar) |
+| `codeboy -c` | lanjutkan percakapan terakhir di folder ini |
+| `codeboy -r` | pilih dari daftar percakapan lama |
+| `codeboy --resume <ID>` | lanjutkan percakapan tertentu (ID-nya ditampilkan saat keluar) |
 | `/resume` | pindah ke percakapan lama tanpa keluar |
 | `/clear` (atau `/new`) | mulai percakapan baru (konteks lama dibuang) |
 | `/fork` | lanjut di salinan percakapan ini untuk mencoba arah lain; aslinya tetap di riwayat |
@@ -1076,7 +1133,7 @@ ketik untuk diubah lalu dikirim lagi. Percakapan aslinya tetap ada di riwayat se
 | `sonnet-5.5` | `claude-sonnet-5-5` (versi sebelumnya) |
 
 Daftar di atas diperbarui otomatis dari mesin Claude Code setiap kali tersambung, jadi alias selalu menunjuk model
-terbaru yang dikenal mesinnya atau claude-code-mini. Versi lain bisa diketik seperti menyebutnya: `/model opus 5.5`,
+terbaru yang dikenal mesinnya atau CodeBoy. Versi lain bisa diketik seperti menyebutnya: `/model opus 5.5`,
 `--model sonnet-5.5`.
 
 **Opus 5.6 butuh retensi data 30 hari.** Kalau organisasimu memakai zero data retention, Anthropic menolaknya dengan
@@ -1084,7 +1141,7 @@ pesan error; pakai `opus-5.5`, harganya sama, atau minta admin menyalakan [reten
 data](https://platform.claude.com/data-controls/retention) untuk satu workspace. Opus 5.6 dan Sonnet 5.6 juga memakai effort `medium` kalau kamu tidak
 memilih (Sonnet 5.5 memakai `high`): naikkan dengan `/effort high` untuk pekerjaan yang sulit.
 
-- Saat start: `claude-code-mini --model sonnet` (atau ID lengkap model lain).
+- Saat start: `codeboy --model sonnet` (atau ID lengkap model lain).
 - Di tengah sesi: `/model` menampilkan model sekarang beserta daftar model dan harganya, `/model haiku`
   menggantinya. Di GUI: pilihan **Model** di bar bawah, lengkap dengan harga per juta token.
 - `--effort low|medium|high|xhigh|max` mengatur seberapa keras Claude berpikir (`auto`: setelan model). Makin
@@ -1105,7 +1162,7 @@ memilih (Sonnet 5.5 memakai `high`): naikkan dengan `/effort high` untuk pekerja
 
 **Saat cache sudah dingin.** Anthropic menyimpan konteks percakapan di cache selama kira-kira 5 menit, sehingga pesan
 berikutnya jauh lebih murah. Kalau kamu kembali setelah lebih lama dari itu, seluruh konteks dibaca lagi dengan harga
-penuh; claude-code-mini memberi tahu, lengkap dengan jumlah token dan biaya tambahannya. `CCMINI_NO_CACHE_NOTICE=1`
+penuh; CodeBoy memberi tahu, lengkap dengan jumlah token dan biaya tambahannya. `CCMINI_NO_CACHE_NOTICE=1`
 menyembunyikan pemberitahuannya.
 
 Tips hemat:
@@ -1139,7 +1196,7 @@ Selama tugas berjalan, toolbar kira-kira terlihat seperti ini:
 - Progres tampil live di bawah prompt dan diperbarui tiap detik, bahkan saat kamu sedang mengetik. Untuk command,
   yang tampil adalah baris output terakhirnya; untuk agent, aktivitas terakhirnya.
 - Log aktivitas agent dicetak di atas prompt. `/tasks log` mematikan atau menyalakannya.
-- Begitu tugas selesai, claude-code-mini mengumumkannya dan Claude **otomatis menanggapi hasilnya**
+- Begitu tugas selesai, CodeBoy mengumumkannya dan Claude **otomatis menanggapi hasilnya**
   (`✓ Respons otomatis selesai`). Esc menghentikan respons otomatis itu.
 - Permintaan izin dari agent background muncul di atas prompt, lengkap dengan nama agent-nya.
 
@@ -1151,8 +1208,8 @@ Selama tugas berjalan, toolbar kira-kira terlihat seperti ini:
 | `/stop 2` | hentikan tugas #2 (`/kill 2` juga bisa) |
 | `/stop all` | hentikan semua tugas background |
 
-Tugas background ikut berhenti kalau proses Claude ditutup (`/exit`, `/clear`, `/resume`); claude-code-mini
-menanyakannya dulu. Di mode `-p`, claude-code-mini menunggu semua tugas background (dan tanggapan Claude atas
+Tugas background ikut berhenti kalau proses Claude ditutup (`/exit`, `/clear`, `/resume`); CodeBoy
+menanyakannya dulu. Di mode `-p`, CodeBoy menunggu semua tugas background (dan tanggapan Claude atas
 hasilnya) selesai sebelum keluar.
 
 ## 12. /goal: kerja terus sampai beres
@@ -1195,7 +1252,7 @@ Yang perlu diketahui:
   menilainya **mustahil**. Baca jawaban terakhir Claude untuk memastikan.
 - Melanjutkan percakapan (`--resume`, `-c`) ikut memulihkan goal yang belum selesai; `/clear` membatalkannya.
 - Di mode `plan`, Claude tidak bisa mengedit file, jadi goal yang butuh perubahan file tidak akan tercapai
-  (claude-code-mini memperingatkannya). Di mode `default`/`acceptEdits`, command yang belum diizinkan tetap
+  (CodeBoy memperingatkannya). Di mode `default`/`acceptEdits`, command yang belum diizinkan tetap
   ditanya; jawab `2` (jangan tanya lagi), atau pakai `--yolo` di sandbox kalau mau ditinggal.
 - Setiap cek adalah satu panggilan API kecil: murah, tapi tetap dihitung. Jumlahnya ikut tampil di statistik
   giliran (`🎯 N cek`).
@@ -1214,21 +1271,21 @@ menjalankan apa pun sendiri; (2) beri batas giliran, karena tidak ada batas bawa
 ## 13. Mode sekali jalan (-p) untuk script dan CI
 
 ```bash
-claude-code-mini ~/proyek -p "jelaskan arsitektur repo ini dalam 10 poin" > ringkasan.txt
-claude-code-mini . --model haiku -p "cari TODO yang terlupa dan buat daftarnya"
-claude-code-mini . --budget 3 -p "/goal semua test lulus (pytest -q exit 0), maksimal 20 giliran"
+codeboy ~/proyek -p "jelaskan arsitektur repo ini dalam 10 poin" > ringkasan.txt
+codeboy . --model haiku -p "cari TODO yang terlupa dan buat daftarnya"
+codeboy . --budget 3 -p "/goal semua test lulus (pytest -q exit 0), maksimal 20 giliran"
 ```
 
 - Banner tidak ditampilkan; aktivitas dan jawaban Claude dicetak sebagai teks biasa.
 - Prompt yang diawali `/` dikirim apa adanya, misalnya `-p "/compact"` atau `-p "/goal …"`.
 - **Input dari pipe** ikut dikirim di belakang prompt (maksimal 1 juta karakter), misalnya
-  `git diff | claude-code-mini . -p "review perubahan ini"` atau `claude-code-mini . -p "kenapa gagal?" < build.log`.
-  Pakai `-p -` kalau seluruh prompt-nya berasal dari pipe: `cat tugas.txt | claude-code-mini . -p -`.
+  `git diff | codeboy . -p "review perubahan ini"` atau `codeboy . -p "kenapa gagal?" < build.log`.
+  Pakai `-p -` kalau seluruh prompt-nya berasal dari pipe: `cat tugas.txt | codeboy . -p -`.
 - **`--output-format json`** mencetak satu objek JSON di stdout, sementara aktivitas Claude tetap tampil di stderr.
   Cocok untuk skrip dan CI:
 
   ```bash
-  claude-code-mini . -p "ringkas README" --output-format json > hasil.json
+  codeboy . -p "ringkas README" --output-format json > hasil.json
   ```
 
   ```json
@@ -1239,11 +1296,11 @@ claude-code-mini . --budget 3 -p "/goal semua test lulus (pytest -q exit 0), mak
 
   Saat gagal, `is_error` bernilai `true`, `exit_code` sama dengan exit code proses, dan `error` berisi alasannya
   (misalnya izin yang tidak bisa ditanyakan tanpa terminal). Ambil jawabannya dengan `jq -r .result hasil.json`.
-- claude-code-mini menunggu tugas background selesai sebelum keluar, paling lama 30 menit (atur dengan
+- CodeBoy menunggu tugas background selesai sebelum keluar, paling lama 30 menit (atur dengan
   `CCMINI_BG_TIMEOUT`, dalam detik; `0` = tanpa batas). Kalau batasnya terlewati, exit code-nya 1.
 - Kalau goal belum selesai, perintah untuk melanjutkannya ikut ditampilkan:
-  `claude-code-mini <folder> --resume <ID>`. Lanjutkan secara interaktif, atau tetap otomatis dengan
-  `claude-code-mini <folder> --resume <ID> -p "lanjutkan"`.
+  `codeboy <folder> --resume <ID>`. Lanjutkan secara interaktif, atau tetap otomatis dengan
+  `codeboy <folder> --resume <ID> -p "lanjutkan"`.
 
 Exit code:
 
@@ -1257,7 +1314,7 @@ Exit code:
 Contoh di script:
 
 ```bash
-if claude-code-mini . --budget 2 -p "/goal pytest -q exit 0, maksimal 15 giliran"; then
+if codeboy . --budget 2 -p "/goal pytest -q exit 0, maksimal 15 giliran"; then
   echo "beres"
 else
   echo "belum beres (exit $?)"
@@ -1271,7 +1328,7 @@ container sekali pakai dengan `--yolo`.
 
 ## 14. Perintah bawaan Claude Code dan perintah custom
 
-Perintah yang ditangani claude-code-mini sendiri ada di lampiran B. Perintah lain yang dikenal Claude Code
+Perintah yang ditangani CodeBoy sendiri ada di lampiran B. Perintah lain yang dikenal Claude Code
 diteruskan apa adanya, misalnya:
 
 - `/compact [instruksi]` untuk meringkas percakapan.
@@ -1294,11 +1351,11 @@ Siapkan rilis versi $ARGUMENTS:
 EOF
 ```
 
-Lalu di claude-code-mini ketik `/rilis 1.4.0`. `$ARGUMENTS` diganti dengan teks setelah nama perintah.
+Lalu di CodeBoy ketik `/rilis 1.4.0`. `$ARGUMENTS` diganti dengan teks setelah nama perintah.
 
 ## 15. Konfigurasi per proyek
 
-Bawaan claude-code-mini hanya membaca pengaturan **tingkat proyek**:
+Bawaan CodeBoy hanya membaca pengaturan **tingkat proyek**:
 
 | File | Fungsi |
 |---|---|
@@ -1306,13 +1363,13 @@ Bawaan claude-code-mini hanya membaca pengaturan **tingkat proyek**:
 | `.claude/settings.json` | aturan izin bersama (boleh di-commit) |
 | `.claude/settings.local.json` | aturan izin pribadi; jawaban "2 (jangan tanya lagi)" disimpan di sini. Sebaiknya dimasukkan ke `.gitignore`. |
 | `.claude/commands/*.md` | perintah custom (bagian 14) |
-| `.claude-code-mini.json` | aksi proyek untuk `/run` (bagian 20), prompt siap pakai (bagian 22), dan command yang ditanyakan penjaga (bagian 6.8) |
+| `.codeboy.json` | aksi proyek untuk `/run` (bagian 20), prompt siap pakai (bagian 22), dan command yang ditanyakan penjaga (bagian 6.8). Proyek yang baru punya `.claude-code-mini.json`, nama sampai versi 1.9.0, juga tetap jalan |
 
 Pengaturan tingkat user (`~/.claude/settings.json`, `~/.claude/CLAUDE.md`, skill, agent, perintah dan plugin di
 `~/.claude/`) tidak dipakai, supaya hook atau plugin dari instalasi Claude Code biasa tidak ikut jalan (dan memakan
 biaya API) tanpa disengaja. Kalau memang mau memakainya, jalankan dengan `--user-settings` (atau set
 `CCMINI_USER_SETTINGS=1`). `/status` menunjukkan setelan mana yang sedang dimuat. Pengaman API key tetap berlaku:
-kalau setelan user membuat Claude memakai login lain, claude-code-mini berhenti (bagian 18).
+kalau setelan user membuat Claude memakai login lain, CodeBoy berhenti (bagian 18).
 
 Contoh `.claude/settings.json`:
 
@@ -1340,8 +1397,8 @@ Pakai **tmux** supaya pekerjaan tidak mati saat koneksi SSH putus:
 
 ```bash
 tmux new -s ccm              # buka sesi tmux bernama ccm
-claude-code-mini ~/proyek    # bekerja seperti biasa
-# lepas dari sesi: tekan Ctrl+B lalu D (claude-code-mini tetap berjalan di server)
+codeboy ~/proyek    # bekerja seperti biasa
+# lepas dari sesi: tekan Ctrl+B lalu D (CodeBoy tetap berjalan di server)
 tmux attach -t ccm           # sambung lagi nanti
 ```
 
@@ -1349,18 +1406,18 @@ Tips:
 
 - Jangan jalankan sebagai root. Mode YOLO ditolak Claude Code untuk root (kecuali `IS_SANDBOX=1` di container/VM
   sekali pakai).
-- Mau menjalankan langsung dari laptop tanpa masuk shell, misalnya `ssh server 'claude-code-mini … -p …'`?
+- Mau menjalankan langsung dari laptop tanpa masuk shell, misalnya `ssh server 'CodeBoy … -p …'`?
   `~/.bashrc` bawaan Ubuntu berhenti lebih awal untuk shell non-interaktif, jadi PATH yang ditaruh di bagian
-  bawahnya tidak terbaca. Pakai path lengkapnya: `ssh server '~/.local/bin/claude-code-mini … -p …'`. Key yang
-  disimpan dengan `--set-key` (atau installer) tetap terbaca karena claude-code-mini membacanya sendiri dari
+  bawahnya tidak terbaca. Pakai path lengkapnya: `ssh server '~/.local/bin/codeboy … -p …'`. Key yang
+  disimpan dengan `--set-key` (atau installer) tetap terbaca karena CodeBoy membacanya sendiri dari
   `~/.config/claude-code-mini/api_key`.
 
 ### 16.1 GUI di server lewat SSH tunnel
 
-GUI juga bisa dipakai untuk claude-code-mini yang berjalan di server. Di server (sebaiknya di dalam tmux):
+GUI juga bisa dipakai untuk CodeBoy yang berjalan di server. Di server (sebaiknya di dalam tmux):
 
 ```bash
-claude-code-mini ~/proyek --gui --no-browser
+codeboy ~/proyek --gui --no-browser
 ```
 
 Lalu di laptopmu, sambungkan port-nya lewat SSH dan buka alamat yang dicetak di server (lengkap dengan `?t=…`) di
@@ -1405,15 +1462,15 @@ Yang berbeda di HP:
 Update ke versi terbaru cukup dengan satu perintah:
 
 ```bash
-claude-code-mini --update
+codeboy --update
 ```
 
 Perintah ini mengunduh `claude-code-mini.py` dari [rilis](https://github.com/imransetiadi/claude-code-mini/releases) terbaru
 di GitHub dan memasangnya bersama library-nya (termasuk mesin Claude Code) di samping versi yang kamu punya. Jendela
-claude-code-mini yang masih terbuka boleh dibiarkan, tapi tetap memakai versi lama sampai kamu menutup dan membukanya lagi.
+CodeBoy yang masih terbuka boleh dibiarkan, tapi tetap memakai versi lama sampai kamu menutup dan membukanya lagi.
 
 **Kalau ada yang gagal di tengah jalan**, versi yang kamu punya tetap ada. Versi baru dipasang dulu di sampingnya, lalu
-benar-benar dijalankan sekali, dan baru setelah itu perintah `claude-code-mini` berpindah ke versi baru, dalam satu langkah.
+benar-benar dijalankan sekali, dan baru setelah itu perintah `codeboy` berpindah ke versi baru, dalam satu langkah.
 Jadi kalau internet putus, disk penuh, ada library yang tidak bisa dipasang, versi barunya tidak jalan di komputermu, atau
 komputer mati di tengah update, perintahnya tetap membuka versi lama. `--update` ditutup dengan apa yang terjadi, misalnya:
 
@@ -1421,7 +1478,7 @@ komputer mati di tengah update, perintahnya tetap membuka versi lama. `--update`
 ✗ Versi 1.9.1 tidak jadi dipasang: disk penuh (sisa 212 MB; sementara butuh sekitar 1 GB). Tidak ada yang diubah: kamu tetap memakai versi 1.9.0.
 ```
 
-Kalau update terputus tanpa sempat mengatakannya (terminal ditutup, listrik mati), claude-code-mini memberitahumu saat dibuka
+Kalau update terputus tanpa sempat mengatakannya (terminal ditutup, listrik mati), CodeBoy memberitahumu saat dibuka
 berikutnya. Sisa update yang belum selesai dibersihkan sendiri; jalankan saja `--update` lagi.
 
 Selama update dibutuhkan sekitar 1 GB ruang disk kosong. Sesudahnya versi sebelumnya tetap disimpan untuk `--rollback`; file
@@ -1443,16 +1500,16 @@ yang kamu punya.
 sana hanya sebentar dan tidak butuh internet. Kalau versi barunya bermasalah:
 
 ```bash
-claude-code-mini --rollback          # versi sebelum update terakhir
-claude-code-mini --rollback 1.5.0    # atau satu rilis tertentu
+codeboy --rollback          # versi sebelum update terakhir
+codeboy --rollback 1.5.0    # atau satu rilis tertentu
 ```
 
 Menjalankan `--rollback` sekali lagi mengembalikan versi yang lebih baru. Percakapan, setelan, dan API key-mu tidak
-disentuh. `claude-code-mini --doctor` menunjukkan versi yang disimpan. Kalau tidak ada versi lain yang tersimpan,
+disentuh. `codeboy --doctor` menunjukkan versi yang disimpan. Kalau tidak ada versi lain yang tersimpan,
 `--rollback` mengatakannya dan tidak mengubah apa pun; sebutkan versinya, seperti pada baris kedua.
 
-Tidak perlu rajin mengecek sendiri: kira-kira dua kali sehari claude-code-mini melihat GitHub di background. Kalau
-ada versi baru, saat mulai muncul `⬆ Versi baru claude-code-mini tersedia. Update dengan:  claude-code-mini --update`,
+Tidak perlu rajin mengecek sendiri: kira-kira dua kali sehari CodeBoy melihat GitHub di background. Kalau
+ada versi baru, saat mulai muncul `⬆ Versi baru CodeBoy tersedia. Update dengan:  codeboy --update`,
 dan di GUI ada strip di atas halaman. Matikan pengecekan ini dengan `CCMINI_NO_UPDATE_CHECK=1`.
 
 Menjalankan lagi perintah installer ([bagian 3.0](#30-cara-tercepat-installer-sekali-jalan)) juga bisa.
@@ -1469,14 +1526,15 @@ python3 claude-code-mini.py --setup
 Kalau hanya ingin memperbarui library (mis. `claude-agent-sdk` yang membawa mesin Claude Code terbaru):
 
 ```bash
-claude-code-mini --setup
+codeboy --setup
 ```
 
-Untuk uninstall, hapus dulu ikon aplikasinya (bagian 3.7), lalu file-filenya:
+Untuk uninstall aplikasi dengan jendela sendiri, lihat [bagian 3.8](#38-aplikasi-dengan-jendela-sendiri). Selebihnya, hapus dulu
+ikon aplikasinya (bagian 3.7), lalu file-filenya:
 
 ```bash
-claude-code-mini --remove-app
-rm -f ~/.local/bin/claude-code-mini ~/.claude-code-mini_history
+codeboy --remove-app
+rm -f ~/.local/bin/codeboy ~/.local/bin/claude-code-mini ~/.claude-code-mini_history
 rm -rf ~/.local/share/claude-code-mini ~/.config/claude-code-mini
 ```
 
@@ -1489,14 +1547,14 @@ Di Windows (PowerShell), update:
 
 ```powershell
 cd ~\claude-code-mini; git pull; py claude-code-mini.py --setup
-claude-code-mini --setup    # library saja
+codeboy --setup    # library saja
 ```
 
-Jendela claude-code-mini lain boleh tetap terbuka selama update. Untuk uninstall, tutup dulu semuanya:
+Jendela CodeBoy lain boleh tetap terbuka selama update. Untuk uninstall, tutup dulu semuanya:
 
 ```powershell
-claude-code-mini --remove-app
-Remove-Item "$HOME\.local\bin\claude-code-mini.exe*", "$HOME\.claude-code-mini_history" -ErrorAction SilentlyContinue
+codeboy --remove-app
+Remove-Item "$HOME\.local\bin\codeboy.exe*", "$HOME\.local\bin\claude-code-mini.exe*", "$HOME\.claude-code-mini_history" -ErrorAction SilentlyContinue
 Remove-Item -Recurse -Force "$HOME\.local\share\claude-code-mini"
 [Environment]::SetEnvironmentVariable("ANTHROPIC_API_KEY", $null, "User")    # kalau key-nya tidak dipakai lagi
 ```
@@ -1507,7 +1565,7 @@ Ingin mengganti API key, misalnya rutin diganti berkala atau karena key lama boc
 [API keys](https://platform.claude.com/settings/keys), lalu jalankan:
 
 ```bash
-claude-code-mini --set-key
+codeboy --set-key
 ```
 
 ```text
@@ -1517,8 +1575,8 @@ Tempel API key baru (tidak tampil di layar; Enter kosong = batal):
 → Mengecek key ke Anthropic …
 ✓ Key diterima Anthropic
 ✓ API key baru disimpan: sk-ant-…c3d4 (~/.config/claude-code-mini/api_key)
-  claude-code-mini langsung memakai key baru, juga di terminal yang sudah terbuka.
-  claude-code-mini (atau GUI) yang sedang jalan masih memakai key lama sampai ditutup dan dibuka lagi.
+  CodeBoy langsung memakai key baru, juga di terminal yang sudah terbuka.
+  CodeBoy (atau GUI) yang sedang jalan masih memakai key lama sampai ditutup dan dibuka lagi.
   Sudah dicoba dan jalan? Hapus key lama (sk-ant-…a1b2) di https://platform.claude.com/settings/keys
 ```
 
@@ -1529,9 +1587,9 @@ API keys. Yang terjadi:
    tetap dipakai. Enter kosong = batal.
 2. Key baru menggantikan key lama di tempat yang sama: `~/.config/claude-code-mini/api_key` di macOS dan Linux,
    environment variable user `ANTHROPIC_API_KEY` di Windows.
-3. Terminal yang sudah terbuka masih membawa key lama di environment-nya. claude-code-mini mengenali bahwa itu key
+3. Terminal yang sudah terbuka masih membawa key lama di environment-nya. CodeBoy mengenali bahwa itu key
    yang sudah diganti (yang dicatat hanya sidik jari SHA-256-nya, bukan key-nya) lalu memakai key baru, jadi tidak
-   perlu membuka terminal baru. claude-code-mini yang sedang jalan, termasuk GUI, tetap memakai key lama sampai
+   perlu membuka terminal baru. CodeBoy yang sedang jalan, termasuk GUI, tetap memakai key lama sampai
    dibuka ulang.
 4. Kalau `~/.zshrc` atau `~/.bashrc` masih berisi baris `export ANTHROPIC_API_KEY=…` yang ditulis manual (dari cara
    instalasi lama), kamu ditawari mengganti baris itu dengan baris yang memuat key tersimpan, supaya program lain
@@ -1539,34 +1597,34 @@ API keys. Yang terjadi:
 
 Setelah key baru terbukti jalan, hapus key lama di halaman [API keys](https://platform.claude.com/settings/keys).
 Untuk script: tanpa terminal, `--set-key` membaca key dari input, misalnya
-`claude-code-mini --set-key < key-baru.txt`.
+`codeboy --set-key < key-baru.txt`.
 
 ### 17.2 Backup, atau pindah ke komputer lain
 
 ```bash
-claude-code-mini --backup                 # file di folder home
-claude-code-mini --backup ~/usb/          # atau di folder ini, atau dengan nama ini
+codeboy --backup                 # file di folder home
+codeboy --backup ~/usb/          # atau di folder ini, atau dengan nama ini
 ```
 
 Perintah ini menyimpan setelan, prompt simpanan, catatan biaya, dan percakapanmu dalam satu file,
-`claude-code-mini-backup-TANGGAL.zip`. Di GUI ada di **⋯ > Backup dan pulihkan**; di sana kamu juga bisa memilih
+`codeboy-backup-TANGGAL.zip`. Di GUI ada di **⋯ > Backup dan pulihkan**; di sana kamu juga bisa memilih
 percakapan proyek mana yang ikut.
 
 **Yang tidak ikut**, karena file-nya jadi seperti kata sandi:
 
-- API key-mu. Di komputer lain, simpan dengan `claude-code-mini --set-key` (bagian 17.1);
+- API key-mu. Di komputer lain, simpan dengan `codeboy --set-key` (bagian 17.1);
 - alamat notifikasi ponsel (`/notify`);
 - server MCP: letaknya di `.mcp.json` tiap proyek, sering berisi token.
 
 Key dan token di dalam percakapan juga dihapus kalau bentuknya dikenal (Anthropic, OpenAI, GitHub, GitLab, Slack, AWS,
-Google, npm, Telegram, private key), dan claude-code-mini menyebutkan jumlahnya. Tidak semua rahasia bisa dikenali, dan
+Google, npm, Telegram, private key), dan CodeBoy menyebutkan jumlahnya. Tidak semua rahasia bisa dikenali, dan
 percakapan memuat ketikanmu serta potongan file-mu, jadi simpan backup ini untuk dirimu sendiri. File proyek, lampiran, dan
 versi file untuk `/rewind` juga tidak ikut.
 
-Di komputer lain, pasang claude-code-mini lalu pulihkan file-nya:
+Di komputer lain, pasang CodeBoy lalu pulihkan file-nya:
 
 ```bash
-claude-code-mini --restore ~/Downloads/claude-code-mini-backup-2026-12-22-1800.zip
+codeboy --restore ~/Downloads/codeboy-backup-2026-12-22-1800.zip
 ```
 
 Isinya ditampilkan dulu, lalu kamu ditanya. **Tidak ada yang sudah ada di sana dihapus atau diganti:**
@@ -1591,7 +1649,7 @@ di folder home (`~/toko`), atau di `~/kerja/toko` kalau ada dua proyek dengan na
 `--map`, boleh lebih dari sekali:
 
 ```bash
-claude-code-mini --restore backup.zip --map "C:\Users\dana\code=/home/dana/proyek"
+codeboy --restore backup.zip --map "C:\Users\dana\code=/home/dana/proyek"
 ```
 
 Folder di atas proyeknya sudah cukup, dan folder baru yang kosong (`--map "/lama/app="`) membuat proyek itu tidak ikut.
@@ -1606,17 +1664,17 @@ Mulai dari pemeriksaan otomatis. Perintah ini mengecek versi, library, mesin Cla
 (dengan satu permintaan gratis ke Anthropic), dan Git, lalu menulis cara memperbaikinya di samping yang bermasalah:
 
 ```bash
-claude-code-mini --doctor
+codeboy --doctor
 ```
 
 ```text
-⚛ claude-code-mini --doctor
+>_ codeboy --doctor
 ✓ Versi       1.6.0 (5d6dbc3, ~/.local/share/claude-code-mini/claude-code-mini.py) · sama dengan GitHub
 ✓ Sistem      Darwin 25.6.0 · arm64 · Python 3.13.5 (…/venv/bin/python)
 ✓ Library     claude-agent-sdk 0.2.201 · rich 15.0.0 · prompt_toolkit 3.0.53
-✓ Sebelumnya  1.5.0, claude-agent-sdk 0.2.189 disimpan (claude-code-mini --rollback untuk kembali)
+✓ Sebelumnya  1.5.0, claude-agent-sdk 0.2.189 disimpan (codeboy --rollback untuk kembali)
 ✓ Mesin       Claude Code 2.1.354 (bawaan claude-agent-sdk)
-✓ Perintah    ~/.local/bin/claude-code-mini (ada di PATH)
+✓ Perintah    ~/.local/bin/codeboy (ada di PATH)
 ✓ API key     sk-ant-…a1b2 (tersimpan) · diterima Anthropic
 ✓ Git         terpasang
 
@@ -1624,41 +1682,41 @@ claude-code-mini --doctor
 ```
 
 `✓` beres, `!` peringatan, `✗` perlu diperbaiki; baris sesudah `→` adalah perintah yang perlu dijalankan. Kalau minta
-bantuan orang lain, kirim output ini (key-nya sudah disamarkan). `claude-code-mini --version` mencetak versinya
+bantuan orang lain, kirim output ini (key-nya sudah disamarkan). `codeboy --version` mencetak versinya
 dalam satu baris.
 
-**Log dan bundle untuk laporan bug.** claude-code-mini mencatat kejadian penting (start, sambung ke mesin, error,
+**Log dan bundle untuk laporan bug.** CodeBoy mencatat kejadian penting (start, sambung ke mesin, error,
 hasil tiap giliran, limit) ke `~/.local/share/claude-code-mini/logs/claude-code-mini.log` (maks 1 MB, plus 3 file
 cadangan). Isi pesanmu tidak dicatat, API key disensor, dan folder home ditulis sebagai `~`.
-`claude-code-mini --doctor --bundle` menjalankan pemeriksaan di atas lalu menyimpan hasilnya, log, dan `prefs.json`
+`codeboy --doctor --bundle` menjalankan pemeriksaan di atas lalu menyimpan hasilnya, log, dan `prefs.json`
 ke satu file zip di folder sekarang, siap dilampirkan ke laporan bug. Matikan log dengan `CCMINI_NO_LOG=1`.
 
 | Gejala | Penyebab dan solusi |
 |---|---|
-| `ANTHROPIC_API_KEY belum di-set.` | Belum ada key tersimpan. Simpan dengan `claude-code-mini --set-key` (bagian 3.3). |
-| `✗ Dihentikan: Claude memakai auth '…', bukan ANTHROPIC_API_KEY.` | Mesin Claude memakai sumber login lain, jadi claude-code-mini sengaja berhenti supaya tidak memotong kuota langganan. Pastikan `ANTHROPIC_API_KEY` ter-export di terminal yang sama. |
+| `ANTHROPIC_API_KEY belum di-set.` | Belum ada key tersimpan. Simpan dengan `codeboy --set-key` (bagian 3.3). |
+| `✗ Dihentikan: Claude memakai auth '…', bukan ANTHROPIC_API_KEY.` | Mesin Claude memakai sumber login lain, jadi CodeBoy sengaja berhenti supaya tidak memotong kuota langganan. Pastikan `ANTHROPIC_API_KEY` ter-export di terminal yang sama. |
 | `✗ Butuh Python 3.10 atau lebih baru` | Pasang Python yang lebih baru (bagian 2.1–2.3), lalu jalankan `--setup` dengan Python itu. |
 | `✗ Gagal membuat virtualenv`, atau error tentang `ensurepip` | Ubuntu/Debian: `sudo apt install -y python3-venv`, lalu ulangi `--setup`. |
 | `✗ pip install gagal` | Cek koneksi internet/proxy ke PyPI, lalu ulangi `--setup`. |
-| `claude-code-mini: command not found` | `~/.local/bin` belum ada di PATH (bagian 3.2). Atau buka terminal baru. |
+| `codeboy: command not found` | `~/.local/bin` belum ada di PATH (bagian 3.2). Atau buka terminal baru. |
 | Installer: `Key ditolak Anthropic (401)` | Key salah ketik, sudah dihapus, atau dari workspace lain. Buat key baru (bagian 2.4) lalu tempel lagi. |
-| Error API key tidak valid / sudah dihapus | Buat key baru (bagian 2.4), lalu simpan dengan `claude-code-mini --set-key` (bagian 17.1). |
+| Error API key tidak valid / sudah dihapus | Buat key baru (bagian 2.4), lalu simpan dengan `codeboy --set-key` (bagian 17.1). |
 | Installer: `Key belum bisa dicek` | Installer tidak bisa menghubungi `api.anthropic.com`. Key tetap disimpan; cek internet, proxy, atau firewall. |
 | Windows: `running scripts is disabled on this system` | File `install.ps1` yang diunduh dijalankan langsung. Pakai baris `irm … \| iex`, atau `powershell -ExecutionPolicy Bypass -File install.ps1`. |
 | `Binary Claude Code tidak ditemukan.` | Instalasi library tidak lengkap. Jalankan `python3 claude-code-mini.py --setup`. |
 | `✗ Mesin Claude Code gagal start` | Cek internet/proxy ke `api.anthropic.com` dan keabsahan API key, lalu update dengan `--setup`. Detail error dari mesin Claude tampil di atas pesan ini. |
 | `Output tool terlalu besar untuk buffer (64 MB)` | Jalankan dengan `--buffer-mb 128`, atau minta Claude membaca file per bagian. |
-| `✗ Berhenti (error API)` | Baris sesudah `→` menjelaskan langkahnya: simpan key yang benar, [isi saldo atau cek pembayarannya](https://platform.claude.com/settings/billing), pilih model lain dengan `/model`, atau cek koneksi dengan `claude-code-mini --doctor`. Baris yang diawali `⚠ Error dari API:` berisi kata-kata API-nya sendiri. |
+| `✗ Berhenti (error API)` | Baris sesudah `→` menjelaskan langkahnya: simpan key yang benar, [isi saldo atau cek pembayarannya](https://platform.claude.com/settings/billing), pilih model lain dengan `/model`, atau cek koneksi dengan `codeboy --doctor`. Baris yang diawali `⚠ Error dari API:` berisi kata-kata API-nya sendiri. |
 | `⚠ Rate limit: …`, atau pertanyaan `Lanjutkan bagaimana?` | Batas pemakaian API akunmu tercapai. Lanjut otomatis saat reset, atau nanti sendiri (bagian 8.5), dan cek limit di Claude Console. |
 | GUI: `Percakapan ini berhenti: …` | Hanya percakapan ini yang berhenti. Bereskan yang disebut pesannya (misalnya kembalikan folder proyeknya) lalu tekan **Coba lagi**. |
 | `⚠ … rusak` saat mulai | File setelan (`prefs.json` atau `config.json`) tidak bisa dibaca, misalnya setelah listrik mati. File itu disimpan di sebelah yang baru dengan nama `….damaged-….json`: salin yang masih kamu perlukan, lalu hapus. |
-| Ada yang rusak setelah update | `claude-code-mini --rollback` kembali ke versi sebelumnya (bagian 17). |
+| Ada yang rusak setelah update | `codeboy --rollback` kembali ke versi sebelumnya (bagian 17). |
 | `Claude Code menolak mode YOLO kalau dijalankan sebagai root/sudo` | Jalankan sebagai user biasa. Khusus container/VM sekali pakai: `IS_SANDBOX=1`. |
 | Alt+Enter tidak membuat baris baru (macOS) | Aktifkan "Use Option as Meta key" di Terminal, atau akhiri baris dengan `\`. |
 | Alt+Enter membuat layar penuh (Windows Terminal) | Itu tombol bawaan Windows Terminal. Akhiri baris dengan `\` lalu Enter. |
 | `python` membuka Microsoft Store (Windows) | Python belum terpasang, atau pakai `py`. Pasang: `winget install -e --id Python.Python.3.13`. |
-| `The term 'claude-code-mini' is not recognized…` (Windows) | `%USERPROFILE%\.local\bin` belum ada di PATH (bagian 3.5), atau buka terminal baru. |
-| `✗ pip install gagal` dengan `Access is denied` / WinError 5 atau 32 (Windows) | Ada jendela claude-code-mini lain yang masih memakai file library-nya. Tutup dulu, lalu ulangi `--setup`. |
+| `The term 'codeboy' is not recognized…` (Windows) | `%USERPROFILE%\.local\bin` belum ada di PATH (bagian 3.5), atau buka terminal baru. |
+| `✗ pip install gagal` dengan `Access is denied` / WinError 5 atau 32 (Windows) | Ada jendela CodeBoy lain yang masih memakai file library-nya. Tutup dulu, lalu ulangi `--setup`. |
 | Muncul kode aneh seperti `←[32m`, atau prompt berantakan (Windows) | Jalankan di Windows Terminal, bukan jendela mintty Git Bash atau terminal lokal MobaXterm. |
 | Windows: `irm: command not found` dan `iex: command not found` | Baris installer Windows diketik di terminal bash (MobaXterm, Git Bash, Cygwin). Buka PowerShell (tombol Windows, ketik `PowerShell`) lalu jalankan di sana. |
 | Baris aktivitas `PowerShell(…)`, bukan `Bash(…)` (Windows) | Git for Windows belum terpasang: `winget install -e --id Git.Git`, lalu buka terminal baru. Git di lokasi lain: set `CLAUDE_CODE_GIT_BASH_PATH` ke `bash.exe`-nya. |
@@ -1672,14 +1730,14 @@ tampil (di toolbar, di baris `✓ Selesai`, dan lewat `/cost`). Contoh di bagian
 sekitar $0.03. Batasi dengan `--budget`.
 
 **Apakah memakai kuota langganan Claude Pro/Max?**
-Tidak. claude-code-mini hanya mau berjalan dengan `ANTHROPIC_API_KEY`; kalau terdeteksi sumber login lain, ia
+Tidak. CodeBoy hanya mau berjalan dengan `ANTHROPIC_API_KEY`; kalau terdeteksi sumber login lain, ia
 berhenti.
 
 **Ada versi GUI-nya?**
-Ada: `claude-code-mini --gui` membuka tampilan di browser, dengan fitur yang sama seperti di terminal (bagian 4.1).
+Ada: `codeboy --gui` membuka tampilan di browser, dengan fitur yang sama seperti di terminal (bagian 4.1).
 
 **Apa bedanya dengan Claude Code resmi?**
-Mesinnya sama. claude-code-mini menambahkan tampilan berbahasa Inggris atau Indonesia, info biaya dan token yang live,
+Mesinnya sama. CodeBoy menambahkan tampilan berbahasa Inggris atau Indonesia, info biaya dan token yang live,
 pemantauan tugas background di toolbar, dan pengaman API key. Sebaliknya, beberapa hal tidak tersedia: integrasi
 IDE dan login langganan. Setelan tingkat user hanya dimuat dengan `--user-settings` (bagian 15).
 
@@ -1692,7 +1750,7 @@ Di `~/.claude/projects/`, dalam format Claude Code. Riwayat ketikanmu ada di `~/
 
 ## 20. Git: perubahan, commit, pull request, worktree
 
-claude-code-mini mencatat apa yang diubah tiap giliran (lewat git, tanpa menyentuh staging dan riwayat commit-mu;
+CodeBoy mencatat apa yang diubah tiap giliran (lewat git, tanpa menyentuh staging dan riwayat commit-mu;
 file di `.gitignore` dilewati). Kalau ada file yang berubah, giliran itu ditutup dengan baris seperti:
 
 ```text
@@ -1725,20 +1783,20 @@ detik. Kalau ada yang gagal, log kegagalannya dikirim ke Claude dengan permintaa
 yang sama (maksimal 3 kali, sekali per commit). Kalau semuanya hijau, kamu dapat notifikasi. Status CI tampil di
 toolbar; `/pr watch stop` menghentikannya.
 
-**Worktree.** `claude-code-mini --worktree fitur-login` membuat salinan kerja terpisah di
+**Worktree.** `codeboy --worktree fitur-login` membuat salinan kerja terpisah di
 `~/.local/share/claude-code-mini/worktrees/` dengan branch `ccm/fitur-login`, lalu memulai sesi di sana; folder kerja
 utama tidak tersentuh. Perintah yang sama sekali lagi melanjutkan worktree itu.
 
 | Perintah | Fungsi |
 |---|---|
-| `/worktree` | daftar worktree repo ini: utama dan buatan claude-code-mini (nama, branch, bersih atau ±file) |
+| `/worktree` | daftar worktree repo ini: utama dan buatan CodeBoy (nama, branch, bersih atau ±file) |
 | `/worktree remove <nama>` | hapus worktree; kalau masih ada perubahan yang belum masuk commit, kamu ditanya dulu. Branch-nya tetap ada |
 | `/worktree remove <nama> --force` | hapus tanpa bertanya |
 | `/worktree prune` | bersihkan catatan worktree yang foldernya sudah hilang |
 
 Worktree tempat sesi itu sendiri berjalan tidak bisa dihapus dari dalam sesinya.
 
-**Aksi proyek.** Simpan perintah yang sering dipakai di `.claude-code-mini.json` (format `t3.json` dari T3 Code juga
+**Aksi proyek.** Simpan perintah yang sering dipakai di `.codeboy.json` (format `t3.json` dari T3 Code juga
 dibaca):
 
 ```json
@@ -1766,7 +1824,7 @@ sidebar menampilkan semua percakapan yang terbuka beserta statusnya (sedang beke
 worktree-nya), dan angka di tombol sidebar menunjukkan jumlahnya. ✕ menutup percakapan (prosesnya berhenti,
 percakapannya tetap di riwayat). Maksimal 8 percakapan.
 
-**Di terminal:** `/paralel <tugas>` menjalankan tugas lain bersamaan sebagai `claude-code-mini -p` di latar (tambahkan
+**Di terminal:** `/paralel <tugas>` menjalankan tugas lain bersamaan sebagai `codeboy -p` di latar (tambahkan
 `--worktree` untuk folder & branch sendiri). Toolbar menampilkan `⧉ 1 paralel` selama berjalan dan memberi tahu saat
 selesai; `/paralel` menampilkan daftarnya, `/paralel 2` hasilnya plus perintah `--resume` untuk melanjutkan percakapan
 itu secara interaktif, `/paralel stop 2` menghentikannya. Di latar tidak ada yang bisa menjawab izin, jadi tugasnya
@@ -1823,7 +1881,7 @@ bersifat rahasia (siapa pun yang tahu topik ntfy bisa membacanya), jadi disimpan
 disamarkan di `--doctor --bundle`. `CCMINI_NOTIFY_URL` memasangnya lewat environment dan `CCMINI_NO_NOTIFY=1`
 mematikannya.
 
-E-mail butuh server mail, yang diberikan lewat environment supaya password-nya tidak masuk ke file claude-code-mini:
+E-mail butuh server mail, yang diberikan lewat environment supaya password-nya tidak masuk ke file CodeBoy:
 `CCMINI_SMTP_URL=smtps://kamu%40gmail.com:app-password@smtp.gmail.com:465` (atau `smtp://…:587`, yang harus menawarkan
 STARTTLS sebelum password dikirim). `CCMINI_SMTP_FROM` mengatur pengirimnya; bawaannya nama user itu.
 
@@ -1834,7 +1892,7 @@ itu, lengkap dengan barisnya; `/search --all bug login` mencari di semua folder 
 
 **Prompt siap pakai.** `/prompts` menampilkan daftarnya, `/prompts 2` (atau namanya) mengirim salah satunya, dan
 `/prompts save review: Periksa perubahan terakhir, cari bug dan edge case` menyimpan milikmu sendiri
-(`/prompts remove review` menghapusnya). Proyek bisa membawa prompt-nya sendiri di `.claude-code-mini.json`:
+(`/prompts remove review` menghapusnya). Proyek bisa membawa prompt-nya sendiri di `.codeboy.json`:
 
 ```json
 { "prompts": [ { "name": "Catatan rilis", "prompt": "Tulis catatan rilis dari commit sejak tag terakhir.",
@@ -1869,7 +1927,7 @@ Claude sendiri, sementara kamu tetap bekerja:
 /queue stop · /queue clear
 ```
 
-Tanpa sesi sama sekali: `claude-code-mini --queue tugas.txt` menjalankan tiap baris sebagai `-p` dan keluar dengan
+Tanpa sesi sama sekali: `codeboy --queue tugas.txt` menjalankan tiap baris sebagai `-p` dan keluar dengan
 kode 0 kalau semuanya berhasil. Tugas di antrean tidak bisa bertanya, jadi jalan dalam mode `acceptEdits` kecuali kamu
 memberi `--mode` lain; batas harian dan bulanan tetap berlaku.
 
@@ -1934,7 +1992,7 @@ yang dibaca dari cache prompt dan kira-kira penghematannya.
 ### A. Opsi baris perintah
 
 ```text
-usage: claude-code-mini [-h] [--model MODEL]
+usage: codeboy [-h] [--model MODEL]
                         [--mode {default,acceptEdits,plan,auto,bypassPermissions,dontAsk}]
                         [--effort {low,medium,high,xhigh,max,auto}] [--budget BUDGET]
                         [--on-limit {otomatis,manual,tanya}] [--lang {en,id}] [--yolo]
@@ -1963,7 +2021,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `-p`, `--print PROMPT` | sekali jalan lalu keluar (exit code di bagian 13); `-p -` = prompt dari pipe |
 | `--output-format json` | mode `-p`: hasil sebagai satu objek JSON di stdout (bagian 13) |
 | `--buffer-mb MB` | batas ukuran output tool (bawaan: 64) |
-| `--setup` | pasang/update library dan perintah `claude-code-mini` |
+| `--setup` | pasang/update library dan perintah `codeboy` |
 | `--update` | pasang rilis terbaru dari GitHub, lalu perbarui library (bagian 17) |
 | `--rollback [VERSI]` | kembali ke versi sebelum update terakhir, atau ke satu rilis (bagian 17) |
 | `--backup [FILE]` | simpan setelan, prompt simpanan, dan percakapan dalam satu file, tanpa API key (bagian 17.2) |
@@ -1974,7 +2032,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `--doctor --bundle` | sama, lalu simpan hasilnya + log ke file zip untuk laporan bug (bagian 18) |
 | `--user-settings` | muat juga setelan user dari `~/.claude` (skill, agent, perintah, hook, MCP, `CLAUDE.md`; bagian 15) |
 | `--lang en\|id` | bahasa tampilan untuk jalan ini (bagian 3.6) |
-| `--version` | versi claude-code-mini, SDK, dan Claude Code |
+| `--version` | versi CodeBoy, SDK, dan Claude Code |
 | `--gui` | buka tampilan GUI di browser (bagian 4.1) |
 | `--app` | pilih folder lewat jendela dulu; yang dijalankan ikon aplikasi (bagian 3.7) |
 | `--remove-app` | hapus ikon aplikasi (bagian 3.7) |
@@ -2060,7 +2118,7 @@ usage: claude-code-mini [-h] [--model MODEL]
 
 | Lokasi | Isi |
 |---|---|
-| `~/.local/bin/claude-code-mini` | perintah peluncur |
+| `~/.local/bin/codeboy` | perintah peluncur |
 | `~/.local/share/claude-code-mini/claude-code-mini.py` | salinan script yang dijalankan |
 | `~/.local/share/claude-code-mini/venv/`, `venv-2/`, … | library: claude-agent-sdk (dengan mesin Claude Code), rich, prompt_toolkit. Satu folder untuk versi yang terpasang, satu untuk versi sebelumnya |
 | `~/.local/share/claude-code-mini/venvs.json` | folder mana yang dipakai versi mana |
@@ -2075,15 +2133,15 @@ usage: claude-code-mini [-h] [--model MODEL]
 | `~/.config/claude-code-mini/config.json` | bahasa tampilan pilihanmu (bagian 3.6) |
 | `~/.config/claude-code-mini/prefs.json` | pilihan yang diingat: model, effort, mode, `/limit`, `/budget`, `/notify`, `/prompts`, `/guard`, `/statusline`, percakapan yang disematkan, … (hanya bisa dibaca akunmu) |
 | `~/.local/share/claude-code-mini/worktrees/` | worktree dari `--worktree` dan percakapan paralel (bagian 20) |
-| `<proyek>/.claude-code-mini.json` | aksi, prompt, dan daftar penjaga milik proyek (bagian 15) |
+| `<proyek>/.codeboy.json` | aksi, prompt, dan daftar penjaga milik proyek (bagian 15) |
 | `~/.config/claude-code-mini/api_key` | API key (macOS/Linux; hanya bisa dibaca akunmu) |
 | `~/.config/claude-code-mini/rotated_keys` | sidik jari SHA-256 key lama yang sudah diganti (bukan key-nya) |
 | `~/.claude-code-mini_history` | riwayat ketikan |
 | `~/.claude/projects/` | percakapan (format Claude Code) |
 | `<proyek>/CLAUDE.md`, `<proyek>/.claude/` | pengaturan proyek (bagian 15) |
 
-Kalau `XDG_DATA_HOME` di-set, folder data pindah ke `$XDG_DATA_HOME/claude-code-mini`. Di Windows, `~` adalah
-`%USERPROFILE%` (mis. `C:\Users\budi`) dan perintahnya `claude-code-mini.exe`.
+Kalau `XDG_DATA_HOME` di-set, folder data pindah ke `$XDG_DATA_HOME/codeboy`. Di Windows, `~` adalah
+`%USERPROFILE%` (mis. `C:\Users\budi`) dan perintahnya `codeboy.exe`.
 
 ### E. Environment variable
 
@@ -2092,6 +2150,7 @@ Kalau `XDG_DATA_HOME` di-set, folder data pindah ke `$XDG_DATA_HOME/claude-code-
 | `ANTHROPIC_API_KEY` | API key (wajib) |
 | `CCMINI_LANG=id` | bahasa tampilan (`en` atau `id`); juga dipakai installer (bagian 3.6) |
 | `CCMINI_NO_APP=1` | `--setup` / installer tidak memasang ikon aplikasi (bagian 3.7); di Windows, `CCMINI_NO_DESKTOP_ICON=1` hanya meniadakan yang di desktop |
+| `CCMINI_PROGRESS`, `CCMINI_WINDOW_PID` | diisi oleh aplikasi dengan jendela sendiri (bagian 3.8): menampilkan kemajuan unduhan, dan menutup diri kalau jendela itu sudah tidak ada |
 | `CCMINI_NO_CAFFEINATE=1` | macOS/Windows: jangan cegah komputer tidur |
 | `CCMINI_NO_BELL=1` | jangan bunyikan bel terminal saat Claude selesai / bertanya (bagian 8.4) |
 | `CCMINI_ON_LIMIT=otomatis` | pilihan bawaan saat kena limit API: `otomatis`, `manual`, atau `tanya` (bagian 8.5) |
@@ -2109,7 +2168,7 @@ Kalau `XDG_DATA_HOME` di-set, folder data pindah ke `$XDG_DATA_HOME/claude-code-
 | `CCMINI_HIBERNATE_MIN=30` | GUI: menit sampai percakapan yang menganggur tidur; `0` = tidak pernah (bagian 21) |
 | `CCMINI_LIMIT_WAIT=60` | detik menunggu setelah rate limit yang tidak menyebut jam reset (bagian 8.5) |
 | `CCMINI_CLIPBOARD=osc52` | menyalin lewat terminal, bukan clipboard sistem; `none` = hanya cetak teksnya (bagian 7.5) |
-| `CLAUDE_CODE_ENABLE_TODO_TOOLS=0` | jangan tawarkan alat rencana (daftar tugas) kepada Claude. Mesin Claude Code sendiri mematikannya untuk model terbaru; claude-code-mini menyalakannya dan memberi tahu Claude kapan rencana berguna (tidak dengan `-p`) |
+| `CLAUDE_CODE_ENABLE_TODO_TOOLS=0` | jangan tawarkan alat rencana (daftar tugas) kepada Claude. Mesin Claude Code sendiri mematikannya untuk model terbaru; CodeBoy menyalakannya dan memberi tahu Claude kapan rencana berguna (tidak dengan `-p`) |
 | `CCMINI_NO_ARROWS=1` | pakai prompt ketik biasa, tanpa menu panah |
 | `CCMINI_NO_TURN_DIFF=1` | matikan ringkasan perubahan per giliran (bagian 20) |
 | `CCMINI_BUDGET_DAY`, `CCMINI_BUDGET_MONTH` | batas biaya harian dan bulanan dalam dolar (bagian 22) |
@@ -2132,4 +2191,4 @@ Untuk installer dan `--update`:
 
 ## Lisensi
 
-claude-code-mini dirilis dengan [Apache License 2.0](../LICENSE).
+CodeBoy dirilis dengan [Apache License 2.0](../LICENSE).

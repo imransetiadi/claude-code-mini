@@ -221,12 +221,12 @@ async def cmd_wrapped(client: Any, ui: UI, arg: str) -> Any:
     table.add_column()
     for k, v in rows:
         table.add_row(k, rich_escape(v))
-    console.print(Panel(table, title=T(f"🎁 Your claude-code-mini wrapped · {label}", f"🎁 Rekap claude-code-mini kamu · {label}"),
+    console.print(Panel(table, title=T(f"🎁 Your CodeBoy wrapped · {label}", f"🎁 Rekap CodeBoy kamu · {label}"),
                         title_align="left", border_style="magenta",
                         subtitle=T("/wrapped week|month|year|all · save", "/wrapped minggu|bulan|tahun|semua · simpan"),
                         subtitle_align="right"))
     if any(w in ("save", "simpan") for w in words):
-        md = [f"# claude-code-mini wrapped · {label}", ""] + [f"- **{k}:** {v}" for k, v in rows] + [
+        md = [f"# CodeBoy wrapped · {label}", ""] + [f"- **{k}:** {v}" for k, v in rows] + [
             "", T("_Only totals from this computer; no messages or code._", "_Hanya angka total dari komputer ini; tanpa pesan atau kode._")]
         out = ui.repo / f"ccmini-wrapped-{datetime.now():%Y%m%d}.md"
         try:
@@ -241,8 +241,8 @@ async def cmd_wrapped(client: Any, ui: UI, arg: str) -> Any:
 @command("/speak")
 async def cmd_speak(client: Any, ui: UI, arg: str) -> Any:
     if not getattr(ui, "gui", False):
-        console.print(T("[dim]/speak works in the GUI (claude-code-mini --gui), which reads answers with the browser's voice.[/]",
-                        "[dim]/speak berlaku di GUI (claude-code-mini --gui), yang membacakan jawaban dengan suara browser.[/]"))
+        console.print(T("[dim]/speak works in the GUI (codeboy --gui), which reads answers with the browser's voice.[/]",
+                        "[dim]/speak berlaku di GUI (codeboy --gui), yang membacakan jawaban dengan suara browser.[/]"))
         return None
     word = arg.strip().lower()
     if word in ("on", "nyala", "off", "mati"):

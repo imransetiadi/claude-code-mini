@@ -9,9 +9,9 @@ async def show_mcp(client: Any) -> None:
     servers = [x for x in (status or {}).get("mcpServers") or [] if isinstance(x, dict)]
     if not servers:
         console.print(T("No MCP servers in this project yet.\n[dim]Add them in a .mcp.json file in the project folder "
-                        "(Claude Code format), then restart claude-code-mini.[/]",
+                        "(Claude Code format), then restart CodeBoy.[/]",
                         "Belum ada server MCP di proyek ini.\n[dim]Tambahkan lewat file .mcp.json di folder proyek "
-                        "(format Claude Code), lalu mulai ulang claude-code-mini.[/]"))
+                        "(format Claude Code), lalu mulai ulang CodeBoy.[/]"))
         return
     marks = {"connected": "[green]●[/]", "failed": "[red]✗[/]", "needs-auth": "[yellow]![/]", "pending": "[yellow]…[/]",
              "disabled": "[dim]○[/]"}
@@ -137,9 +137,9 @@ async def show_permissions(ui: UI, arg: str) -> None:
                         "\"Ya, dan jangan tanya lagi\" di pertanyaan izin.[/]"))
     if ui.session_allow:
         console.print(T(f"[bold]Allowed for this session:[/] {rich_escape(', '.join(sorted(ui.session_allow)))} "
-                        "[dim](cleared when claude-code-mini closes · /allow reset to revoke now)[/]",
+                        "[dim](cleared when CodeBoy closes · /allow reset to revoke now)[/]",
                         f"[bold]Izin sesi ini:[/] {rich_escape(', '.join(sorted(ui.session_allow)))} "
-                        "[dim](hilang saat claude-code-mini ditutup · /allow reset untuk mencabutnya sekarang)[/]"))
+                        "[dim](hilang saat CodeBoy ditutup · /allow reset untuk mencabutnya sekarang)[/]"))
 
 
 async def add_dir(client: Any, ui: UI, arg: str) -> None:
@@ -174,9 +174,9 @@ async def add_dir(client: Any, ui: UI, arg: str) -> None:
         return
     ui.extra_dirs = dirs
     console.print(T(f"[green]✓ Claude can now work in {rich_escape(str(path))} too[/] [dim](until "
-                    "claude-code-mini closes; in acceptEdits mode, edits there apply right away)[/]",
+                    "CodeBoy closes; in acceptEdits mode, edits there apply right away)[/]",
                     f"[green]✓ Claude sekarang boleh bekerja di {rich_escape(str(path))} juga[/] [dim](sampai "
-                    "claude-code-mini ditutup; di mode acceptEdits, edit di sana langsung diterapkan)[/]"))
+                    "CodeBoy ditutup; di mode acceptEdits, edit di sana langsung diterapkan)[/]"))
 
 
 async def rename_current(ui: UI, arg: str) -> None:
@@ -196,8 +196,8 @@ async def rename_current(ui: UI, arg: str) -> None:
                         "/rename <judul baru>[/]"))
         return
     if rename_session is None:
-        console.print(T("[red]This SDK doesn't support renaming yet. Update with: claude-code-mini --update[/]",
-                        "[red]SDK ini belum mendukung ganti nama. Update dengan: claude-code-mini --update[/]"))
+        console.print(T("[red]This SDK doesn't support renaming yet. Update with: codeboy --update[/]",
+                        "[red]SDK ini belum mendukung ganti nama. Update dengan: codeboy --update[/]"))
         return
     try:
         await asyncio.to_thread(rename_session, sid, title, str(ui.repo))
@@ -774,10 +774,10 @@ def api_error_hint(text: str, kind: str = "") -> str:
                  f"API key-mu tidak punya izin untuk ini. Cek workspace dan batasnya di {KEYS_URL}, atau simpan key lain "
                  f"dengan: {key_hint()}")
     if kind == "authentication_failed" or status == "401" or "invalid api key" in low or "invalid x-api-key" in low:
-        return T(f"Anthropic didn't accept your API key. Save a working one with: {key_hint()}  then start claude-code-mini "
+        return T(f"Anthropic didn't accept your API key. Save a working one with: {key_hint()}  then start CodeBoy "
                  f"again. Keys: {KEYS_URL}",
                  f"API key-mu ditolak Anthropic. Simpan key yang masih berlaku dengan: {key_hint()}  lalu buka lagi "
-                 f"claude-code-mini. Daftar key: {KEYS_URL}")
+                 f"CodeBoy. Daftar key: {KEYS_URL}")
     if kind == "model_not_found" or ("model" in low and (status == "404" or "not_found_error" in low)) \
             or "issue with the selected model" in low:
         return T("This model doesn't exist or your API key can't use it. Pick another one with /model (e.g. /model sonnet), "
@@ -785,9 +785,9 @@ def api_error_hint(text: str, kind: str = "") -> str:
                  "Model ini tidak ada atau tidak bisa dipakai API key-mu. Pilih yang lain dengan /model (mis. /model sonnet), "
                  "atau mulai dengan --model sonnet.")
     if re.search(r"unable to connect|connection error|econnrefused|enotfound|etimedout|econnreset|fetch failed", low):
-        return T("Couldn't reach api.anthropic.com. Check your internet connection or proxy; claude-code-mini --doctor "
+        return T("Couldn't reach api.anthropic.com. Check your internet connection or proxy; codeboy --doctor "
                  "tests the connection.",
-                 "Tidak bisa menghubungi api.anthropic.com. Cek koneksi internet atau proxy; claude-code-mini --doctor "
+                 "Tidak bisa menghubungi api.anthropic.com. Cek koneksi internet atau proxy; codeboy --doctor "
                  "menguji koneksinya.")
     if "retention" in low:  # Opus 5.6 / Fable 5.x: ditolak untuk organisasi dengan zero data retention
         return T("This model only works with 30-day data retention, which is switched off for your organization or workspace. "

@@ -1,4 +1,4 @@
-# claude-code-mini: one-shot installer for Windows 11 (PowerShell).
+# CodeBoy: one-shot installer for Windows 11 (PowerShell).
 #
 #     irm https://raw.githubusercontent.com/imransetiadi/claude-code-mini/main/install.ps1 | iex
 #
@@ -7,15 +7,15 @@
 #   2. Offers Git for Windows via winget if it is missing: Claude Code runs commands through Git Bash.
 #   3. Downloads the claude-code-mini.py of the newest release to %USERPROFILE%\.local\share\claude-code-mini\, checks
 #      that it is the published file (SHA-256) and runs --setup: virtualenv, libraries, and the command
-#      %USERPROFILE%\.local\bin\claude-code-mini.exe.
+#      %USERPROFILE%\.local\bin\codeboy.exe.
 #   4. Adds %USERPROFILE%\.local\bin to the user PATH.
 #   5. Asks for your API key (hidden while typing), checks it with Anthropic (GET /v1/models, free), then
 #      saves it as the user environment variable ANTHROPIC_API_KEY.
-# Via `irm ... | iex`, claude-code-mini works right away in the same window. Running this installer again
+# Via `irm ... | iex`, `codeboy` works right away in the same window. Running this installer again
 # = update to the latest version; an API key that is already saved is not asked again.
 #
 # Optional variables: $env:CCMINI_LANG = "id" (Indonesian messages, default English; also remembered for
-# claude-code-mini itself in %USERPROFILE%\.config\claude-code-mini\config.json), $env:CCMINI_NEW_KEY = "1"
+# CodeBoy itself in %USERPROFILE%\.config\claude-code-mini\config.json), $env:CCMINI_NEW_KEY = "1"
 # (ask for a new API key), $env:CCMINI_PYTHON (python.exe to use), $env:CCMINI_REF (a release to install instead of the
 # newest one, such as v1.7.0, or a branch/commit: not a release, so without a checksum), $env:CCMINI_REPO (default
 # imransetiadi/claude-code-mini), $env:CCMINI_SOURCE (a local claude-code-mini.py; used automatically when the installer
@@ -226,7 +226,7 @@
         $tag = $Ref
         $sha = ''
         try {
-            $rel = Invoke-RestMethod -UseBasicParsing -Uri "$api/repos/$Repo/releases/$what" -Headers @{ 'User-Agent' = 'claude-code-mini' } -ErrorAction Stop
+            $rel = Invoke-RestMethod -UseBasicParsing -Uri "$api/repos/$Repo/releases/$what" -Headers @{ 'User-Agent' = 'codeboy' } -ErrorAction Stop
             $asset = @($rel.assets | Where-Object { $_.name -eq 'claude-code-mini.py' })[0]
             if ($rel.tag_name -match '^v\d+\.\d+\.\d+$' -and [string]$asset.digest -match '^sha256:([0-9a-f]{64})$') {
                 $sha = $Matches[1]
@@ -249,7 +249,7 @@
     }
 
     try {
-        Write-Host "$([char]0x273B) claude-code-mini $([char]0x00B7) installer (Windows)"
+        Write-Host ">_ CodeBoy $([char]0x00B7) installer (Windows)"
 
         # 1. Python
         $py = Find-Python
@@ -320,7 +320,7 @@
 
         # 4. --setup of the new file: it puts itself in place once its libraries are there and it runs. Until then the
         #    installed version stays as it is, and windows that are open keep working
-        Say-Step (T "Running claude-code-mini --setup $Dots" "Menjalankan claude-code-mini --setup $Dots")
+        Say-Step (T "Running codeboy --setup $Dots" "Menjalankan codeboy --setup $Dots")
         $env:CCMINI_INSTALLER = '1'
         try {
             & $py $new --setup
@@ -340,7 +340,7 @@
         $keyState = 'missing'
         $userKey = [Environment]::GetEnvironmentVariable('ANTHROPIC_API_KEY', 'User')
         if ($userKey -and -not $env:CCMINI_NEW_KEY) {
-            Say-Ok (T 'API key already saved (user environment variable ANTHROPIC_API_KEY); replace it with: claude-code-mini --set-key' 'API key sudah tersimpan (environment variable user ANTHROPIC_API_KEY); ganti dengan: claude-code-mini --set-key')
+            Say-Ok (T 'API key already saved (user environment variable ANTHROPIC_API_KEY); replace it with: codeboy --set-key' 'API key sudah tersimpan (environment variable user ANTHROPIC_API_KEY); ganti dengan: codeboy --set-key')
             if (-not $env:ANTHROPIC_API_KEY) { $env:ANTHROPIC_API_KEY = $userKey }
             $keyState = 'saved'
         } elseif ($env:ANTHROPIC_API_KEY -and -not $env:CCMINI_NEW_KEY) {
@@ -356,15 +356,15 @@
         }
 
         Write-Host ''
-        Write-Host (T "$Tick claude-code-mini is ready." "$Tick claude-code-mini siap dipakai.") -ForegroundColor Green
+        Write-Host (T "$Tick CodeBoy is ready." "$Tick CodeBoy siap dipakai.") -ForegroundColor Green
         if ($FromFile) { Write-Host (T '  Open a new PowerShell window, go to your project folder, then type:' '  Buka jendela PowerShell baru, masuk ke folder proyekmu, lalu ketik:') }
         else { Write-Host (T '  In this window (or a new one), go to your project folder, then type:' '  Di jendela ini (atau jendela baru), masuk ke folder proyekmu, lalu ketik:') }
-        Write-Host (T '    claude-code-mini           (in the terminal)' '    claude-code-mini           (di terminal)')
-        Write-Host (T '    claude-code-mini --gui     (in the browser)' '    claude-code-mini --gui     (di browser)')
-        Write-Host (T '  Or click "Claude Code Mini" in the Start menu or on the desktop.' '  Atau klik "Claude Code Mini" di Start Menu atau di Desktop.')
+        Write-Host (T '    codeboy           (in the terminal)' '    codeboy           (di terminal)')
+        Write-Host (T '    codeboy --gui     (in the browser)' '    codeboy --gui     (di browser)')
+        Write-Host (T '  Or click "CodeBoy" in the Start menu or on the desktop.' '  Atau klik "CodeBoy" di Start Menu atau di Desktop.')
         if ($keyState -eq 'missing') { Write-Host (T '  No API key yet: run this installer again to enter it.' '  Belum ada API key: jalankan installer ini lagi untuk memasukkannya.') }
-        Write-Host (T "  Update to the latest version: claude-code-mini --update (or run again  $InstallCmd )" "  Update ke versi terbaru: claude-code-mini --update (atau jalankan lagi  $InstallCmd )")
-        Write-Host (T '  Change the API key (rotate): claude-code-mini --set-key' '  Ganti API key (rotate): claude-code-mini --set-key')
+        Write-Host (T "  Update to the latest version: codeboy --update (or run again  $InstallCmd )" "  Update ke versi terbaru: codeboy --update (atau jalankan lagi  $InstallCmd )")
+        Write-Host (T '  Change the API key (rotate): codeboy --set-key' '  Ganti API key (rotate): codeboy --set-key')
     } catch {
         if ("$_" -ne 'ccmini-stop') {
             Write-Host (T "$Cross Installer stopped: $_" "$Cross Installer berhenti: $_") -ForegroundColor Red

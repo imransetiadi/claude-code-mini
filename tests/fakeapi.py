@@ -1,4 +1,4 @@
-"""Fake Anthropic Messages API untuk menguji claude-code-mini tanpa API key (jawaban deterministik).
+"""Fake Anthropic Messages API untuk menguji CodeBoy tanpa API key (jawaban deterministik).
 
 Mesin Claude Code yang asli diarahkan ke sini lewat ANTHROPIC_BASE_URL. Skenario dipicu penanda di teks user
 (penanda TERAKHIR yang dipakai, jadi pesan susulan di tengah giliran langsung mengambil alih):

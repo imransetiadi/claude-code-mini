@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/images/logo.svg" width="120" height="120" alt="claude-code-mini logo: a solid dot between two bold angle brackets, white on a blue rounded tile">
+  <img src="docs/images/logo.svg" width="120" height="120" alt="CodeBoy logo: a kid with a steel-blue cap with a red brim, whose eyes are a terminal prompt">
 </p>
 
-# claude-code-mini
+# CodeBoy
 
 [![tests](https://github.com/imransetiadi/claude-code-mini/actions/workflows/tests.yml/badge.svg)](https://github.com/imransetiadi/claude-code-mini/actions/workflows/tests.yml)
 [![release](https://img.shields.io/github/v/release/imransetiadi/claude-code-mini)](https://github.com/imransetiadi/claude-code-mini/releases/latest)
@@ -10,8 +10,8 @@
 ![python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![platforms](https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows%2011-lightgrey)
 
-A coding assistant in the style of Claude Code, for your terminal or your browser, that runs on an **Anthropic API
-key**. It is one Python file on top of the [Claude Agent SDK](https://pypi.org/project/claude-agent-sdk/), installs
+A coding assistant powered by Claude, in its own window, your browser or your terminal, that runs on your own **Anthropic
+API key**. It is one Python file on top of the [Claude Agent SDK](https://pypi.org/project/claude-agent-sdk/), installs
 without admin rights, and speaks English or Bahasa Indonesia. Claude Opus is the default model; Sonnet, Haiku and Fable
 are one command away.
 
@@ -28,12 +28,33 @@ are one command away.
 Its plan stays in view above the message box.*
 
 > Unofficial community project, not affiliated with or endorsed by Anthropic. "Claude" and "Claude Code" are
-> trademarks of Anthropic.
+> trademarks of Anthropic. Up to version 1.9.0 CodeBoy was called claude-code-mini. The repository and
+> the folders with your settings still have that name, and the old command goes on working where it was installed.
 
 ## Install
 
 You need an **Anthropic API key** with credit: create one in the [Claude Console](https://platform.claude.com/settings/keys).
-The installer takes care of the rest, Python included, and asks for the key at the end.
+
+### The app
+
+Download one file and open it. It has its own window and icon, and needs no terminal and no Python.
+
+| Your computer | Download | Then |
+|---|---|---|
+| Windows 10 or 11 | [codeboy-windows.exe](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/codeboy-windows.exe) | Double-click it. On "Windows protected your PC": **More info**, **Run anyway** |
+| Mac with Apple silicon (M1 or newer) | [codeboy-mac-arm64.dmg](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/codeboy-mac-arm64.dmg) | Drag the app to Applications and open it. On the first warning: **System Settings > Privacy & Security > Open Anyway** |
+| Mac with Intel | [codeboy-mac-x64.dmg](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/codeboy-mac-x64.dmg) | The same |
+| Ubuntu, Debian | [codeboy-ubuntu.deb](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/codeboy-ubuntu.deb) | `sudo apt install ./codeboy-ubuntu.deb` |
+| Other Linux | [codeboy-linux.AppImage](https://github.com/imransetiadi/claude-code-mini/releases/latest/download/codeboy-linux.AppImage) | `chmod +x` the file, then open it |
+
+The system warns because the app isn't signed with a paid certificate. The first start downloads Claude's engine from the
+Python Package Index (about 160 MB), then asks for your key and a project folder. The `codeboy` command for the
+terminal comes with it. [More about the app](docs/TUTORIAL.en.md#38-the-app-with-its-own-window).
+
+### In the terminal
+
+One line installs the terminal command, and the same GUI in your browser. The installer takes care of the rest, Python
+included, and asks for the key at the end.
 
 **macOS and Linux**, in a terminal:
 
@@ -55,17 +76,17 @@ Would you rather install by hand, or read the script first? See the
 
 ## First steps
 
-Open a new terminal in a project folder and start it there. You can also click the **Claude Code Mini** icon that the
+Open a new terminal in a project folder and start it there. You can also click the **CodeBoy** icon that the
 installer added.
 
 ```bash
-claude-code-mini          # in the terminal
-claude-code-mini --gui    # in your browser
+CodeBoy          # in the terminal
+codeboy --gui    # in your browser
 ```
 
 Then say what you want in plain words, for example "run the tests, then fix whatever fails".
 
-<img src="docs/images/terminal-session.svg" width="100%" alt="Terminal screenshot of a claude-code-mini session: Claude asks permission to run the tests, sees test_divide fail, finds that divide multiplies, fixes calculator.py with a line-numbered diff, runs the tests again, and reports 5 steps, 15.3 seconds and a cost of $0.0297, followed by '1 file changed'.">
+<img src="docs/images/terminal-session.svg" width="100%" alt="Terminal screenshot of a codeboy session: Claude asks permission to run the tests, sees test_divide fail, finds that divide multiplies, fixes calculator.py with a line-numbered diff, runs the tests again, and reports 5 steps, 15.3 seconds and a cost of $0.0297, followed by '1 file changed'.">
 
 *A real session in the terminal, recorded with Claude Sonnet 5.5: it asks before running the tests, finds the bug, shows
 the fix as a diff, and runs the tests again.*
@@ -79,14 +100,14 @@ the fix as a diff, and runs the tests again.*
 | `@file`, `!command`, `# note` | attach a file, run a command yourself, save a note for Claude |
 | `/model sonnet` | switch to a cheaper model for lighter work; `/model` lists them all with their prices |
 | `/language id` | switch the interface to Bahasa Indonesia |
-| Ctrl+D | quit; `claude-code-mini -c` continues where you left off |
+| Ctrl+D | quit; `codeboy -c` continues where you left off |
 
 Claude reads the project folder freely, edits files in it without asking (you see every change, and `/rewind` undoes
 them), and asks before it runs a command or looks outside the folder.
 
 ## What it does
 
-**Feels like Claude Code.** Permission questions, line-numbered diffs, plan mode, sub-agents, background tasks, `/goal`,
+**Everything the Claude Code engine can do.** Permission questions, line-numbered diffs, plan mode, sub-agents, background tasks, `/goal`,
 MCP servers, `CLAUDE.md`, and your own commands. You can keep typing while Claude works.
 
 **Has a full GUI.** Claude's steps in plain words, its plan, code and changes in color, and a start page with your latest
@@ -106,7 +127,7 @@ commit with a message Claude writes, open a pull request, watch its CI, or start
 **Does several things at once.** [Parallel conversations](docs/TUTORIAL.en.md#21-parallel-conversations-gui-and-terminal),
 a task queue that runs unattended, two models compared on the same task, and a message on your phone when Claude is done.
 
-**Fits into scripts.** `claude-code-mini -p "…"` answers once and exits, with
+**Fits into scripts.** `codeboy -p "…"` answers once and exits, with
 [exit codes and JSON output](docs/TUTORIAL.en.md#13-one-shot-mode--p-for-scripts-and-ci).
 
 **Comes with you.** [Open the GUI on your phone](docs/TUTORIAL.en.md#162-the-gui-from-your-phone-or-another-computer---host)
@@ -135,21 +156,21 @@ computer, also between Windows, macOS and Linux.
 ## Update, go back, get help
 
 ```bash
-claude-code-mini --update        # get the newest release (the GUI has a button for it)
-claude-code-mini --rollback      # go back to the version you had before the update
-claude-code-mini --backup        # settings and conversations in one file, without your API key
-claude-code-mini --restore FILE  # put a backup back, also on another computer
-claude-code-mini --set-key       # replace your API key
-claude-code-mini --doctor        # check the installation and show how to fix what is wrong
+codeboy --update        # get the newest release (the GUI has a button for it)
+codeboy --rollback      # go back to the version you had before the update
+codeboy --backup        # settings and conversations in one file, without your API key
+codeboy --restore FILE  # put a backup back, also on another computer
+codeboy --set-key       # replace your API key
+codeboy --doctor        # check the installation and show how to fix what is wrong
 ```
 
 The installer and `--update` take the newest [release](https://github.com/imransetiadi/claude-code-mini/releases/latest)
 and replace nothing until the download matches its SHA-256 checksum. After an update in the GUI, the app restarts and your
 open conversations and unsent text come back.
 
-Found a bug? `claude-code-mini --doctor --bundle` makes a zip file for the
+Found a bug? `codeboy --doctor --bundle` makes a zip file for the
 [bug report](https://github.com/imransetiadi/claude-code-mini/issues), without your messages or keys. To remove
-claude-code-mini, see [Updating and uninstalling](docs/TUTORIAL.en.md#17-updating-and-uninstalling).
+CodeBoy, see [Updating and uninstalling](docs/TUTORIAL.en.md#17-updating-and-uninstalling).
 
 ## Good to know
 

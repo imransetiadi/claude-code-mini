@@ -176,9 +176,9 @@ def conversation_markdown(ui: UI, session_id: str) -> str:
     info = find_session(ui.repo, session_id)
     title = (session_title(info) if info else "") or ui.repo.name
     out = [f"# {title}", "",
-           T(f"*Exported from claude-code-mini · {datetime.now():%Y-%m-%d %H:%M} · folder `{ui.repo}` · "
+           T(f"*Exported from CodeBoy · {datetime.now():%Y-%m-%d %H:%M} · folder `{ui.repo}` · "
              f"model {ui.args.model} · session `{session_id}`*",
-             f"*Diekspor dari claude-code-mini · {datetime.now():%Y-%m-%d %H:%M} · folder `{ui.repo}` · "
+             f"*Diekspor dari CodeBoy · {datetime.now():%Y-%m-%d %H:%M} · folder `{ui.repo}` · "
              f"model {ui.args.model} · session `{session_id}`*"), ""]
     names: dict[str, str] = {}
     last = ""

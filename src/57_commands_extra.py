@@ -136,9 +136,9 @@ async def cmd_search(client: Any, ui: UI, arg: str) -> Any:
     await search_command(ui, arg)
 
 
-# ---------- /prompts: prompt awal proyek (.claude-code-mini.json) dan prompt simpanan sendiri ----------
+# ---------- /prompts: prompt awal proyek (.codeboy.json) dan prompt simpanan sendiri ----------
 def project_config(repo: Path) -> tuple[dict[str, Any], str]:
-    """Isi .claude-code-mini.json (atau t3.json) di folder ini / root repo-nya, dan nama filenya; ({}, "") kalau tidak ada."""
+    """Isi .codeboy.json (atau t3.json) di folder ini / root repo-nya, dan nama filenya; ({}, "") kalau tidak ada."""
     roots = [repo]
     top = git_toplevel(repo) if shutil.which("git") else None
     if top is not None and top != repo:
@@ -155,7 +155,7 @@ def project_config(repo: Path) -> tuple[dict[str, Any], str]:
 
 
 def load_prompts(repo: Path) -> list[dict[str, str]]:
-    """Prompt siap pakai: dari proyek ("prompts" di .claude-code-mini.json: [{"name", "prompt", "description"}] atau
+    """Prompt siap pakai: dari proyek ("prompts" di .codeboy.json: [{"name", "prompt", "description"}] atau
     {"nama": "prompt"}), lalu simpanan sendiri (/prompts save). [{name, prompt, description, source}]"""
     out: list[dict[str, str]] = []
     data, fname = project_config(repo)
@@ -221,10 +221,10 @@ def prompts_command(ui: UI, arg: str) -> Any:
                 src = T("saved", "simpanan") if p["source"] == "saved" else p["source"]
                 console.print(f"  [bold]{i:>2}[/] [cyan]{rich_escape(p['name'])}[/]  [dim]{rich_escape(clip(oneline(p['description'] or p['prompt']), 80))} · {rich_escape(src)}[/]")
         console.print(T('[dim]Send one: /prompts <name or number> · save your own: /prompts save <name>: <text> · for the whole '
-                        'team: "prompts": [{"name": "Release checklist", "prompt": "…"}] in .claude-code-mini.json (they also '
+                        'team: "prompts": [{"name": "Release checklist", "prompt": "…"}] in .codeboy.json (they also '
                         "appear on the GUI's start page)[/]",
                         '[dim]Kirim: /prompts <nama atau nomor> · simpan punyamu: /prompts save <nama>: <teks> · untuk satu tim: '
-                        '"prompts": [{"name": "Checklist rilis", "prompt": "…"}] di .claude-code-mini.json (ikut tampil di '
+                        '"prompts": [{"name": "Checklist rilis", "prompt": "…"}] di .codeboy.json (ikut tampil di '
                         "halaman awal GUI)[/]"))
         return None
     p = find_prompt(items, arg.strip())
@@ -317,8 +317,8 @@ def mcp_remove(repo: Path, name: str) -> str:
 async def mcp_toggle(client: Any, name: str, enabled: bool) -> str:
     fn = getattr(client, "toggle_mcp_server", None)
     if fn is None:
-        return T("this SDK can't switch servers mid-session (update: claude-code-mini --update)",
-                 "SDK ini belum bisa menyalakan/mematikan server di tengah sesi (update: claude-code-mini --update)")
+        return T("this SDK can't switch servers mid-session (update: codeboy --update)",
+                 "SDK ini belum bisa menyalakan/mematikan server di tengah sesi (update: codeboy --update)")
     try:
         await asyncio.wait_for(fn(name, enabled), 20)
     except Exception as e:
@@ -330,9 +330,9 @@ async def mcp_command(client: Any, ui: UI, arg: str) -> None:
     """/mcp · /mcp add <nama> <url | perintah…> · /mcp remove <nama> · /mcp off|on <nama> · /mcp reconnect <nama>"""
     word, _, rest = arg.strip().partition(" ")
     low, rest = word.lower(), rest.strip()
-    reload_hint = T("[dim]It is loaded from the next conversation on: /clear, or restart claude-code-mini. Claude Code may ask "
+    reload_hint = T("[dim]It is loaded from the next conversation on: /clear, or restart CodeBoy. Claude Code may ask "
                     "you once to trust the server.[/]",
-                    "[dim]Server ini dimuat mulai percakapan berikutnya: /clear, atau mulai ulang claude-code-mini. Claude Code "
+                    "[dim]Server ini dimuat mulai percakapan berikutnya: /clear, atau mulai ulang CodeBoy. Claude Code "
                     "bisa bertanya sekali apakah servernya dipercaya.[/]")
     if not low:
         await show_mcp(client)
@@ -422,6 +422,6 @@ def conversation_html(ui: UI, session_id: str) -> str:
         out.append(part)
     return ("<!doctype html>\n<html lang=\"" + LANG + "\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-            "<meta name=\"generator\" content=\"claude-code-mini\">"
+            "<meta name=\"generator\" content=\"CodeBoy\">"
             f"<title>{htmllib.escape(title)}</title><style>{EXPORT_CSS}</style></head>\n<body><main>\n"
             + "".join(out) + "</main></body></html>\n")

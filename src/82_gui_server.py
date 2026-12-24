@@ -464,8 +464,8 @@ class GuiApp:
         except BaseException as e:
             if not isinstance(e, KeyboardInterrupt):
                 text = explain_error(e, ui.args.buffer_mb) if isinstance(e, Exception) else str(e)
-                hub.emit("fatal", {"text": T(f"claude-code-mini stopped because of an error: {text}",
-                                            f"claude-code-mini berhenti karena error: {text}")})
+                hub.emit("fatal", {"text": T(f"CodeBoy stopped because of an error: {text}",
+                                            f"CodeBoy berhenti karena error: {text}")})
             self.finish(e)
         finally:
             ticker.cancel()
@@ -732,6 +732,39 @@ def gui_bind(args: argparse.Namespace) -> tuple[str, set[str], bool, list[str]]:
     return host, extra, False, [host]
 
 
+def process_runs(pid: int) -> bool:
+    if WINDOWS:
+        import ctypes
+        from ctypes import wintypes
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.OpenProcess.restype, k32.OpenProcess.argtypes = wintypes.HANDLE, [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        k32.WaitForSingleObject.argtypes, k32.CloseHandle.argtypes = [wintypes.HANDLE, wintypes.DWORD], [wintypes.HANDLE]
+        handle = k32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+        if not handle:
+            return ctypes.get_last_error() == 5  # access denied: it is there
+        try:
+            return k32.WaitForSingleObject(handle, 0) == 0x102  # WAIT_TIMEOUT: not ended
+        finally:
+            k32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+async def quit_with_window(app: GuiApp, pid: int) -> None:
+    """The desktop app (desktop/) runs this in the background. When its window is gone without saying so (it crashed, or was ended
+    in the task manager), nobody could stop Claude any more: close, as with Quit."""
+    while process_runs(pid):
+        await asyncio.sleep(2)
+    LOG.info("jendela aplikasi (pid %s) sudah tidak ada: GUI ditutup", pid)
+    app.quit()
+
+
 def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continue_last: bool, again: dict[str, Any] | None = None) -> WebUI:
     """Mode --gui: server web lokal + percakapan Claude (bisa beberapa sekaligus) di event loop yang sama, sampai
     /exit atau Ctrl+C di terminal. again: this process takes over from the version before an update (take_handoff)."""
@@ -767,7 +800,7 @@ def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continu
             if again:
                 term.print(T(f"[green]✓ Restarted with version {VERSION}[/] [dim](was {rich_escape(str(again.get('from')))})[/]",
                              f"[green]✓ Dimulai ulang dengan versi {VERSION}[/] [dim](tadinya {rich_escape(str(again.get('from')))})[/]"))
-            term.print(f"[bold cyan]⚛ claude-code-mini GUI[/] · 📂 {rich_escape(str(repo))}")
+            term.print(f"[bold cyan]>_ CodeBoy GUI[/] · 📂 {rich_escape(str(repo))}")
             term.print(f"  {url}", soft_wrap=True, highlight=False)
             term.print("[dim]  " + (T("The browser is open. ", "Browser sudah dibuka. ") if opened or again
                                     else T("Open the URL above in a browser. ", "Buka URL di atas di browser. "))
@@ -822,6 +855,8 @@ def run_gui(repo: Path, args: argparse.Namespace, resume_id: str | None, continu
             await asyncio.to_thread(clean_uploads)
 
             helpers = [asyncio.ensure_future(app.update.watch()), asyncio.ensure_future(app.budget_guard())]
+            if os.environ.get("CCMINI_WINDOW_PID", "").isdigit():
+                helpers.append(asyncio.ensure_future(quit_with_window(app, int(os.environ["CCMINI_WINDOW_PID"]))))
             await app.done.wait()
             for h in helpers:
                 h.cancel()

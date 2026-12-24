@@ -1,6 +1,6 @@
-"""Tes end-to-end claude-code-mini: mesin Claude Code asli + API tiruan (fakeapi.py), tanpa API key dan tanpa biaya.
+"""Tes end-to-end CodeBoy: mesin Claude Code asli + API tiruan (fakeapi.py), tanpa API key dan tanpa biaya.
 
-Mencakup --setup (perintah claude-code-mini), mode -p (exit code, output UTF-8, izin tanpa terminal, Ctrl+C/Esc)
+Mencakup --setup (perintah codeboy), mode -p (exit code, output UTF-8, izin tanpa terminal, Ctrl+C/Esc)
 dan tampilan interaktif yang dijalankan di pseudo-terminal (term.py): izin, mengetik saat Claude bekerja, Esc,
 Shift+Tab, !command, @file, keluar. Jalan di Windows, Linux, dan macOS (CI: .github/workflows/tests.yml).
 
@@ -8,7 +8,7 @@ Shift+Tab, !command, @file, keluar. Jalan di Windows, Linux, dan macOS (CI: .git
     python tests/e2e.py --nogit    # Windows tanpa Git Bash: Claude harus memakai tool PowerShell
 Butuh: pyte + ptyprocess (Linux/macOS) atau pyte + pywinpty (Windows).
 Env:
-    CCMINI_APP   perintah aplikasi sebagai JSON list (bawaan: ~/.local/bin/claude-code-mini[.exe]; tes --setup
+    CCMINI_APP   perintah aplikasi sebagai JSON list (bawaan: ~/.local/bin/codeboy[.exe]; tes --setup
                  dilewati kalau diisi)
     CCMINI_OUT   folder log dan repo tes (bawaan: ./test-out)
 Aplikasi dijalankan dengan HOME (Windows: USERPROFILE) di dalam folder log, jadi riwayat ketikan dan percakapan
@@ -39,7 +39,7 @@ for _s in (sys.stdout, sys.stderr):  # runner Windows: cp1252, tidak bisa mencet
         pass
 OUT = Path(os.environ.get("CCMINI_OUT") or Path.cwd() / "test-out").resolve()
 OUT.mkdir(parents=True, exist_ok=True)
-LAUNCHER = Path.home() / ".local" / "bin" / ("claude-code-mini.exe" if WIN else "claude-code-mini")
+LAUNCHER = Path.home() / ".local" / "bin" / ("codeboy.exe" if WIN else "codeboy")
 APP = json.loads(os.environ["CCMINI_APP"]) if os.environ.get("CCMINI_APP") else [str(LAUNCHER)]
 REPO = OUT / "repo"
 APP_HOME = OUT / "home"  # HOME untuk aplikasi: riwayat ketikan & percakapan tes tidak bercampur dengan yang asli
@@ -125,16 +125,16 @@ def test_setup():
     if os.environ.get("CCMINI_APP"):  # aplikasi dijalankan dengan perintah lain, bukan launcher hasil --setup
         return
     e = dict(os.environ, CCMINI_LANG="id")  # HOME asli (tempat launcher dipasang); teks yang dicek berbahasa Indonesia
-    check("S1 perintah claude-code-mini ada setelah --setup", LAUNCHER.is_file(), str(LAUNCHER))
+    check("S1 perintah codeboy ada setelah --setup", LAUNCHER.is_file(), str(LAUNCHER))
     r = subprocess.run([str(LAUNCHER), "--help"], env=e, capture_output=True, timeout=120)
     out = (r.stdout + r.stderr).decode("utf-8", "replace")
-    check("S2 claude-code-mini --help", r.returncode == 0 and "usage: claude-code-mini" in out, out[-300:])
+    check("S2 codeboy --help", r.returncode == 0 and "usage: codeboy" in out, out[-300:])
     # --setup lewat perintahnya sendiri. Windows: .exe yang sedang jalan harus bisa diganti, pip tidak boleh terkunci
     r = subprocess.run([str(LAUNCHER), "--setup"], env=e, capture_output=True, timeout=900)
     out = (r.stdout + r.stderr).decode("utf-8", "replace")
     (OUT / "setup2.txt").write_text(out, encoding="utf-8")
-    check("S3 claude-code-mini --setup lewat perintahnya sendiri",
-          r.returncode == 0 and "Perintah claude-code-mini dibuat" in out and LAUNCHER.is_file(), out[-600:])
+    check("S3 codeboy --setup lewat perintahnya sendiri",
+          r.returncode == 0 and "Perintah codeboy dibuat" in out and LAUNCHER.is_file(), out[-600:])
     if WIN:
         check("S4 pesan setup Windows (mesin, shell, PATH/key)",
               "Mesin Claude Code" in out and ("Git Bash" in out or "PowerShell" in out), out[-600:])
@@ -588,7 +588,7 @@ def test_paste_and_tools():
     r = subprocess.run(APP + ["--version"], env=env(), stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
     out = (r.stdout + r.stderr).decode("utf-8", "replace")
     check("V6 --version: versi script, Python, SDK, dan Claude Code dalam satu baris",
-          r.returncode == 0 and re.search(r"^claude-code-mini \d+\.\d+\.\d+ \([0-9a-f]{7}\) · Python \d+\.\d+", out, re.M) is not None
+          r.returncode == 0 and re.search(r"^CodeBoy \d+\.\d+\.\d+ \([0-9a-f]{7}\) · Python \d+\.\d+", out, re.M) is not None
           and "claude-agent-sdk" in out and "Claude Code" in out, out[-300:])
     r = subprocess.run(APP + ["--doctor"], env=env(), stdin=subprocess.DEVNULL, capture_output=True, timeout=180)
     out = (r.stdout + r.stderr).decode("utf-8", "replace")
@@ -643,12 +643,12 @@ def test_set_key_terminal():
 
 def test_arrow_keys():
     """Menu panah sungguhan (Windows: ConPTY -> msvcrt \\xe0 + H/P; macOS/Linux: termios): ↓↓↑ lalu Enter memilih
-    pilihan 2 di panel izin; ↓ + Enter memilih jawaban kedua di pertanyaan Claude; banner bertanda ⚛."""
+    pilihan 2 di panel izin; ↓ + Enter memilih jawaban kedua di pertanyaan Claude; banner bertanda >_."""
     t = Term(APP + [str(REPO), "--model", "haiku", "--mode", "default"], env=env(), log=str(OUT / "tui-arrows.raw"))
     try:
         t.wait(r"shift\+tab", timeout=90)
         time.sleep(1.0)
-        check("AR0 banner aplikasi bertanda ⚛", t.has("⚛ claude-code-mini"), t.screen_text()[:300])
+        check("AR0 banner aplikasi bertanda >_", t.has(">_ CodeBoy"), t.screen_text()[:300])
         n = t.count(r"✓ Selesai")
         t.type(f'[[sh:{PY} -c "print(24680)"]]')
         t.key("Enter")
@@ -697,7 +697,7 @@ def test_english():
     try:
         t.wait(r"shift\+tab", timeout=90)
         time.sleep(1.0)
-        check("EN1 bawaan bahasa Inggris: banner dan toolbar", t.has("⚛ claude-code-mini") and t.has("for help")
+        check("EN1 bawaan bahasa Inggris: banner dan toolbar", t.has(">_ CodeBoy") and t.has("for help")
               and not t.has("untuk bantuan"), t.screen_text()[:400])
         t.type(f'[[sh:{PY} -c "print(13579)"]]')
         t.key("Enter")
@@ -803,7 +803,7 @@ def test_scripting():
         return r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")
 
     rc, out, err = piped("baris satu\n[[say:isi-pipe-terbaca]]\n", "-p", "ringkas input ini")
-    check("S1 isi pipe ikut dikirim bersama prompt (git diff | claude-code-mini -p ...)",
+    check("S1 isi pipe ikut dikirim bersama prompt (git diff | codeboy -p ...)",
           rc == 0 and "isi-pipe-terbaca" in out and "Input dari pipe dilampirkan (2 baris)" in out + err, f"rc={rc} {(out + err)[-500:]}")
     rc, out, err = piped("[[say:prompt-dari-pipe]]\n", "-p", "-")
     check("S2 -p -: seluruh prompt dibaca dari pipe", rc == 0 and "prompt-dari-pipe" in out, f"rc={rc} {(out + err)[-500:]}")

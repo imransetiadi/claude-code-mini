@@ -1,4 +1,4 @@
-"""An update that goes wrong halfway: afterwards claude-code-mini has to start, as the old version or as the new one, never not.
+"""An update that goes wrong halfway: afterwards CodeBoy has to start, as the old version or as the new one, never not.
 
 Installs this checkout in a new HOME with the oldest Claude SDK it accepts, and then updates it to a "newer" version (the same
 file with another number) with the newest libraries, while something goes wrong each time: no connection, a download that is cut
@@ -79,7 +79,7 @@ class Index:
 
 
 class Computer:
-    """A HOME of its own with claude-code-mini installed (the data folder may be on another disk)."""
+    """A HOME of its own with CodeBoy installed (the data folder may be on another disk)."""
 
     def __init__(self, name: str, index: Index, site: FakeGitHub, data: "Path | None" = None) -> None:
         self.home, self.index, self.site = OUT / name, index, site
@@ -87,7 +87,10 @@ class Computer:
         (self.home / "project").mkdir(parents=True)
         self.share = data or self.home / ".local" / "share"
         self.data = self.share / "claude-code-mini"
-        self.command = self.home / ".local" / "bin" / ("claude-code-mini.exe" if WIN else "claude-code-mini")
+        self.command = self.bin("codeboy")
+
+    def bin(self, name: str) -> Path:
+        return self.home / ".local" / "bin" / (f"{name}.exe" if WIN else name)
 
     def env(self, **extra: str) -> dict[str, str]:
         e = {k: v for k, v in os.environ.items() if not k.startswith(("CCMINI_", "ANTHROPIC_", "XDG_", "PIP_", "CLAUDE"))}
@@ -114,7 +117,7 @@ class Computer:
     def works(self) -> str:
         """The version that answers a prompt; "" and its output when it doesn't."""
         code, said = self.run(str(self.home / "project"), "-p", "[[say:still here]]")
-        version = re.search(r"claude-code-mini (\S+)", self.run("--version")[1])
+        version = re.search(r"(?:CodeBoy|claude-code-mini) (\d\S*)", self.run("--version")[1])
         self.said = said
         return version[1] if code == 0 and "still here" in said and version else ""
 
@@ -233,6 +236,7 @@ def test_old_release(pc: Computer) -> None:
     except OSError as e:
         print(f"skip U30-U33: version {old} couldn't be downloaded ({e})", flush=True)
         return
+    pc.command = pc.bin("claude-code-mini")  # what the app was called
     pc.install(app)
     pc.site.publish(new, numbered(new).replace(b"class UI(", b"class UI(MissingPart, ", 1))
     code, said = pc.run("--update")
@@ -255,7 +259,9 @@ def test_old_release(pc: Computer) -> None:
     check("U32 from 1.8.2, killed at any moment: the command starts, as 1.8.2 or as the new version", set(versions) <= {old, new} and versions[0] == old, "\n".join(results))
     if versions[-1] == old:
         pc.run("--update")
-    there = pc.works()
+    there, pc.command = pc.works(), pc.bin("codeboy")
+    renamed, pc.command = pc.works(), pc.bin("claude-code-mini")
+    check("U34 from claude-code-mini to CodeBoy: the update brings the new command, and the old one goes on working", renamed == there == new, f"{there}, {renamed}, {pc.said[-400:]}")
     code, said = pc.run("--rollback", PIP_INDEX_URL=NO_SERVER)
     check("U33 from 1.8.2 to the new version and back, without internet", there == new and code == 0 and pc.works() == old, f"{there}, exit {code}, {said[-600:]}")
 

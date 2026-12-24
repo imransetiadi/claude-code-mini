@@ -114,7 +114,7 @@ function emptyState() {
     d.appendChild(now);
   }
   const ideas = mk("div", "ideas");
-  const mine = (st.prompts || []).slice(0, 4).map(p => [p.name, p.description || clipText(p.prompt, 70), p.prompt, icon("file-text")]);  // /prompts save, or "prompts" in .claude-code-mini.json
+  const mine = (st.prompts || []).slice(0, 4).map(p => [p.name, p.description || clipText(p.prompt, 70), p.prompt, icon("file-text")]);  // /prompts save, or "prompts" in .codeboy.json
   const builtin = [icon("folder-simple"), ICON_BUG, icon("check-circle"), icon("git-diff")];  // one icon per built-in idea, in order
   mine.concat(IDEAS().map((it, i) => it.concat(builtin[i]))).forEach(([head, sub, prompt, ic]) => {
     const b = mk("button"); b.type = "button"; b.title = sub;

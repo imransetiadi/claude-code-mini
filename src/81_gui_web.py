@@ -175,8 +175,8 @@ class WebUI(UI):
     async def check_session(self, sid: str) -> str:
         """"" kalau sid percakapan di folder ini dan SDK-nya mendukung ganti nama/hapus; kalau tidak, pesan salahnya."""
         if rename_session is None or delete_session is None:
-            return T("The SDK is too old for this feature. Run: claude-code-mini --update",
-                     "SDK terlalu lama untuk fitur ini. Jalankan: claude-code-mini --update")
+            return T("The SDK is too old for this feature. Run: codeboy --update",
+                     "SDK terlalu lama untuk fitur ini. Jalankan: codeboy --update")
         if await asyncio.to_thread(find_session, self.repo, sid) is None:
             return T("That conversation isn't in this folder.", "Percakapan itu tidak ada di folder ini.")
         return ""
@@ -436,7 +436,7 @@ class WebUI(UI):
             return self.cancelled(T("Plan approval", "Persetujuan rencana")) if ans is None else self.plan_answer(ans, why)
         title, body, suggestions, rules, where = self.permission_view(tool, inp, ctx)
         note = (T(f"saved in {where}", f"disimpan di {where}") if where else "") if rules else \
-            T("until claude-code-mini closes", "sampai claude-code-mini ditutup")
+            T("until CodeBoy closes", "sampai CodeBoy ditutup")
         ans, why = await self.ask_web(
             "permission", f"🔐 {title}", rich_html(body),
             [("yes", T("Yes", "Ya")),
@@ -633,7 +633,7 @@ class WebUI(UI):
             return data
         elif action == "usage":  # dashboard biaya (30 hari, dari catatan lokal)
             return {"ok": True, **(await asyncio.to_thread(usage_stats))}
-        elif action == "actions":  # menu Aksi: script proyek dari .claude-code-mini.json / t3.json
+        elif action == "actions":  # menu Aksi: script proyek dari .codeboy.json / t3.json
             acts, src = await asyncio.to_thread(load_actions, self.repo)
             return {"items": [{"name": str(a["name"])[:80], "command": clip(str(a["command"]), 160), "source": src}
                               for a in acts]}

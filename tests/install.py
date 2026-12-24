@@ -3,7 +3,7 @@
 1. Installer dari checkout ini dijalankan di pseudo-terminal dengan HOME (Windows: USERPROFILE) baru di dalam folder
    log dan API palsu (fakeapi.py, termasuk GET /v1/models untuk cek key). Yang diketik: teks yang bukan key, key yang
    ditolak, lalu key yang benar. Dicek: tidak ada key yang tampil di layar, key tersimpan (file 600 / environment
-   variable user), PATH ditambahkan, dan perintah claude-code-mini yang terpasang jalan (-p) dengan PATH dan key dari
+   variable user), PATH ditambahkan, dan perintah codeboy yang terpasang jalan (-p) dengan PATH dan key dari
    konfigurasi yang disimpan installer.
 2. Installer dijalankan lagi tanpa terminal (= update): tidak bertanya lagi dan tidak menggandakan apa pun, dan mengambil
    versi rilis (dari tiruan GitHub, fakegithub.py) yang checksum-nya diperiksa. Dengan --download, run kedua memakai
@@ -49,15 +49,15 @@ SHELL = "/bin/zsh" if sys.platform == "darwin" else "/bin/bash"
 RC = HOMEDIR / (".zshrc" if sys.platform == "darwin" else ".bashrc")
 MARK = "# >>> claude-code-mini >>>"
 BIN = HOMEDIR / ".local" / "bin"
-LAUNCHER = BIN / ("claude-code-mini.exe" if WIN else "claude-code-mini")
+LAUNCHER = BIN / ("codeboy.exe" if WIN else "codeboy")
 KEY_FILE = HOMEDIR / ".config" / "claude-code-mini" / "api_key"
 if WIN:
     _MENU = HOMEDIR / "AppData" / "Roaming" / "Microsoft" / "Windows" / "Start Menu" / "Programs"
-    APP_ICONS = [_MENU / "Claude Code Mini.lnk", _MENU / "Claude Code Mini (GUI).lnk"]
+    APP_ICONS = [_MENU / "CodeBoy.lnk", _MENU / "CodeBoy (GUI).lnk"]
 elif sys.platform == "darwin":
-    APP_ICONS = [HOMEDIR / "Applications" / "Claude Code Mini.app" / "Contents" / "Info.plist"]
+    APP_ICONS = [HOMEDIR / "Applications" / "CodeBoy.app" / "Contents" / "Info.plist"]
 else:
-    APP_ICONS = [HOMEDIR / ".local" / "share" / "applications" / "claude-code-mini.desktop"]
+    APP_ICONS = [HOMEDIR / ".local" / "share" / "applications" / "codeboy.desktop"]
 
 
 # ---------------------------------------------------------------- environment variable user (Windows)
@@ -119,16 +119,16 @@ def installer_cmd():
 
 
 def run_installed(prompt):
-    """Perintah claude-code-mini yang terpasang, dengan PATH dan API key dari yang disimpan installer."""
+    """Perintah codeboy yang terpasang, dengan PATH dan API key dari yang disimpan installer."""
     e2e.make_repo()
     if WIN:
         env = inst_env(ANTHROPIC_API_KEY=(reg_get("ANTHROPIC_API_KEY") or ("", 0))[0])
         env["PATH"] = os.path.expandvars((reg_get("Path") or ("", 0))[0]) + ";" + env["PATH"]
-        exe = shutil.which("claude-code-mini", path=env["PATH"]) or "claude-code-mini"
+        exe = shutil.which("codeboy", path=env["PATH"]) or "codeboy"
         cmd = [exe, str(e2e.REPO), "--model", "haiku", "-p", prompt]
     else:  # shell baru yang memuat file startup hasil installer (tanpa ANTHROPIC_API_KEY dari luar)
         env = inst_env()
-        cmd = [SHELL, "-c", f'. "{RC}" && claude-code-mini "$0" --model haiku -p "$1"', str(e2e.REPO), prompt]
+        cmd = [SHELL, "-c", f'. "{RC}" && codeboy "$0" --model haiku -p "$1"', str(e2e.REPO), prompt]
     r = subprocess.run(cmd, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=300)
     return r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace")
 
@@ -157,7 +157,7 @@ def test_interactive():
     finally:
         t.kill()
     (OUT / "install1.txt").write_text(out, encoding="utf-8")
-    check("N1 installer: Python ditemukan, --setup, perintah claude-code-mini dibuat (exit 0)",
+    check("N1 installer: Python ditemukan, --setup, perintah codeboy dibuat (exit 0)",
           code == 0 and "Python 3." in out and LAUNCHER.is_file(), f"exit {code}: {out[-1500:]}")
     check("N2 teks yang bukan key ditolak, key yang salah ditolak Anthropic (401)",
           "bukan API key" in out and "ditolak Anthropic (401)" in out and "Key diterima Anthropic" in out, out[-1500:])
@@ -272,7 +272,7 @@ def test_again(download):
     again = subprocess.run([str(LAUNCHER), "--update"], env=env, stdin=subprocess.DEVNULL, capture_output=True,
                            timeout=900)
     out2 = (again.stdout + again.stderr).decode("utf-8", "replace")
-    check("N13 claude-code-mini --update: versi rilis diperiksa dan dipasang (juga saat API GitHub menolak), lalu 'sudah versi terbaru'",
+    check("N13 codeboy --update: versi rilis diperiksa dan dipasang (juga saat API GitHub menolak), lalu 'sudah versi terbaru'",
           upd.returncode == 0 and f"diperbarui ke versi {version}" in out and "Diperiksa: ini file yang dirilis" in out and same and again.returncode == 0
           and "Sudah versi terbaru" in out2, (out + out2)[-1200:])
     back = subprocess.run([str(LAUNCHER), "--rollback"], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=900)
@@ -411,7 +411,7 @@ def stored_key():
 
 
 def test_set_key():
-    """claude-code-mini --set-key: ganti (rotate) key; terminal lama yang masih membawa key lama ikut memakai key baru."""
+    """codeboy --set-key: ganti (rotate) key; terminal lama yang masih membawa key lama ikut memakai key baru."""
     def set_key(new, old_env):
         r = subprocess.run([str(LAUNCHER), "--set-key"], env=inst_env(ANTHROPIC_API_KEY=old_env),
                            input=(new + "\n").encode(), capture_output=True, timeout=120)

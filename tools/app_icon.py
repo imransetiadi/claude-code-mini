@@ -1,24 +1,22 @@
-"""Ikon aplikasi (src/app/icon-256.png dan icon-512.png) dari docs/images/logo.svg.
+"""The app icons in src/app/, from docs/images/logo.svg and logo-small.svg (tools/logo.py).
 
-Ikon ini dipasang --setup sebagai ikon aplikasi: .app di macOS, menu aplikasi di Linux, Start Menu/Desktop di
-Windows. tools/build.py menyisipkannya ke claude-code-mini.py sebagai base64 (APP_ICON_256, APP_ICON_512).
+    python tools/app_icon.py     # needs Chrome or Chromium, and Pillow; then run python tools/build.py
 
-    python tools/app_icon.py     # butuh rsvg-convert dan ImageMagick (magick); lalu jalankan python tools/build.py
-
-Tanpa kedua alat itu, skrip memakai Chrome/Chromium headless + Pillow (hasilnya setara untuk logo sesederhana ini).
-
-Logo digambar 824/1024 di tengah kanvas transparan (grid ikon macOS), jadi di Dock ukurannya sejajar dengan ikon
-aplikasi lain.
+icon-256.png and icon-512.png are drawn at 824/1024 in the middle of a clear canvas (the grid of macOS icons), so that in the Dock
+they are as big as other icons. The small ones for Windows (title bar, taskbar, Start menu) fill their square and, up to 32 px,
+have the drawing with less detail. tools/build.py puts them all into claude-code-mini.py as base64 (APP_ICONS), and icon.ico
+is for the installer of the desktop app.
 """
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SVG = ROOT / "docs" / "images" / "logo.svg"
-OUT = ROOT / "src" / "app"
+IMAGES, OUT = ROOT / "docs" / "images", ROOT / "src" / "app"
+SMALL = (16, 20, 24, 32, 48)
 
 
 def chrome() -> str:
@@ -26,46 +24,45 @@ def chrome() -> str:
               shutil.which("chromium") or "", shutil.which("chromium-browser") or "", "/opt/pw-browsers/chromium"):
         if c and Path(c).is_file():
             return c
-    return ""
+    sys.exit("needs Chrome or Chromium")
 
 
-def with_chrome() -> None:
-    """Cadangan: Chrome headless menggambar SVG di latar transparan, Pillow menyusun kanvas dan mengecilkannya."""
-    try:
-        from PIL import Image
-    except ImportError:
-        sys.exit("butuh rsvg-convert + magick (macOS: brew install librsvg imagemagick), atau Chrome + Pillow")
-    exe = chrome()
-    if not exe:
-        sys.exit("butuh rsvg-convert + magick (macOS: brew install librsvg imagemagick), atau Chrome + Pillow")
-    with tempfile.TemporaryDirectory() as tmp:
-        page, logo = Path(tmp) / "logo.html", Path(tmp) / "logo.png"
-        page.write_text('<html><body style="margin:0;background:transparent">'
-                        f'<img src="{SVG.as_uri()}" width="824" height="824" style="display:block"></body></html>', encoding="utf-8")
-        subprocess.run([exe, "--headless=new", "--disable-gpu", "--no-sandbox", "--hide-scrollbars", "--force-device-scale-factor=1",
-                        "--default-background-color=00000000", "--window-size=824,824", f"--screenshot={logo}", page.as_uri()],
-                       check=True, capture_output=True, timeout=120)
-        full = Image.new("RGBA", (1024, 1024), (0, 0, 0, 0))
-        full.alpha_composite(Image.open(logo).convert("RGBA").crop((0, 0, 824, 824)), (100, 100))
-        for size in (256, 512):
-            dst = OUT / f"icon-{size}.png"
-            full.resize((size, size), Image.LANCZOS).save(dst, optimize=True)
-            print(f"✓ {dst.relative_to(ROOT)} ({dst.stat().st_size} byte)")
+def ico(pictures: dict[int, bytes]) -> bytes:
+    """An .ico file with these PNGs (Windows Vista and newer)."""
+    at, head, body = 6 + 16 * len(pictures), struct.pack("<HHH", 0, 1, len(pictures)), b""
+    for size, png in pictures.items():
+        head += struct.pack("<BBBBHHII", size % 256, size % 256, 0, 0, 1, 32, len(png), at + len(body))
+        body += png
+    return head + body
 
 
 def main() -> None:
+    try:
+        from PIL import Image
+    except ImportError:
+        sys.exit("needs Pillow: pip install pillow")
+
     OUT.mkdir(parents=True, exist_ok=True)
-    if not all(shutil.which(tool) for tool in ("rsvg-convert", "magick")):
-        return with_chrome()
     with tempfile.TemporaryDirectory() as tmp:
-        logo, full = Path(tmp) / "logo.png", Path(tmp) / "full.png"
-        subprocess.run(["rsvg-convert", "-w", "824", "-h", "824", str(SVG), "-o", str(logo)], check=True)
-        subprocess.run(["magick", "-size", "1024x1024", "xc:none", str(logo), "-geometry", "+100+100", "-composite",
-                        str(full)], check=True)
-        for size in (256, 512):
+        def drawn(name: str, size: int) -> Image.Image:
+            page, png = Path(tmp) / "logo.html", Path(tmp) / f"{name}-{size}.png"
+            page.write_text('<html><body style="margin:0;background:transparent">'
+                            f'<img src="{(IMAGES / name).as_uri()}" width="{size}" height="{size}" style="display:block"></body></html>', encoding="utf-8")
+            subprocess.run([chrome(), "--headless=new", "--disable-gpu", "--no-sandbox", "--hide-scrollbars", "--force-device-scale-factor=1",
+                            "--default-background-color=00000000", f"--window-size={size},{max(size, 600)}", f"--screenshot={png}", page.as_uri()],
+                           check=True, capture_output=True, timeout=120)
+            return Image.open(png).convert("RGBA").crop((0, 0, size, size))
+
+        full = Image.new("RGBA", (1024, 1024), (0, 0, 0, 0))
+        full.alpha_composite(drawn("logo.svg", 824), (100, 100))
+        big, small = drawn("logo.svg", 960), drawn("logo-small.svg", 960)
+        pictures = {**{s: (small if s <= 32 else big) for s in SMALL}, 256: full, 512: full}
+        for size, picture in pictures.items():
             dst = OUT / f"icon-{size}.png"
-            subprocess.run(["magick", str(full), "-resize", f"{size}x{size}", "-strip", str(dst)], check=True)
-            print(f"✓ {dst.relative_to(ROOT)} ({dst.stat().st_size} byte)")
+            picture.resize((size, size), Image.LANCZOS).save(dst, optimize=True)
+            print(f"✓ {dst.relative_to(ROOT)} ({dst.stat().st_size} bytes)")
+    (OUT / "icon.ico").write_bytes(ico({s: (OUT / f"icon-{s}.png").read_bytes() for s in (*SMALL, 256)}))
+    print("✓ src/app/icon.ico")
 
 
 if __name__ == "__main__":

@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Imran Setiadi
 """
-claude-code-mini - Claude Code versi mini yang jalan pakai API key (Claude Agent SDK).
+CodeBoy - asisten koding bertenaga Claude yang jalan pakai API key-mu sendiri (Claude Agent SDK).
 https://github.com/imransetiadi/claude-code-mini
 
-Tampilannya dibuat mirip Claude Code: kelihatan Claude lagi baca file apa,
+Semua kerjanya kelihatan: Claude lagi baca file apa,
 ngedit apa (lengkap dengan diff bernomor baris), jalanin command apa, todo list,
 hasil tool, lama kerja, token, biaya, dan pemakaian konteks. Command Bash dan tool
 berisiko lain minta izin dulu, dan "jangan tanya lagi" bisa disimpan permanen
@@ -15,7 +15,7 @@ Instalasi (sekali) - Ubuntu 26.04 / Linux / macOS:
     git clone https://github.com/imransetiadi/claude-code-mini.git
     python3 claude-code-mini/claude-code-mini.py --setup
         # -> pasang library ke ~/.local/share/claude-code-mini/venv
-        #    + bikin perintah `claude-code-mini` di ~/.local/bin
+        #    + bikin perintah `codeboy` di ~/.local/bin
     echo 'export ANTHROPIC_API_KEY="sk-ant-..."' >> ~/.bashrc && source ~/.bashrc   # macOS: ~/.zshrc
     (Ubuntu: kalau muncul error venv/ensurepip, jalankan dulu: sudo apt install -y python3-venv)
     Library juga otomatis ditawarkan untuk dipasang kalau belum ada. Tidak perlu sudo / pip global.
@@ -26,25 +26,25 @@ Instalasi (sekali) - Windows 11, di PowerShell (Windows Terminal):
     git clone https://github.com/imransetiadi/claude-code-mini.git   # atau download ZIP dari GitHub
     py claude-code-mini\\claude-code-mini.py --setup
         # -> library ke %USERPROFILE%\\.local\\share\\claude-code-mini\\venv
-        #    + perintah claude-code-mini.exe di %USERPROFILE%\\.local\\bin
+        #    + perintah codeboy.exe di %USERPROFILE%\\.local\\bin
         #    + menampilkan perintah PowerShell untuk PATH dan API key (key tidak tampil di layar)
     Tanpa Git for Windows, Claude memakai PowerShell untuk menjalankan command.
 
 Pakai:
-    claude-code-mini /path/ke/repo        # atau: python3 claude-code-mini.py /path/ke/repo
-    claude-code-mini /path/ke/repo --model sonnet --budget 5
-    claude-code-mini /path/ke/repo --mode plan   # rencana dulu, eksekusi setelah disetujui
-    claude-code-mini /path/ke/repo -c            # lanjutkan percakapan terakhir
-    claude-code-mini /path/ke/repo -r            # pilih percakapan lama untuk dilanjutkan
-    claude-code-mini /path/ke/repo -p "jelaskan repo ini"   # sekali jalan, lalu keluar
-    claude-code-mini /path/ke/repo -p "/goal semua test di tests/ lulus"   # kerja terus sampai
+    codeboy /path/ke/repo        # atau: python3 claude-code-mini.py /path/ke/repo
+    codeboy /path/ke/repo --model sonnet --budget 5
+    codeboy /path/ke/repo --mode plan   # rencana dulu, eksekusi setelah disetujui
+    codeboy /path/ke/repo -c            # lanjutkan percakapan terakhir
+    codeboy /path/ke/repo -r            # pilih percakapan lama untuk dilanjutkan
+    codeboy /path/ke/repo -p "jelaskan repo ini"   # sekali jalan, lalu keluar
+    codeboy /path/ke/repo -p "/goal semua test di tests/ lulus"   # kerja terus sampai
                                                  # kondisi terpenuhi (exit code 3 kalau belum)
-    claude-code-mini /path/ke/repo --yolo        # semua tool tanpa tanya (hati-hati!)
-    claude-code-mini /path/ke/repo --gui         # tampilan GUI di browser (server lokal 127.0.0.1 + token)
-    claude-code-mini /path/ke/repo --gui --no-browser   # di server: buka URL-nya lewat ssh -L 8765:127.0.0.1:8765
-    claude-code-mini --setup                     # update library (claude-agent-sdk dkk.)
+    codeboy /path/ke/repo --yolo        # semua tool tanpa tanya (hati-hati!)
+    codeboy /path/ke/repo --gui         # tampilan GUI di browser (server lokal 127.0.0.1 + token)
+    codeboy /path/ke/repo --gui --no-browser   # di server: buka URL-nya lewat ssh -L 8765:127.0.0.1:8765
+    codeboy --setup                     # update library (claude-agent-sdk dkk.)
     git pull && python3 claude-code-mini.py --setup   # di folder clone: update script-nya juga
-    claude-code-mini --rollback                  # kembali ke versi sebelum update terakhir
+    codeboy --rollback                  # kembali ke versi sebelum update terakhir
 
 Di dalam sesi (ketik ? atau /help):
     !ls -la          jalankan command shell langsung, output-nya masuk konteks Claude
@@ -138,18 +138,19 @@ WINDOWS = os.name == "nt"
 # virtualenv khusus di ~/.local/share/claude-code-mini/venv lalu menjalankan ulang dirinya di sana (01_venvs.py).
 # (Windows juga di %USERPROFILE%\.local\share, bukan %LOCALAPPDATA%: Python dari Microsoft Store
 #  mengalihkan tulisan ke AppData ke folder pribadinya, sehingga venv-nya tidak ditemukan dari luar.)
-DATA_DIR = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "claude-code-mini"
+DATA_DIR = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "claude-code-mini"  # the app's first name; the folders keep it
 UPLOAD_DIR = DATA_DIR / "uploads"  # lampiran dari GUI (drag & drop / paste), dibersihkan setelah 14 hari
 BIN_DIR = Path.home() / ".local" / "bin"
 # Windows: launcher .exe (dibuat pip), bukan .cmd: Ctrl+C di file .cmd memunculkan "Terminate batch job (Y/N)?".
-LAUNCHER = BIN_DIR / ("claude-code-mini.exe" if WINDOWS else "claude-code-mini")
+LAUNCHER = BIN_DIR / ("codeboy.exe" if WINDOWS else "codeboy")
+OLD_LAUNCHER = BIN_DIR / ("claude-code-mini.exe" if WINDOWS else "claude-code-mini")  # up to 1.9.0; goes on working where it is
 PY_CMD = "py" if WINDOWS else "python3"  # cara memanggil Python di petunjuk yang dicetak
 # Below 0.3: a new series of the SDK may change what this app builds on; it is allowed in once it has been tested.
 REQUIREMENTS = ["claude-agent-sdk>=0.2.178,<0.3", "rich>=13,<16", "prompt_toolkit>=3.0.40,<4"]
 # Opsional (macOS): hanya dari wheel siap pakai. Untuk Python yang sangat baru (mis. 3.15 dari Homebrew) wheel-nya
 # belum ada, dan membangunnya butuh compiler C (Xcode Command Line Tools); gagal = dilewati, readline bawaan dipakai.
 OPTIONAL_REQUIREMENTS = ["gnureadline"] if sys.platform == "darwin" else []
-# Dipakai untuk cek apakah venv claude-code-mini sudah lengkap & cukup baru.
+# Dipakai untuk cek apakah venv CodeBoy sudah lengkap & cukup baru.
 DEPS_CHECK = ("import rich.console, prompt_toolkit; "
               "from claude_agent_sdk import PermissionUpdate, list_sessions, TaskStartedMessage")
 
@@ -288,15 +289,15 @@ def key_hint() -> str:
     """Perintah untuk menyimpan (atau mengganti) API key tanpa menampilkannya di layar: --set-key."""
     on_path = any(same_dir(p, BIN_DIR) for p in os.environ.get("PATH", "").split(os.pathsep))
     if LAUNCHER.exists():
-        return f"{'claude-code-mini' if on_path else quote_arg(str(LAUNCHER))} --set-key"
+        return f"{'codeboy' if on_path else quote_arg(str(LAUNCHER))} --set-key"
     return f"{PY_CMD} {quote_arg(os.path.abspath(sys.argv[0] or __file__))} --set-key"
 
 
 # ---------- API key tersimpan: --set-key (ganti / rotate key) ----------
 # macOS/Linux: ~/.config/claude-code-mini/api_key (600), dimuat blok installer di ~/.zshrc / ~/.bashrc dan juga dibaca
-# claude-code-mini sendiri kalau ANTHROPIC_API_KEY kosong. Windows: environment variable user ANTHROPIC_API_KEY.
+# CodeBoy sendiri kalau ANTHROPIC_API_KEY kosong. Windows: environment variable user ANTHROPIC_API_KEY.
 # rotated_keys berisi SHA-256 key lama yang sudah diganti (bukan key-nya): terminal yang dibuka sebelum key diganti
-# masih membawa key lama di environment-nya, dan claude-code-mini lalu memakai key baru yang tersimpan.
+# masih membawa key lama di environment-nya, dan CodeBoy lalu memakai key baru yang tersimpan.
 CONFIG_DIR = Path.home() / ".config" / "claude-code-mini"
 KEY_FILE = CONFIG_DIR / "api_key"
 ROTATED_FILE = CONFIG_DIR / "rotated_keys"
@@ -326,7 +327,7 @@ def read_settings(path: Path) -> tuple[dict[str, Any], str]:
             break
         except FileNotFoundError:
             return {}, ""
-        except OSError:  # Windows: another claude-code-mini is replacing the file right now
+        except OSError:  # Windows: another CodeBoy is replacing the file right now
             if attempt == 2:
                 return {}, "unreadable"
             time.sleep(0.02)
@@ -559,7 +560,7 @@ def check_api_key(key: str) -> int:
 
     base = (os.environ.get("ANTHROPIC_BASE_URL") or "https://api.anthropic.com").rstrip("/")
     req = urllib.request.Request(f"{base}/v1/models", headers={
-        "x-api-key": key, "anthropic-version": "2023-06-01", "User-Agent": "claude-code-mini"})
+        "x-api-key": key, "anthropic-version": "2023-06-01", "User-Agent": "codeboy"})
     try:
         with http_open(req, 20) as r:
             return r.status
@@ -686,10 +687,10 @@ def set_key() -> None:
         sys.exit(1)
     _say("✓", T(f"New API key saved: {mask_key(key)} ({place})",
                 f"API key baru disimpan: {mask_key(key)} ({place})"), "green")
-    print(T("  claude-code-mini uses the new key right away, also in terminals that are already open.\n"
-            "  A claude-code-mini (or GUI) that is already running keeps the old key until you close and reopen it.",
-            "  claude-code-mini langsung memakai key baru, juga di terminal yang sudah terbuka.\n"
-            "  claude-code-mini (atau GUI) yang sedang jalan masih memakai key lama sampai ditutup dan dibuka lagi."))
+    print(T("  CodeBoy uses the new key right away, also in terminals that are already open.\n"
+            "  A CodeBoy (or GUI) that is already running keeps the old key until you close and reopen it.",
+            "  CodeBoy langsung memakai key baru, juga di terminal yang sudah terbuka.\n"
+            "  CodeBoy (atau GUI) yang sedang jalan masih memakai key lama sampai ditutup dan dibuka lagi."))
     if old or env:
         print(T(f"  Tried it and it works? Delete the old key ({mask_key(old or env)}) at {CONSOLE_KEYS_URL}",
                 f"  Sudah dicoba dan jalan? Hapus key lama ({mask_key(old or env)}) di {CONSOLE_KEYS_URL}"))
@@ -767,7 +768,7 @@ def _say(mark: str, text: str, color: str = "") -> None:
 
 
 def launcher_script() -> str:
-    """The small program in claude-code-mini.exe."""
+    """The small program in codeboy.exe."""
     return ("import os, runpy, sys\n"
             f"SCRIPT = {str(DATA_DIR / APP_FILE)!r}\n\n\n"
             "def main():\n"
@@ -780,16 +781,16 @@ def launcher_script() -> str:
 
 
 def launcher_ready(venv: Path) -> bool:
-    """claude-code-mini.exe was made in this virtualenv before, and is what this version would make."""
+    """codeboy.exe was made in this virtualenv before, and is what this version would make."""
     try:
-        return (venv / "Scripts" / "claude-code-mini.exe").is_file() and (
+        return (venv / "Scripts" / "codeboy.exe").is_file() and (
             (site_packages(venv) / "ccmini_launch.py").read_text(encoding="utf-8") == launcher_script())
     except (OSError, ValueError):
         return False
 
 
 def build_windows_launcher(venv: Path) -> Path:
-    """Windows: buat claude-code-mini.exe lewat pip (launcher .exe standar, seperti pip.exe) dari paket kecil berisi
+    """Windows: buat codeboy.exe lewat pip (launcher .exe standar, seperti pip.exe) dari paket kecil berisi
     satu entry point. Hasilnya di Scripts virtualenv itu; make_command() menyalinnya ke ~/.local/bin."""
     import hashlib
     import tempfile
@@ -800,10 +801,10 @@ def build_windows_launcher(venv: Path) -> Path:
     files = {
         f"{name}.py": launcher_script(),
         f"{info}/METADATA": f"Metadata-Version: 2.1\nName: ccmini-launch\nVersion: {ver}\n"
-                            "Summary: " + T("claude-code-mini command (created by --setup)",
-                                            "perintah claude-code-mini (dibuat oleh --setup)") + "\n",
-        f"{info}/WHEEL": "Wheel-Version: 1.0\nGenerator: claude-code-mini\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
-        f"{info}/entry_points.txt": "[console_scripts]\nclaude-code-mini = ccmini_launch:main\n",
+                            "Summary: " + T("codeboy command (created by --setup)",
+                                            "perintah codeboy (dibuat oleh --setup)") + "\n",
+        f"{info}/WHEEL": "Wheel-Version: 1.0\nGenerator: codeboy\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+        f"{info}/entry_points.txt": "[console_scripts]\ncodeboy = ccmini_launch:main\n",
     }
     record = []
     for path, text in files.items():
@@ -818,7 +819,7 @@ def build_windows_launcher(venv: Path) -> Path:
                 z.writestr(path, text)
         r = subprocess.run([str(venv_python(venv)), "-m", "pip", "install", "-q", "--disable-pip-version-check",
                             "--force-reinstall", "--no-deps", "--no-index", str(whl)], capture_output=True, text=True)
-    exe = venv / "Scripts" / "claude-code-mini.exe"
+    exe = venv / "Scripts" / "codeboy.exe"
     if r.returncode != 0 or not exe.is_file():
         raise OSError((r.stdout + r.stderr).strip()[-500:] or T(f"{exe} was not created", f"{exe} tidak terbentuk"))
     return exe
@@ -836,7 +837,7 @@ def launcher_parts(exe: Path) -> tuple[bytes, dict[str, bytes]]:
 
 
 def install_windows_launcher(new: Path, dst: Path) -> None:
-    """Put the claude-code-mini.exe that pip made in ~/.local/bin, unless the one there already does the same. Up to 1.6.0
+    """Put the codeboy.exe that pip made in ~/.local/bin, unless the one there already does the same. Up to 1.6.0
     the app keeps that file open while it runs, so replacing it fails as long as a window is open; and it rarely changes."""
     import zipfile
 
@@ -847,7 +848,7 @@ def install_windows_launcher(new: Path, dst: Path) -> None:
 
 
 def replace_file(src: Path, dst: Path) -> None:
-    """Salin src ke dst. Windows tidak bisa menimpa .exe yang sedang jalan (mis. saat `claude-code-mini --setup`),
+    """Salin src ke dst. Windows tidak bisa menimpa .exe yang sedang jalan (mis. saat `codeboy --setup`),
     tapi bisa mengganti namanya: file lama disingkirkan dulu dan dihapus pada setup berikutnya. The copy is complete before
     the old one goes, and the old one comes back when the new one can't take its place."""
     for old in dst.parent.glob(dst.name + ".old*"):
@@ -919,7 +920,7 @@ def windows_engine_notes() -> None:
 
 # Versi rilis (GitHub Releases, tag vX.Y.Z, CHANGELOG.md). Dinaikkan saat rilis; workflow release memastikan tag dan
 # angka ini sama. --update dan pemberitahuan versi baru hanya melihat rilis (02_update.py).
-VERSION = "1.9.0"
+VERSION = "2.0.0"
 GITHUB_REPO = "imransetiadi/claude-code-mini"
 UPDATE_FILE = DATA_DIR / "update-check.json"
 
@@ -982,7 +983,7 @@ def write_doctor_bundle(report: str) -> Path | None:
     laporan bug. Ditulis di folder sekarang."""
     import zipfile
 
-    out = Path.cwd() / f"claude-code-mini-doctor-{time.strftime('%Y%m%d-%H%M%S')}.zip"
+    out = Path.cwd() / f"codeboy-doctor-{time.strftime('%Y%m%d-%H%M%S')}.zip"
     try:
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr("doctor.txt", redact(_ANSI_RE.sub("", report)))
@@ -1035,7 +1036,7 @@ def install_facts() -> dict[str, str]:
 
 def show_version() -> None:
     f = install_facts()
-    print(f"claude-code-mini {VERSION} ({f['script'] or '?'}) · Python {sys.version.split()[0]}"
+    print(f"CodeBoy {VERSION} ({f['script'] or '?'}) · Python {sys.version.split()[0]}"
           + (f" · claude-agent-sdk {f['sdk']}" if f["sdk"] else "")
           + (f" · Claude Code {f['engine']}" if f["engine"] else ""))
     sys.exit(0)
@@ -1077,7 +1078,7 @@ def doctor() -> None:
         if hint:
             print(f"             → {hint}")
 
-    print("⚛ claude-code-mini --doctor")
+    print(">_ codeboy --doctor")
     f = install_facts()
     latest: dict[str, str] = {}
     offline = os.environ.get("CCMINI_NO_UPDATE_CHECK") or os.environ.get("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")
@@ -1087,10 +1088,10 @@ def doctor() -> None:
     here = f"{VERSION} ({f['script'] or '?'}, {tilde(Path(__file__).resolve())})"
     if latest and version_key(latest["version"]) > version_key(VERSION):
         row("!", T("Version", "Versi"), T(f"{here} · version {latest['version']} is out", f"{here} · versi {latest['version']} sudah terbit"),
-            "claude-code-mini --update")
+            "codeboy --update")
     elif latest and latest["version"] == VERSION and app_sha256(Path(__file__).read_bytes()) != latest["sha256"]:
         row("!", T("Version", "Versi"), T(f"{here} · not the same file as release {VERSION}", f"{here} · filenya tidak sama dengan rilis {VERSION}"),
-            T("claude-code-mini --update installs the released one", "claude-code-mini --update memasang versi rilisnya"))
+            T("codeboy --update installs the released one", "codeboy --update memasang versi rilisnya"))
     else:
         row("✓", T("Version", "Versi"), here + (
             T(" · the newest release", " · rilis terbaru") if latest and latest["version"] == VERSION else
@@ -1106,12 +1107,12 @@ def doctor() -> None:
             f"{PY_CMD} {quote_arg(os.path.abspath(__file__))} --setup")
     old = kept_state(installed_state()[1])[1]
     if old:
-        row("✓", T("Previous", "Sebelumnya"), T(f"{describe_version(old)} is kept (claude-code-mini --rollback goes back to it)",
-                                                f"{describe_version(old)} masih disimpan (kembali ke sana: claude-code-mini --rollback)"))
+        row("✓", T("Previous", "Sebelumnya"), T(f"{describe_version(old)} is kept (codeboy --rollback goes back to it)",
+                                                f"{describe_version(old)} masih disimpan (kembali ke sana: codeboy --rollback)"))
     lacking, names = missing_libs(), "KaTeX " + KATEX.rsplit("-", 1)[1] + " · Mermaid " + MERMAID.rsplit("-", 1)[1]
     row("!" if lacking else "✓", T("Formulas", "Rumus"), names + (
         T(" · not on this computer yet; the GUI downloads them when an answer needs them", " · belum ada di komputer ini; GUI mengunduhnya saat dibutuhkan") if lacking else
-        T(" · work without internet", " · tampil tanpa internet")), T("or now: claude-code-mini --setup", "atau sekarang: claude-code-mini --setup") if lacking else "")
+        T(" · work without internet", " · tampil tanpa internet")), T("or now: codeboy --setup", "atau sekarang: codeboy --setup") if lacking else "")
     if f["engine"]:
         row("✓", T("Engine", "Mesin"), T(f"Claude Code {f['engine']} (bundled with claude-agent-sdk)",
                                          f"Claude Code {f['engine']} (bawaan claude-agent-sdk)"))
@@ -1130,8 +1131,8 @@ def doctor() -> None:
                                              f"{tilde(LAUNCHER)} ada, tapi {tilde(BIN_DIR)} belum ada di PATH"),
             path_hint())
     else:
-        row("✗", T("Command", "Perintah"), T("the claude-code-mini command hasn't been created",
-                                             "perintah claude-code-mini belum dibuat"),
+        row("✗", T("Command", "Perintah"), T("the codeboy command hasn't been created",
+                                             "perintah codeboy belum dibuat"),
             f"{PY_CMD} {quote_arg(os.path.abspath(__file__))} --setup")
     apps = desktop_app_paths()
     if apps:
@@ -1186,8 +1187,8 @@ def doctor() -> None:
     else:
         size = sum(p.stat().st_size for p in logs if p.is_file())
         row("✓", "Log", f"{tilde(LOG_FILE)}" + (f" · {size // 1024} KB" if logs else T(" · none yet", " · belum ada"))
-            + ("" if bundle else T(" · attach to bug reports: claude-code-mini --doctor --bundle",
-                                   " · lampirkan ke laporan bug: claude-code-mini --doctor --bundle")))
+            + ("" if bundle else T(" · attach to bug reports: codeboy --doctor --bundle",
+                                   " · lampirkan ke laporan bug: codeboy --doctor --bundle")))
     print()
     if bad:
         _say("✗", T(f"{bad} problem{'s' if bad != 1 else ''} to fix"

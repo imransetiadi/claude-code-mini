@@ -71,7 +71,7 @@ def api_key() -> str:
         f = Path.home() / ".config" / "claude-code-mini" / "api_key"
         key = f.read_text(encoding="utf-8").strip() if f.exists() else ""
     if not key:
-        sys.exit("Butuh ANTHROPIC_API_KEY (atau key tersimpan dari claude-code-mini --set-key).")
+        sys.exit("Butuh ANTHROPIC_API_KEY (atau key tersimpan dari codeboy --set-key).")
     return key
 
 
@@ -174,15 +174,15 @@ def main() -> None:
         t.wait(r"Choose \[1/2/3", timeout=240)
         time.sleep(1)
         lines = screen_lines(t)
-        export(lines, "claude-code-mini · permission", dest / "terminal-permission.svg", real)
+        export(lines, "CodeBoy · permission", dest / "terminal-permission.svg", real)
         t.type("2")
         t.key("Enter")
         t.wait(r"✓ Done", timeout=400)
         time.sleep(2)
         lines = screen_lines(t)
-        export(lines, "claude-code-mini", dest / "terminal-session.svg", real)
+        export(lines, "CodeBoy", dest / "terminal-session.svg", real)
         start = find(lines, r"Choose \[1/2/3")
-        export(lines[max(start, 0):], "claude-code-mini · result", dest / "terminal-result.svg", real)
+        export(lines[max(start, 0):], "CodeBoy · result", dest / "terminal-result.svg", real)
         done, acts = t.count(r"✓ Done"), t.count(r"● (Read|Bash|Update)")
         t.type(PROMPT2)
         t.key("Enter")
@@ -192,7 +192,7 @@ def main() -> None:
         t.wait_screen(r"⏳ read by Claude after this step", timeout=20)  # sebelum Claude membacanya
         lines = screen_lines(t)
         start = max(i for i in range(len(lines)) if PROMPT2[:30] in lines[i].plain)
-        export(lines[max(start - 1, 0):], "claude-code-mini · typing while Claude works", dest / "terminal-typing.svg", real)
+        export(lines[max(start - 1, 0):], "CodeBoy · typing while Claude works", dest / "terminal-typing.svg", real)
         t.wait(r"✓ Done", after=done, timeout=400)
         t.proc.write("\x04")
         t.wait_exit(30)

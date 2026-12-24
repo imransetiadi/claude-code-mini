@@ -5,7 +5,7 @@ TRUE_WORDS = ("1", "true", "yes", "ya", "on")
 
 def user_settings_enabled(args: Any) -> bool:
     """--user-settings atau CCMINI_USER_SETTINGS=1: muat juga ~/.claude (skill, agent, perintah, hook, MCP, CLAUDE.md
-    milik user). Bawaan mati: claude-code-mini hanya memakai setelan proyek, supaya hook / plugin dari instalasi
+    milik user). Bawaan mati: CodeBoy hanya memakai setelan proyek, supaya hook / plugin dari instalasi
     Claude Code biasa tidak ikut jalan (dan tidak ikut memakan biaya API) tanpa disengaja."""
     return bool(getattr(args, "user_settings", False)) or \
         os.environ.get("CCMINI_USER_SETTINGS", "").strip().lower() in TRUE_WORDS
@@ -70,7 +70,7 @@ STATUSLINE_TIMEOUT = 3.0
 
 
 def statusline_setting(args: Any) -> tuple[str, str] | None:
-    """(command, sumber). Sengaja hanya dari setelan milik user sendiri: /statusline (prefs claude-code-mini) atau,
+    """(command, sumber). Sengaja hanya dari setelan milik user sendiri: /statusline (prefs.json) atau,
     dengan --user-settings, statusLine di ~/.claude/settings.json. Setelan di repo (.claude/settings*.json) TIDAK
     dipakai: repo hasil clone orang lain tidak boleh bisa menjalankan command di komputermu."""
     pref = load_prefs().get("statusline")
@@ -139,7 +139,7 @@ def statusline_payload(ui: Any) -> dict[str, Any]:
         "context_window": {"used_percentage": ui.ctx_pct},
         "permission_mode": a.mode,
         "effort": a.effort or "",
-        "app": "claude-code-mini",
+        "app": "codeboy",
     }
 
 

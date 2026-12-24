@@ -182,8 +182,8 @@ function qrSvg(rows) {
 async function openShare() {
   const r = await post("share", {}), body = sheet(t("Open on your phone", "Buka di ponsel"));
   if (!r.urls || !r.urls.length) {
-    body.appendChild(mk("p", "empty-u", t("Right now this window can only be opened on this computer. To use it from your phone, start claude-code-mini with --gui --host tailscale (or --host with this computer's LAN address); a QR code then appears here.",
-      "Saat ini jendela ini hanya bisa dibuka di komputer ini. Untuk memakainya dari ponsel, jalankan claude-code-mini dengan --gui --host tailscale (atau --host dengan alamat LAN komputer ini); kode QR-nya lalu muncul di sini.")));
+    body.appendChild(mk("p", "empty-u", t("Right now this window can only be opened on this computer. To use it from your phone, start CodeBoy with --gui --host tailscale (or --host with this computer's LAN address); a QR code then appears here.",
+      "Saat ini jendela ini hanya bisa dibuka di komputer ini. Untuk memakainya dari ponsel, jalankan CodeBoy dengan --gui --host tailscale (atau --host dengan alamat LAN komputer ini); kode QR-nya lalu muncul di sini.")));
     return;
   }
   if (r.qr && r.qr.length) body.appendChild(qrSvg(r.qr));

@@ -80,7 +80,7 @@ async function readBackup(file) {
 function showBackup(r) {  // what is in the file, and where it goes
   const body = sheet(backupTitle());
   const when = r.created ? new Date(r.created * 1000).toLocaleString(LANG === "id" ? "id-ID" : "en-GB", { dateStyle: "medium", timeStyle: "short" }) : "?";
-  body.appendChild(mk("p", "empty-u", t("Backup from ", "Backup dari ") + when + " (claude-code-mini " + r.app + ", " + r.system + ")"));
+  body.appendChild(mk("p", "empty-u", t("Backup from ", "Backup dari ") + when + " (CodeBoy " + r.app + ", " + r.system + ")"));
   const rows = r.projects.map(p => {
     const box = mk("div", "bk-proj"), to = mk("input");
     const row = backupCheck(p.path, true, p.count + t(p.count === 1 ? " conversation" : " conversations", " percakapan"));

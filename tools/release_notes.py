@@ -30,12 +30,23 @@ def notes(tag: str) -> str:
     version = tag[1:] if tag.startswith("v") else tag
     if script_version() != version:
         sys.exit(f"tag {tag} tidak sama dengan VERSION = \"{script_version()}\" di claude-code-mini.py")
+    files = f"https://github.com/{REPO}/releases/download/{tag}"
     raw = f"https://raw.githubusercontent.com/{REPO}/{tag}"
     return f"""{changelog_section(version)}
 
 ## Install
 
-macOS / Linux (Terminal):
+The app with its own window: open the file for your computer.
+
+| | |
+|---|---|
+| Windows 10/11 | [codeboy-windows.exe]({files}/codeboy-windows.exe) |
+| Mac with Apple silicon | [codeboy-mac-arm64.dmg]({files}/codeboy-mac-arm64.dmg) |
+| Mac with Intel | [codeboy-mac-x64.dmg]({files}/codeboy-mac-x64.dmg) |
+| Ubuntu, Debian | [codeboy-ubuntu.deb]({files}/codeboy-ubuntu.deb) |
+| other Linux | [codeboy-linux.AppImage]({files}/codeboy-linux.AppImage) |
+
+Or for the terminal and the browser, on macOS / Linux (Terminal):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/{REPO}/main/install.sh | bash
@@ -47,7 +58,7 @@ Windows 11 (PowerShell):
 irm https://raw.githubusercontent.com/{REPO}/main/install.ps1 | iex
 ```
 
-Already installed? `claude-code-mini --update`. Step by step, screenshots and every option:
+Already installed? `codeboy --update` (from 1.9.0 or older: `claude-code-mini --update`). Step by step, screenshots and every option:
 [README](https://github.com/{REPO}#readme).
 
 <details><summary>Install exactly this version ({tag})</summary>

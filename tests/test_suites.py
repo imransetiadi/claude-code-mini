@@ -1,4 +1,4 @@
-"""Jalankan tes claude-code-mini lewat pytest (opsional; script tesnya sendiri tetap bisa dijalankan langsung).
+"""Jalankan tes CodeBoy lewat pytest (opsional; script tesnya sendiri tetap bisa dijalankan langsung).
 
     pytest tests/                         # unit test + alur offline (butuh claude-agent-sdk, rich, prompt_toolkit di Python ini)
     CCMINI_PYTEST_ALL=1 pytest tests/     # + tes GUI dan end-to-end (butuh pyte + ptyprocess/pywinpty, lihat e2e.py)

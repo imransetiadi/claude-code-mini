@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# claude-code-mini: one-shot installer for macOS and Linux (Ubuntu/Debian).
+# CodeBoy: one-shot installer for macOS and Linux (Ubuntu/Debian).
 #
 #     curl -fsSL https://raw.githubusercontent.com/imransetiadi/claude-code-mini/main/install.sh | bash
 #
@@ -7,7 +7,7 @@
 #   1. Looks for a Python 3.10+ that can create a virtualenv. If there is none, installs one after asking:
 #      via Homebrew (macOS), apt-get (Ubuntu/Debian, needs sudo), or uv (no sudo, into ~/.local).
 #   2. Downloads the claude-code-mini.py of the newest release to ~/.local/share/claude-code-mini/, checks that it is the
-#      published file (SHA-256) and runs --setup: virtualenv, libraries, and the command ~/.local/bin/claude-code-mini.
+#      published file (SHA-256) and runs --setup: virtualenv, libraries, and the command ~/.local/bin/codeboy.
 #   3. Adds a small block to your shell startup file (~/.zshrc, ~/.bashrc or ~/.bash_profile) that puts
 #      ~/.local/bin on PATH and loads the API key.
 #   4. Asks for your API key (hidden while typing), checks it with Anthropic (GET /v1/models, free), then
@@ -15,7 +15,7 @@
 # Running this installer again = update to the latest version; an API key that is already saved is not asked again.
 #
 # Optional variables:
-#   CCMINI_LANG=id    Indonesian messages (default: English); also remembered for claude-code-mini itself
+#   CCMINI_LANG=id    Indonesian messages (default: English); also remembered for CodeBoy itself
 #                     in ~/.config/claude-code-mini/config.json
 #   CCMINI_NEW_KEY=1  ask for a new API key even if one is already saved
 #   CCMINI_PYTHON     the Python to use (full path), instead of searching for one
@@ -220,7 +220,7 @@ ensure_python() {
         'Butuh Python 3.10+ dengan venv. Ubuntu/Debian: sudo apt install -y python3 python3-venv, lalu jalankan installer ini lagi.')"
 }
 
-# ---------------------------------------------------------------- claude-code-mini
+# ---------------------------------------------------------------- CodeBoy
 # The newest release (or the one in CCMINI_REF=v1.7.0): REL_URL = where its files are, REL_SHA = SHA-256 of its
 # claude-code-mini.py. From GitHub's API, or from the release's SHA256SUMS when the API can't be asked (it answers 60
 # questions an hour per address). The checksum finds a damaged or cut off download; it isn't a signature.
@@ -288,7 +288,7 @@ fetch_script() {
 }
 
 run_setup() {
-    step "$(t 'Running claude-code-mini --setup …' 'Menjalankan claude-code-mini --setup …')"
+    step "$(t 'Running codeboy --setup …' 'Menjalankan codeboy --setup …')"
     # --setup of the new file puts it in place itself, once its libraries are there and it runs: until then the installed
     # version stays as it is
     local new="$DATA_DIR/.claude-code-mini.py.new" code=0
@@ -471,8 +471,8 @@ setup_key() {
     KEY_STATE=missing
     if [ -z "${CCMINI_NEW_KEY:-}" ]; then
         if [ -s "$KEY_FILE" ]; then
-            ok "$(t "API key already saved ($(tilde "$KEY_FILE")); replace it with: claude-code-mini --set-key" \
-                "API key sudah tersimpan ($(tilde "$KEY_FILE")); ganti dengan: claude-code-mini --set-key")"
+            ok "$(t "API key already saved ($(tilde "$KEY_FILE")); replace it with: codeboy --set-key" \
+                "API key sudah tersimpan ($(tilde "$KEY_FILE")); ganti dengan: codeboy --set-key")"
             KEY_STATE=saved
             return 0
         fi
@@ -505,10 +505,11 @@ setup_key() {
 }
 
 finish() {
-    local src_cmd=""
+    local src_cmd="" cmd=codeboy
+    [ -e "$HOME/.local/bin/codeboy" ] || cmd=claude-code-mini # CCMINI_REF: a version from before the new name (up to 1.9.0)
     [ -n "$RC" ] && src_cmd="source $(tilde "$RC")"
     # shellcheck disable=SC2059 # format string dipilih lewat t
-    printf "$(t '\n%s✓ claude-code-mini is ready.%s\n' '\n%s✓ claude-code-mini siap dipakai.%s\n')" "$C_OK$C_B" "$C_0"
+    printf "$(t '\n%s✓ CodeBoy is ready.%s\n' '\n%s✓ CodeBoy siap dipakai.%s\n')" "$C_OK$C_B" "$C_0"
     if [ -n "$src_cmd" ]; then
         # shellcheck disable=SC2059
         printf "$(t '  Open a new terminal (or run  %s ), go to your project folder, then type:\n' \
@@ -518,15 +519,15 @@ finish() {
             '  Buka terminal baru, masuk ke folder proyekmu, lalu ketik:')"
     fi
     # shellcheck disable=SC2059
-    printf "$(t '    %sclaude-code-mini%s          (in the terminal)\n' '    %sclaude-code-mini%s          (di terminal)\n')" "$C_B" "$C_0"
+    printf "$(t '    %s%s%s          (in the terminal)\n' '    %s%s%s          (di terminal)\n')" "$C_B" "$cmd" "$C_0"
     # shellcheck disable=SC2059
-    printf "$(t '    %sclaude-code-mini --gui%s    (in the browser)\n' '    %sclaude-code-mini --gui%s    (di browser)\n')" "$C_B" "$C_0"
+    printf "$(t '    %s%s --gui%s    (in the browser)\n' '    %s%s --gui%s    (di browser)\n')" "$C_B" "$cmd" "$C_0"
     if [ "$(uname -s)" = "Darwin" ]; then
-        printf '%s\n' "$(t '  Or click the "Claude Code Mini" app (Launchpad / Spotlight / ~/Applications).' \
-            '  Atau klik aplikasi "Claude Code Mini" (Launchpad / Spotlight / ~/Applications).')"
-    elif [ -f "${XDG_DATA_HOME:-$HOME/.local/share}/applications/claude-code-mini.desktop" ]; then
-        printf '%s\n' "$(t '  Or open "Claude Code Mini" from the app menu.' \
-            '  Atau buka "Claude Code Mini" dari menu aplikasi.')"
+        printf '%s\n' "$(t '  Or click the "CodeBoy" app (Launchpad / Spotlight / ~/Applications).' \
+            '  Atau klik aplikasi "CodeBoy" (Launchpad / Spotlight / ~/Applications).')"
+    elif [ -f "${XDG_DATA_HOME:-$HOME/.local/share}/applications/codeboy.desktop" ]; then
+        printf '%s\n' "$(t '  Or open "CodeBoy" from the app menu.' \
+            '  Atau buka "CodeBoy" dari menu aplikasi.')"
     fi
     if [ "$KEY_STATE" = missing ]; then
         printf '%s\n' "$(t '  No API key yet: run this installer again to enter it.' \
@@ -541,26 +542,26 @@ finish() {
                 '  Opsional: git belum ada. Pasang dengan  sudo apt install -y git')"
         fi
     fi
-    printf '%s\n' "$(t '  Update to the latest version: claude-code-mini --update (or run this install command again).' \
-        '  Update ke versi terbaru: claude-code-mini --update (atau jalankan perintah instalasi ini lagi).')"
-    printf '%s\n' "$(t '  Change the API key (rotate): claude-code-mini --set-key' \
-        '  Ganti API key (rotate): claude-code-mini --set-key')"
+    printf '%s\n' "$(t "  Update to the latest version: $cmd --update (or run this install command again)." \
+        "  Update ke versi terbaru: $cmd --update (atau jalankan perintah instalasi ini lagi).")"
+    printf '%s\n' "$(t "  Change the API key (rotate): $cmd --set-key" \
+        "  Ganti API key (rotate): $cmd --set-key")"
 }
 
 # Terminal bash di Windows (Git Bash, MSYS2, Cygwin, terminal lokal MobaXterm): bukan console Windows, jadi
-# claude-code-mini tidak bisa dipakai di sini. Arahkan ke PowerShell, tempat installer Windows dan aplikasinya jalan.
+# CodeBoy tidak bisa dipakai di sini. Arahkan ke PowerShell, tempat installer Windows dan aplikasinya jalan.
 windows_bash() {
     # shellcheck disable=SC2059 # format string dipilih lewat t
     {
-        printf "$(t '%s✗%s This is a bash terminal on Windows (Git Bash, MobaXterm, Cygwin). On Windows, claude-code-mini is installed\n' \
-            '%s✗%s Ini terminal bash di Windows (Git Bash, MobaXterm, Cygwin). Di Windows, claude-code-mini dipasang\n')" "$C_ERR" "$C_0"
+        printf "$(t '%s✗%s This is a bash terminal on Windows (Git Bash, MobaXterm, Cygwin). On Windows, CodeBoy is installed\n' \
+            '%s✗%s Ini terminal bash di Windows (Git Bash, MobaXterm, Cygwin). Di Windows, CodeBoy dipasang\n')" "$C_ERR" "$C_0"
         printf '%s\n' "$(t '  and used from PowerShell:' '  dan dipakai lewat PowerShell:')"
         printf "$(t '  1. Open PowerShell: press the Windows key, type %sPowerShell%s (or %sTerminal%s), then Enter.\n' \
             '  1. Buka PowerShell: tekan tombol Windows, ketik %sPowerShell%s (atau %sTerminal%s), lalu Enter.\n')" "$C_B" "$C_0" "$C_B" "$C_0"
         printf '%s\n' "$(t '  2. Paste and run:' '  2. Tempel dan jalankan:')"
         printf '       %sirm https://raw.githubusercontent.com/%s/%s/install.ps1 | iex%s\n' "$C_B" "$REPO_SLUG" "$REF" "$C_0"
-        printf '%s\n' "$(t '  Once installed, run claude-code-mini in Windows Terminal (PowerShell, or Git Bash inside it),' \
-            '  Sesudah terpasang, jalankan claude-code-mini di Windows Terminal (PowerShell, atau Git Bash di dalamnya),')"
+        printf '%s\n' "$(t '  Once installed, run codeboy in Windows Terminal (PowerShell, or Git Bash inside it),' \
+            '  Sesudah terpasang, jalankan codeboy di Windows Terminal (PowerShell, atau Git Bash di dalamnya),')"
         printf '%s\n' "$(t '  not in the MobaXterm local terminal or a separate Git Bash window: neither is a Windows console.' \
             '  bukan di terminal lokal MobaXterm atau jendela Git Bash terpisah: keduanya bukan console Windows.')"
     } >&2
@@ -603,7 +604,7 @@ main() {
     # Ctrl+C saat key diketik (read -s mematikan echo): kembalikan echo terminal sebelum keluar
     trap 'if [ "$HAVE_TTY" = 1 ]; then stty echo </dev/tty 2>/dev/null; fi; rm -rf "$TMP"' EXIT
 
-    printf '%s⚛ claude-code-mini%s · installer (%s)\n' "$C_B" "$C_0" "$OS"
+    printf '%s>_ CodeBoy%s · installer (%s)\n' "$C_B" "$C_0" "$OS"
     ensure_python
     fetch_script
     run_setup

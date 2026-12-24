@@ -163,9 +163,10 @@ header { position: relative; display: flex; align-items: center; gap: 12px; padd
   backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-bottom: 1px solid var(--border); flex-wrap: wrap; z-index: 6; }
 /* Title 4: 14/20 medium */
 .brand { font: 600 14px/20px var(--sans); display: flex; align-items: center; gap: 8px; white-space: nowrap; }
-/* logo: dua kurung sudut mengikuti warna teks, inti bulat warna aksen */
-.logo { display: block; flex: none; color: var(--text); } .logo .lo { fill: none; stroke: currentColor; } .logo .la { fill: var(--accent); }
-.brand .logo { width: 20px; height: 20px; }
+/* logo: the face (.lf) follows the theme; the cap and the prompt have colors of their own (tools/logo.py) */
+.logo { display: block; flex: none; } .logo .lf { fill: #F1F7FF; }
+:root:is([data-theme="light"], [data-theme="paper"]) .logo .lf { fill: #C6DBF4; }
+.brand .logo { width: 24px; height: 24px; }
 .repo { color: var(--muted); font: 400 12px/16px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
 .actions { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
 /* Button-sm: 14/20 semibold · tombol utama 8px × 12px */

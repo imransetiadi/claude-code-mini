@@ -1,5 +1,6 @@
 const TOKEN = __CCM_TOKEN__;
 const $ = (id) => document.getElementById(id);
+const DESKTOP = window.ccmDesktop || null;  // in the desktop app's own window (desktop/preload.js), not in a browser
 const chat = $("chat"), main = $("main"), input = $("input"), sugg = $("sugg");
 const st = { busy: false, asking: false, tasks: [], modes: {}, cycle: [], models: {}, efforts: {}, name: "", mode: "", model: "", effort: "", slot: "", slots: [] };
 const tools = new Map(), asks = new Map(), sent = [];
@@ -62,7 +63,7 @@ const I18N_ID = {
   "CI status of the watched pull request (/pr watch)": "Status CI pull request yang dipantau (/pr watch)",
   "Waiting for the API limit to reset · /limit to choose automatic or manual resume":
     "Menunggu limit API reset · /limit untuk mengatur lanjut otomatis atau manual",
-  "Project actions (.claude-code-mini.json / t3.json): setup, dev, test…": "Aksi proyek (.claude-code-mini.json / t3.json): setup, dev, test…",
+  "Project actions (.codeboy.json / t3.json): setup, dev, test…": "Aksi proyek (.codeboy.json / t3.json): setup, dev, test…",
   "Actions": "Aksi",
   "Project actions": "Aksi proyek",
   "File changes": "Perubahan file",
@@ -114,7 +115,7 @@ function post(action, body, seconds) {  // seconds: give up when there is no ans
   return fetch("/api/" + action, { method: "POST", signal, headers: { "Content-Type": "application/json", "X-CCMini-Token": TOKEN },
     body: JSON.stringify(Object.assign({ slot: st.slot }, body || {})) })
     .then(r => r.json().catch(() => ({})).then(j => r.ok ? j : Object.assign({ ok: false, failed: true, status: r.status, error: t("rejected (", "ditolak (") + r.status + ")" }, j)))
-    .catch(() => ({ ok: false, failed: true, error: t("not connected to claude-code-mini", "tidak tersambung ke claude-code-mini") }));
+    .catch(() => ({ ok: false, failed: true, error: t("not connected to CodeBoy", "tidak tersambung ke CodeBoy") }));
 }
 function refusal(r) {  // why the server did not take a message ("" = it did): not reachable, or refused (e.g. --budget used up)
   return r.failed || (r.ok === false && r.error) ? String(r.error || "").replace(/\.$/, "") : "";

@@ -1,0 +1,11 @@
+CodeBoy is licensed under the Apache License 2.0 (LICENSE.txt). The app also has these programs in it:
+
+Electron and Chromium   LICENSE.electron.txt and LICENSES.chromium.html, beside the program
+Python                  Python Software Foundation License; built by python-build-standalone (MPL-2.0) with OpenSSL, SQLite, zlib,
+                        libffi, xz, bzip2, Tcl/Tk and others. Texts: python/lib/python3.13/LICENSE.txt in python.tar.gz, and
+                        https://github.com/astral-sh/python-build-standalone
+Geist and Geist Mono    SIL Open Font License 1.1, https://github.com/vercel/geist-font
+
+Downloaded at the first start, from the Python Package Index and npm, and not part of this app: Anthropic's claude-agent-sdk with
+the Claude Code engine (© Anthropic PBC, all rights reserved; its use is subject to Anthropic's terms, https://www.anthropic.com/legal),
+the Python libraries it needs, KaTeX and Mermaid (MIT).

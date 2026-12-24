@@ -1,7 +1,8 @@
 """Publish the version on main as a GitHub release. .github/workflows/release.yml runs it for the "Run workflow" button
 and for a pushed tag vX.Y.Z.
 
-    python tools/release.py --check    # what can be checked on this computer: the build and the changelog
+    python tools/release.py --check             # what can be checked on this computer: the build and the changelog
+    python tools/release.py --installers DIR    # with the desktop app: the installers that desktop.yml has made, in DIR
 
 It stops before changing anything when the version is already released, claude-code-mini.py isn't built from src/, the
 changelog has no section for it, or the tests of this commit didn't pass. The tag and the release are made in one step at
@@ -18,6 +19,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
+import desktop  # noqa: E402
 import release_notes  # noqa: E402
 
 FILES = ("claude-code-mini.py", "install.sh", "install.ps1")
@@ -82,23 +84,35 @@ def wait_for_tests(repo: str, sha: str) -> None:
         time.sleep(POLL)
 
 
-def checksums() -> str:
+def release_files(folder: Path | None) -> list[Path]:
+    """What a release has: the files of the installation in the terminal, and the desktop app's installers with desktop.json,
+    which tells an installed desktop app whether there is a newer one."""
+    files = [ROOT / f for f in FILES]
+    if folder:
+        try:
+            files += desktop.index(folder)
+        except desktop.Incomplete as e:
+            raise Refused(f"The desktop app isn't complete: {e}.") from e
+    return files
+
+
+def checksums(files: list[Path]) -> str:
     """SHA256SUMS, in the format of `sha256sum -c`: --update and the installers compare their download with it when GitHub's
     API, which knows the checksums too, can't be asked."""
-    return "".join(f"{hashlib.sha256((ROOT / f).read_bytes()).hexdigest()}  {f}\n" for f in FILES)
+    return "".join(f"{hashlib.sha256(f.read_bytes()).hexdigest()}  {f.name}\n" for f in files)
 
 
-def publish(repo: str, tag: str, sha: str, tagged: bool) -> str:
+def publish(repo: str, tag: str, sha: str, tagged: bool, files: list[Path]) -> str:
     # without a tag, GitHub makes it on this commit when the release goes public, after the files are uploaded
     where = ["--verify-tag"] if tagged else ["--target", sha]
     with tempfile.TemporaryDirectory() as tmp:
         sums = Path(tmp) / "SHA256SUMS"
-        sums.write_text(checksums(), encoding="utf-8", newline="\n")
-        return gh("release", "create", tag, *(str(ROOT / f) for f in FILES), str(sums), "--repo", repo, *where, "--latest",
-                  "--title", f"claude-code-mini {tag}", "--notes-file", "-", stdin=release_notes.notes(tag)).strip()
+        sums.write_text(checksums(files), encoding="utf-8", newline="\n")
+        return gh("release", "create", tag, *map(str, files), str(sums), "--repo", repo, *where, "--latest",
+                  "--title", f"CodeBoy {tag}", "--notes-file", "-", stdin=release_notes.notes(tag)).strip()
 
 
-def release() -> str:
+def release(installers: Path | None = None) -> str:
     repo, sha, ref = (os.environ[k] for k in ("GITHUB_REPOSITORY", "GITHUB_SHA", "GITHUB_REF"))
     tagged = ref.startswith("refs/tags/")
     if not tagged and ref != "refs/heads/main":
@@ -106,10 +120,11 @@ def release() -> str:
                       "the button.")
     tag = ref.removeprefix("refs/tags/") if tagged else f"v{release_notes.script_version()}"
     check_files(tag)
+    files = release_files(installers)
     if not tagged:
         check_new(repo, tag)
         wait_for_tests(repo, sha)
-    return publish(repo, tag, sha, tagged)
+    return publish(repo, tag, sha, tagged, files)
 
 
 def main() -> None:
@@ -119,7 +134,8 @@ def main() -> None:
             check_files(tag)
             print(f"ok: {tag} can be released once it is on main and its tests have passed")
         else:
-            say(f"Released: {release()}")
+            folder = Path(sys.argv[sys.argv.index("--installers") + 1]) if "--installers" in sys.argv else None
+            say(f"Released: {release(folder)}")
     except Refused as e:
         say(f"Nothing was released. {e}")
         if os.environ.get("GITHUB_ACTIONS"):
