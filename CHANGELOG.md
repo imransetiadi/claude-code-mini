@@ -21,6 +21,12 @@ It checks that everything is in place and publishes the release with this sectio
   Windows and macOS warn about an unknown publisher; the [guide](docs/TUTORIAL.en.md#38-the-app-with-its-own-window) says what to
   click.
 
+### Fixed
+
+- **Windows: the guard recognizes your project when Git Bash writes it as `/d/work/shop`.** `rm -rf D:/work/shop` was asked about, but
+  the same folder written that way was not, nor was a home folder outside `C:\Users`. A whole drive without a slash at the end
+  (`rm -rf /d`) was missed too.
+
 ## [1.9.0] - 2026-12-23
 
 Updates that can't leave you without a working app, backups that move between Windows, Mac and Linux, long conversations that

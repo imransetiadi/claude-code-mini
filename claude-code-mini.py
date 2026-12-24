@@ -13338,6 +13338,8 @@ def _delete_reason(target: str, repo: Path | None) -> str:
     if base == "~" or base.startswith("~/"):
         base = home + base[1:]
     path = re.sub(r"^/+", "/", posixpath.normpath(base))
+    if WINDOWS:  # Git Bash writes D:/work as /d/work
+        path = re.sub(r"^/([A-Za-z])(?=/|$)", r"\1:", path)
     if path == "." or re.fullmatch(r"(?:\.\./)*\.\.", path):
         return everything
     if path == ".git":
@@ -13360,7 +13362,7 @@ def _delete_reason(target: str, repo: Path | None) -> str:
 def _rm_reason(words: list[str], repo: Path | None) -> str:
     """rm, and PowerShell's Remove-Item with its short names."""
     name, args = os.path.basename(words[0]).lower(), words[1:]
-    flags = [a for a in args if a.startswith("-") or re.fullmatch(r"/[a-zA-Z]", a)]
+    flags = [a for a in args if a.startswith("-") or (name != "rm" and re.fullmatch(r"/[a-zA-Z]", a))]  # rmdir /s; "rm -rf /d" is a drive
     if name == "rm" and "--no-preserve-root" in flags:
         return T("deletes everything from the root of the disk", "menghapus semua mulai dari akar disk")
     if name == "rm":

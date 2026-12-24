@@ -2569,6 +2569,20 @@ if ng.WINDOWS:  # the folder dialog at 125%, 150%, … scaling
     ng.sharp_windows(); _aw = _ct.c_int(-1); _ct.windll.shcore.GetProcessDpiAwareness(None, _ct.byref(_aw))
     check("DPI1 windows of the app are drawn at the screen's own scaling", _aw.value >= 1, str(_aw.value))
 
+from pathlib import PureWindowsPath as _WP  # Windows paths, on every system
+from unittest import mock as _mock
+with _mock.patch.object(ng.Path, "home", staticmethod(lambda: _WP(r"E:\Data\Budi"))), _mock.patch.object(ng, "WINDOWS", True):
+    _wr = {c: ng.danger_reason(c, _WP(r"D:\work\shop")) for c in (
+        "rm -rf /d/work/shop", "rm -rf /D/Work/shop/", "rm -rf /d/work/shop/*", "rm -rf /d/work", "rm -rf /d", "rm -rf /d/work/shop/.git", "rm -rf /e/Data/Budi",
+        "find /d/work/shop -delete", "bash -c 'rm -rf /d/work/shop'", "rm -rf D:/work/shop", r'rd /s /q "D:\work\shop"',
+        "rm -rf /d/work/shop/dist", "rm -rf /d/work/other", "rm -rf /d/work/shop2", "rm -rf /e/Data/Budi/x", "rm -rf /tmp/x", "rmdir /s /q build", "rm /d/work/shop/a.txt")}
+check("GB1 Windows guard: a drive, the project and the home folder are recognized the way Git Bash writes them (/d/work/shop)", all(list(_wr.values())[:11]), repr([c for c in list(_wr)[:11] if not _wr[c]]))
+check("GB2 Windows guard: other folders written that way are not asked about", not any(list(_wr.values())[11:]), repr({c: w for c, w in list(_wr.items())[11:] if w}))
+check("GB3 elsewhere /d/work/shop is a folder like any other", not ng.danger_reason("rm -rf /d/work/shop", Path("/proyek")) or ng.WINDOWS)
+if ng.WINDOWS:  # a real folder of this computer
+    _rp = Path(_tf.mkdtemp()); _bash = f"/{_rp.drive[0].lower()}{_rp.as_posix()[2:]}"
+    check("GB4 Windows guard: a real project folder the way Git Bash writes it", ng.danger_reason(f"rm -rf {_bash}", _rp) and not ng.danger_reason(f"rm -rf {_bash}/dist", _rp), _bash)
+
 print("\nFAILS (real Windows test of 1.6.0):", fails[nfails:] or "none")
 
 # ---------------------------------------------------------------- 1.6.2: the release button, --update, limits, API errors
